@@ -479,6 +479,37 @@ impl LastMessage {
         self.localized(locale, &self.summary)
     }
 
+    /// Chat rows prefer commentary after a leading blockquote. Other summary
+    /// consumers (quotes, search) keep their original meaning.
+    pub fn chat_preview_in(&self, locale: crate::i18n::Locale) -> std::borrow::Cow<'_, str> {
+        if self.labelled || self.reaction.is_some() {
+            return self.summary_in(locale);
+        }
+        let body = self.full.trim_start();
+        if !body.starts_with('>') {
+            return self.summary_in(locale);
+        }
+        let commentary = body
+            .lines()
+            .skip_while(|line| {
+                let line = line.trim_start();
+                line.is_empty() || line.starts_with('>')
+            })
+            .find(|line| !line.trim().is_empty());
+        if let Some(line) = commentary {
+            return std::borrow::Cow::Borrowed(line.trim());
+        }
+        // Quote-only messages still get a useful preview, never an empty
+        // row or the previous message. Strip nested quote markers too.
+        std::borrow::Cow::Owned(
+            body.lines()
+                .map(|line| line.trim_start().trim_start_matches('>').trim_start())
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
+    }
+
     /// `full` with its content label in `locale`.
     pub fn full_in(&self, locale: crate::i18n::Locale) -> std::borrow::Cow<'_, str> {
         self.localized(locale, &self.full)
@@ -4384,6 +4415,33 @@ mod tests {
         let text = Content::text("Location: home");
         assert_eq!(text.summary_in(Locale::Spanish), "Location: home");
         assert_eq!(text.full_summary_in(Locale::Spanish), "Location: home");
+    }
+
+    #[test]
+    fn chat_preview_skips_leading_blockquotes_only() {
+        use crate::i18n::Locale;
+        let preview = |text: &str| {
+            LastMessage {
+                reaction: None,
+                from_me: false,
+                sender: String::new(),
+                sender_name: None,
+                summary: text.lines().next().unwrap_or("").into(),
+                full: text.into(),
+                labelled: false,
+                status: Delivery::Read,
+            }
+            .chat_preview_in(Locale::English)
+            .into_owned()
+        };
+        assert_eq!(
+            preview("> quoted\n> another line\n\nMy answer"),
+            "My answer"
+        );
+        assert_eq!(preview("  > quote\n\n  Answer\nMore"), "Answer");
+        assert_eq!(preview("> quote only\n>> nested"), "quote only nested");
+        assert_eq!(preview("Normal first\n> later quote"), "Normal first");
+        assert_eq!(preview(""), "");
     }
 
     #[test]

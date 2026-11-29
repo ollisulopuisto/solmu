@@ -2888,7 +2888,7 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
             let words = widgets::line(
                 ui,
                 &crate::markup::plain(
-                    &app.resolve_mention_tokens(&last.summary_in(app.locale)),
+                    &app.resolve_mention_tokens(&last.chat_preview_in(app.locale)),
                     &[],
                 ),
                 theme::regular(13.0),

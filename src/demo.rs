@@ -2885,6 +2885,26 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.conversations.get_mut(chat).unwrap().messages = vec![row];
                 app.scroll_to_bottom = false;
             }
+            "quote-chat-preview" => {
+                app.typing.clear();
+                let samples = [
+                    "> Old quoted question\n> More quoted context\n\nMy new answer is ready for review.",
+                    "> Quote-only message\n>> Nested quoted line",
+                ];
+                for (chat, text) in app.chats.iter_mut().take(2).zip(samples) {
+                    chat.last = Some(crate::model::LastMessage {
+                        reaction: None,
+                        from_me: false,
+                        sender: chat.id.clone(),
+                        sender_name: None,
+                        summary: text.lines().next().unwrap().into(),
+                        full: text.into(),
+                        labelled: false,
+                        status: Delivery::Read,
+                    });
+                    chat.last_activity = crate::util::now();
+                }
+            }
             "group-footer-status" => {
                 minute_gutter_sample(app);
                 let history = app.conversations.get_mut(SAMPLES[0].id).unwrap();

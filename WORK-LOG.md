@@ -2303,3 +2303,14 @@ thread links bound to individual message IDs. Added membership regression and
 synthetic reacted/replied real-app capture scenes. Cargo check passes; full
 native regression and pixel review pending. No live WhatsApp or physical Mac
 interaction claimed. No version bump or merge.
+## Chat-list leading blockquote preview
+
+Task branch starts from current main b405ed6; live open/recent PRs inspected.
+Chat-row-only LastMessage selector uses first commentary line after a leading
+blockquote. Quote-only text strips quote markers as a nonempty fallback;
+ordinary, labelled media and reaction previews retain their prior path.
+Tooltip remains the complete original message. Search, transcript, stored
+content and reply quotes are unchanged. Synthetic real-app dark/light capture
+scene and selector regression added. Local cargo check passes; isolated exact
+production selector test passes. Native suites/captures pending, no Mac physical
+interaction or live send tested. No merge/version bump.
