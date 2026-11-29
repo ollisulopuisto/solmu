@@ -6690,9 +6690,7 @@ fn bubble(
                 && super::reply_threads::has_replies(ui.ctx(), message)
                 && let Some(body) = &response
             {
-                let mut anchor = body.rect;
-                anchor.max.y = anchor.bottom().max(ui.cursor().top());
-                source_reply_chip(ui, view, message, anchor);
+                source_reply_chip(ui, view, message, body.rect);
                 ui.add_space(super::reply_tail::SLOT_HEIGHT + 6.0);
             }
             if let Some(body) = &response {

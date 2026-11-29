@@ -6781,8 +6781,8 @@ mod tests {
                 .unwrap();
             assert_eq!(rect.right(), body.right(), "source handle is on the right");
             assert!(
-                rect.top() >= before.bottom(),
-                "source chain entry stays below its bubble clock"
+                rect.top() >= before.top(),
+                "source chain entry stays beside/below its bubble clock"
             );
             assert!(
                 ctx.data(
