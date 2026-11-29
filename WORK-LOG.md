@@ -2078,3 +2078,30 @@ latest instead of highlighted, then passed after the fix. Full shortcut/menu
 and hover route regression tests added. Local native test/check compilation
 exceeded the command window, so exact-head CI remains required. No UI styling,
 version bump, DMG or merge in this change.
+
+## 2026-11-29 Linked background API search (approved option A)
+
+Separate feat/linked-api-search, main b405ed6. Existing linked-clock bug #528
+is separate PR #529. Approved source-handle #522 is separate. Main/open PRs
+checked, no duplicate all-member search. Dedicated single latest-job worker
+keeps API search off send/update control processing. Each exact member has
+an independent cursor cache, endpoint/account checked before its first
+query; query generations cancel replaced/stopped jobs, membership and lock
+changes hide results immediately. Merged identity includes account/chat/id.
+One HTTP request at a time with 500ms pauses; at most 5 pages per source,
+1000 matches or 120s before next request. Stop cannot abort a blocking HTTP
+read already in flight (30s client timeout), but ignores its result and
+starts no further request. Any API error, including 429, pauses without
+retry and retains partial results. Explicit Retry restarts, no auto-loop.
+This is not a provider rate-limit guarantee. No duplicate message archive,
+no media download, no third-party service; uses configured Beeper endpoint.
+Sidebar dates retained; linked header magnifier opens the API pane instead
+of local-only filter. Exact hit jump unchanged. Existing nonlinked search
+retained; saved transcripts are not merged into this first linked API mode.
+Added real HTTP worker paging/source/cancel/stale tests, app dispatch,
+stale-event/lock guard test, dark/light synthetic native scene. Production
+cargo check passes; scene selector23tests pass. Full local test-check exceeds
+execution window; native tests/captures are the gate, not claimed passed.
+Own review traced account switching, source lock changes, closure, empty
+query, replaced query, cursor collisions and global/single-chat consumers.
+No merge/version/release. Native capture evidence follows CI.

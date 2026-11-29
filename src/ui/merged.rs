@@ -189,7 +189,7 @@ pub(crate) fn attachment_destination(
     Ok(Some(destination.chat.clone()))
 }
 
-pub(super) fn valid_members(app: &App, person: &Person, chat: &Chat) -> Vec<Member> {
+pub(crate) fn valid_members(app: &App, person: &Person, chat: &Chat) -> Vec<Member> {
     person
         .members
         .iter()
@@ -306,7 +306,7 @@ fn saved_person_for_view<'a>(app: &'a App, chat: &Chat) -> Option<&'a Person> {
 }
 
 /// Only an available linked timeline owns shortcuts and message routing.
-pub(super) fn person_for_view<'a>(app: &'a App, chat: &Chat) -> Option<&'a Person> {
+pub(crate) fn person_for_view<'a>(app: &'a App, chat: &Chat) -> Option<&'a Person> {
     saved_person_for_view(app, chat).filter(|person| valid_members(app, person, chat).len() >= 2)
 }
 
@@ -469,11 +469,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
             &app.conversation_palette(),
             crate::theme::Icon::Search,
             searching,
-            "Search the loaded messages and narrow by source",
+            "Search all linked sources through Beeper",
         )
         .clicked()
         {
-            state.search_open = !searching;
+            app.actions.push(crate::model::Action::OpenChatSearch);
+            state.search_open = false;
             if !state.search_open {
                 state.search.clear();
                 state.source_filter = None;

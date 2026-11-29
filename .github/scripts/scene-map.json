@@ -1,6 +1,8 @@
 {
   "version": 1,
   "scenes": [
+    "linked-api-search,dark",
+    "linked-api-search,light",
     "translation-review,dark",
     "translation-review,light",
     "draft-shelf-confirmed,dark",
@@ -849,6 +851,10 @@
     "src/ui/settings_grid.rs": {
       "coverage": "full",
       "reason": "Shared settings layout: all gallery scenes retained until native visual verification."
+    },
+    "src/backend/beeper/linked_search.rs": {
+      "coverage": "full",
+      "reason": "Shared asynchronous search state and controls require full gallery."
     }
   },
   "contracts": {
@@ -1026,7 +1032,8 @@
     "src/write_grants.rs": "2902dab3636f495e99bbc35f97c4d5245b33111c729bc618e1ce9cd32b224afd",
     "src/write_journal.rs": "e9f7187146dee44c1e49e2534f217a91258f381347a9fec8ab9d49a2a3d89d9f",
     "Cargo.toml": "54e3b5f12e7cd5c28f9aac7a793dff6ac313a3f4a96c594db139dc27dd51a615",
-    "src/ui/settings_grid.rs": "15abd8634ca36f0072d7f81a87fcdeb06356ed0b0b71a2add3c963707694905e"
+    "src/ui/settings_grid.rs": "15abd8634ca36f0072d7f81a87fcdeb06356ed0b0b71a2add3c963707694905e",
+    "src/backend/beeper/linked_search.rs": "50e75e635c3f4506fad98c208b62d18065a2f08e0680cc4b0dc50196938a02b9"
   },
   "scene_reviews": {
     "translation-review,dark": {
@@ -1328,6 +1335,14 @@
     "compose-more,light": {
       "fixture": "compose-more",
       "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "linked-api-search,dark": {
+      "fixture": "linked-api-search",
+      "review": "Synthetic real linked search pane with progressive results and Stop. Full coverage retained."
+    },
+    "linked-api-search,light": {
+      "fixture": "linked-api-search",
+      "review": "Synthetic real linked search pane with progressive results and Stop. Full coverage retained."
     }
   }
 }

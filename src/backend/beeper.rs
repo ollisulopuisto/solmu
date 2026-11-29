@@ -27,6 +27,7 @@ use crate::model::{Chat, ChatId, ChatKind, Content, Delivery, LastMessage, Messa
 use crate::paths::AccountDirs;
 
 mod gallery;
+mod linked_search;
 mod shared;
 mod ws;
 
@@ -4131,6 +4132,7 @@ pub fn run(
         emit(Event::Info(format!("Cache cleanup failed: {e}")));
     }
 
+    let linked_search = linked_search::Worker::new(api.clone(), events.clone(), waker.clone());
     let gallery_tx = gallery::worker(api.clone(), events.clone(), waker.clone());
     let shared_tx = shared::worker(api.clone(), events.clone(), waker.clone());
 
@@ -5570,6 +5572,16 @@ pub fn run(
                         });
                     }
                 }
+                Command::SearchLinkedMessages {
+                    request,
+                    members,
+                    query,
+                    from,
+                    until,
+                } => {
+                    linked_search.start(request, members, query, from, until);
+                }
+                Command::StopLinkedSearch => linked_search.stop(),
                 Command::SearchChatMessages {
                     chat,
                     query,

@@ -333,6 +333,15 @@ pub enum Command {
         from: Option<i64>,
         until: Option<i64>,
     },
+    /// Background search across exact linked member chats, separate from history loading.
+    SearchLinkedMessages {
+        request: u64,
+        members: Vec<crate::merged::Member>,
+        query: String,
+        from: Option<i64>,
+        until: Option<i64>,
+    },
+    StopLinkedSearch,
     /// Searches one chat, optionally inside a Unix-second day range.
     SearchChatMessages {
         chat: ChatId,
@@ -1270,6 +1279,17 @@ pub enum Event {
         /// Whether the archive held more matches than `messages` carries, so
         /// the pane can say so instead of dropping them silently.
         truncated: bool,
+    },
+    LinkedSearch {
+        request: u64,
+        members: Vec<crate::merged::Member>,
+        messages: Vec<Message>,
+        completed: usize,
+        total: usize,
+        pages: usize,
+        running: bool,
+        partial: bool,
+        error: Option<String>,
     },
     /// One chat's media, documents and links, newest first, for the info
     /// panel, or why they could not be listed.

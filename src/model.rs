@@ -3467,6 +3467,7 @@ pub enum Action {
     SearchMore,
     SwitcherSearch(String),
     ChatSearchMore,
+    StopLinkedSearch,
     ShowUpdate,
     CloseUpdate,
     DownloadUpdate,
