@@ -3774,7 +3774,7 @@ mod monospace_tests {
     #[test]
     fn copy_control_is_an_icon_with_stable_feedback_geometry() {
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut output = ctx.run_ui(Default::default(), |ui| {
             let panel = Rect::from_min_size(egui::pos2(0.0, 40.0), egui::vec2(200.0, 80.0));
             let normal = put_copy_icon(ui, panel, "Copy code", Color32::WHITE, false);
             let copied = put_copy_icon(ui, panel, "Copied", Color32::WHITE, true);
@@ -3796,6 +3796,7 @@ mod monospace_tests {
                 });
             }
         });
+        output.textures_delta.clear();
     }
 
     /// The Copy code control must be a real labelled widget: a bare
