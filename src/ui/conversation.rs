@@ -5512,7 +5512,12 @@ pub(crate) fn has_reply_highlight(app: &App, ctx: &egui::Context) -> bool {
     reply_highlight(app, ctx).is_some()
 }
 pub(crate) fn reply_to_highlight(app: &mut App, ctx: &egui::Context) -> bool {
-    if !app.chat_view() || super::keys::window_owned(app) || egui::Popup::is_any_open(ctx) {
+    if !app.chat_view()
+        || app.show_update
+        || app.reaction_target.is_some()
+        || super::keys::window_owned(app)
+        || egui::Popup::is_any_open(ctx)
+    {
         return false;
     }
     let Some(snapshot) = reply_highlight(app, ctx) else {
@@ -16399,7 +16404,7 @@ mod tests {
 
     #[test]
     fn command_r_and_native_menu_reply_to_hover_highlight_not_latest() {
-        for native in [false, true] {
+        for (native, revoked) in [(false, false), (true, false), (false, true), (true, true)] {
             let root = tempfile::tempdir().unwrap();
             let (mut app, _) = App::headless(
                 crate::paths::AppDirs::under(root.path()),
@@ -16444,6 +16449,9 @@ mod tests {
                 visited_grid: false,
             };
             ctx.data_mut(|d| d.insert_temp(hover_snapshot_id(), snapshot));
+            if revoked {
+                app.conversations.get_mut(&chat.id).unwrap().messages[0].content = Content::Revoked;
+            }
             if native {
                 app.apply(Action::MenuCommand("chat-quote-reply".into()), &ctx);
             } else {
@@ -16461,7 +16469,11 @@ mod tests {
                     |ui| super::super::keys::handle(&mut app, ui.ctx()),
                 );
             }
-            assert_eq!(app.actions, [Action::Reply(message.id)]);
+            if revoked {
+                assert!(app.actions.is_empty());
+            } else {
+                assert_eq!(app.actions, [Action::Reply(message.id)]);
+            }
             assert!(!hover_grid_open(&ctx));
         }
     }
