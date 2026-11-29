@@ -9077,7 +9077,7 @@ mod tests {
         })
         .unwrap();
         let source = "Try this:\n\n1. **Open** settings.\n2. Switch to dark style.";
-        api.send_text("chat", &source, None, &[]).unwrap();
+        api.send_text("chat", source, None, &[]).unwrap();
         api.mutate(
             reqwest::Method::PUT,
             "/v1/chats/chat/messages/message",
@@ -12112,7 +12112,7 @@ mod tests {
         let source =
             crate::rich_edit::markdown("<p>wait matrix WA don't support editing?</p>").unwrap();
         assert_eq!(source, "wait matrix WA don't support editing?");
-        api.send_text("chat", source, None, &[]).unwrap();
+        api.send_text("chat", &source, None, &[]).unwrap();
         api.mutate(
             reqwest::Method::PUT,
             "/v1/chats/chat/messages/message",
