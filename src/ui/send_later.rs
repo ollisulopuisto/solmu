@@ -89,8 +89,21 @@ pub fn width(ctx: &egui::Context) -> f32 {
     if egui::Popup::is_id_open(ctx, popup_id()) {
         104.0
     } else {
-        34.0
+        SEND_OPTIONS_EDGE
     }
+}
+
+/// The send-options arrow: its 16-point icon and `icon_button`'s padding.
+const SEND_OPTIONS_EDGE: f32 = 16.0 + theme::ICON_BUTTON_PAD;
+
+/// Whether the composer holds something to send, so Send options are offered.
+/// An empty field has nothing to delay, and the arrow is not drawn.
+pub fn enabled(app: &App) -> bool {
+    app.scheduling_draft.is_none()
+        && app.editing.is_none()
+        && !app.composer.trim().is_empty()
+        && app.dialog.is_none()
+        && !app.has_unsent_media_here()
 }
 
 pub fn open(ctx: &egui::Context, app: &App, chat: &Chat) {
@@ -111,11 +124,7 @@ pub fn open(ctx: &egui::Context, app: &App, chat: &Chat) {
 
 /// Used by both the ordinary and linked composers, inside their source route.
 pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool) {
-    let enabled = app.scheduling_draft.is_none()
-        && app.editing.is_none()
-        && !app.composer.trim().is_empty()
-        && app.dialog.is_none()
-        && !app.has_unsent_media_here();
+    let enabled = self::enabled(app);
     let owner = (app.account().id.clone(), chat.id.clone());
     let menu = ui
         .ctx()
@@ -131,6 +140,9 @@ pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool) {
     if crate::demo::send_later_menu() && enabled && !egui::Popup::is_id_open(ui.ctx(), popup_id()) {
         self::open(ui.ctx(), app, chat);
     }
+    if !enabled {
+        return;
+    }
     let expanded = egui::Popup::is_id_open(ui.ctx(), popup_id());
     let palette = app.conversation_palette();
     let response = ui
@@ -143,11 +155,11 @@ pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool) {
             } else {
                 theme::icon_button(
                     ui,
-                    Icon::Clock,
-                    22.0,
+                    Icon::ChevronUp,
+                    16.0,
                     palette.secondary,
                     palette.text,
-                    crate::i18n::gettext(app.locale, "Send later (Cmd/Ctrl+Shift+Enter)").as_ref(),
+                    crate::i18n::gettext(app.locale, "Send options: send later (Cmd/Ctrl+Shift+Enter)").as_ref(),
                 )
             }
         })

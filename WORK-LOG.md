@@ -1942,3 +1942,18 @@ metadata, offscreen and hidden target skips. This fixes a demonstrated geometry
 case, not a proven sole cause of the user's screenshot. Native UI capture
 and full CI remain owed. Separate from URL/preview and preferences PRs; main
 c91bf60/open498-500/recent495 inspected. No merge or release.
+
+## 2026-11-29 Compose bar C5 (draft PR)
+
+Approved design C5: frequent actions first. The bar is paperclip (Attach menu:
+files, document, location, poll), emoji picker, the field, a More actions
+button and Send or record. Send options (send later) became an arrow against
+Send, drawn only when there is text to send. React and Quick reply moved into
+More (keys and per-message routes unchanged), with Save draft and Scheduled
+messages. The drafts icon and count show only while a draft is saved or
+recoverable; the scheduled mark shows its count only while something is
+pending; View once, reply/edit strips and the linked destination are
+unchanged and contextual. New tab stop `More`. Own review: traced
+`send_later::button`, `width`, field-width arithmetic, draft shelf anchor and
+tab-order tests. Files: ui/conversation.rs, ui/send_later.rs, ui/focus.rs,
+demo.rs tests. Separate from preferences/albums work. No merge.

@@ -13,6 +13,8 @@ pub enum Stop {
     Send,
     Attach,
     Emoji,
+    /// The overflow menu at the composer's right end.
+    More,
     PhoneLink(u32),
     /// Stable session key for a message's Show more/Show less control.
     BodyToggle(u64),

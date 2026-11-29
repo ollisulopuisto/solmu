@@ -24313,6 +24313,71 @@ mod tests {
         }
     }
 
+    /// An idle composer offers only the frequent controls: attach, emoji,
+    /// the message field, the overflow menu and Send or record. Drafts,
+    /// scheduled messages, View once and Send options appear only when they
+    /// apply.
+    #[test]
+    fn the_idle_composer_offers_only_frequent_controls() {
+        use crate::ui::focus::Stop;
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let stops: Vec<Stop> = crate::ui::focus::stops(&ctx)
+            .into_iter()
+            .map(|(stop, _)| stop)
+            .collect();
+        for stop in [Stop::Attach, Stop::Emoji, Stop::More, Stop::Send] {
+            assert!(stops.contains(&stop), "{stop:?} is always offered");
+        }
+        for stop in [Stop::SendLater, Stop::Schedule, Stop::ViewOnce] {
+            assert!(!stops.contains(&stop), "{stop:?} waits until it applies");
+        }
+        let chat = app.open_chat.clone().unwrap();
+        assert!(
+            ctx.data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::draft_button_id(&chat)))
+                .is_none(),
+            "no drafts icon without a saved draft"
+        );
+    }
+
+    /// Send options sit against Send, after the overflow button, and exist
+    /// only while there is a message to send.
+    #[test]
+    fn send_options_group_with_send_once_there_is_text() {
+        use crate::ui::focus::Stop;
+        let mut app = app();
+        app.composer = "A synthetic draft".into();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let rect = |stop| {
+            let id = crate::ui::focus::stops(&ctx)
+                .into_iter()
+                .find(|(found, _)| *found == stop)
+                .map(|(_, id)| id)
+                .unwrap_or_else(|| panic!("{stop:?} is drawn"));
+            ctx.read_response(id).unwrap().rect
+        };
+        let (more, later, send) = (rect(Stop::More), rect(Stop::SendLater), rect(Stop::Send));
+        assert!(more.right() <= later.left(), "overflow precedes Send options");
+        let gap = send.left() - later.right();
+        assert!((0.0..=8.0).contains(&gap), "Send options end {gap} before Send");
+        app.composer.clear();
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        assert!(
+            crate::ui::focus::control(&ctx, Stop::SendLater).is_none(),
+            "an empty field has nothing to delay"
+        );
+    }
+
     /// The text starts right after the plus and emoji pair, as close to the
     /// emoji as the emoji is to the plus, not a field's width away.
     #[test]
@@ -24807,6 +24872,7 @@ mod tests {
                 Stop::Send,
                 Stop::Attach,
                 Stop::Emoji,
+                Stop::More,
                 Stop::ChatSearch,
                 Stop::Messages,
                 Stop::Chats,
@@ -24925,6 +24991,7 @@ mod tests {
                         Stop::Send,
                         Stop::Attach,
                         Stop::Emoji,
+                        Stop::More,
                         Stop::ChatSearch,
                         Stop::Messages,
                         Stop::Chats,
