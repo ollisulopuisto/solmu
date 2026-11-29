@@ -1813,8 +1813,8 @@ mod tests {
             .all(|label| tour.labels.contains_key(*label))
         };
         let mut frames = 0;
-        while !on_screen(&tour) && frames < 40 {
-            frame(&mut app, &mut tour, &ctx, wheel(-160.0));
+        while !on_screen(&tour) && frames < 180 {
+            frame(&mut app, &mut tour, &ctx, wheel(-32.0));
             frames += 1;
         }
         assert!(
