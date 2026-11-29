@@ -319,13 +319,15 @@ pub fn column_id() -> egui::Id {
 fn search(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let mut text = app.settings_search.clone();
-    let response = widgets::search_field(
+    let response = widgets::search_field_sized(
         ui,
         &palette,
         egui::Id::new(SEARCH_ID),
         &mut text,
         &crate::i18n::gettext(app.locale, "Search settings"),
         ui.available_width(),
+        56.0,
+        10.0,
     );
     if text != app.settings_search {
         app.actions.push(Action::SearchSettings(text));
@@ -470,13 +472,13 @@ fn sections(app: &App) -> Vec<Section> {
     appearance.row(translated(locale, "Theme"), detail, theme_picker);
     appearance.row(translated(locale, "Themes"), "", |ui, app| {
         if ui
-            .button(crate::i18n::gettext(app.locale, "How to make a theme"))
+            .button(crate::i18n::gettext(app.locale, "How to"))
             .clicked()
         {
             app.actions.push(Action::OpenUrl(THEMES_GUIDE.to_owned()));
         }
         if ui
-            .button(crate::i18n::gettext(app.locale, "Open themes folder"))
+            .button(crate::i18n::gettext(app.locale, "Open folder"))
             .clicked()
         {
             app.actions.push(Action::OpenThemesFolder);

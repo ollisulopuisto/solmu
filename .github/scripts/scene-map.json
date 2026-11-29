@@ -992,7 +992,7 @@
     "src/ui/switcher.rs": "a5af37ba76d762481ba14d4a51541b71e73108014b2074e43d17fdbe79d28886",
     "src/ui/update.rs": "e193cd3224ff3ef21907c4a8f4c2a037f1c1964e5989cacafae68e26b2f89fc0",
     "src/ui/view_once.rs": "f3e2050d708016916b223b6af565d8f8c15bbbc5e7dc5a6376341d4b703c83b6",
-    "src/ui/widgets.rs": "0759ef5fcaf4ce014c18e699d82ed6f63a369d86c07c5ad94a74bd30c7a4ff2a",
+    "src/ui/widgets.rs": "182cb8706411c88f3b930762303328df6bd3b0802f7da70cedded8d10bbe2d2d",
     "src/updates.rs": "f55d29c64f1477c17f0b9b30c3eccf3e024a0690cf6ebd2a620b62db1dc01d06",
     "src/util/day_date.rs": "9a40d04cd811b9b5fc5d6009d7667486b45cd9dadd6c79912f3cbb2989bf1772",
     "src/util.rs": "aeec9274319e07b28565603e3f96f7675db62578c23126bf7491a6ffab75471e",

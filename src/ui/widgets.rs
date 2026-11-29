@@ -887,7 +887,21 @@ pub fn search_field(
     hint: &str,
     width: f32,
 ) -> egui::Response {
-    let height = 34.0;
+    search_field_sized(ui, palette, id, text, hint, width, 34.0, 17.0)
+}
+
+/// Search geometry override for the Preferences header, without changing chat search.
+#[allow(clippy::too_many_arguments)]
+pub fn search_field_sized(
+    ui: &mut Ui,
+    palette: &Palette,
+    id: egui::Id,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    height: f32,
+    radius: f32,
+) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let has_focus = ui.memory(|memory| memory.has_focus(id));
     // Over a vibrant window's material, a tint that lets it show through.
@@ -897,7 +911,7 @@ pub fn search_field(
         (false, true) => palette.surface_hover,
         (false, false) => palette.surface,
     };
-    ui.painter().rect_filled(rect, height / 2.0, fill);
+    ui.painter().rect_filled(rect, radius, fill);
     let icon_rect =
         Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(16.0));
     Icon::Search
@@ -963,7 +977,7 @@ pub fn search_field(
         );
     });
     let response = output.response.response;
-    theme::focus_outline(ui, response.id, rect, height / 2.0);
+    theme::focus_outline(ui, response.id, rect, radius);
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label(hint));
     if !text.is_empty() {
@@ -2119,6 +2133,39 @@ pub fn dotted_chip(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn preferences_search_height_does_not_change_chat_search() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let palette = crate::theme::Palette::dark();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let top = ui.cursor().top();
+            super::search_field(
+                ui,
+                &palette,
+                egui::Id::new("chat-search-test"),
+                &mut String::new(),
+                "Search",
+                300.0,
+            );
+            let ordinary = ui.min_rect().bottom() - top;
+            assert!((ordinary - 34.0).abs() < 1.0);
+            let before = ui.cursor().top();
+            super::search_field_sized(
+                ui,
+                &palette,
+                egui::Id::new("preferences-search-test"),
+                &mut String::new(),
+                "Search settings",
+                300.0,
+                56.0,
+                10.0,
+            );
+            assert!((ui.min_rect().bottom() - before - 56.0).abs() < 1.0);
+        });
+        output.textures_delta.clear();
+    }
+
     use super::*;
 
     #[test]
