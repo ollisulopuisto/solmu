@@ -274,7 +274,9 @@ fn show_inner(app: &mut App, ui: &mut egui::Ui) {
         // Below the header to the window's edge: the dim veil also covers
         // the composer, which stays outside the thread and inert under it.
         let backdrop = ui.available_rect_before_wrap().with_min_y(bar.bottom());
-        composer(app, ui, &chat);
+        if !(super::reply_threads::modal(app, ui) && super::reply_threads::interactive(ui.ctx())) {
+            composer(app, ui, &chat);
+        }
         let list = ui.available_rect_before_wrap().with_min_y(bar.top());
         ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
             messages(app, ui, &chat, bar.height());
@@ -301,7 +303,9 @@ fn show_inner(app: &mut App, ui: &mut egui::Ui) {
     // From below the banners to the window's edge: the dim veil also
     // covers the composer, which stays outside the thread and inert under it.
     let backdrop = ui.available_rect_before_wrap();
-    composer(app, ui, &chat);
+    if !(super::reply_threads::modal(app, ui) && super::reply_threads::interactive(ui.ctx())) {
+        composer(app, ui, &chat);
+    }
     let thread_area = ui.available_rect_before_wrap();
     messages(app, ui, &chat, 0.0);
     // An open thread floats over the messages; the composer stays outside
@@ -1636,6 +1640,8 @@ pub(crate) fn composer_with_capabilities(
 ) {
     run_more_pending(app, ui.ctx());
     let palette = app.conversation_palette();
+    let thread_read_only =
+        super::reply_threads::modal(app, ui) && !super::reply_threads::interactive(ui.ctx());
     let shown = egui::Panel::bottom("composer")
         .show_separator_line(false)
         .frame(
@@ -1656,6 +1662,23 @@ pub(crate) fn composer_with_capabilities(
                 ui.memory_mut(|memory|memory.surrender_focus(egui::Id::new("composer-text")));
             }
 
+            if thread_read_only {
+                ui.disable();
+                ui.memory_mut(|memory| memory.surrender_focus(composer_text_id()));
+            }
+            if super::reply_threads::owns(app, ui.ctx())
+                && super::reply_threads::interactive(ui.ctx())
+                && app.editing.is_none()
+                && app.scheduling_draft.is_none()
+            {
+                ui.separator();
+                ui.label(egui::RichText::new(crate::i18n::gettext(app.locale, "Replying in this thread")).strong().color(palette.text));
+                if let Some(target) = app.reply_to.clone().or_else(|| super::reply_threads::default_reply(app, ui.ctx(), &chat.id)) {
+                    let source = target.chat.as_deref().unwrap_or(&chat.id);
+                    let summary = app.conversations.get(source).and_then(|c| c.messages.iter().find(|m| m.id == target.id)).map(|m| m.content.summary_in(app.locale)).unwrap_or_default();
+                    ui.add(egui::Label::new(egui::RichText::new(summary).small().color(palette.secondary)).truncate());
+                }
+            }
             super::message_key_menu::show(app, ui);
             if super::message_key_menu::is_open(ui.ctx()) {
                 ui.memory_mut(|memory| memory.surrender_focus(egui::Id::new("composer-text")));
