@@ -54,7 +54,13 @@
     "draft-clear-recovery,light",
     "draft-clear-countdown,dark",
     "draft-clear-countdown,light",
-    "code-copy-preview"
+    "code-copy-preview",
+    "compose-idle,dark",
+    "compose-idle,light",
+    "compose-context,dark",
+    "compose-context,light",
+    "compose-more,dark",
+    "compose-more,light"
   ],
   "modules": {
     "src/a11y.rs": {
@@ -1213,6 +1219,30 @@
     "code-copy-preview": {
       "fixture": "code-copy-preview",
       "review": "Actual chat message with fenced Python code; normal native Copy control, no stand-in controls."
+    },
+    "compose-idle,dark": {
+      "fixture": "compose-idle",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "compose-idle,light": {
+      "fixture": "compose-idle",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "compose-context,dark": {
+      "fixture": "compose-context",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "compose-context,light": {
+      "fixture": "compose-context",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "compose-more,dark": {
+      "fixture": "compose-more",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "compose-more,light": {
+      "fixture": "compose-more",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
     }
   }
 }

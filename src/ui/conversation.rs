@@ -2771,6 +2771,12 @@ fn composer_more_menu(app: &mut App, chat: &Chat, more: &egui::Response) {
     let mut save = false;
     let mut scheduled = false;
     let mut pending: Option<u8> = None;
+    #[cfg(feature = "demo")]
+    if crate::demo::compose_more_menu()
+        && !egui::Popup::is_id_open(&more.ctx, more.id.with("composer-more"))
+    {
+        egui::Popup::open_id(&more.ctx, more.id.with("composer-more"));
+    }
     egui::Popup::menu(more)
         .id(more.id.with("composer-more"))
         .align(egui::RectAlign::TOP_END)
@@ -2829,7 +2835,8 @@ fn composer_more_menu(app: &mut App, chat: &Chat, more: &egui::Response) {
         app.actions.push(Action::ShowDialog(Dialog::ScheduledList));
     }
     if let Some(kind) = pending {
-        more.ctx.data_mut(|d| d.insert_temp(more_pending_id(), kind));
+        more.ctx
+            .data_mut(|d| d.insert_temp(more_pending_id(), kind));
         more.ctx.request_repaint();
     }
 }
@@ -19768,7 +19775,10 @@ fn schedule_indicator(app: &mut App, chat: &Chat) -> Option<(bool, usize)> {
     if pending.is_empty() {
         None
     } else {
-        Some((pending.iter().any(|item| item.repeat.is_some()), pending.len()))
+        Some((
+            pending.iter().any(|item| item.repeat.is_some()),
+            pending.len(),
+        ))
     }
 }
 

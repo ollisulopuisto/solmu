@@ -159,7 +159,11 @@ pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool) {
                     16.0,
                     palette.secondary,
                     palette.text,
-                    crate::i18n::gettext(app.locale, "Send options: send later (Cmd/Ctrl+Shift+Enter)").as_ref(),
+                    crate::i18n::gettext(
+                        app.locale,
+                        "Send options: send later (Cmd/Ctrl+Shift+Enter)",
+                    )
+                    .as_ref(),
                 )
             }
         })

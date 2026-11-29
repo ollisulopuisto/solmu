@@ -27,6 +27,14 @@ pub fn send_later_menu() -> bool {
     SHOT_SEND_LATER.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static SHOT_COMPOSE_MORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set by the `compose-more` shot page: the composer's More actions menu is
+/// captured open.
+pub fn compose_more_menu() -> bool {
+    SHOT_COMPOSE_MORE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Set by the `rail-bottom` shot page: the navigation rail is captured
 /// scrolled to its end, as after a wheel scroll, proving the lower
 /// sections stay reachable.
@@ -3059,6 +3067,48 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "preview-privacy" | "tracking-privacy" => {
                 app.page = Page::Settings;
                 app.settings_search = "Privacy".into();
+            }
+            // The compose bar: idle (only the frequent controls), with a
+            // message, saved drafts and a scheduled message waiting, and
+            // with the More actions menu open.
+            "compose-idle" | "compose-context" | "compose-more" => {
+                let chat = SAMPLES[0].id.to_owned();
+                app.open_chat = Some(chat.clone());
+                app.composer.clear();
+                if part == "compose-more" {
+                    SHOT_COMPOSE_MORE.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                if part == "compose-context" {
+                    app.composer = "Thanks, that works for me.".into();
+                    app.draft_shelves_loaded = true;
+                    let state = app.draft_states.entry(chat.clone()).or_default();
+                    state.loaded = true;
+                    state.shelf = vec![
+                        crate::draft_state::Parked {
+                            id: 1,
+                            text: "First retained draft: send the revised agenda.".into(),
+                        },
+                        crate::draft_state::Parked {
+                            id: 2,
+                            text: "Second retained draft: ask Alex about the slides.".into(),
+                        },
+                    ];
+                    let now = crate::util::now();
+                    app.scheduled_messages = Some(vec![crate::scheduler::ScheduledMessage {
+                        id: "compose-context-1".into(),
+                        account_id: app.account().id.0.clone(),
+                        chat_id: chat,
+                        text: "See you tomorrow.".into(),
+                        reply_to: None,
+                        due_at: now + 86_400,
+                        created_at: now,
+                        state: crate::scheduler::State::Scheduled,
+                        attempts: 0,
+                        error: None,
+                        sent_message_id: None,
+                        repeat: None,
+                    }]);
+                }
             }
             "short-chat" => short_chat_sample(app),
             "chat-menu" => app.open_chat_menu = Some(app.chats[0].id.clone()),
@@ -24365,9 +24415,15 @@ mod tests {
             ctx.read_response(id).unwrap().rect
         };
         let (more, later, send) = (rect(Stop::More), rect(Stop::SendLater), rect(Stop::Send));
-        assert!(more.right() <= later.left(), "overflow precedes Send options");
+        assert!(
+            more.right() <= later.left(),
+            "overflow precedes Send options"
+        );
         let gap = send.left() - later.right();
-        assert!((0.0..=8.0).contains(&gap), "Send options end {gap} before Send");
+        assert!(
+            (0.0..=8.0).contains(&gap),
+            "Send options end {gap} before Send"
+        );
         app.composer.clear();
         for _ in 0..4 {
             frame_sized(&mut app, &ctx, 780.0, Vec::new());
