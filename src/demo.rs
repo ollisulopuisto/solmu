@@ -3849,6 +3849,13 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.typing.clear();
                 app.scroll_to_bottom = true;
             }
+            "preferences-fixture" => {
+                networks_sample(app);
+                app.settings.transcription_engine =
+                    Some(crate::settings::TranscriptionEngine::Local);
+                app.local_whisper_presence = crate::model_presence::Presence::known(true);
+                app.page = Page::Settings;
+            }
             "settings" => app.page = Page::Settings,
             choice if choice.starts_with("settings-search=") => {
                 app.page = Page::Settings;
@@ -24216,9 +24223,7 @@ mod tests {
         let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
         let pos = nodes
             .into_iter()
-            .find(|(label, role, _)| {
-                label == "How to make a theme" && *role == egui::accesskit::Role::Button
-            })
+            .find(|(label, role, _)| label == "How to" && *role == egui::accesskit::Role::Button)
             .map(|(_, _, centre)| centre)
             .expect("the guide button is on the Settings page");
         let mut opened = Vec::new();
@@ -26779,7 +26784,10 @@ mod bubble_detail_tests {
                 frames(&mut app, &ctx, egui::vec2(width, 900.0));
             }
             let drawn = column(&ctx);
-            assert!((drawn.span() - 640.0).abs() < 0.5, "{drawn:?}");
+            assert!(
+                (drawn.span() - crate::ui::settings_grid::COLUMN_WIDTH).abs() < 0.5,
+                "{drawn:?}"
+            );
             columns.push(drawn);
         }
         let moved = columns[1].center() - columns[0].center();
@@ -26789,7 +26797,11 @@ mod bubble_detail_tests {
         );
         // A narrow page keeps the usual margins instead.
         frames(&mut app, &ctx, egui::vec2(900.0, 900.0));
-        assert!(column(&ctx).span() < 640.0, "{:?}", column(&ctx));
+        assert!(
+            column(&ctx).span() < crate::ui::settings_grid::COLUMN_WIDTH,
+            "{:?}",
+            column(&ctx)
+        );
     }
 
     /// The background history row's title fits on its line in every

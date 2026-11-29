@@ -12,7 +12,7 @@ use crate::settings::{Settings, ThemeChoice, WallpaperColor};
 use crate::theme::{self, Icon, Palette};
 use crate::wallpaper;
 
-use super::widgets;
+use super::{settings_grid as grid, widgets};
 
 /// The settings search field, focused by clicking it.
 pub const SEARCH_ID: &str = "settings-search";
@@ -253,6 +253,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .layout(Layout::top_down(Align::Min)),
                 |ui| {
                     ui.set_width(width);
+                    grid::style(ui);
                     ui.add_space(room.top);
                     ui.horizontal(|ui| {
                         ui.add_space(room.left);
@@ -275,9 +276,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             palette.text,
                         );
                     });
-                    ui.add_space(14.0);
+                    ui.add_space(16.0);
                     search(app, ui);
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     let filter = Filter::new(&app.settings_search);
                     let mut found = false;
                     for section in sections(app) {
@@ -300,7 +301,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// Widest the settings column grows.
-const COLUMN_WIDTH: f32 = 640.0;
+const COLUMN_WIDTH: f32 = grid::COLUMN_WIDTH;
 /// Least space beside the settings column.
 const SIDE_MARGIN: f32 = 32.0;
 /// Space above and below the settings column.
@@ -318,13 +319,15 @@ pub fn column_id() -> egui::Id {
 fn search(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let mut text = app.settings_search.clone();
-    let response = widgets::search_field(
+    let response = widgets::search_field_sized(
         ui,
         &palette,
         egui::Id::new(SEARCH_ID),
         &mut text,
         &crate::i18n::gettext(app.locale, "Search settings"),
         ui.available_width(),
+        56.0,
+        10.0,
     );
     if text != app.settings_search {
         app.actions.push(Action::SearchSettings(text));
@@ -417,117 +420,25 @@ fn sections(app: &App) -> Vec<Section> {
     );
     beeper.toggle("Notify for group messages", "Off suppresses ordinary group notifications. Mentions and replies to you can still notify.", |s| &mut s.beeper.notify_group_messages);
     beeper.toggle("Debug mode", "Show action results and failures above the chat list. Failures are always written to the log.", |s| &mut s.beeper.debug_mode);
-    beeper.block(vec!["Accounts".into(), "Inbox".into(), "Notifications".into()], |ui, app| {
-        let accounts = beeper_account_rows(app);
-        if accounts.is_empty() { ui.label("Waiting for Beeper account inventory. No account has been removed."); }
-        for (id, (label, raw_id, origin, status)) in accounts {
-            ui.push_id(&id, |ui| {
-                egui::CollapsingHeader::new(label).show(ui, |ui| {
-                    let palette = app.palette;
-                    theme::text(ui, "Advanced", theme::semibold(13.0), palette.secondary);
-                    theme::text(
-                        ui,
-                        format!("Account ID: {raw_id}"),
-                        theme::regular(13.0),
-                        palette.secondary,
-                    );
-                    theme::text(
-                        ui,
-                        format!("Backend: {origin}"),
-                        theme::regular(13.0),
-                        palette.secondary,
-                    );
-                    theme::text(
-                        ui,
-                        format!("Status reported by Beeper: {status}"),
-                        theme::regular(13.0),
-                        palette.secondary,
-                    );
-                    theme::paragraph(
-                        ui,
-                        "Identity supplied by Beeper. Device administration is not available here.",
-                        theme::regular(13.0),
-                        palette.secondary,
-                    );
-                    let settings = app.settings.beeper.accounts.entry(id.clone()).or_default();
-                    let before = settings.clone();
-                    egui::ComboBox::from_label("Show in Inbox").selected_text(format!("{:?}", settings.inbox)).show_ui(ui, |ui| {
-                        for (value, text) in [(crate::settings::BeeperInbox::All, "All messages"), (crate::settings::BeeperInbox::Unread, "Unread messages"), (crate::settings::BeeperInbox::None, "Hidden from Inbox (search still finds chats)")] { ui.selectable_value(&mut settings.inbox, value, text); }
-                    });
-                    ui.checkbox(&mut settings.notifications, "Enable notifications");
-                    ui.checkbox(&mut settings.previews, "Show message previews");
-                    egui::ComboBox::from_label("Sound").selected_text(match &settings.sound { None => "Follow global setting", Some(crate::settings::NotificationSound::None) => "Silent", Some(crate::settings::NotificationSound::Receive) => "Pidgin", Some(crate::settings::NotificationSound::Alert) => "Pidgin alert", Some(crate::settings::NotificationSound::System) => "System default", _ => "Custom sound" }).show_ui(ui, |ui| {
-                        for (value, text) in [(None, "Follow global setting"), (Some(crate::settings::NotificationSound::None), "Silent"), (Some(crate::settings::NotificationSound::Receive), "Pidgin"), (Some(crate::settings::NotificationSound::Alert), "Pidgin alert"), (Some(crate::settings::NotificationSound::System), "System default")] { ui.selectable_value(&mut settings.sound, value, text); }
-                    });
-                    let combo_id = beeper_account_widget_id(&id, "Conversation theme");
-                    let combo = egui::ComboBox::from_label("Conversation theme").selected_text(match &settings.theme { None => "Follow global theme".into(), Some(choice) => choice.label().to_owned() }).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut settings.theme, None, "Follow global theme");
-                        for choice in crate::settings::ThemeChoice::ALL.iter().copied() {
-                            // System inside an account override would mean the
-                            // same as following the global theme; keep one entry.
-                            if choice == crate::settings::ThemeChoice::System {
-                                continue;
-                            }
-                            let item = ui.selectable_value(&mut settings.theme, Some(choice), choice.label());
-                            // Rects for interaction tests, like the filter chips.
-                            ui.ctx().data_mut(|data| {
-                                data.insert_temp(beeper_account_widget_id(&id, choice.label()), item.rect);
-                            });
-                        }
-                    });
-                    ui.ctx().data_mut(|data| {
-                        data.insert_temp(combo_id, combo.response.rect);
-                    });
-                    {
-                        let dark = app.palette.dark;
-                        let pick = if dark { &mut settings.dark_background } else { &mut settings.background };
-                        egui::ComboBox::from_label(if dark { "Chat background (dark)" } else { "Chat background" }).selected_text((*pick).map(|color| wallpaper_label(app.locale, color)).unwrap_or_else(|| "Follow global setting".into())).show_ui(ui, |ui| {
-                            ui.selectable_value(pick, None, "Follow global setting");
-                            for color in crate::settings::WallpaperColor::choices(dark).iter().copied() {
-                                ui.selectable_value(pick, Some(color), wallpaper_label(app.locale, color));
-                            }
-                        });
-                    }
-                    if before != *settings { app.actions.push(Action::SettingsChanged); }
-                });
-            });
-        }
-    });
-    beeper.block(vec!["Local AI".into(), "Translate locally".into(), "llama.cpp".into()], |ui, app| {
-        app.local_ai.poll();
-        ui.heading("Local AI translation");
-        ui.label("llama.cpp chat-completions adapter. No cloud fallback, automatic requests, model downloads or chat sends. Wyoming speech is a different protocol and is not supported by this text adapter.");
-        let before=app.settings.beeper.clone();
-        ui.label("Local server root or /v1 (no credentials in this field)");
-        ui.text_edit_singleline(&mut app.settings.beeper.local_ai_endpoint);
-        ui.label("Existing loaded model name (no download)");
-        ui.text_edit_singleline(&mut app.settings.beeper.local_ai_model);
-        ui.label("Translate into");
-        ui.text_edit_singleline(&mut app.settings.beeper.local_ai_language);
-        ui.checkbox(&mut app.settings.beeper.local_ai_allow_lan, "Allow a private LAN IP I control (selected text leaves this computer)");
-        if before != app.settings.beeper { app.actions.push(Action::SettingsChanged); }
-        ui.label("Only this explicit text is sent when you click Translate:");
-        ui.add(egui::TextEdit::multiline(&mut app.local_ai.input).desired_width(f32::INFINITY).desired_rows(4));
-        let ready=!app.local_ai.input.trim().is_empty() && !app.local_ai.busy();
-        if ui.add_enabled(ready,egui::Button::new("Translate with local API")).clicked() {
-            app.local_ai.start(app.settings.beeper.local_ai_endpoint.clone(),app.settings.beeper.local_ai_model.clone(),app.settings.beeper.local_ai_language.clone(),app.settings.beeper.local_ai_allow_lan);
-        }
-        // A real spinner while the translation runs instead of a blind
-        // 250 ms poll: its frames drive local_ai.poll() only while shown.
-        if app.local_ai.busy() {
-            ui.horizontal(|ui| {
-                crate::theme::spinner(ui, 14.0, app.palette.accent);
-                ui.label(&app.local_ai.status);
-            });
-        } else {
-            ui.label(&app.local_ai.status);
-        }
-        if !app.local_ai.output.is_empty() {
-            ui.label("Generated translation (review, may be wrong):");
-            ui.add(egui::TextEdit::multiline(&mut app.local_ai.output).desired_width(f32::INFINITY).desired_rows(5));
-            if ui.button("Copy translation").clicked() { crate::transcript::copy_literal(ui.ctx(), app.local_ai.output.clone()); }
-        }
-    });
+    let mut accounts = Section::new(translated(locale, "Accounts"));
+    accounts.block(
+        vec!["Accounts".into(), "Inbox".into(), "Notifications".into()],
+        accounts_table,
+    );
+    let mut local_ai = Section::new(translated(locale, "Local AI translation"));
+    local_ai.block(
+        vec![
+            "Local AI".into(),
+            "Translate locally".into(),
+            "llama.cpp".into(),
+        ],
+        local_ai_settings,
+    );
+    let mut local_try = Section::new(translated(locale, "Try it"));
+    local_try.block(
+        vec!["Local AI".into(), "Translate locally".into()],
+        local_ai_try,
+    );
     // Voice-note transcription is not Beeper-specific: every mode that
     // can play a voice note must reach these controls, so the section is
     // always listed, unlike the Beeper-only one above.
@@ -542,71 +453,15 @@ fn sections(app: &App) -> Vec<Section> {
         |ui, app| super::media_tools::show(app, ui),
     );
     let mut transcription = Section::new(translated(locale, "Voice notes"));
-    transcription.block(vec!["Transcription".into(), "Voice notes".into(), "Wyoming".into(), "Whisper".into()], move |ui, app| {
-        use crate::i18n::gettext;
-        use crate::settings::TranscriptionEngine;
-        ui.heading(gettext(locale, "Voice-note transcription"));
-        ui.label(gettext(locale, "Choose where speech is transcribed. There is no cloud service or automatic fallback."));
-        let before = (app.settings.transcription_engine(), app.settings.transcription_wyoming.clone(), app.settings.transcription_language.clone());
-        let mut choice = app.settings.transcription_engine();
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut choice, TranscriptionEngine::Off, gettext(locale, "Off"));
-            ui.add_enabled_ui(crate::whisper_runtime::artifact().is_some(), |ui| {
-                ui.selectable_value(&mut choice, TranscriptionEngine::Local, gettext(locale, "On this computer"));
-            });
-            ui.selectable_value(&mut choice, TranscriptionEngine::Wyoming, gettext(locale, "My Wyoming server"));
-        });
-        if choice != before.0 { app.settings.transcription_engine = Some(choice); }
-        if choice == TranscriptionEngine::Local {
-            ui.label(gettext(locale, "Whisper Base multilingual. Engine + model download: about 151 MB. Allow 260 MB of free disk space for installation. Audio stays on this computer."));
-            let runtime = crate::whisper_runtime::artifact().is_some();
-            let presence = app.local_whisper_presence.get();
-            let installed = presence == Some(true);
-            if presence.is_none() { ui.label(gettext(locale, "Checking downloaded model…")); }
-            if !runtime { ui.label(gettext(locale, "A verified runtime download is not available in this draft yet. No engine is bundled with Solmu.")); }
-            if app.local_whisper_removal.is_some() {
-                ui.label(gettext(locale, "Removing downloaded engine and model…"));
-            } else if let Some(download) = &app.local_whisper_download {
-                if let crate::local_whisper::DownloadState::Downloading { received, total } = download.state() {
-                    ui.add(egui::ProgressBar::new(received as f32 / total as f32).show_percentage());
-                }
-                if download.cancellation_requested() { ui.label(gettext(locale, "Cancelling download...")); }
-                if ui.add_enabled(!download.cancellation_requested(), egui::Button::new(gettext(locale, "Cancel download"))).clicked() { app.actions.push(Action::CancelLocalWhisperDownload); }
-            } else {
-                if installed {
-                    ui.label(gettext(locale, "Model installed. Verified before its first use."));
-                    if ui.add_enabled(runtime, egui::Button::new(gettext(locale, "Verify or repair engine"))).clicked() { app.actions.push(Action::DownloadLocalWhisper); }
-                    if ui.button(gettext(locale, "Remove downloaded engine and model")).clicked() { app.actions.push(Action::RemoveLocalWhisperModel); }
-                } else if ui.add_enabled(runtime, egui::Button::new(gettext(locale, "Download engine + model & enable"))).clicked() {
-                    app.actions.push(Action::DownloadLocalWhisper);
-                }
-                match &app.local_whisper_status {
-                    Some(crate::local_whisper::DownloadState::Failed(error)) => { ui.label(format!("{} {error}", gettext(locale, "Download failed:"))); }
-                    Some(crate::local_whisper::DownloadState::Cancelled) => { ui.label(gettext(locale, "Download cancelled. No partial model was kept.")); }
-                    _ => {}
-                }
-            }
-        }
-        if choice == TranscriptionEngine::Wyoming {
-            ui.label(gettext(locale, "A Wyoming Whisper service you run on this computer or your own network. Audio is sent only to this address, never as a fallback from the local engine."));
-            ui.label(gettext(locale, "Service address (host:port)"));
-            ui.text_edit_singleline(&mut app.settings.transcription_wyoming);
-        }
-        ui.label(gettext(locale, "Language (fi, en, ...; empty = detect automatically)"));
-        ui.text_edit_singleline(&mut app.settings.transcription_language);
-        if before != (choice, app.settings.transcription_wyoming.clone(), app.settings.transcription_language.clone()) { app.actions.push(Action::SettingsChanged); }
-        ui.label("Transcripts are stored on this computer, per account and chat, and follow a chat you delete or clear. Transcript text joins message search on this computer only.");
-        if ui.add_enabled(app.transcript_reader().is_some(), egui::Button::new("Delete all transcripts on this computer")).clicked()
-            && let Some(worker) = app.transcript_reader()
-        {
-            if worker.clear().is_err() {
-                app.toast_error(crate::i18n::gettext(locale, "Could not delete every saved transcript. Some encrypted archives may still contain them.").into_owned());
-            }
-            // The per-message language overrides belong to the transcripts.
-            app.settings.transcription_language_overrides.clear();
-            app.actions.push(Action::SettingsChanged);
-        }
-    });
+    transcription.block(
+        vec![
+            "Transcription".into(),
+            "Voice notes".into(),
+            "Wyoming".into(),
+            "Whisper".into(),
+        ],
+        voice_settings,
+    );
 
     let mut appearance = Section::new(translated(locale, "Appearance"));
     let status = app
@@ -620,6 +475,24 @@ fn sections(app: &App) -> Vec<Section> {
         Text::default()
     };
     appearance.row(translated(locale, "Theme"), detail, theme_picker);
+    appearance.row(translated(locale, "Themes"), "", |ui, app| {
+        if ui
+            .button(crate::i18n::gettext(app.locale, "How to"))
+            .clicked()
+        {
+            app.actions.push(Action::OpenUrl(THEMES_GUIDE.to_owned()));
+        }
+        if ui
+            .button(crate::i18n::gettext(app.locale, "Open folder"))
+            .clicked()
+        {
+            app.actions.push(Action::OpenThemesFolder);
+        }
+    });
+    appearance.block(
+        vec!["Accounts".into(), "Chat background".into()],
+        account_backgrounds,
+    );
     appearance.row(
         translated(locale, "Font"),
         translated(
@@ -649,34 +522,16 @@ fn sections(app: &App) -> Vec<Section> {
             "Ctrl+Plus and Ctrl+Minus work anywhere, and Ctrl+0 resets it.",
         )),
         move |ui, app| {
-            if theme::icon_button(
-                ui,
-                Icon::Plus,
-                16.0,
-                palette.secondary,
-                palette.text,
-                &crate::i18n::gettext(app.locale, "Larger"),
-            )
-            .clicked()
-            {
+            if ui.button(crate::i18n::gettext(locale, "Larger")).clicked() {
                 app.actions.push(Action::ZoomBy(0.1));
             }
             theme::text(
                 ui,
                 format!("{:.0}%", app.settings.zoom * 100.0),
-                theme::medium(13.5),
+                theme::medium(14.0),
                 palette.text,
             );
-            if theme::icon_button(
-                ui,
-                Icon::Minus,
-                16.0,
-                palette.secondary,
-                palette.text,
-                &crate::i18n::gettext(app.locale, "Smaller"),
-            )
-            .clicked()
-            {
+            if ui.button(crate::i18n::gettext(locale, "Smaller")).clicked() {
                 app.actions.push(Action::ZoomBy(-0.1));
             }
         },
@@ -721,7 +576,11 @@ fn sections(app: &App) -> Vec<Section> {
         "Default 30. Cleared multiline text also qualifies; whitespace-only text does not.",
         |ui, app| {
             if ui
-                .add(
+                .add_sized(
+                    vec2(
+                        grid::SHORT_WIDTH.min(ui.available_width()),
+                        grid::CONTROL_HEIGHT,
+                    ),
                     egui::DragValue::new(&mut app.settings.draft_recovery_min_chars)
                         .range(1..=100_000),
                 )
@@ -804,7 +663,7 @@ fn sections(app: &App) -> Vec<Section> {
                 egui::TextEdit::singleline(&mut code)
                     .font(theme::regular(13.0))
                     .text_color(palette.text)
-                    .desired_width(220.0)
+                    .desired_width(grid::TEXT_WIDTH.min(ui.available_width()))
                     .hint_text(crate::i18n::gettext(app.locale, "Secret code"))
                     .password(true),
             );
@@ -937,8 +796,8 @@ fn sections(app: &App) -> Vec<Section> {
     };
     if let Some(note) = note {
         privacy.block(Vec::new(), move |ui, _app| {
-            widgets::rich_text(ui, &note, theme::regular(12.5), palette.secondary);
-            ui.add_space(10.0);
+            widgets::rich_text(ui, &note, theme::regular(13.0), palette.secondary);
+            ui.add_space(8.0);
         });
     }
     for kind in PrivacyKind::ALL {
@@ -1076,7 +935,7 @@ fn sections(app: &App) -> Vec<Section> {
                 .hint_text("socks5h://127.0.0.1:9050")
                 .font(theme::regular(13.0))
                 .text_color(palette.text)
-                .desired_width(220.0),
+                .desired_width(grid::TEXT_WIDTH.min(ui.available_width())),
         );
         if response.lost_focus() {
             app.actions.push(Action::SetProxy(draft.clone()));
@@ -1103,7 +962,7 @@ fn sections(app: &App) -> Vec<Section> {
                 egui::TextEdit::singleline(&mut app.settings.giphy_key)
                     .font(theme::regular(13.0))
                     .text_color(palette.text)
-                    .desired_width(220.0),
+                    .desired_width(grid::TEXT_WIDTH.min(ui.available_width())),
             );
             if response.changed() {
                 app.actions.push(Action::SettingsChanged);
@@ -1252,9 +1111,529 @@ fn sections(app: &App) -> Vec<Section> {
     // Live sessions always offer Beeper settings. Offline demos only show
     // them when their seeded account inventory makes them meaningful.
     if !app.backend.is_offline() || !app.beeper_accounts.is_empty() {
+        sections.insert(0, local_try);
+        sections.insert(0, local_ai);
+        sections.insert(0, accounts);
         sections.insert(0, beeper);
     }
     sections
+}
+
+fn accounts_table(ui: &mut egui::Ui, app: &mut App) {
+    use crate::i18n::gettext;
+    let locale = app.locale;
+    let palette = app.palette;
+    let accounts = beeper_account_rows(app);
+    if accounts.is_empty() {
+        ui.label(gettext(locale, "Waiting for account inventory."));
+        return;
+    }
+    egui::ScrollArea::horizontal()
+        .id_salt("preferences-account-table")
+        .show(ui, |ui| {
+            // Preserve readable identity and headers. Narrow settings panes
+            // scroll this table rather than shrinking names to three letters.
+            ui.set_min_width(700.0);
+            egui::Grid::new("preferences-accounts")
+                .spacing(vec2(12.0, 12.0))
+                .min_row_height(44.0)
+                .show(ui, |ui| {
+                    for title in [
+                        gettext(locale, "Account"),
+                        gettext(locale, "Notify"),
+                        gettext(locale, "Previews"),
+                        gettext(locale, "Inbox"),
+                        gettext(locale, "Sound"),
+                        gettext(locale, "Theme"),
+                    ] {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(title)
+                                    .font(theme::regular(12.0))
+                                    .color(palette.secondary),
+                            )
+                            .extend(),
+                        );
+                    }
+                    ui.end_row();
+                    for (id, (label, raw_id, origin, status)) in accounts {
+                        let identity = ui
+                            .add_sized(
+                                vec2(180.0, 44.0),
+                                egui::Label::new(
+                                    egui::RichText::new(&label)
+                                        .font(theme::medium(14.0))
+                                        .color(palette.text),
+                                )
+                                .wrap(),
+                            )
+                            .on_hover_text(format!("{raw_id}\n{origin}\n{status}"));
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(
+                                beeper_account_widget_id(&id, "Account identity"),
+                                identity.rect,
+                            )
+                        });
+                        let settings = app.settings.beeper.accounts.entry(id.clone()).or_default();
+                        let before = settings.clone();
+                        ui.push_id(("notifications", &id), |ui| {
+                            widgets::switch(ui, &palette, &mut settings.notifications)
+                        });
+                        ui.push_id(("previews", &id), |ui| {
+                            widgets::switch(ui, &palette, &mut settings.previews)
+                        });
+                        egui::ComboBox::from_id_salt(("inbox", &id))
+                            .width(96.0)
+                            .selected_text(match settings.inbox {
+                                crate::settings::BeeperInbox::All => {
+                                    gettext(locale, "All messages")
+                                }
+                                crate::settings::BeeperInbox::Unread => {
+                                    gettext(locale, "Unread messages")
+                                }
+                                crate::settings::BeeperInbox::None => {
+                                    gettext(locale, "Hidden from Inbox (search still finds chats)")
+                                }
+                            })
+                            .show_ui(ui, |ui| {
+                                for (value, text) in [
+                                    (
+                                        crate::settings::BeeperInbox::All,
+                                        gettext(locale, "All messages"),
+                                    ),
+                                    (
+                                        crate::settings::BeeperInbox::Unread,
+                                        gettext(locale, "Unread messages"),
+                                    ),
+                                    (
+                                        crate::settings::BeeperInbox::None,
+                                        gettext(
+                                            locale,
+                                            "Hidden from Inbox (search still finds chats)",
+                                        ),
+                                    ),
+                                ] {
+                                    ui.selectable_value(&mut settings.inbox, value, text);
+                                }
+                            });
+                        egui::ComboBox::from_id_salt(("sound", &id))
+                            .width(96.0)
+                            .selected_text(match &settings.sound {
+                                None => gettext(locale, "Global"),
+                                Some(crate::settings::NotificationSound::None) => {
+                                    gettext(locale, "Silent")
+                                }
+                                Some(crate::settings::NotificationSound::Receive) => {
+                                    gettext(locale, "Pidgin")
+                                }
+                                Some(crate::settings::NotificationSound::Alert) => {
+                                    gettext(locale, "Pidgin alert")
+                                }
+                                Some(crate::settings::NotificationSound::System) => {
+                                    gettext(locale, "System default")
+                                }
+                                _ => gettext(locale, "Custom sound"),
+                            })
+                            .show_ui(ui, |ui| {
+                                for (value, text) in [
+                                    (None, gettext(locale, "Follow global setting")),
+                                    (
+                                        Some(crate::settings::NotificationSound::None),
+                                        gettext(locale, "Silent"),
+                                    ),
+                                    (
+                                        Some(crate::settings::NotificationSound::Receive),
+                                        gettext(locale, "Pidgin"),
+                                    ),
+                                    (
+                                        Some(crate::settings::NotificationSound::Alert),
+                                        gettext(locale, "Pidgin alert"),
+                                    ),
+                                    (
+                                        Some(crate::settings::NotificationSound::System),
+                                        gettext(locale, "System default"),
+                                    ),
+                                ] {
+                                    ui.selectable_value(&mut settings.sound, value, text);
+                                }
+                            });
+                        let combo = egui::ComboBox::from_id_salt(("theme", &id))
+                            .width(96.0)
+                            .selected_text(
+                                settings
+                                    .theme
+                                    .map(|choice| choice.label().to_owned())
+                                    .unwrap_or_else(|| gettext(locale, "Global").into_owned()),
+                            )
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut settings.theme,
+                                    None,
+                                    gettext(locale, "Follow global theme"),
+                                );
+                                for choice in crate::settings::ThemeChoice::ALL.iter().copied() {
+                                    if choice == crate::settings::ThemeChoice::System {
+                                        continue;
+                                    }
+                                    let item = ui.selectable_value(
+                                        &mut settings.theme,
+                                        Some(choice),
+                                        choice.label(),
+                                    );
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_temp(
+                                            beeper_account_widget_id(&id, choice.label()),
+                                            item.rect,
+                                        )
+                                    });
+                                }
+                            });
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(
+                                beeper_account_widget_id(&id, "Conversation theme"),
+                                combo.response.rect,
+                            )
+                        });
+                        if before != *settings {
+                            app.actions.push(Action::SettingsChanged);
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+}
+
+fn account_backgrounds(ui: &mut egui::Ui, app: &mut App) {
+    for (id, (label, _, _, _)) in beeper_account_rows(app) {
+        let locale = app.locale;
+        let palette = app.palette;
+        let dark = palette.dark;
+        widgets::setting_row(
+            ui,
+            &palette,
+            &label,
+            &crate::i18n::gettext(locale, "Chat background"),
+            |ui| {
+                let settings = app.settings.beeper.accounts.entry(id.clone()).or_default();
+                let pick = if dark {
+                    &mut settings.dark_background
+                } else {
+                    &mut settings.background
+                };
+                let before = *pick;
+                egui::ComboBox::from_id_salt(("account-background", &id))
+                    .width(grid::MENU_WIDTH.min(ui.available_width()))
+                    .selected_text(
+                        (*pick)
+                            .map(|color| wallpaper_label(locale, color))
+                            .unwrap_or_else(|| {
+                                crate::i18n::gettext(locale, "Follow global setting").into_owned()
+                            }),
+                    )
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            pick,
+                            None,
+                            crate::i18n::gettext(locale, "Follow global setting"),
+                        );
+                        for color in WallpaperColor::choices(dark).iter().copied() {
+                            ui.selectable_value(pick, Some(color), wallpaper_label(locale, color));
+                        }
+                    });
+                if before != *pick {
+                    app.actions.push(Action::SettingsChanged);
+                }
+            },
+        );
+    }
+}
+
+fn local_ai_settings(ui: &mut egui::Ui, app: &mut App) {
+    use crate::i18n::gettext;
+    let locale = app.locale;
+    let palette = app.palette;
+    app.local_ai.poll();
+    let before = app.settings.beeper.clone();
+    widgets::setting_row(
+        ui,
+        &palette,
+        &gettext(locale, "Server"),
+        &gettext(locale, "Root or /v1 URL, no credentials."),
+        |ui| {
+            grid::text(
+                ui,
+                &mut app.settings.beeper.local_ai_endpoint,
+                grid::TEXT_WIDTH,
+            );
+        },
+    );
+    widgets::setting_row(
+        ui,
+        &palette,
+        &gettext(locale, "Model"),
+        &gettext(locale, "Already loaded, no download."),
+        |ui| {
+            grid::text(
+                ui,
+                &mut app.settings.beeper.local_ai_model,
+                grid::TEXT_WIDTH,
+            );
+        },
+    );
+    widgets::setting_row(ui, &palette, &gettext(locale, "Translate into"), "", |ui| {
+        grid::text(
+            ui,
+            &mut app.settings.beeper.local_ai_language,
+            grid::TEXT_WIDTH,
+        );
+    });
+    widgets::setting_row(
+        ui,
+        &palette,
+        &gettext(locale, "Allow private LAN address"),
+        &gettext(locale, "Selected text leaves this computer."),
+        |ui| {
+            widgets::switch(ui, &palette, &mut app.settings.beeper.local_ai_allow_lan);
+        },
+    );
+    if before != app.settings.beeper {
+        app.actions.push(Action::SettingsChanged);
+    }
+}
+
+fn local_ai_try(ui: &mut egui::Ui, app: &mut App) {
+    use crate::i18n::gettext;
+    let locale = app.locale;
+    let palette = app.palette;
+    ui.add_sized(
+        vec2(ui.available_width(), 96.0),
+        egui::TextEdit::multiline(&mut app.local_ai.input),
+    );
+    let ready = !app.local_ai.input.trim().is_empty() && !app.local_ai.busy();
+    let status = if app.local_ai.status.is_empty() {
+        gettext(locale, "Only this test text is sent.").into_owned()
+    } else {
+        app.local_ai.status.clone()
+    };
+    widgets::setting_row(ui, &palette, &status, "", |ui| {
+        if ui
+            .add_enabled(ready, egui::Button::new(gettext(locale, "Translate")))
+            .clicked()
+        {
+            app.local_ai.start(
+                app.settings.beeper.local_ai_endpoint.clone(),
+                app.settings.beeper.local_ai_model.clone(),
+                app.settings.beeper.local_ai_language.clone(),
+                app.settings.beeper.local_ai_allow_lan,
+            );
+        }
+        if app.local_ai.busy() {
+            theme::spinner(ui, 14.0, palette.accent);
+        }
+    });
+    if !app.local_ai.output.is_empty() {
+        let mut output = app.local_ai.output.as_str();
+        ui.add_sized(
+            vec2(ui.available_width(), 96.0),
+            egui::TextEdit::multiline(&mut output),
+        );
+        widgets::setting_row(ui, &palette, "", "", |ui| {
+            if ui.button(gettext(locale, "Copy translation")).clicked() {
+                crate::transcript::copy_literal(ui.ctx(), app.local_ai.output.clone());
+            }
+        });
+    }
+}
+
+fn voice_settings(ui: &mut egui::Ui, app: &mut App) {
+    use crate::i18n::gettext;
+    use crate::settings::TranscriptionEngine;
+    let locale = app.locale;
+    let palette = app.palette;
+    let before = (
+        app.settings.transcription_engine(),
+        app.settings.transcription_wyoming.clone(),
+        app.settings.transcription_language.clone(),
+    );
+    let mut choice = before.0;
+    widgets::setting_row(ui, &palette, &gettext(locale, "Transcription"), "", |ui| {
+        ui.scope(|ui| {
+            ui.spacing_mut().button_padding = vec2(4.0, 6.0);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                for (engine, label) in [
+                    (TranscriptionEngine::Off, gettext(locale, "Off")),
+                    (
+                        TranscriptionEngine::Local,
+                        gettext(locale, "On this computer"),
+                    ),
+                    (TranscriptionEngine::Wyoming, gettext(locale, "My server")),
+                ] {
+                    let enabled = engine != TranscriptionEngine::Local
+                        || crate::whisper_runtime::artifact().is_some();
+                    let response = ui.add_enabled(
+                        enabled,
+                        egui::Button::new(egui::RichText::new(label).font(theme::regular(12.0)))
+                            .selected(choice == engine)
+                            .min_size(vec2(0.0, grid::CONTROL_HEIGHT)),
+                    );
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(
+                            egui::Id::new(("transcription-choice", engine as u8)),
+                            response.rect,
+                        )
+                    });
+                    if response.clicked() {
+                        choice = engine;
+                    }
+                }
+            });
+        });
+    });
+    if choice != before.0 {
+        app.settings.transcription_engine = Some(choice);
+    }
+    if choice == TranscriptionEngine::Local {
+        widgets::setting_row(
+            ui,
+            &palette,
+            &gettext(locale, "Engine and model"),
+            &gettext(
+                locale,
+                "151 MB download; 260 MB free space. Audio stays here.",
+            ),
+            |ui| {
+                let runtime = crate::whisper_runtime::artifact().is_some();
+                let installed = app.local_whisper_presence.get() == Some(true);
+                if let Some(download) = &app.local_whisper_download {
+                    if ui
+                        .add_enabled(
+                            !download.cancellation_requested(),
+                            egui::Button::new(gettext(locale, "Cancel download")),
+                        )
+                        .clicked()
+                    {
+                        app.actions.push(Action::CancelLocalWhisperDownload);
+                    }
+                    if let crate::local_whisper::DownloadState::Downloading { received, total } =
+                        download.state()
+                    {
+                        ui.add(
+                            egui::ProgressBar::new(if total == 0 {
+                                0.0
+                            } else {
+                                received as f32 / total as f32
+                            })
+                            .desired_width(ui.available_width())
+                            .show_percentage(),
+                        );
+                    }
+                } else if app.local_whisper_removal.is_some() {
+                    theme::spinner(ui, 14.0, palette.accent);
+                } else if installed {
+                    if ui.button(gettext(locale, "Remove")).clicked() {
+                        app.actions.push(Action::RemoveLocalWhisperModel);
+                    }
+                    if ui
+                        .add_enabled(runtime, egui::Button::new(gettext(locale, "Verify")))
+                        .clicked()
+                    {
+                        app.actions.push(Action::DownloadLocalWhisper);
+                    }
+                } else if ui
+                    .add_enabled(runtime, egui::Button::new(gettext(locale, "Download")))
+                    .clicked()
+                {
+                    app.actions.push(Action::DownloadLocalWhisper);
+                }
+            },
+        );
+        if app.local_whisper_presence.get() == Some(true) {
+            ui.label(gettext(locale, "Model installed."));
+        }
+        if app.local_whisper_presence.get().is_none() {
+            ui.label(gettext(locale, "Checking downloaded model…"));
+        }
+        if crate::whisper_runtime::artifact().is_none() {
+            ui.label(gettext(locale, "A verified runtime download is not available in this draft yet. No engine is bundled with Solmu."));
+        }
+        if let Some(download) = &app.local_whisper_download
+            && download.cancellation_requested()
+        {
+            ui.label(gettext(locale, "Cancelling download..."));
+        }
+        match &app.local_whisper_status {
+            Some(crate::local_whisper::DownloadState::Failed(error)) => {
+                theme::text(ui, error, theme::regular(13.0), palette.danger);
+            }
+            Some(crate::local_whisper::DownloadState::Cancelled) => {
+                ui.label(gettext(
+                    locale,
+                    "Download cancelled. No partial model was kept.",
+                ));
+            }
+            _ => {}
+        }
+    }
+    if choice == TranscriptionEngine::Wyoming {
+        widgets::setting_row(
+            ui,
+            &palette,
+            &gettext(locale, "Service address"),
+            "",
+            |ui| {
+                grid::text(
+                    ui,
+                    &mut app.settings.transcription_wyoming,
+                    grid::TEXT_WIDTH,
+                );
+            },
+        );
+    }
+    widgets::setting_row(
+        ui,
+        &palette,
+        &gettext(locale, "Language"),
+        &gettext(locale, "Empty detects automatically."),
+        |ui| {
+            grid::text(
+                ui,
+                &mut app.settings.transcription_language,
+                grid::SHORT_WIDTH,
+            );
+        },
+    );
+    if before
+        != (
+            choice,
+            app.settings.transcription_wyoming.clone(),
+            app.settings.transcription_language.clone(),
+        )
+    {
+        app.actions.push(Action::SettingsChanged);
+    }
+    widgets::setting_row(
+        ui,
+        &palette,
+        &gettext(locale, "Saved transcripts"),
+        "",
+        |ui| {
+            if ui
+                .add_enabled(
+                    app.transcript_reader().is_some(),
+                    egui::Button::new(gettext(locale, "Delete all")),
+                )
+                .clicked()
+                && let Some(worker) = app.transcript_reader()
+            {
+                if worker.clear().is_err() {
+                    app.toast_error(gettext(locale, "Could not delete every saved transcript. Some encrypted archives may still contain them.").into_owned());
+                }
+                app.settings.transcription_language_overrides.clear();
+                app.actions.push(Action::SettingsChanged);
+            }
+        },
+    );
 }
 
 /// The app lock: a password, how long Solmu may go unused, and the form
@@ -1425,7 +1804,7 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
         FormError::WrongCurrent => gettext(locale, "Wrong password. Try again.").into_owned(),
     });
     if let Some(error) = error {
-        widgets::rich_text(ui, &error, theme::regular(12.5), palette.danger);
+        widgets::rich_text(ui, &error, theme::regular(13.0), palette.danger);
     }
     ui.horizontal(|ui| {
         let confirm = match mode {
@@ -1443,7 +1822,7 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
             app.actions.push(Action::AppLockForm(None));
         }
     });
-    ui.add_space(10.0);
+    ui.add_space(8.0);
     if submit && !busy {
         app.actions.push(Action::SubmitAppLockForm);
     }
@@ -1522,28 +1901,6 @@ fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
             info.current_text_value = Some(selected.to_owned());
             info
         });
-        if theme::soft_button(
-            ui,
-            &palette,
-            Some(Icon::ExternalLink),
-            &crate::i18n::gettext(app.locale, "Open themes folder"),
-            false,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::OpenThemesFolder);
-        }
-        if theme::soft_button(
-            ui,
-            &palette,
-            Some(Icon::ExternalLink),
-            &crate::i18n::gettext(app.locale, "How to make a theme"),
-            false,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::OpenUrl(THEMES_GUIDE.to_owned()));
-        }
     });
 }
 
@@ -1847,16 +2204,22 @@ fn storage_usage(ui: &mut egui::Ui, app: &mut App) {
         let dirs = app.account().dirs.clone();
         let mut mib = crate::backend::beeper::cache_budget(&dirs) / (1024 * 1024);
         let before = mib;
-        ui.horizontal(|ui| {
-            ui.label("Disposable Beeper media cache limit");
-            egui::ComboBox::from_id_salt("beeper-cache-budget")
-                .selected_text(format!("{mib} MiB"))
-                .show_ui(ui, |ui| {
-                    for value in [16, 64, 128, 256, 512, 1024, 4096] {
-                        ui.selectable_value(&mut mib, value, format!("{value} MiB"));
-                    }
-                });
-        });
+        widgets::setting_row(
+            ui,
+            &palette,
+            &crate::i18n::gettext(locale, "Cache limit"),
+            "",
+            |ui| {
+                egui::ComboBox::from_id_salt("beeper-cache-budget")
+                    .width(grid::SHORT_WIDTH.min(ui.available_width()))
+                    .selected_text(format!("{mib} MiB"))
+                    .show_ui(ui, |ui| {
+                        for value in [16, 64, 128, 256, 512, 1024, 4096] {
+                            ui.selectable_value(&mut mib, value, format!("{value} MiB"));
+                        }
+                    });
+            },
+        );
         if before != mib {
             if let Err(e) = crate::backend::beeper::set_cache_budget(&dirs, mib) {
                 app.toast(format!("Could not save cache limit: {e}"));
@@ -1865,8 +2228,6 @@ fn storage_usage(ui: &mut egui::Ui, app: &mut App) {
                 token: app.storage_token,
             });
         }
-        ui.label("Oldest disposable files are evicted automatically. Saved downloads, message history and backend storage are not included or deleted. Refetch works only while upstream still has the original.");
-        ui.add_space(10.0);
     }
     let stats = app.storage_stats.unwrap_or_default();
     let measured = app.storage_stats.is_some();
@@ -1903,29 +2264,10 @@ fn storage_usage(ui: &mut egui::Ui, app: &mut App) {
         });
     });
     ui.add_space(2.0);
-    // Each number has a cache of its own: say whose this is.
-    let account = app.account().display_label(locale);
-    let hint_text = if crate::backend::beeper::BeeperConfig::from_env().is_some() {
-        "Disposable Beeper media across the connected accounts. Clearing this cache keeps message history and saved downloads. Originals can be fetched again only if Beeper or the network still has them.".to_owned()
-    } else {
-        crate::i18n::gettext(locale, "Photos, videos, stickers and files {account} downloaded to this computer. Clearing them keeps your messages; attachments download again when you open them.").replace("{account}", &account)
-    };
-    let hint = widgets::line(
-        ui,
-        &hint_text,
-        theme::regular(12.5),
-        palette.secondary,
-        ui.available_width(),
-        usize::MAX,
-    );
-    let (rect, _) = ui.allocate_exact_size(hint.size(), Sense::hover());
-    if ui.is_rect_visible(rect) {
-        hint.paint(ui, rect.min, palette.secondary);
-    }
     if !measured {
         return;
     }
-    ui.add_space(10.0);
+    ui.add_space(8.0);
     // Other only shows when there is something in it.
     for (label, count, bytes, always) in [
         (
@@ -1975,7 +2317,7 @@ fn storage_bar_row(
             theme::text(
                 ui,
                 format!("{count} · {}", crate::util::bytes(bytes)),
-                theme::regular(12.5),
+                theme::regular(13.0),
                 palette.secondary,
             );
         });
@@ -2003,9 +2345,9 @@ fn section(
     title: &str,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
-    ui.add_space(20.0);
+    ui.add_space(24.0);
     theme::text(ui, title, theme::bold(18.0), palette.text);
-    ui.add_space(10.0);
+    ui.add_space(8.0);
     Frame::new()
         .fill(theme::blend(palette.panel, palette.surface, 0.5))
         .stroke(Stroke::new(1.0, palette.outline))
@@ -2014,14 +2356,14 @@ fn section(
         .inner_margin(Margin {
             left: 20,
             right: 20,
-            top: 18,
-            bottom: 12,
+            top: 4,
+            bottom: 4,
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            grid::begin_card(ui);
             add_contents(ui);
         });
-    ui.add_space(12.0);
 }
 
 /// Our WhatsApp profile, which can be edited in place, and unlinking.
@@ -2205,94 +2547,56 @@ fn profile_field(
 /// The version, links to more about Solmu, and who made it.
 fn about(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 14.0;
-        let (logo, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
-        theme::mark(ui, logo.center(), 44.0);
-        ui.vertical(|ui| {
-            theme::text(
-                ui,
-                format!("{} {}", "Solmu", crate::version::display()),
-                theme::semibold(16.0),
-                palette.text,
-            );
-            theme::paragraph(
-                ui,
-                crate::i18n::gettext(
-                    app.locale,
-                    "A native client for your Beeper Server or Beeper Desktop accounts, based on ZapFast.",
-                ),
-                theme::regular(13.0),
-                palette.secondary,
-            );
-        });
-    });
-    ui.add_space(12.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+    let locale = app.locale;
+    widgets::setting_row(ui, &palette, "Solmu", crate::version::display(), |ui| {
         if let Some(update) = &app.update {
-            let label = crate::i18n::gettext(app.locale, "Update to {version}")
+            let label = crate::i18n::gettext(locale, "Update to {version}")
                 .replace("{version}", &update.version);
-            if theme::soft_button(ui, &palette, Some(Icon::Download), &label, false).clicked() {
+            if ui.button(label).clicked() {
                 app.actions.push(Action::ShowUpdate);
             }
         }
-        if theme::soft_button(
-            ui,
-            &palette,
-            Some(Icon::Keyboard),
-            &crate::i18n::gettext(app.locale, "Keyboard shortcuts"),
-            false,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::ShowDialog(Dialog::Shortcuts));
-        }
-        // No About chip: the section itself already carries what the
-        // dialog shows, and the macOS menu opens the dialog on its own.
-        if theme::soft_button(
-            ui,
-            &palette,
-            Some(Icon::ExternalLink),
-            &crate::i18n::gettext(app.locale, "Source code"),
-            false,
-        )
-        .clicked()
-        {
+    });
+    widgets::setting_row(
+        ui,
+        &palette,
+        &crate::i18n::gettext(locale, "Keyboard shortcuts"),
+        "",
+        |ui| {
+            if ui
+                .button(crate::i18n::gettext(locale, "Keyboard shortcuts"))
+                .clicked()
+            {
+                app.actions.push(Action::ShowDialog(Dialog::Shortcuts));
+            }
+        },
+    );
+    widgets::setting_row(
+        ui,
+        &palette,
+        &crate::i18n::gettext(locale, "Source code"),
+        "",
+        |ui| {
+            if ui
+                .button(crate::i18n::gettext(locale, "Source code"))
+                .clicked()
+            {
+                app.actions
+                    .push(Action::OpenUrl(env!("CARGO_PKG_REPOSITORY").to_owned()));
+            }
+            if ui.button("whatsapp-rust").clicked() {
+                app.actions.push(Action::OpenUrl(
+                    "https://github.com/oxidezap/whatsapp-rust".to_owned(),
+                ));
+            }
+        },
+    );
+    widgets::setting_row(ui, &palette, "ZapFast", "", |ui| {
+        if widgets::credit(ui, &palette, locale) {
             app.actions
-                .push(Action::OpenUrl(env!("CARGO_PKG_REPOSITORY").to_owned()));
-        }
-        // The About dialog links the protocol library only on macOS; keep
-        // the link reachable on every platform.
-        if theme::soft_button(
-            ui,
-            &palette,
-            Some(Icon::ExternalLink),
-            "whatsapp-rust",
-            false,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::OpenUrl(
-                "https://github.com/oxidezap/whatsapp-rust".to_owned(),
-            ));
+                .push(Action::OpenUrl(widgets::AUTHOR_URL.to_owned()));
         }
     });
-    ui.add_space(8.0);
-    theme::paragraph(
-        ui,
-        crate::i18n::gettext(
-            app.locale,
-            "Based on ZapFast. Source code and author credit below refer to the upstream project.",
-        ),
-        theme::regular(12.5),
-        palette.secondary,
-    );
-    ui.add_space(14.0);
-    if widgets::credit(ui, &palette, app.locale) {
-        app.actions
-            .push(Action::OpenUrl(widgets::AUTHOR_URL.to_owned()));
-    }
 }
 
 /// The Custom title bar switch. Turning it over replaces the window, so it
@@ -2417,7 +2721,7 @@ fn sound_control(ui: &mut egui::Ui, app: &mut App, mention: bool) {
     }
     let response = egui::ComboBox::from_id_salt(("notification-sound", mention))
         .selected_text(selected)
-        .width(170.0_f32.min(ui.available_width()))
+        .width(grid::MENU_WIDTH.min(ui.available_width()))
         .show_ui(ui, |ui| {
             for (sound, name) in choices {
                 if ui.selectable_label(current == sound, name).clicked() {
@@ -2449,7 +2753,7 @@ fn privacy_control(ui: &mut egui::Ui, app: &mut App, kind: PrivacyKind) {
             let salt = format!("privacy_{}", kind.wire_name());
             let response = egui::ComboBox::from_id_salt(salt)
                 .selected_text(" ")
-                .width(220.0_f32.min(ui.available_width()))
+                .width(grid::MENU_WIDTH.min(ui.available_width()))
                 .show_ui(ui, |ui| {
                     for choice in kind.choices() {
                         if theme_option(
@@ -2565,6 +2869,123 @@ mod tests {
         );
     }
 
+    #[test]
+    fn voice_engine_segments_are_inline_and_pick_server_directly() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let draw = |app: &mut App, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(600.0, 700.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.set_width(560.0);
+                    grid::style(ui);
+                    grid::begin_card(ui);
+                    voice_settings(ui, app);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        draw(&mut app, vec![]);
+        let rect = |engine: crate::settings::TranscriptionEngine| {
+            ctx.data(|data| {
+                data.get_temp::<egui::Rect>(egui::Id::new(("transcription-choice", engine as u8)))
+            })
+            .expect("visible segment")
+        };
+        let off = rect(crate::settings::TranscriptionEngine::Off);
+        let local = rect(crate::settings::TranscriptionEngine::Local);
+        let server = rect(crate::settings::TranscriptionEngine::Wyoming);
+        assert!((off.top() - local.top()).abs() < 1.0 && (local.top() - server.top()).abs() < 1.0);
+        assert!(off.right() <= local.left() + 1.0 && local.right() <= server.left() + 1.0);
+        let at = server.center();
+        draw(
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        assert_eq!(
+            app.settings.transcription_engine(),
+            crate::settings::TranscriptionEngine::Wyoming
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::SettingsChanged))
+        );
+    }
+
+    #[test]
+    fn narrow_account_table_keeps_identity_readable_and_scrolls_controls() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        app.beeper_accounts.insert(
+            "http://127.0.0.1:23373".into(),
+            vec![crate::backend::BeeperAccountInfo {
+                id: "wa-personal".into(),
+                name: "Personal".into(),
+                network: "WhatsApp".into(),
+                status: "connected".into(),
+                own_user_id: None,
+            }],
+        );
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(600.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                ui.set_width(560.0);
+                grid::style(ui);
+                accounts_table(ui, &mut app);
+            },
+        );
+        output.textures_delta.clear();
+        let account = serde_json::to_string(&("http://127.0.0.1:23373", "wa-personal")).unwrap();
+        let identity = ctx
+            .data(|data| {
+                data.get_temp::<egui::Rect>(beeper_account_widget_id(&account, "Account identity"))
+            })
+            .expect("identity exposes its allocated rect");
+        assert!(
+            identity.width() >= 180.0,
+            "identity must not collapse into Dis..."
+        );
+        assert!(identity.height() >= 44.0);
+    }
+
     /// The account panel's theme combo is reachable by clicks alone: the
     /// header expanded by egui's everything-visible memory, the combo by a
     /// click, the item by another. No production default changes.
@@ -2590,10 +3011,9 @@ mod tests {
         app.attach(&ctx);
         // Note: no everything_is_visible here - it reports every popup as
         // open, which stacks all four account combos on top of each other
-        // and poisons their open/close tracking. The account card is
-        // opened with a real header click instead. Animations are off so
-        // the card's open animation does not clip the combo's interact
-        // rect over the frames that follow (1/60s per harness frame).
+        // and poisons their open/close tracking. The table is always
+        // expanded; use real input to open only the tested combo.
+        // Animations are off for deterministic harness frames.
         ctx.all_styles_mut(|style| style.animation_time = 0.0);
         let painted = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(String, egui::Rect)>::new()));
         let collect = std::rc::Rc::clone(&painted);
@@ -2649,20 +3069,6 @@ mod tests {
                 ))
             })
         };
-        frame(&mut app, vec![]);
-        // Open the account card the way a reader does: click its header.
-        let header = painted
-            .borrow()
-            .iter()
-            .find(|(text, _)| text == "WhatsApp \u{b7} Personal")
-            .map(|(_, rect)| *rect)
-            .unwrap_or_else(|| {
-                panic!(
-                    "the account header is painted; painted: {:?}",
-                    painted.borrow()
-                )
-            });
-        frame(&mut app, click(header.center()));
         frame(&mut app, vec![]);
         let combo = rect_of("Conversation theme").unwrap_or_else(|| {
             panic!(

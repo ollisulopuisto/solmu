@@ -54,7 +54,12 @@
     "draft-clear-recovery,light",
     "draft-clear-countdown,dark",
     "draft-clear-countdown,light",
+    "preferences-fixture,settings-search=Notifications,dark",
+    "preferences-fixture,settings-search=Appearance,dark",
+    "preferences-fixture,settings-search=Accounts,dark",
+    "preferences-fixture,settings-search=Local,dark",
     "code-copy-preview",
+    "preferences-fixture,settings-search=Voice,dark",
     "refined-thread,quick-look-first,dark",
     "refined-thread,quick-look-first,light",
     "refined-thread,quick-look-mid,dark",
@@ -745,7 +750,12 @@
     "src/ui/settings.rs": {
       "coverage": [
         "settings-search=voice",
-        "whisper-setup"
+        "whisper-setup",
+        "preferences-fixture,settings-search=Notifications,dark",
+        "preferences-fixture,settings-search=Appearance,dark",
+        "preferences-fixture,settings-search=Accounts,dark",
+        "preferences-fixture,settings-search=Local,dark",
+        "preferences-fixture,settings-search=Voice,dark"
       ],
       "reason": "ui::main_view dispatches show only on Page::Settings, wallpaper_show only Page::Wallpaper. Gallery settings fixtures plus unconditional before/after settings-about captures. No settings page in other fixtures."
     },
@@ -829,6 +839,10 @@
     "src/write_journal.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
+    },
+    "src/ui/settings_grid.rs": {
+      "coverage": "full",
+      "reason": "Shared settings layout: all gallery scenes retained until native visual verification."
     }
   },
   "contracts": {
@@ -991,7 +1005,7 @@
     "src/ui/switcher.rs": "a5af37ba76d762481ba14d4a51541b71e73108014b2074e43d17fdbe79d28886",
     "src/ui/update.rs": "e193cd3224ff3ef21907c4a8f4c2a037f1c1964e5989cacafae68e26b2f89fc0",
     "src/ui/view_once.rs": "f3e2050d708016916b223b6af565d8f8c15bbbc5e7dc5a6376341d4b703c83b6",
-    "src/ui/widgets.rs": "0759ef5fcaf4ce014c18e699d82ed6f63a369d86c07c5ad94a74bd30c7a4ff2a",
+    "src/ui/widgets.rs": "182cb8706411c88f3b930762303328df6bd3b0802f7da70cedded8d10bbe2d2d",
     "src/updates.rs": "f55d29c64f1477c17f0b9b30c3eccf3e024a0690cf6ebd2a620b62db1dc01d06",
     "src/util/day_date.rs": "9a40d04cd811b9b5fc5d6009d7667486b45cd9dadd6c79912f3cbb2989bf1772",
     "src/util.rs": "aeec9274319e07b28565603e3f96f7675db62578c23126bf7491a6ffab75471e",
@@ -1005,7 +1019,8 @@
     "src/write_api.rs": "3c278bbd0e14e85f18cad28c49b5ec7e05205e8ea2874ff8d135afb6b316c140",
     "src/write_grants.rs": "2902dab3636f495e99bbc35f97c4d5245b33111c729bc618e1ce9cd32b224afd",
     "src/write_journal.rs": "e9f7187146dee44c1e49e2534f217a91258f381347a9fec8ab9d49a2a3d89d9f",
-    "Cargo.toml": "54e3b5f12e7cd5c28f9aac7a793dff6ac313a3f4a96c594db139dc27dd51a615"
+    "Cargo.toml": "54e3b5f12e7cd5c28f9aac7a793dff6ac313a3f4a96c594db139dc27dd51a615",
+    "src/ui/settings_grid.rs": "15abd8634ca36f0072d7f81a87fcdeb06356ed0b0b71a2add3c963707694905e"
   },
   "scene_reviews": {
     "translation-review,dark": {
@@ -1220,9 +1235,29 @@
       "fixture": "draft-clear-countdown",
       "review": "Cleared text with new composer text and active10second expiry. Thin progress line only, no numeric tick; no automatic draft creation. Full gallery retained."
     },
+    "preferences-fixture,settings-search=Notifications,dark": {
+      "fixture": "preferences-fixture",
+      "review": "Seed existing networks_sample inventory so real Accounts and Local AI settings are available; dark appearance matches approved sketches."
+    },
+    "preferences-fixture,settings-search=Appearance,dark": {
+      "fixture": "preferences-fixture",
+      "review": "Seed existing networks_sample inventory so real Accounts and Local AI settings are available; dark appearance matches approved sketches."
+    },
+    "preferences-fixture,settings-search=Accounts,dark": {
+      "fixture": "preferences-fixture",
+      "review": "Seed existing networks_sample inventory so real Accounts and Local AI settings are available; dark appearance matches approved sketches."
+    },
+    "preferences-fixture,settings-search=Local,dark": {
+      "fixture": "preferences-fixture",
+      "review": "Seed existing networks_sample inventory so real Accounts and Local AI settings are available; dark appearance matches approved sketches."
+    },
     "code-copy-preview": {
       "fixture": "code-copy-preview",
       "review": "Actual chat message with fenced Python code; normal native Copy control, no stand-in controls."
+    },
+    "preferences-fixture,settings-search=Voice,dark": {
+      "fixture": "preferences-fixture",
+      "review": "Real Voice notes page in dark theme for P4 comparison."
     },
     "refined-thread,quick-look-first,dark": {
       "fixture": "refined-thread",

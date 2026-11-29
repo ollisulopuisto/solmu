@@ -1950,6 +1950,26 @@ the deleted-item Undo on successful send, before sent_removals is eventually
 cleared, so Undo cannot resurrect a sent draft. Added that exact transition;
 19local state tests pass. Fresh CI remains required after this change.
 
+## Preferences P1-P4 grid,29November
+
+Implements the approved sketches:720point column, shared label/control rows,
+32point controls,12point row padding, shared type/spacing rules, compact Accounts
+table with technical identity on hover and per-account backgrounds in Appearance.
+Local AI and Voice notes use concise controls without their long introductions.
+Translation strings use gettext calls; no generated catalogs. No network-policy,
+model install, account key or settings serialization changes. Existing profile
+draft logic retained. Media tool errors remain available on hover.
+
+Own pre-push review traced each moved account setting through SettingsChanged,
+stable account widget IDs, section search and theme picker tests; translation
+request remains click-only and local engine availability gating is retained.
+No new dependencies. Main c91bf60, all open498-501 and recent merged PRs checked
+for overlap; this shares widgets but does not touch code-copy/link routes.
+Lib check/clippy,fmt/diff,23selector and13workflow tests pass. Isolated native
+egui harness runs both shared-grid tests; it caught/fixed test texture cleanup.
+Actual shared-row pixels inspected with synthetic labels/controls. That is
+not a full-app demo capture:Accounts and narrow-window interactions plus full
+app tests/screenshots remain owed through native CI. No merge or DMG.
 ## Bubble URL labels and preview settings,29November
 
 Bridge bare-hostname links now paint their explicit HTTP/HTTPS destination on
@@ -1977,6 +1997,23 @@ metadata, offscreen and hidden target skips. This fixes a demonstrated geometry
 case, not a proven sole cause of the user's screenshot. Native UI capture
 and full CI remain owed. Separate from URL/preview and preferences PRs; main
 c91bf60/open498-500/recent495 inspected. No merge or release.
+
+Actual dark app review at e9bf767 (full native green) caught Accounts identity
+and header truncation at1024with sidebar, not visible in standalone harness.
+Keep minimum700px table content under horizontal scrolling,180px wrapping
+identity cell and nontruncated headers, narrow geometry regression. Local AI
+Try it is now a separate searchable card matching P2, with privacy helper.
+Added actual dark Voice page to gallery to finish P4 comparison. Library demo
+check passes, fmt/diff clean; local test codegen/check-tests exceed execution
+window without compiler error, native tests remain gate. No new pixel claim
+until next exact-head native gallery. No merge permission.
+
+Final real Voice capture exposed remaining P4 mismatch: engine picker was still
+a dropdown. Replace with compact inline Off/On this computer/My server segments,
+same runtime-availability gate and SettingsChanged semantics. Added direct-click
+server selection + same-row geometry regression. Preferences fixture chooses
+installed Local state to make engine actions visible for P4 screenshot only;
+no runtime download or production setting change. Demo library check passes.
 
 ## 2026-11-29 Thread quick look (sketch T3)
 
