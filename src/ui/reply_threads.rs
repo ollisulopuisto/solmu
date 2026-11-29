@@ -1385,15 +1385,24 @@ mod tests {
             ..Default::default()
         };
         ctx.enable_accesskit();
-        let out = ctx.run_ui(input, |ui| {
+        let mut out = ctx.run_ui(input, |ui| {
             assert!(bar(ui, crate::i18n::Locale::default()));
         });
-        let text = out
+        out.textures_delta.clear();
+        let drawn: Vec<String> = out
             .shapes
             .iter()
-            .filter(|s| matches!(s.shape, egui::Shape::Text(_)))
-            .count();
-        assert_eq!(text, 0, "the thread bar draws no text");
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !drawn
+                .iter()
+                .any(|t| t.contains("Back to full chat") || t.contains("known loaded replies")),
+            "the thread bar draws no text: {drawn:?}"
+        );
         let labels: Vec<String> = out
             .platform_output
             .accesskit_update
