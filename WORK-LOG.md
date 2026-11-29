@@ -1889,3 +1889,18 @@ Own review traced send completion through draft acknowledgements: invalidate
 the deleted-item Undo on successful send, before sent_removals is eventually
 cleared, so Undo cannot resurrect a sent draft. Added that exact transition;
 19local state tests pass. Fresh CI remains required after this change.
+
+## Hover routes in tight reply stacks,29November
+
+A fixed eight-pixel approach above the chain can overlap an adjacent bubble's
+seven-pixel clearance even when the chain endpoint itself is clear. Reproduce
+with preceding bubble13pixels above the chain: test fails on main, passes
+with a fallback to the exact chain endpoint. The ordinary route is tried
+first. Existing obstacle inflation, viewport limits and source identity remain;
+thread view still paints no routes. Added refusal when chain endpoint is
+covered. All7 standalone router tests pass; fmt/diff pass. Own review traced
+quote_chip -> reply_threads::row -> finish -> route_to_chain, current-pass
+metadata, offscreen and hidden target skips. This fixes a demonstrated geometry
+case, not a proven sole cause of the user's screenshot. Native UI capture
+and full CI remain owed. Separate from URL/preview and preferences PRs; main
+c91bf60/open498-500/recent495 inspected. No merge or release.
