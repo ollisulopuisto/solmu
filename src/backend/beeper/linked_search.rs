@@ -355,6 +355,51 @@ mod tests {
         server.join().unwrap();
     }
     #[test]
+    fn api_rate_limit_pauses_without_retry() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for (status, body) in [
+                ("200 OK", r#"{"id":"a","accountID":"account-a"}"#),
+                ("429 Too Many Requests", r#"{}"#),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0; 4096];
+                stream.read(&mut request).unwrap();
+                write!(stream,"HTTP/1.1 {status}\r\nRetry-After: 60\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            }
+            listener.set_nonblocking(true).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(listener.accept().is_err());
+        });
+        let api = Api::new(&BeeperConfig {
+            base_url: base.clone(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let paused = std::cell::Cell::new(false);
+        run(
+            &api,
+            &shared(),
+            (1, 4, vec![member(&base, "a")], "draft".into(), None, None),
+            &|e| {
+                if let Event::LinkedSearch {
+                    running: false,
+                    partial: true,
+                    error: Some(error),
+                    ..
+                } = e
+                {
+                    assert!(error.contains("429"));
+                    paused.set(true);
+                }
+            },
+        );
+        assert!(paused.get());
+        server.join().unwrap();
+    }
+
+    #[test]
     fn stale_generation_and_wrong_endpoint_do_not_fetch() {
         let api = Api::new(&BeeperConfig {
             base_url: "http://127.0.0.1:9".into(),
