@@ -2292,3 +2292,14 @@ not the obsolete filename. Token/queue/service names unchanged. Own review
 traced copy, service and health paths. No live host or account touched, no
 native macOS execution claim (shell path executed with stubs in fake HOME).
 No merge or version change. Does not prove owner recovery without deployment.
+## Stable dynamic galleries after reactions/replies
+
+Current main b405ed6 and live open/recent PRs checked for overlap. Dynamic image
+burst grouping incorrectly excluded any member with reactions or a quote.
+Those per-message decorations no longer change grouping. Account/chat/sender,
+local day, five-second gap, delivery, forwarded/edited and protocol-album
+boundaries stay as before. Existing album renderer already keeps reactions and
+thread links bound to individual message IDs. Added membership regression and
+synthetic reacted/replied real-app capture scenes. Cargo check passes; full
+native regression and pixel review pending. No live WhatsApp or physical Mac
+interaction claimed. No version bump or merge.

@@ -3426,6 +3426,36 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     }
                 }
             }
+            "image-burst-reacted" | "image-burst-replied" => {
+                media_album_sample(app, false);
+                let chat = app.open_chat.clone().unwrap();
+                let rows = &mut app.conversations.get_mut(&chat).unwrap().messages;
+                rows[1].reactions.push(crate::model::Reaction {
+                    sender: "synthetic-reactor".into(),
+                    from_me: false,
+                    emoji: "🎯".into(),
+                });
+                if part == "image-burst-replied" {
+                    let target = rows[1].clone();
+                    let mut reply = message(
+                        &chat,
+                        "gallery-reply",
+                        true,
+                        target.timestamp + 120,
+                        Content::text("Reply to the middle photo"),
+                    );
+                    reply.quoted = Some(Quoted {
+                        chat: None,
+                        id: target.id,
+                        sender: target.sender,
+                        sender_name: target.sender_name,
+                        summary: "Photo".into(),
+                        labelled: Some(true),
+                        mentions: vec![],
+                    });
+                    rows.push(reply);
+                }
+            }
             "bridge-album" | "bridge-album-before" => {
                 // One bridge message with three attachments, through the real
                 // Beeper mapping; the "before" page truncates to the first
