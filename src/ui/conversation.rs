@@ -1939,10 +1939,13 @@ pub(crate) fn composer_with_capabilities(
             let view_once_width = if view_once { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
             let schedule_kind = schedule_indicator(app, chat);
             let schedule_width = if schedule_kind.is_some() { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
-            // Send options sit against Send. Their slot is always kept, drawn
-            // or not, so the field keeps its width when the first character
-            // arrives a frame after the row was laid out.
-            let later_width = if app.editing.is_none() {
+            // Send options sit against Send and exist only for a message that
+            // could be sent: an empty field has nothing to delay. The first
+            // character changes that mid-frame, so the frame is laid out
+            // again below once it has.
+            let later_visible = app.editing.is_none() && super::send_later::enabled(app);
+            ui.ctx().data_mut(|data| data.insert_temp(send_options_shown_id(), later_visible));
+            let later_width = if later_visible {
                 super::send_later::width(ui.ctx()) + ui.spacing().item_spacing.x
             } else { 0.0 };
             // Infrequent actions share one overflow button. While the
@@ -2132,6 +2135,15 @@ pub(crate) fn composer_with_capabilities(
                                     })
                                     .layouter(&mut layouter)
                                     .show(ui);
+                                // The keys the message box answers to, on hover
+                                // instead of a line of text under the bar.
+                                let keys_hint = match (enter_sends, attachments) {
+                                    (true, true) => crate::i18n::gettext(app.locale, "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~ · Ctrl+V pastes a picture"),
+                                    (false, true) => crate::i18n::gettext(app.locale, "Ctrl+Enter sends · *bold* _italic_ ~strike~ · Ctrl+V pastes a picture"),
+                                    (true, false) => crate::i18n::gettext(app.locale, "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~ · Text only"),
+                                    (false, false) => crate::i18n::gettext(app.locale, "Ctrl+Enter sends · *bold* _italic_ ~strike~ · Text only"),
+                                };
+                                let _ = output.response.clone().on_hover_text(super::keys::label(keys_hint.as_ref()));
                                 for (start, length, cluster) in &clusters {
                                     let Some(bounds) = crate::bidi::char_bounds(
                                         &output.galley,
@@ -2393,6 +2405,11 @@ pub(crate) fn composer_with_capabilities(
     // A bottom panel is placed from last frame's height. When the composer
     // grows or shrinks, lay the frame out again so it never shows the field
     // hanging below the window or a gap above it for a frame.
+    let send_options_now = app.editing.is_none() && super::send_later::enabled(app);
+    let send_options_laid_out = ui.ctx().data(|data| data.get_temp::<bool>(send_options_shown_id()));
+    if send_options_laid_out.is_some_and(|shown| shown != send_options_now) {
+        ui.ctx().request_discard("send options appeared or went");
+    }
     let height = shown.response.rect.height();
     let height_id = egui::Id::new("composer-panel-height");
     let previous = ui.ctx().data_mut(|data| {
@@ -2407,6 +2424,10 @@ pub(crate) fn composer_with_capabilities(
     ui.ctx()
         .data_mut(|data| data.insert_temp(super::composer_rect_id(), shown.response.rect));
     draft_shelf_overlay(app, ui, &chat.id, shown.response.rect);
+}
+
+fn send_options_shown_id() -> egui::Id {
+    egui::Id::new("composer-send-options-shown")
 }
 
 /// Corner radius of the composer's rounded field.

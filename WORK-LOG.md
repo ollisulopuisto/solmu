@@ -1990,7 +1990,7 @@ More (keys and per-message routes unchanged), with Save draft and Scheduled
 messages. The drafts icon and count show only while a draft is saved or
 recoverable; the scheduled mark shows its count only while something is
 pending; View once, reply/edit strips and the linked destination are
-unchanged and contextual. New tab stop `More`. The shortcut hint line under the message box is gone (his call, 2026-11-29: no text label where an icon or tooltip will do); the Shortcuts dialog and Ctrl+/ still list every key, and the start-screen hint keeps its setting. Own review: traced
+unchanged and contextual. New tab stop `More`. The shortcut hint line under the message box is gone (his call, 2026-11-29: no text label where an icon or tooltip will do); the Shortcuts dialog and Ctrl+/ still list every key, and the start-screen hint keeps its setting. The keys text moved to the message field's hover tooltip; Send options' tooltip already names the schedule key. Send options appear without a reserved gap: when the first character toggles them mid-frame the composer asks for a second layout pass, like its height change. Own review: traced
 `send_later::button`, `width`, field-width arithmetic, draft shelf anchor and
 tab-order tests. Files: ui/conversation.rs, ui/send_later.rs, ui/focus.rs,
 demo.rs tests. Separate from preferences/albums work. No merge.
