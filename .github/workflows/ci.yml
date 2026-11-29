@@ -202,7 +202,10 @@ jobs:
           if [ "$scenes" = baseline ]; then scenes=""; fi
           for page in $scenes; do
             hover=()
-            case "$page" in refined-thread,*) hover=(--demo-hover 480,367) ;; esac
+            case "$page" in
+              refined-thread,dark|refined-thread,light) hover=(--demo-hover 480,367) ;;
+              refined-thread,quick-look-narrow,*) hover=(--demo-size 800x677) ;;
+            esac
             target/debug/solmu --demo --demo-page "$page" "${hover[@]}" \
               --demo-shot "$RUNNER_TEMP/solmu-$page.png" --demo-shot-delay 8000
             test -s "$RUNNER_TEMP/solmu-$page.png"
@@ -275,7 +278,10 @@ jobs:
           if [ "$scenes" = baseline ]; then scenes=""; fi
           for page in $scenes; do
             hover=()
-            case "$page" in refined-thread,*) hover=(--demo-hover 480,367) ;; esac
+            case "$page" in
+              refined-thread,dark|refined-thread,light) hover=(--demo-hover 480,367) ;;
+              refined-thread,quick-look-narrow,*) hover=(--demo-size 800x677) ;;
+            esac
             target/debug/solmu --demo --demo-page "$page" "${hover[@]}" \
               --demo-shot "$RUNNER_TEMP/solmu-$page.png" --demo-shot-delay 8000
             test -s "$RUNNER_TEMP/solmu-$page.png"

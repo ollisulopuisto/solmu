@@ -1953,3 +1953,8 @@ Left/Right step threads when no text field has the keys; Esc closes to the same
 chat position as before. Ordering and stepping live in `reply_graph` with unit
 tests. Not touched: preferences, #499-#502, compose bar. Native capture and CI
 remain owed.
+
+Gallery: ten `refined-thread,quick-look-{first,mid,last,reply,narrow},{dark,light}`
+scenes (two extra synthetic threads around the refined-thread fixture; narrow
+uses `--demo-size 800x677`). The refined-thread hover coordinate now applies
+only to the two original refined-thread scenes.

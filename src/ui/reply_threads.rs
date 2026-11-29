@@ -106,6 +106,20 @@ pub fn begin(app: &App, ui: &egui::Ui, ids: &[String]) {
             .unwrap_or(false)
         {
             demo_open(app, ui.ctx());
+            if let Some((id, reply)) = crate::demo::quick_look_shot() {
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        scope,
+                        Key {
+                            chat: ids[0].clone(),
+                            id: id.into(),
+                        },
+                    );
+                    if reply {
+                        d.insert_temp(scope.with("interactive"), true);
+                    }
+                });
+            }
             ui.ctx().data_mut(|d| d.insert_temp(marker, true));
         }
     }
