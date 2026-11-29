@@ -53,6 +53,7 @@ jobs:
         run: |
           python3 .github/scripts/test-ci-scope.py
           python3 .github/scripts/test-ci-workflows.py
+          python3 contrib/test-triage-auth-preflight.py
           python3 .github/scripts/test-install-ubuntu-build-deps.py
       - name: Select changed inputs
         id: scope
