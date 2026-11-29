@@ -23040,6 +23040,40 @@ mod tests {
     }
 
     #[test]
+    fn composer_undo_removes_the_deleted_text_auto_draft() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.focus_composer = true;
+        render(&mut app, &ctx);
+        let chat = app.open_chat.clone().unwrap();
+        let text = "A deleted composer message";
+        frame_with(&mut app, &ctx, vec![egui::Event::Text(text.into())]);
+        // Select and delete through the real TextEdit, not direct state edits.
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::A, egui::Modifiers::COMMAND)],
+        );
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Backspace, egui::Modifiers::NONE)],
+        );
+        assert!(app.composer.is_empty());
+        assert!(app.draft_states[&chat].auto_draft().is_some());
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Z, egui::Modifiers::COMMAND)],
+        );
+        assert_eq!(app.composer, text);
+        assert!(app.draft_states[&chat].auto_draft().is_none());
+        assert!(app.draft_states[&chat].recovery.is_none());
+        assert!(app.draft_states[&chat].recovery_left.is_none());
+    }
+
+    #[test]
     fn arrow_up_leaves_a_non_empty_composer_alone() {
         let mut app = app();
         let ctx = egui::Context::default();
