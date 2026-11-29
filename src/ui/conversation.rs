@@ -17951,6 +17951,20 @@ mod tests {
                 .collect();
             // Include our own synced image: incoming-only prefetch does not cover it.
             messages[1].from_me = true;
+            for state in [
+                MediaState::Downloading,
+                MediaState::Failed("do not retry".into()),
+            ] {
+                let mut excluded = messages[0].clone();
+                excluded.content.media_mut().unwrap().state = state;
+                messages.push(excluded);
+            }
+            let mut oversized = messages[0].clone();
+            oversized.content.media_mut().unwrap().size = u64::MAX;
+            messages.push(oversized);
+            let mut cached = messages[0].clone();
+            cached.content.media_mut().unwrap().path = Some(PathBuf::from("cached.jpg"));
+            messages.push(cached);
             let mut actions = Vec::new();
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 for (index, message) in messages.iter().enumerate() {
