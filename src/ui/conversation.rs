@@ -16413,7 +16413,7 @@ mod tests {
             let chat = app.current_chat().unwrap().clone();
             let message = app.conversations[&chat.id].messages[0].clone();
             let ctx = egui::Context::default();
-            let rect = Rect::from_min_size(pos2(20.0, 40.0), vec2(200.0, 50.0));
+            let rect = Rect::from_min_size(pos2(80.0, 180.0), vec2(200.0, 50.0));
             let snapshot = HoverSnapshot {
                 area_id: egui::Id::new("test-hover"),
                 open_chat: app.open_chat.clone(),
