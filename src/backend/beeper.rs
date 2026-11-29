@@ -40,6 +40,11 @@ const CHAT_REFRESH: Duration = Duration::from_secs(15);
 const RECEIPT_REFRESH: Duration = Duration::from_secs(30);
 /// How often the open conversation is polled for new messages.
 const MSG_POLL: Duration = Duration::from_secs(3);
+/// The cap on remembered already-notified message ids per chat. The app's
+/// 60-second notification eligibility window is the real duplicate guard;
+/// this set only covers the seconds where the push feed and the forward
+/// poll deliver the same new message, so clearing a full set is harmless.
+const FEED_APPLIED_CAP: usize = 128;
 /// The push feed may wake a chat-list refresh at most this often, so a burst
 /// of events costs one refresh.
 const WS_REFRESH_MIN: Duration = Duration::from_secs(2);
@@ -4621,6 +4626,11 @@ pub fn run(
     emit(Event::Contacts(Vec::new()));
 
     let mut chat_cursors: HashMap<ChatId, ChatCursors> = HashMap::new();
+    // Base ids of messages already shown and notified for, per chat, by
+    // either live path: the push feed applies an event at once while the
+    // forward poll catches up right behind it, so both record what they
+    // notified and the later sighting stays silent.
+    let mut feed_applied: HashMap<ChatId, HashSet<String>> = HashMap::new();
     let mut search_cache = std::collections::HashMap::<String, CachedSearch>::new();
     let mut chat_search_cache = (String::new(), CachedSearch::default());
     let mut open_chat: Option<ChatId> = None;
@@ -4631,8 +4641,9 @@ pub fn run(
     let mut read_sync = crate::read_sync::ReadSync::default();
     let mut last_chat_refresh = Instant::now() - CHAT_REFRESH;
     let mut last_msg_poll = Instant::now();
-    // Push feed: an event makes the next tick poll at once. Skipped in tests,
-    // whose fake servers do not speak WebSocket.
+    // Push feed: an event applies its payload at once and the next tick
+    // polls too, so a changed or missing feed costs latency, never data.
+    // Skipped in tests, whose fake servers do not speak WebSocket.
     let (feed_wake, feed_events) = std::sync::mpsc::channel();
     let _feed = (!cfg!(test))
         .then(|| ws::spawn(&cfg.base_url, &cfg.token, feed_wake))
@@ -5087,7 +5098,13 @@ pub fn run(
                         }
                     }
                     // Pull the echo (and anything else new) straight away.
-                    if poll_newer(&api, &chat, &mut chat_cursors, &emit) {
+                    if poll_newer(
+                        &api,
+                        &chat,
+                        &mut chat_cursors,
+                        feed_applied.entry(chat.clone()).or_default(),
+                        &emit,
+                    ) {
                         dead_chats.insert(chat.clone());
                     }
                 }
@@ -5939,8 +5956,40 @@ pub fn run(
         while let Ok((chat, pending_id)) = accepted_rx.try_recv() {
             pending_sends.push((chat, pending_id, Instant::now()));
         }
-        if feed_events.try_recv().is_ok() {
-            while feed_events.try_recv().is_ok() {}
+        let mut feed_woken = false;
+        while let Ok(event) = feed_events.try_recv() {
+            feed_woken = true;
+            match event {
+                ws::FeedEvent::Wake => {}
+                ws::FeedEvent::Upserted { chat, entries } => {
+                    if dead_chats.contains(&chat) {
+                        continue;
+                    }
+                    // Hydrated entries update the chat now, without an HTTP
+                    // round trip. When the payload is unusable (ids only, a
+                    // partial or misrouted entry) this does nothing and the
+                    // ordinary poll below picks the event up instead.
+                    let live = open_chat.as_ref() == Some(&chat) || watched_chats.contains(&chat);
+                    apply_feed_messages(
+                        &api,
+                        &chat,
+                        entries,
+                        live,
+                        feed_applied.entry(chat.clone()).or_default(),
+                        &emit,
+                    );
+                }
+                ws::FeedEvent::Deleted { chat, ids } => {
+                    for id in ids {
+                        emit(Event::MessageDeleted {
+                            chat: chat.clone(),
+                            id,
+                        });
+                    }
+                }
+            }
+        }
+        if feed_woken {
             last_msg_poll = Instant::now() - MSG_POLL;
             feed_refresh_pending = true;
         }
@@ -5960,7 +6009,13 @@ pub fn run(
                 if dead_chats.contains(&chat) {
                     continue;
                 }
-                if poll_newer(&api, &chat, &mut chat_cursors, &emit) {
+                if poll_newer(
+                    &api,
+                    &chat,
+                    &mut chat_cursors,
+                    feed_applied.entry(chat.clone()).or_default(),
+                    &emit,
+                ) {
                     dead_chats.insert(chat);
                 }
             }
@@ -6707,6 +6762,7 @@ fn poll_newer(
     api: &Api,
     chat: &ChatId,
     cursors: &mut HashMap<ChatId, ChatCursors>,
+    feed_applied: &mut HashSet<String>,
     emit: &dyn Fn(Event),
 ) -> bool {
     // Empty chats may have no cursor. Keep polling the newest page until one exists.
@@ -6778,6 +6834,17 @@ fn poll_newer(
                         emit(event);
                     }
                     for message in incoming {
+                        // Either live path may have shown this message
+                        // already: the push feed applies and notifies at
+                        // once, and this poll catches up right behind it
+                        // (or just ahead of it). First notifier wins.
+                        let base = crate::model::attachment_part(&message.id).0.to_owned();
+                        if feed_applied.len() >= FEED_APPLIED_CAP {
+                            feed_applied.clear();
+                        }
+                        if !feed_applied.insert(base) {
+                            continue;
+                        }
                         emit(Event::Incoming {
                             chat: chat.clone(),
                             message: Box::new(message),
@@ -6814,6 +6881,146 @@ fn poll_newer(
         }
     }
     false
+}
+
+/// A `message.upserted` entry is usable only as a full hydrated message.
+/// Beeper also sends id-only stubs and partial patches (a reactions update
+/// carries the id and the reactions alone), and every field but `id` has a
+/// serde default, so decoding alone cannot tell a stub from a message: a
+/// stub would map to an empty message and the upsert-by-id merge would
+/// erase the loaded text, media and sender. Require explicit identity and
+/// content fields; anything less falls back to the ordinary poll, which
+/// returns the full row.
+fn hydrated_feed_message(entry: &serde_json::Value) -> bool {
+    let Some(object) = entry.as_object() else {
+        return false;
+    };
+    let non_empty = |key: &str| {
+        object
+            .get(key)
+            .and_then(|value| value.as_str())
+            .is_some_and(|text| !text.is_empty())
+    };
+    // isSender must be an explicit boolean: a partial own-message upsert
+    // that omits it would map from_me to false, flipping an outgoing
+    // message to incoming and notifying for the user's own send. The
+    // timestamp must parse, or the message would sort at 0, ahead of the
+    // whole transcript.
+    let valid_timestamp = object
+        .get("timestamp")
+        .and_then(|value| value.as_str())
+        .is_some_and(|ts| jiff::Timestamp::from_str(ts).is_ok());
+    let explicit_sender = object
+        .get("isSender")
+        .and_then(|value| value.as_bool())
+        .is_some();
+    let has_content = non_empty("text")
+        || object
+            .get("attachments")
+            .and_then(|value| value.as_array())
+            .is_some_and(|items| !items.is_empty());
+    non_empty("id")
+        && non_empty("senderID")
+        && non_empty("type")
+        && valid_timestamp
+        && explicit_sender
+        && has_content
+}
+
+/// Apply a hydrated `message.upserted` payload without an HTTP round trip.
+/// An open or watched (`live`) chat gets the messages and any notification
+/// at once; every chat gets its row preview at once. Returns false when the
+/// payload was unusable, so the caller's ordinary poll stays the fallback.
+fn apply_feed_messages(
+    api: &Api,
+    chat: &ChatId,
+    entries: Vec<serde_json::Value>,
+    live: bool,
+    feed_applied: &mut HashSet<String>,
+    emit: &dyn Fn(Event),
+) -> bool {
+    if entries.is_empty() {
+        return false;
+    }
+    let mut wires: Vec<BeeperMessage> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        // A delete tombstone is usable with the id alone. Anything else
+        // must be a full hydrated message, or the ordinary poll handles it.
+        let tombstone = entry
+            .get("isDeleted")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        if !tombstone && !hydrated_feed_message(&entry) {
+            return false;
+        }
+        match serde_json::from_value::<BeeperMessage>(entry) {
+            // A payload naming another chat is never written into this one.
+            Ok(wire) if wire.chat_id.is_empty() || wire.chat_id == *chat => wires.push(wire),
+            _ => return false,
+        }
+    }
+    let mut applied = false;
+    for wire in wires.iter().filter(|m| m.is_deleted) {
+        emit(Event::MessageDeleted {
+            chat: chat.clone(),
+            id: wire.id.clone(),
+        });
+        applied = true;
+    }
+    let visible: Vec<BeeperMessage> = wires
+        .into_iter()
+        .filter(|m| !m.is_hidden && !m.is_deleted)
+        .collect();
+    if visible.is_empty() {
+        return applied;
+    }
+    // Eligibility is decided on the wire type, exactly as in the polls, so
+    // reactions, system notices and empty events never become the preview.
+    let preview = api.preview_of(chat, &visible);
+    if live {
+        let mut messages: Vec<Message> = visible
+            .iter()
+            .flat_map(|m| api.map_messages(m, chat))
+            .collect();
+        messages.sort_by_key(|m| m.timestamp);
+        if !messages.is_empty() {
+            // Notify only for messages neither path has shown yet; the
+            // forward poll re-returns these ids until its cursor advances.
+            let mut fresh = Vec::new();
+            for message in notification_rows(&messages) {
+                let base = crate::model::attachment_part(&message.id).0.to_owned();
+                if feed_applied.len() >= FEED_APPLIED_CAP {
+                    feed_applied.clear();
+                }
+                if feed_applied.insert(base) {
+                    fresh.push(message);
+                }
+            }
+            // The UI merge upserts by id, exactly as for the receipt refresh:
+            // scroll position, composer and read state are untouched.
+            emit(Event::Messages {
+                chat: chat.clone(),
+                messages,
+                older: false,
+                complete: false,
+            });
+            if let Some(event) = preview {
+                emit(event);
+            }
+            for message in fresh {
+                emit(Event::Incoming {
+                    chat: chat.clone(),
+                    message: Box::new(message),
+                });
+            }
+            return true;
+        }
+    }
+    if let Some(event) = preview {
+        emit(event);
+        applied = true;
+    }
+    applied
 }
 
 /// `Command::Resumed`: after a wake every poll is due at once. A link open
@@ -10747,7 +10954,7 @@ mod tests {
                 },
             );
             let events = std::sync::Mutex::new(Vec::new());
-            poll_newer(&api, &chat, &mut cursors, &|event| {
+            poll_newer(&api, &chat, &mut cursors, &mut HashSet::new(), &|event| {
                 events.lock().unwrap().push(event)
             });
             assert_eq!(cursors[&chat].newest.as_deref(), Some("seed"));
@@ -10795,7 +11002,7 @@ mod tests {
             },
         );
         let events = std::sync::Mutex::new(Vec::new());
-        poll_newer(&api, &chat, &mut cursors, &|event| {
+        poll_newer(&api, &chat, &mut cursors, &mut HashSet::new(), &|event| {
             events.lock().unwrap().push(event)
         });
         assert_eq!(cursors[&chat].newest.as_deref(), Some("next-31"));
@@ -10826,8 +11033,20 @@ mod tests {
         let mut cursors = HashMap::new();
         let events = std::sync::Mutex::new(Vec::new());
         let emit = |event| events.lock().unwrap().push(event);
-        poll_newer(&api, &"fixture-chat".into(), &mut cursors, &emit);
-        poll_newer(&api, &"fixture-chat".into(), &mut cursors, &emit);
+        poll_newer(
+            &api,
+            &"fixture-chat".into(),
+            &mut cursors,
+            &mut HashSet::new(),
+            &emit,
+        );
+        poll_newer(
+            &api,
+            &"fixture-chat".into(),
+            &mut cursors,
+            &mut HashSet::new(),
+            &emit,
+        );
         let events = events.into_inner().unwrap();
         assert!(
             matches!(&events[0],Event::BeeperLiveState{chat,error:Some(_)} if chat=="fixture-chat")
@@ -10836,6 +11055,405 @@ mod tests {
             matches!(&events[1],Event::BeeperLiveState{chat,error:None} if chat=="fixture-chat")
         );
         worker.join().unwrap();
+    }
+
+    fn feed_entry(id: &str, chat: &str, text: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id,
+            "chatID": chat,
+            "accountID": "acc",
+            "senderID": "@bob:beeper.local",
+            "senderName": "Bob",
+            "sortKey": "01",
+            "timestamp": "2026-11-29T11:00:00.000Z",
+            "text": text,
+            "type": "TEXT",
+            "isSender": false
+        })
+    }
+
+    #[test]
+    fn a_feed_upsert_applies_a_hydrated_message_without_http() {
+        // No server at all on this port: every event seen here came from the
+        // payload, not from a poll.
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let entries = vec![feed_entry("m1", "feed-chat", "hello")];
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let mut applied = HashSet::new();
+        assert!(apply_feed_messages(
+            &api,
+            &chat,
+            entries,
+            true,
+            &mut applied,
+            &emit
+        ));
+        assert!(applied.contains("m1"));
+        let events = events.into_inner().unwrap();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Messages { chat: c, messages, .. }
+                if c == "feed-chat" && messages.iter().any(|m| m.id == "m1")
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::ChatPreview { chat: c, .. } if c == "feed-chat"
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Incoming { message, .. } if message.id == "m1"
+        )));
+    }
+
+    #[test]
+    fn a_feed_upsert_for_an_unwatched_chat_updates_only_the_row_preview() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let entries = vec![feed_entry("m1", "feed-chat", "hello")];
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let mut applied = HashSet::new();
+        assert!(apply_feed_messages(
+            &api,
+            &chat,
+            entries,
+            false,
+            &mut applied,
+            &emit
+        ));
+        assert!(applied.is_empty());
+        let events = events.into_inner().unwrap();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::ChatPreview { chat: c, .. } if c == "feed-chat"
+        )));
+        // Conversation and notification work stays with the ordinary poll.
+        assert!(!events.iter().any(|e| matches!(e, Event::Messages { .. })));
+        assert!(!events.iter().any(|e| matches!(e, Event::Incoming { .. })));
+    }
+
+    #[test]
+    fn an_unusable_feed_payload_falls_back_to_polling() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let mut applied = HashSet::new();
+        // An ids-only event carries nothing to apply.
+        assert!(!apply_feed_messages(
+            &api,
+            &chat,
+            Vec::new(),
+            true,
+            &mut applied,
+            &emit
+        ));
+        // An entry that is not a message payload.
+        assert!(!apply_feed_messages(
+            &api,
+            &chat,
+            vec![serde_json::json!({"unexpected": true})],
+            true,
+            &mut applied,
+            &emit,
+        ));
+        // A payload routed to another chat is never written into this one.
+        assert!(!apply_feed_messages(
+            &api,
+            &chat,
+            vec![feed_entry("m9", "other-chat", "stray")],
+            true,
+            &mut applied,
+            &emit,
+        ));
+        assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_id_only_feed_entry_falls_back_to_polling() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let mut applied = HashSet::new();
+        // An id-only stub still decodes: every field but id has a serde
+        // default. Mapping it would upsert an empty message over the loaded
+        // one, erasing text, media and sender, so it must fall back instead.
+        assert!(!apply_feed_messages(
+            &api,
+            &chat,
+            vec![serde_json::json!({"id": "m1"})],
+            true,
+            &mut applied,
+            &emit
+        ));
+        assert!(applied.is_empty());
+        assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_reaction_patch_feed_entry_falls_back_to_polling() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let mut applied = HashSet::new();
+        // A reactions patch is an id plus the reactions alone. It decodes
+        // to an empty message, which the upsert-by-id merge would write
+        // over the loaded one; the ordinary poll returns the full row.
+        assert!(!apply_feed_messages(
+            &api,
+            &chat,
+            vec![serde_json::json!({
+                "id": "m1",
+                "reactions": [{"participantID": "@bob:beeper.local", "reactionKey": "thumbsup"}]
+            })],
+            true,
+            &mut applied,
+            &emit
+        ));
+        assert!(applied.is_empty());
+        assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_id_only_delete_tombstone_still_applies() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let mut applied = HashSet::new();
+        // A tombstone needs the id alone; the hydration gate must not
+        // reject it.
+        assert!(apply_feed_messages(
+            &api,
+            &chat,
+            vec![serde_json::json!({"id": "m1", "isDeleted": true})],
+            true,
+            &mut applied,
+            &emit
+        ));
+        let events = events.into_inner().unwrap();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::MessageDeleted { chat: c, id } if c == "feed-chat" && id == "m1"
+        )));
+        assert!(!events.iter().any(|e| matches!(e, Event::Messages { .. })));
+        assert!(!events.iter().any(|e| matches!(e, Event::Incoming { .. })));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::ChatPreview { .. }))
+        );
+    }
+
+    #[test]
+    fn a_feed_entry_without_is_sender_falls_back_to_polling() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let mut applied = HashSet::new();
+        // A partial own-message upsert can omit isSender; mapping it would
+        // flip an outgoing message to incoming and could wrongly notify.
+        let mut missing = feed_entry("m1", "feed-chat", "hello");
+        missing.as_object_mut().unwrap().remove("isSender");
+        assert!(!apply_feed_messages(
+            &api,
+            &chat,
+            vec![missing],
+            true,
+            &mut applied,
+            &emit
+        ));
+        // A non-boolean isSender is no better.
+        let mut wrong_type = feed_entry("m2", "feed-chat", "hello");
+        wrong_type["isSender"] = serde_json::json!("false");
+        assert!(!apply_feed_messages(
+            &api,
+            &chat,
+            vec![wrong_type],
+            true,
+            &mut applied,
+            &emit
+        ));
+        assert!(applied.is_empty());
+        assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_feed_entry_with_an_unparseable_timestamp_falls_back_to_polling() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let mut applied = HashSet::new();
+        // A timestamp that does not parse would sort the message at 0,
+        // ahead of the whole transcript.
+        let mut entry = feed_entry("m1", "feed-chat", "hello");
+        entry["timestamp"] = serde_json::json!("not-a-time");
+        assert!(!apply_feed_messages(
+            &api,
+            &chat,
+            vec![entry],
+            true,
+            &mut applied,
+            &emit
+        ));
+        assert!(applied.is_empty());
+        assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_feed_upsert_marks_deleted_messages() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let mut entry = feed_entry("m2", "feed-chat", "gone");
+        entry["isDeleted"] = serde_json::json!(true);
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let mut applied = HashSet::new();
+        assert!(apply_feed_messages(
+            &api,
+            &chat,
+            vec![entry],
+            true,
+            &mut applied,
+            &emit
+        ));
+        let events = events.into_inner().unwrap();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::MessageDeleted { chat: c, id } if c == "feed-chat" && id == "m2"
+        )));
+        assert!(!events.iter().any(|e| matches!(e, Event::Messages { .. })));
+        assert!(!events.iter().any(|e| matches!(e, Event::Incoming { .. })));
+    }
+
+    #[test]
+    fn the_poll_does_not_notify_again_for_messages_the_feed_already_showed() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            let body = r#"{"items":[
+              {"id":"m1","chatID":"feed-chat","accountID":"acc","senderID":"@bob:beeper.local","senderName":"Bob","sortKey":"01","timestamp":"2026-11-29T11:00:00.000Z","text":"hello","type":"TEXT","isSender":false},
+              {"id":"m2","chatID":"feed-chat","accountID":"acc","senderID":"@bob:beeper.local","senderName":"Bob","sortKey":"02","timestamp":"2026-11-29T11:00:01.000Z","text":"again","type":"TEXT","isSender":false}
+            ],"hasMore":false,"newestCursor":"c1"}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let api = Api::new(&BeeperConfig {
+            base_url,
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let mut cursors = HashMap::new();
+        let mut feed_applied = HashSet::from(["m1".to_string()]);
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        assert!(!poll_newer(
+            &api,
+            &chat,
+            &mut cursors,
+            &mut feed_applied,
+            &emit
+        ));
+        worker.join().unwrap();
+        let events = events.into_inner().unwrap();
+        // Both messages still merge into the conversation and the row...
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Messages { messages, .. } if messages.iter().any(|m| m.id == "m1")
+        )));
+        // ...the message the feed already showed is not notified again...
+        assert!(!events.iter().any(|e| matches!(
+            e,
+            Event::Incoming { message, .. } if message.id == "m1"
+        )));
+        // ...while the one only the poll saw notifies and is remembered.
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Incoming { message, .. } if message.id == "m2"
+        )));
+        assert!(feed_applied.contains("m2"));
+    }
+
+    #[test]
+    fn the_feed_does_not_notify_again_for_messages_the_poll_already_showed() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let entries = vec![feed_entry("m1", "feed-chat", "hello")];
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        // The poll delivered and notified this message just before the
+        // hydrated event arrived.
+        let mut applied = HashSet::from(["m1".to_string()]);
+        assert!(apply_feed_messages(
+            &api,
+            &chat,
+            entries,
+            true,
+            &mut applied,
+            &emit
+        ));
+        let events = events.into_inner().unwrap();
+        // The conversation and row still update at once...
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Messages { messages, .. } if messages.iter().any(|m| m.id == "m1")
+        )));
+        // ...but the notification is not repeated.
+        assert!(!events.iter().any(|e| matches!(e, Event::Incoming { .. })));
     }
 
     #[test]
@@ -12541,7 +13159,7 @@ mod tests {
             },
         );
         let events = std::sync::Mutex::new(Vec::new());
-        poll_newer(&api, &chat, &mut cursors, &|e| {
+        poll_newer(&api, &chat, &mut cursors, &mut HashSet::new(), &|e| {
             events.lock().unwrap().push(e)
         });
         assert!(!requests.lock().unwrap().is_empty());
@@ -13201,7 +13819,7 @@ mod tests {
             },
         );
         let events = std::sync::Mutex::new(Vec::new());
-        poll_newer(&api, &chat, &mut cursors, &|e| {
+        poll_newer(&api, &chat, &mut cursors, &mut HashSet::new(), &|e| {
             events.lock().unwrap().push(e)
         });
         let events = events.into_inner().unwrap();

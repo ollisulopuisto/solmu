@@ -1,3 +1,17 @@
+## 2026-11-29: Push-feed payloads update chats instantly
+
+The Beeper WebSocket feed no longer only wakes the poller: message.upserted
+events carry hydrated entries, now applied without an HTTP round trip. Every
+chat's row preview updates at once; an open or watched chat also gets the
+messages and any notification at once; message.deleted removes at once.
+Unusable payloads (ids only, partial, misrouted) and chat.* events fall back
+to the existing polls, which are unchanged, and the throttled inventory
+refresh still follows events for unread counts. Feed and forward poll record
+notified message ids so the later sighting of the same message stays silent.
+Local cargo test could not start: no cargo/rustup installed; CI runs the
+Rust checks. Own review traced poll/preview/notification consumers plus
+dead-chat, wrong-chat, old-message and deleted-entry paths. No UI change;
+no merge without owner yes.
 ## 2026-11-29: Attached given-reaction chips (approved sketch R3)
 
 Owner rejected the detached reaction row ("the emoji reactions should connect

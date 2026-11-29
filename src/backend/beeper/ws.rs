@@ -1,11 +1,13 @@
 //! Push feed from the Beeper Desktop API (`/v1/ws`, experimental).
 //!
-//! The feed only wakes the polling loop: a chat or message event sends one
-//! unit on the channel and the loop polls at once. Nothing is read from the
-//! event payload, so a changed or missing feed costs latency, never data:
-//! the 3 s and 15 s polls in `beeper.rs` keep running as the fallback.
-//! Only plain `http://` servers are handled (the local Desktop API); an
-//! `https://` base URL stays on polling.
+//! Domain events reach the backend with their payload: a `message.upserted`
+//! event carries hydrated entries (usually full message payloads), so the
+//! chat list row, an open or watched thread and notifications update at
+//! once, without waiting for an HTTP poll. An event without a usable
+//! payload still wakes the polling loop exactly as before, and the 3 s and
+//! 15 s polls in `beeper.rs` keep running as the fallback for anything the
+//! feed misses or drops. Only plain `http://` servers are handled (the
+//! local Desktop API); an `https://` base URL stays on polling.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -22,6 +24,22 @@ const OP_CLOSE: u8 = 8;
 const OP_PING: u8 = 9;
 const OP_PONG: u8 = 10;
 
+/// One domain event from the feed, payload included when the server sent it.
+#[derive(Debug)]
+pub enum FeedEvent {
+    /// A chat event, or a message event too incomplete to target: the
+    /// ordinary polls pick it up.
+    Wake,
+    /// `message.upserted`: the chat and its hydrated entries. Empty when the
+    /// server sent ids only; the backend falls back to polling then.
+    Upserted {
+        chat: String,
+        entries: Vec<serde_json::Value>,
+    },
+    /// `message.deleted`: the chat and the deleted message ids.
+    Deleted { chat: String, ids: Vec<String> },
+}
+
 /// Stops the feed thread when dropped, so it ends with the backend loop.
 pub struct Feed(Arc<AtomicBool>);
 
@@ -33,7 +51,7 @@ impl Drop for Feed {
 
 /// Starts the feed for `base_url`. Returns None when the URL is not plain
 /// http, so the caller simply keeps polling.
-pub fn spawn(base_url: &str, token: &str, wake: mpsc::Sender<()>) -> Option<Feed> {
+pub fn spawn(base_url: &str, token: &str, events: mpsc::Sender<FeedEvent>) -> Option<Feed> {
     let authority = base_url.strip_prefix("http://")?.trim_end_matches('/');
     if authority.is_empty() || authority.contains('/') {
         return None;
@@ -52,7 +70,7 @@ pub fn spawn(base_url: &str, token: &str, wake: mpsc::Sender<()>) -> Option<Feed
         .spawn(move || {
             let mut failures = 0usize;
             while !thread_stop.load(Ordering::Relaxed) {
-                let connected = run_once(&address, &host, &token, &wake, &thread_stop);
+                let connected = run_once(&address, &host, &token, &events, &thread_stop);
                 if connected {
                     failures = 0;
                 }
@@ -75,7 +93,7 @@ fn run_once(
     address: &str,
     host: &str,
     token: &str,
-    wake: &mpsc::Sender<()>,
+    events: &mpsc::Sender<FeedEvent>,
     stop: &AtomicBool,
 ) -> bool {
     // A name like localhost can resolve to ::1 first while the server
@@ -172,7 +190,9 @@ fn run_once(
                         return true;
                     }
                     if fin {
-                        if is_domain_event(&message) && wake.send(()).is_err() {
+                        if let Some(event) = parse_event(&message)
+                            && events.send(event).is_err()
+                        {
                             return true;
                         }
                         message.clear();
@@ -264,12 +284,44 @@ fn read_frame(reader: &mut impl Read) -> io::Result<(u8, bool, Vec<u8>)> {
     Ok((opcode, fin, payload))
 }
 
-/// Chat and message events wake the poller; control messages do not.
-fn is_domain_event(text: &[u8]) -> bool {
-    serde_json::from_slice::<serde_json::Value>(text)
-        .ok()
-        .and_then(|value| value.get("type")?.as_str().map(str::to_owned))
-        .is_some_and(|kind| kind.starts_with("chat.") || kind.starts_with("message."))
+/// Chat and message events reach the backend; control messages do not. A
+/// message event keeps its payload so the backend can apply it directly.
+fn parse_event(text: &[u8]) -> Option<FeedEvent> {
+    let value: serde_json::Value = serde_json::from_slice(text).ok()?;
+    let kind = value.get("type")?.as_str()?;
+    if kind.starts_with("chat.") {
+        return Some(FeedEvent::Wake);
+    }
+    if !kind.starts_with("message.") {
+        return None;
+    }
+    let Some(chat) = value.get("chatID").and_then(serde_json::Value::as_str) else {
+        return Some(FeedEvent::Wake);
+    };
+    match kind {
+        "message.upserted" => Some(FeedEvent::Upserted {
+            chat: chat.to_owned(),
+            entries: value
+                .get("entries")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        }),
+        "message.deleted" => Some(FeedEvent::Deleted {
+            chat: chat.to_owned(),
+            ids: value
+                .get("ids")
+                .and_then(serde_json::Value::as_array)
+                .map(|ids| {
+                    ids.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }),
+        _ => Some(FeedEvent::Wake),
+    }
 }
 
 #[cfg(test)]
@@ -307,14 +359,59 @@ mod tests {
     }
 
     #[test]
-    fn only_chat_and_message_events_count_as_wakes() {
-        assert!(is_domain_event(
-            br#"{"type":"message.upserted","chatID":"a"}"#
+    fn chat_and_untargetable_message_events_are_plain_wakes() {
+        assert!(matches!(
+            parse_event(br#"{"type":"chat.deleted","chatID":"a"}"#),
+            Some(FeedEvent::Wake)
         ));
-        assert!(is_domain_event(br#"{"type":"chat.deleted","chatID":"a"}"#));
-        assert!(!is_domain_event(br#"{"type":"ready","version":1}"#));
-        assert!(!is_domain_event(br#"{"type":"error","code":"X"}"#));
-        assert!(!is_domain_event(b"not json"));
+        assert!(matches!(
+            parse_event(br#"{"type":"chat.upserted","chatID":"a"}"#),
+            Some(FeedEvent::Wake)
+        ));
+        // A message event without a chat id cannot be applied: wake instead.
+        assert!(matches!(
+            parse_event(br#"{"type":"message.upserted"}"#),
+            Some(FeedEvent::Wake)
+        ));
+        assert!(matches!(
+            parse_event(br#"{"type":"message.reacted","chatID":"a"}"#),
+            Some(FeedEvent::Wake)
+        ));
+        assert!(parse_event(br#"{"type":"ready","version":1}"#).is_none());
+        assert!(parse_event(br#"{"type":"error","code":"X"}"#).is_none());
+        assert!(parse_event(br#"{"type":"subscriptions.updated"}"#).is_none());
+        assert!(parse_event(b"not json").is_none());
+    }
+
+    #[test]
+    fn an_upsert_event_keeps_its_hydrated_entries() {
+        let Some(FeedEvent::Upserted { chat, entries }) = parse_event(
+            br#"{"type":"message.upserted","seq":42,"chatID":"a","ids":["m1"],"entries":[{"id":"m1","text":"hi"}]}"#,
+        ) else {
+            panic!("upsert event");
+        };
+        assert_eq!(chat, "a");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["id"], "m1");
+        // An ids-only event parses with no entries: the backend polls instead.
+        let Some(FeedEvent::Upserted { chat, entries }) =
+            parse_event(br#"{"type":"message.upserted","chatID":"b","ids":["m1"]}"#)
+        else {
+            panic!("ids-only upsert");
+        };
+        assert_eq!(chat, "b");
+        assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn a_delete_event_keeps_the_deleted_ids() {
+        let Some(FeedEvent::Deleted { chat, ids }) =
+            parse_event(br#"{"type":"message.deleted","chatID":"a","ids":["m1","m2"]}"#)
+        else {
+            panic!("delete event");
+        };
+        assert_eq!(chat, "a");
+        assert_eq!(ids, ["m1", "m2"]);
     }
 
     #[test]
@@ -354,19 +451,22 @@ mod tests {
             stream.write_all(&frame[1..]).unwrap();
             stream.write_all(&[0x88, 0]).unwrap();
         });
-        let (wake, woken) = mpsc::channel();
+        let (events, received) = mpsc::channel();
         let stop = AtomicBool::new(false);
         // localhost may resolve to ::1 first: the IPv4 address must still be tried.
         let connected = run_once(
             &format!("localhost:{port}"),
             "localhost",
             "tok",
-            &wake,
+            &events,
             &stop,
         );
         server.join().unwrap();
         assert!(connected);
-        assert!(woken.try_recv().is_ok());
+        assert!(matches!(
+            received.try_recv(),
+            Ok(FeedEvent::Upserted { chat, .. }) if chat == "a"
+        ));
     }
 
     #[test]
