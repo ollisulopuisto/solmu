@@ -202,6 +202,22 @@ impl State {
         self.text = after.into();
         self.touch();
     }
+    /// TextEdit already restored the composer. Cancel only that deletion's
+    /// unpinned automatic copy, never an explicit saved draft.
+    pub fn undo_recovery(&mut self, before: &str, after: &str) {
+        if !before.is_empty() || self.recovery.as_deref() != Some(after) {
+            return;
+        }
+        self.recovery = None;
+        self.recovery_left = None;
+        self.recovery_started = None;
+        self.deletion_start = None;
+        let mut shelf = self.visible_shelf().to_vec();
+        shelf.retain(|draft| !draft.auto || draft.text != after);
+        self.staged_shelf = Some(shelf);
+        self.touch();
+    }
+
     pub fn pause_recovery(&mut self, now: Instant) {
         if let (Some(left), Some(start)) = (self.recovery_left, self.recovery_started.take()) {
             self.recovery_left = Some(left.saturating_sub(now.saturating_duration_since(start)));
@@ -342,6 +358,45 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn composer_undo_cancels_recovery_and_automatic_draft_even_during_save() {
+        let mut state = State {
+            loaded: true,
+            ..Default::default()
+        };
+        state.edit("deleted text", "", true);
+        state.pending = Some(state.revision);
+        state.pending_shelf = state.staged_shelf.clone();
+        let old_revision = state.revision;
+        state.edit("", "deleted text", false);
+        state.undo_recovery("", "deleted text");
+        assert!(state.recovery.is_none());
+        assert!(state.recovery_left.is_none());
+        assert!(state.recovery_started.is_none());
+        assert!(state.auto_draft().is_none());
+        state.ack(old_revision, true);
+        assert!(
+            state.auto_draft().is_none(),
+            "late save cannot resurrect undo copy"
+        );
+        assert_eq!(state.text, "deleted text");
+    }
+
+    #[test]
+    fn composer_undo_preserves_pinned_and_unrelated_drafts() {
+        let mut state = State {
+            loaded: true,
+            ..Default::default()
+        };
+        state.edit("deleted text", "", true);
+        assert!(state.pin_auto());
+        state.edit("", "deleted text", false);
+        state.undo_recovery("", "deleted text");
+        assert!(state.recovery.is_none());
+        assert_eq!(state.visible_shelf().len(), 1);
+        assert!(!state.visible_shelf()[0].auto);
+    }
+
     #[test]
     fn latest_deleted_text_replaces_only_auto_slot_and_pin_keeps_it() {
         let mut s = State {
