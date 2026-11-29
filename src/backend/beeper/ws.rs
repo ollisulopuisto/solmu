@@ -37,10 +37,7 @@ pub enum FeedEvent {
         entries: Vec<serde_json::Value>,
     },
     /// `message.deleted`: the chat and the deleted message ids.
-    Deleted {
-        chat: String,
-        ids: Vec<String>,
-    },
+    Deleted { chat: String, ids: Vec<String> },
 }
 
 /// Stops the feed thread when dropped, so it ends with the backend loop.

@@ -5981,7 +5981,10 @@ pub fn run(
                 }
                 ws::FeedEvent::Deleted { chat, ids } => {
                     for id in ids {
-                        emit(Event::MessageDeleted { chat: chat.clone(), id });
+                        emit(Event::MessageDeleted {
+                            chat: chat.clone(),
+                            id,
+                        });
                     }
                 }
             }
@@ -10977,8 +10980,20 @@ mod tests {
         let mut cursors = HashMap::new();
         let events = std::sync::Mutex::new(Vec::new());
         let emit = |event| events.lock().unwrap().push(event);
-        poll_newer(&api, &"fixture-chat".into(), &mut cursors, &mut HashSet::new(), &emit);
-        poll_newer(&api, &"fixture-chat".into(), &mut cursors, &mut HashSet::new(), &emit);
+        poll_newer(
+            &api,
+            &"fixture-chat".into(),
+            &mut cursors,
+            &mut HashSet::new(),
+            &emit,
+        );
+        poll_newer(
+            &api,
+            &"fixture-chat".into(),
+            &mut cursors,
+            &mut HashSet::new(),
+            &emit,
+        );
         let events = events.into_inner().unwrap();
         assert!(
             matches!(&events[0],Event::BeeperLiveState{chat,error:Some(_)} if chat=="fixture-chat")
@@ -11018,7 +11033,14 @@ mod tests {
         let events = std::sync::Mutex::new(Vec::new());
         let emit = |event| events.lock().unwrap().push(event);
         let mut applied = HashSet::new();
-        assert!(apply_feed_messages(&api, &chat, entries, true, &mut applied, &emit));
+        assert!(apply_feed_messages(
+            &api,
+            &chat,
+            entries,
+            true,
+            &mut applied,
+            &emit
+        ));
         assert!(applied.contains("m1"));
         let events = events.into_inner().unwrap();
         assert!(events.iter().any(|e| matches!(
@@ -11048,7 +11070,14 @@ mod tests {
         let events = std::sync::Mutex::new(Vec::new());
         let emit = |event| events.lock().unwrap().push(event);
         let mut applied = HashSet::new();
-        assert!(apply_feed_messages(&api, &chat, entries, false, &mut applied, &emit));
+        assert!(apply_feed_messages(
+            &api,
+            &chat,
+            entries,
+            false,
+            &mut applied,
+            &emit
+        ));
         assert!(applied.is_empty());
         let events = events.into_inner().unwrap();
         assert!(events.iter().any(|e| matches!(
@@ -11072,7 +11101,14 @@ mod tests {
         let emit = |event| events.lock().unwrap().push(event);
         let mut applied = HashSet::new();
         // An ids-only event carries nothing to apply.
-        assert!(!apply_feed_messages(&api, &chat, Vec::new(), true, &mut applied, &emit));
+        assert!(!apply_feed_messages(
+            &api,
+            &chat,
+            Vec::new(),
+            true,
+            &mut applied,
+            &emit
+        ));
         // An entry that is not a message payload.
         assert!(!apply_feed_messages(
             &api,
@@ -11107,7 +11143,14 @@ mod tests {
         let events = std::sync::Mutex::new(Vec::new());
         let emit = |event| events.lock().unwrap().push(event);
         let mut applied = HashSet::new();
-        assert!(apply_feed_messages(&api, &chat, vec![entry], true, &mut applied, &emit));
+        assert!(apply_feed_messages(
+            &api,
+            &chat,
+            vec![entry],
+            true,
+            &mut applied,
+            &emit
+        ));
         let events = events.into_inner().unwrap();
         assert!(events.iter().any(|e| matches!(
             e,
@@ -11146,7 +11189,13 @@ mod tests {
         let mut feed_applied = HashSet::from(["m1".to_string()]);
         let events = std::sync::Mutex::new(Vec::new());
         let emit = |event| events.lock().unwrap().push(event);
-        assert!(!poll_newer(&api, &chat, &mut cursors, &mut feed_applied, &emit));
+        assert!(!poll_newer(
+            &api,
+            &chat,
+            &mut cursors,
+            &mut feed_applied,
+            &emit
+        ));
         worker.join().unwrap();
         let events = events.into_inner().unwrap();
         // Both messages still merge into the conversation and the row...
@@ -11181,7 +11230,14 @@ mod tests {
         // The poll delivered and notified this message just before the
         // hydrated event arrived.
         let mut applied = HashSet::from(["m1".to_string()]);
-        assert!(apply_feed_messages(&api, &chat, entries, true, &mut applied, &emit));
+        assert!(apply_feed_messages(
+            &api,
+            &chat,
+            entries,
+            true,
+            &mut applied,
+            &emit
+        ));
         let events = events.into_inner().unwrap();
         // The conversation and row still update at once...
         assert!(events.iter().any(|e| matches!(
