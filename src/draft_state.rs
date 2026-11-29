@@ -425,6 +425,27 @@ mod tests {
     }
 
     #[test]
+    fn serde_legacy_and_auto_shelf_roundtrip() {
+        let old: Vec<Parked> = serde_json::from_str(r#"[{"id":7,"text":"legacy"}]"#).unwrap();
+        assert!(!old[0].auto);
+        let mut s = State {
+            loaded: true,
+            shelf: old,
+            ..Default::default()
+        };
+        s.capture_auto("latest deletion");
+        let bytes = serde_json::to_vec(s.visible_shelf()).unwrap();
+        let loaded: Vec<Parked> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(loaded.iter().filter(|d| d.auto).count(), 1);
+        assert_eq!(
+            loaded.iter().find(|d| d.auto).unwrap().text,
+            "latest deletion"
+        );
+        assert!(!loaded.iter().find(|d| d.auto).unwrap().seen);
+        assert!(loaded.iter().any(|d| !d.auto && d.text == "legacy"));
+    }
+
+    #[test]
     fn continuous_edits_cannot_postpone_autosave_forever() {
         let mut s = State {
             loaded: true,

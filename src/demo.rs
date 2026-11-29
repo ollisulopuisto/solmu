@@ -3164,10 +3164,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         crate::draft_state::Parked {
                             id: 1,
                             text: "First retained draft: send the revised agenda.".into(),
+                            auto: false,
+                            seen: true,
                         },
                         crate::draft_state::Parked {
                             id: 2,
                             text: "Second retained draft: ask Alex about the slides.".into(),
+                            auto: false,
+                            seen: true,
                         },
                     ];
                     let now = crate::util::now();
@@ -24734,6 +24738,8 @@ mod tests {
         saved.shelf = vec![crate::draft_state::Parked {
             id: 1,
             text: "A saved draft".into(),
+            auto: false,
+            seen: true,
         }];
         for _ in 0..3 {
             frame_sized(&mut app, &ctx, 780.0, Vec::new());
