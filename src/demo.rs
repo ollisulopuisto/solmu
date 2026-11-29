@@ -8,6 +8,18 @@ pub fn hover_actions_shot(id: &str) -> bool {
 }
 
 static SHOT_CHAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Quick-look capture: 0 off, 1 first thread, 2 middle, 3 last, 4 middle opened to reply.
+static SHOT_QUICK_LOOK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// The root a quick-look capture opens, and whether it is opened to reply.
+pub fn quick_look_shot() -> Option<(&'static str, bool)> {
+    match SHOT_QUICK_LOOK.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => Some(("quick-look-old-root", false)),
+        2 => Some(("refined-original", false)),
+        3 => Some(("quick-look-new-root", false)),
+        4 => Some(("refined-original", true)),
+        _ => None,
+    }
+}
 pub fn chain_hover_shot(id: &str) -> bool {
     id == "refined-reply-one" && SHOT_CHAIN.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -2862,6 +2874,64 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     vec![original, first, second, normal];
                 app.open_chat = Some(chat.into());
                 app.scroll_to_bottom = false;
+            }
+            "quick-look-first" | "quick-look-mid" | "quick-look-last" | "quick-look-reply"
+            | "quick-look-narrow" => {
+                // After "refined-thread": two more threads around its one, so
+                // the quick look has neighbours on both sides.
+                let chat = SAMPLES[0].id;
+                let base = crate::util::now() - 600;
+                let quote = |root: &Message, summary: &str| Quoted {
+                    labelled: None,
+                    chat: None,
+                    id: root.id.clone(),
+                    sender: root.sender.clone(),
+                    sender_name: root.sender_name.clone(),
+                    summary: summary.into(),
+                    mentions: Vec::new(),
+                };
+                let old_root = message(
+                    chat,
+                    "quick-look-old-root",
+                    false,
+                    base - 1800,
+                    Content::text("Lunch on Friday?"),
+                );
+                let mut old_reply = message(
+                    chat,
+                    "quick-look-old-reply",
+                    true,
+                    base - 1740,
+                    Content::text("Noon works for me."),
+                );
+                old_reply.quoted = Some(quote(&old_root, "Lunch on Friday?"));
+                let new_root = message(
+                    chat,
+                    "quick-look-new-root",
+                    false,
+                    base + 300,
+                    Content::text("Did the invoice go out?"),
+                );
+                let mut new_reply = message(
+                    chat,
+                    "quick-look-new-reply",
+                    true,
+                    base + 360,
+                    Content::text("Sent this morning."),
+                );
+                new_reply.quoted = Some(quote(&new_root, "Did the invoice go out?"));
+                let history = app.conversations.get_mut(chat).unwrap();
+                history.messages.insert(0, old_reply);
+                history.messages.insert(0, old_root);
+                history.messages.push(new_root);
+                history.messages.push(new_reply);
+                let which = match part {
+                    "quick-look-first" => 1,
+                    "quick-look-last" => 3,
+                    "quick-look-reply" => 4,
+                    _ => 2,
+                };
+                SHOT_QUICK_LOOK.store(which, std::sync::atomic::Ordering::Relaxed);
             }
             "draft-shelf-confirmed" | "draft-clear-recovery" | "draft-clear-countdown" => {
                 let chat = SAMPLES[0].id.to_owned();
@@ -6904,8 +6974,15 @@ mod tests {
                             "reaction and clock collide: {reaction:?}/{footer:?}"
                         );
                         assert!(
-                            reaction.top() >= rect(index).bottom() + 1.0,
-                            "reaction clears bubble content"
+                            reaction.top()
+                                >= rect(index).bottom()
+                                    - crate::ui::conversation::GIVEN_REACTION_TUCK
+                                    - 1.0,
+                            "reaction tucks only into the grown padding, never over content: {reaction:?}"
+                        );
+                        assert!(
+                            reaction.bottom() > rect(index).bottom() + 1.0,
+                            "reaction crosses the bubble's bottom edge: {reaction:?}"
                         );
                         assert!(
                             footer.top() >= reaction.bottom() - 1.0,

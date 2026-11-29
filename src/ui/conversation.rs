@@ -3161,6 +3161,10 @@ struct View<'a> {
     covered_top: Option<f32>,
     footer_right: Option<f32>,
     palette: Palette,
+    /// The conversation's painted background colour. An attached reaction
+    /// chip rings itself with it, so the ring cuts the chip's silhouette out
+    /// of the bubble where they overlap (approved sketch R3).
+    chat_background: Color32,
     locale: crate::i18n::Locale,
     chat: &'a Chat,
     me: Option<&'a str>,
@@ -3641,6 +3645,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         covered_top: None,
         editing: app.editing.as_deref(),
         palette,
+        chat_background: app.conversation_wallpaper().color,
         locale: app.locale,
         chat,
         me: app.me.as_deref(),
@@ -6412,25 +6417,40 @@ fn bubble(
                         .reduce(|total, width| total + GIVEN_REACTION_GAP + width)
                         .unwrap_or(0.0);
                     let width = total.min((body.rect.right() - area.left()).max(1.0));
+                    // Chips attach to the bubble's bottom-right edge, tucked
+                    // GIVEN_REACTION_TUCK into it; the frame grew the same
+                    // extra bottom padding, so only empty margin is overlapped.
+                    // The row runs left to right from this edge, so the last
+                    // chip's fill ends flush with the bubble's right edge and
+                    // its outside-stroked ring lands over the tail. The child
+                    // inherits the parent's clip rect, so the ring is never
+                    // clipped by the overlay itself.
                     let overlay = Rect::from_min_max(
-                        pos2(body.rect.right() - width, body.rect.bottom() + 2.0),
-                        pos2(body.rect.right(), area.bottom()),
+                        pos2(
+                            body.rect.right() - width,
+                            body.rect.bottom() - GIVEN_REACTION_TUCK,
+                        ),
+                        pos2(body.rect.right() + GIVEN_REACTION_RING, area.bottom()),
                     );
-                    // Keep the entire reaction target below the body, then reserve its measured
-                    // overhang. A scope would also advance its unrelated cursor
+                    // Reserve the wrapped block's measured overhang below the
+                    // body. A scope would also advance its unrelated cursor
                     // origin; a detached child lets us account for exact height.
                     let mut reaction_ui = ui.new_child(
                         egui::UiBuilder::new()
                             .max_rect(overlay)
                             .layout(Layout::left_to_right(Align::Min).with_main_wrap(true)),
                     );
-                    reaction_ui.spacing_mut().item_spacing.x = GIVEN_REACTION_GAP;
+                    reaction_ui.spacing_mut().item_spacing =
+                        vec2(GIVEN_REACTION_GAP, GIVEN_REACTION_GAP);
                     for member in members.iter().filter(|row| !row.reactions.is_empty()) {
                         reactions(&mut reaction_ui, view, member, actions);
                     }
                     // Wrapped rows still occupy space below the body. Both the
-                    // footer and next bubble must follow the whole reaction block.
-                    let overhang = (reaction_ui.min_rect().bottom() - ui.cursor().top()).max(0.0);
+                    // footer and next bubble must follow the whole reaction block,
+                    // including the bottom row's outside-stroked ring.
+                    let overhang = (reaction_ui.min_rect().bottom() + GIVEN_REACTION_RING
+                        - ui.cursor().top())
+                    .max(0.0);
                     if overhang > 0.0 {
                         ui.add_space(overhang);
                     }
@@ -7378,6 +7398,16 @@ fn bubble_frame(
             f32::from(margin.bottom).min(STREAK_REPAINT_INSET),
         )
     });
+    // A reacted bubble grows the bottom padding its attached reaction chips
+    // tuck into, so a chip crosses the edge without covering content (R3).
+    // Bare pictures keep their zero margin: chips overlay the picture corner.
+    let reacted = album
+        .unwrap_or(std::slice::from_ref(message))
+        .iter()
+        .any(|member| !member.reactions.is_empty());
+    if reacted && !bare_picture(&palette, message) {
+        margin.bottom += GIVEN_REACTION_TUCK as i8;
+    }
     if view.covered_top.is_some() {
         margin.top += STREAK_OVERLAP as i8;
     }
@@ -9102,8 +9132,19 @@ fn footer(
     }
 }
 
-const GIVEN_REACTION_PADDING_X: f32 = 4.0;
-const GIVEN_REACTION_GAP: f32 = 2.0;
+const GIVEN_REACTION_PADDING_X: f32 = 12.0;
+/// Twice the ring width, so a chip's outside-stroked ring never covers a
+/// neighbour chip's fill.
+const GIVEN_REACTION_GAP: f32 = 6.0;
+/// An attached reaction chip crosses the bubble's bottom edge by this much;
+/// a padded bubble grows the same extra bottom margin, so the chip covers
+/// only empty margin, never content (approved sketch R3).
+pub(crate) const GIVEN_REACTION_TUCK: f32 = 12.0;
+/// Attached reaction chips share the bubble's soft corner rounding.
+const GIVEN_REACTION_RADIUS: f32 = 8.0;
+/// Width of the chat-background ring that cuts an attached chip's
+/// silhouette out of the bubble it rides on (sketch R3).
+const GIVEN_REACTION_RING: f32 = 3.0;
 
 fn reaction_row_width(ui: &egui::Ui, view: &View<'_>, message: &Message) -> f32 {
     let mut counts = std::collections::BTreeMap::new();
@@ -9144,8 +9185,10 @@ fn reactions(ui: &mut egui::Ui, view: &View<'_>, message: &Message, actions: &mu
         }
     }
     ui.spacing_mut().item_spacing.x = GIVEN_REACTION_GAP;
+    // Count text must read on the chip's bubble-tone surface.
+    let on_bubble = palette.on_bubble(message.from_me);
     for (emoji, count, mine, names) in counts {
-        let line = widgets::reaction_line(ui, &emoji, count as usize, palette.text);
+        let line = widgets::reaction_line(ui, &emoji, count as usize, on_bubble.text);
         let size = line.size() + vec2(GIVEN_REACTION_PADDING_X, 6.0);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         ui.ctx().data_mut(|data| {
@@ -9155,13 +9198,29 @@ fn reactions(ui: &mut egui::Ui, view: &View<'_>, message: &Message, actions: &mu
             )
         });
         if ui.is_rect_visible(rect) {
-            if mine {
-                // Mark only our chosen reaction without changing any target
-                // size or moving other reactions. No underline or ring.
-                ui.painter()
-                    .rect_filled(rect, 8.0, palette.accent.gamma_multiply(0.18));
-            }
-            line.paint(ui, rect.center() - line.size() / 2.0, palette.text);
+            // Same-tone chip: the bubble's own surface, nudged toward the
+            // accent only for our chosen reaction. Every chip keeps the same
+            // rect, so the marker never moves or resizes its hit target.
+            let fill = if message.from_me {
+                palette.bubble_out
+            } else {
+                palette.bubble_in
+            };
+            let fill = if mine {
+                theme::tinted_strength(fill, palette.accent, 0.30)
+            } else {
+                fill
+            };
+            ui.painter().rect_filled(rect, GIVEN_REACTION_RADIUS, fill);
+            // The chat-background ring cuts the chip's silhouette out of the
+            // bubble where they overlap; over the background it disappears.
+            ui.painter().rect_stroke(
+                rect,
+                GIVEN_REACTION_RADIUS,
+                Stroke::new(GIVEN_REACTION_RING, view.chat_background),
+                egui::StrokeKind::Outside,
+            );
+            line.paint(ui, rect.center() - line.size() / 2.0, on_bubble.text);
         }
         let response = response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -9316,6 +9375,7 @@ pub(crate) fn list_menu(
         neighbour_width: None,
         covered_top: None,
         palette: app.conversation_palette(),
+        chat_background: app.conversation_wallpaper().color,
         locale: app.locale,
         chat,
         me: app.me.as_deref(),
@@ -9418,6 +9478,7 @@ pub(crate) fn linked_bubble(
         neighbour_width: run_width,
         covered_top: None,
         palette,
+        chat_background: app.conversation_wallpaper().color,
         locale: app.locale,
         chat,
         me: app.me.as_deref(),
@@ -11497,6 +11558,20 @@ fn album_tile(
                 message: message.id.clone(),
             });
         }
+    } else if media.path.is_none()
+        && ui.is_rect_visible(rect)
+        && matches!(media.state, MediaState::Idle)
+        && auto_download_allowed(media, false, view.auto_download)
+    {
+        // Albums bypass the single-media widget. Match its automatic download
+        // policy per visible member, including our own synced media, which
+        // incoming-only background prefetch excludes. A manual click wins.
+        actions.push(Action::Download {
+            manual: false,
+            card: None,
+            chat: message.chat.clone(),
+            message: message.id.clone(),
+        });
     }
     ui.ctx()
         .data_mut(|data| data.insert_temp(album_tile_id(&view.chat.id, &message.id), rect));
@@ -17921,6 +17996,92 @@ mod tests {
     }
 
     #[test]
+    fn visible_album_tiles_start_each_eligible_member_automatically() {
+        with_still_view(|view| {
+            for auto_download in [false, true] {
+                let view = &View {
+                    auto_download,
+                    ..*view
+                };
+                let ctx = egui::Context::default();
+                crate::theme::install(&ctx);
+                let mut messages: Vec<_> = (0..2)
+                    .map(|index| {
+                        let mut m =
+                            crate::archive::tests::message("album-chat", "pending", 0, false);
+                        m.id = format!("album-auto-{index}");
+                        m.content = Content::Image {
+                            caption: None,
+                            motion: None,
+                            media: Media {
+                                album: Some("album".into()),
+                                mime: "image/jpeg".into(),
+                                size: 1000,
+                                width: Some(100),
+                                height: Some(100),
+                                path: None,
+                                state: MediaState::Idle,
+                            },
+                        };
+                        m
+                    })
+                    .collect();
+                // Include our own synced image: incoming-only prefetch does not cover it.
+                messages[1].from_me = true;
+                for state in [
+                    MediaState::Downloading,
+                    MediaState::Failed("do not retry".into()),
+                ] {
+                    let mut excluded = messages[0].clone();
+                    excluded.content.media_mut().unwrap().state = state;
+                    messages.push(excluded);
+                }
+                let mut oversized = messages[0].clone();
+                oversized.content.media_mut().unwrap().size = u64::MAX;
+                messages.push(oversized);
+                let mut cached = messages[0].clone();
+                cached.content.media_mut().unwrap().path = Some(PathBuf::from("cached.jpg"));
+                messages.push(cached);
+                let mut actions = Vec::new();
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    for (index, message) in messages.iter().enumerate() {
+                        album_tile(
+                            ui,
+                            view,
+                            message,
+                            vec2(100.0, 100.0),
+                            0,
+                            index,
+                            &mut actions,
+                        );
+                    }
+                });
+                output.textures_delta.clear();
+                let ids: Vec<_> = actions
+                    .iter()
+                    .filter_map(|action| match action {
+                        Action::Download {
+                            manual: false,
+                            card: None,
+                            message,
+                            ..
+                        } => Some(message.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(
+                    ids,
+                    if auto_download {
+                        vec!["album-auto-0", "album-auto-1"]
+                    } else {
+                        vec![]
+                    }
+                );
+            }
+        });
+    }
+
+    #[test]
     fn several_local_previews_offer_preferences_once() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
@@ -18035,7 +18196,7 @@ mod tests {
     }
 
     #[test]
-    fn given_reaction_clears_long_text_bottom_right_in_both_directions() {
+    fn attached_reaction_chip_tucks_into_grown_padding_in_both_directions() {
         with_still_view(|view| {
             for own in [false, true] {
                 let ctx = egui::Context::default();
@@ -18043,60 +18204,119 @@ mod tests {
                 let mut message = crate::archive::tests::message(&view.chat.id, "overlay", 0, own);
                 message.content =
                     Content::text("Mutta jääkiekkoässä Late Lauri Latukka on veteraani.");
-                message.reactions.push(crate::model::Reaction {
-                    sender: "someone".into(),
-                    from_me: false,
-                    emoji: "❤️".into(),
-                });
-                for _ in 0..2 {
-                    let mut output = ctx.run_ui(
-                        egui::RawInput {
-                            screen_rect: Some(Rect::from_min_size(
-                                egui::Pos2::ZERO,
-                                vec2(600.0, 400.0),
-                            )),
-                            ..Default::default()
-                        },
-                        |ui| {
-                            let body = bubble(
-                                ui,
-                                view,
-                                &message,
-                                None,
-                                RunPlace {
-                                    sender_hue: None,
-                                    show_timestamp: true,
-                                    show_sender: false,
-                                    show_avatar: false,
-                                    tailed: true,
-                                    overlap_previous: None,
-                                },
-                                &mut Vec::new(),
-                            )
-                            .unwrap();
-                            let reaction = ui
-                                .ctx()
-                                .data(|d| {
-                                    d.get_temp::<Rect>(
-                                        bubble_id(&message.chat, &message.id)
-                                            .with(("reaction", "❤️")),
-                                    )
-                                })
-                                .unwrap();
-                            assert!(
-                                reaction.top() >= body.rect.bottom() + 1.0,
-                                "reaction must not cover any bubble content"
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0))),
+                    ..Default::default()
+                };
+                let mut bodies = Vec::new();
+                let mut chips = Vec::new();
+                for reacted in [false, true] {
+                    let mut message = message.clone();
+                    if reacted {
+                        message.reactions.push(crate::model::Reaction {
+                            sender: "someone".into(),
+                            from_me: false,
+                            emoji: "❤️".into(),
+                        });
+                    }
+                    let mut output = ctx.run_ui(input.clone(), |ui| {
+                        let body = bubble(
+                            ui,
+                            view,
+                            &message,
+                            None,
+                            RunPlace {
+                                sender_hue: None,
+                                show_timestamp: true,
+                                show_sender: false,
+                                show_avatar: false,
+                                tailed: true,
+                                overlap_previous: None,
+                            },
+                            &mut Vec::new(),
+                        )
+                        .unwrap();
+                        bodies.push(body.rect);
+                        if reacted {
+                            chips.push(
+                                ui.ctx()
+                                    .data(|d| {
+                                        d.get_temp::<Rect>(
+                                            bubble_id(&message.chat, &message.id)
+                                                .with(("reaction", "❤️")),
+                                        )
+                                    })
+                                    .unwrap(),
                             );
-                            assert!(reaction.bottom() > body.rect.bottom());
-                            assert!(
-                                (reaction.right() - body.rect.right()).abs() < 2.0,
-                                "right edge, independent of direction: {reaction:?} {body:?}"
-                            );
-                        },
-                    );
+                        }
+                    });
                     output.textures_delta.clear();
                 }
+                let (plain, reacted) = (bodies[0], bodies[1]);
+                let chip = chips[0];
+                assert!(
+                    (reacted.height() - plain.height() - GIVEN_REACTION_TUCK).abs() < 0.5,
+                    "a reacted bubble grows exactly the padding its chip tucks into: {plain:?} -> {reacted:?}"
+                );
+                assert!(
+                    (chip.top() - plain.bottom()).abs() < 2.0,
+                    "the chip crosses the edge only into the grown padding, never over content: {chip:?} vs plain {plain:?}"
+                );
+                assert!(chip.bottom() > reacted.bottom());
+                assert!(
+                    (chip.right() - reacted.right()).abs() < 2.0,
+                    "right edge, independent of direction: {chip:?} {reacted:?}"
+                );
             }
+        });
+    }
+
+    #[test]
+    fn attached_chips_have_bubble_tone_fill_and_chat_ring() {
+        with_still_view(|view| {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut message = crate::archive::tests::message(&view.chat.id, "chip-skin", 0, false);
+            message.reactions = vec![
+                crate::model::Reaction {
+                    sender: "them".into(),
+                    from_me: false,
+                    emoji: "❤️".into(),
+                },
+                crate::model::Reaction {
+                    sender: "another".into(),
+                    from_me: false,
+                    emoji: "👍".into(),
+                },
+            ];
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.horizontal_wrapped(|ui| reactions(ui, view, &message, &mut Vec::new()));
+            });
+            let fills = output
+                .shapes
+                .iter()
+                .filter(|shape| {
+                    matches!(
+                        &shape.shape,
+                        egui::Shape::Rect(rect) if rect.fill == view.palette.bubble_in
+                    )
+                })
+                .count();
+            assert_eq!(fills, 2, "every chip is the bubble's own tone");
+            let rings = output
+                .shapes
+                .iter()
+                .filter(|shape| {
+                    matches!(
+                        &shape.shape,
+                        egui::Shape::Rect(rect) if rect.fill == Color32::TRANSPARENT
+                            && rect.stroke.color == view.chat_background
+                            && rect.stroke.width == GIVEN_REACTION_RING
+                    )
+                })
+                .count();
+            assert_eq!(rings, 2, "every chip is ringed with the chat background");
+            output.textures_delta.clear();
         });
     }
 
@@ -18139,7 +18359,8 @@ mod tests {
                             .size(),
                     );
                 });
-                let tint = view.palette.accent.gamma_multiply(0.18);
+                let tint =
+                    theme::tinted_strength(view.palette.bubble_in, view.palette.accent, 0.30);
                 let marked = output
                     .shapes
                     .iter()
@@ -18302,6 +18523,7 @@ mod tests {
             transcriber: None,
             transcription_account: "test",
             palette: Palette::dark(),
+            chat_background: Palette::dark().chat,
             locale: app.locale,
             chat: &chat,
             me: None,
