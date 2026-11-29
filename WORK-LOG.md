@@ -2105,3 +2105,14 @@ execution window; native tests/captures are the gate, not claimed passed.
 Own review traced account switching, source lock changes, closure, empty
 query, replaced query, cursor collisions and global/single-chat consumers.
 No merge/version/release. Native capture evidence follows CI.
+
+## 2026-11-30 Linked search label reduction
+
+Owner feedback after screenshots: too much labeling. Removed entire scope /
+backend line, page count and sentence-style progress, explanatory partial /
+index paragraph, and per-hit network prefixes. Pending UI is a small spinner,
+plain completed/total count and Stop. Retry is just Retry. Stop status is
+Stopped. Timestamps, snippets, exact hit jump and actual error/retry route
+remain. No explanatory replacement/tooltips added. Production demo cargo check
+and fmt/diff check pass. Fresh native dark/light captures required. Previous
+ready head no longer applies, no merge without new exact-head approval.

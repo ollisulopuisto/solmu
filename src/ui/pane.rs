@@ -357,32 +357,12 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
         return;
     }
     if !app.linked_search_members.is_empty() {
-        ui.label(crate::i18n::gettext(
-            app.locale,
-            "All linked sources · Beeper API search",
-        ));
-        if let Some((done, total, pages)) = app.linked_search_progress {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    crate::i18n::gettext(
-                        app.locale,
-                        "Searched {done} of {total} chats · {pages} pages",
-                    )
-                    .replace("{done}", &done.to_string())
-                    .replace("{total}", &total.to_string())
-                    .replace("{pages}", &pages.to_string()),
-                );
-                if app.chat_search_pending
-                    && ui
-                        .button(crate::i18n::gettext(app.locale, "Stop"))
-                        .clicked()
-                {
-                    app.actions.push(Action::StopLinkedSearch);
-                }
-            });
-        } else if app.chat_search_pending {
+        if app.chat_search_pending {
             ui.horizontal(|ui| {
-                ui.label(crate::i18n::gettext(app.locale, "Searching linked chats…"));
+                theme::spinner(ui, 14.0, palette.secondary);
+                if let Some((done, total, _)) = app.linked_search_progress {
+                    ui.label(format!("{done}/{total}"));
+                }
                 if ui
                     .button(crate::i18n::gettext(app.locale, "Stop"))
                     .clicked()
@@ -394,19 +374,14 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
         if !app.chat_search_pending
             && app.chat_search_truncated
             && ui
-                .button(crate::i18n::gettext(app.locale, "Retry linked search"))
+                .button(crate::i18n::gettext(app.locale, "Retry"))
                 .clicked()
         {
             app.actions
                 .push(Action::ChatSearch(app.chat_search.clone()));
         }
-        if app.chat_search_pending || app.chat_search_truncated {
-            ui.label(crate::i18n::gettext(
-                app.locale,
-                "Results are partial. Search uses Beeper's index, not the full remote history.",
-            ));
-        }
     }
+
     // Local caps are independent of backend pagination. Show this before
     // empty/error returns too, since oversized files can leave no visible hit.
     if !app.chat_search.trim().is_empty()
@@ -777,15 +752,6 @@ fn hit_row(
         util::chat_stamp(app.locale, hit.timestamp)
     } else {
         String::new()
-    };
-    let stamp = if !app.linked_search_members.is_empty() {
-        let source = app
-            .chat(&hit.chat)
-            .map(|chat| chat.backend_account.as_deref().unwrap_or("Beeper"))
-            .unwrap_or("Beeper");
-        format!("{source} · {stamp}")
-    } else {
-        stamp
     };
     // The preview comes from the line the query matched: the archive searches
     // the whole text, so a hit on a later line would otherwise preview a first

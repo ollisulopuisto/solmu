@@ -13733,10 +13733,8 @@ impl App {
                 self.linked_search_request = self.linked_search_request.wrapping_add(1);
                 self.chat_search_pending = false;
                 self.chat_search_truncated = true;
-                self.beeper_chat_search_error = Some(
-                    crate::i18n::gettext(self.locale, "Search stopped. Results are partial.")
-                        .into_owned(),
-                );
+                self.beeper_chat_search_error =
+                    Some(crate::i18n::gettext(self.locale, "Stopped").into_owned());
             }
             Action::ChatSearchMore => {
                 if !self.linked_search_members.is_empty() {
