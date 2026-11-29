@@ -16454,7 +16454,7 @@ mod tests {
             if native {
                 app.apply(Action::MenuCommand("chat-quote-reply".into()), &ctx);
             } else {
-                let _ = ctx.run_ui(
+                let mut output = ctx.run_ui(
                     egui::RawInput {
                         events: vec![egui::Event::Key {
                             key: Key::R,
@@ -16467,6 +16467,7 @@ mod tests {
                     },
                     |ui| super::super::keys::handle(&mut app, ui.ctx()),
                 );
+                output.textures_delta.clear();
             }
             if revoked {
                 assert!(app.actions.is_empty());
