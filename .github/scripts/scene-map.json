@@ -54,10 +54,10 @@
     "draft-clear-recovery,light",
     "draft-clear-countdown,dark",
     "draft-clear-countdown,light",
-    "settings-search=Notifications",
-    "settings-search=Appearance",
-    "settings-search=Accounts",
-    "settings-search=Local"
+    "preferences-fixture,settings-search=Notifications,dark",
+    "preferences-fixture,settings-search=Appearance,dark",
+    "preferences-fixture,settings-search=Accounts,dark",
+    "preferences-fixture,settings-search=Local,dark"
   ],
   "modules": {
     "src/a11y.rs": {
@@ -739,10 +739,10 @@
       "coverage": [
         "settings-search=voice",
         "whisper-setup",
-        "settings-search=Notifications",
-        "settings-search=Appearance",
-        "settings-search=Accounts",
-        "settings-search=Local"
+        "preferences-fixture,settings-search=Notifications,dark",
+        "preferences-fixture,settings-search=Appearance,dark",
+        "preferences-fixture,settings-search=Accounts,dark",
+        "preferences-fixture,settings-search=Local,dark"
       ],
       "reason": "ui::main_view dispatches show only on Page::Settings, wallpaper_show only Page::Wallpaper. Gallery settings fixtures plus unconditional before/after settings-about captures. No settings page in other fixtures."
     },
@@ -1222,21 +1222,21 @@
       "fixture": "draft-clear-countdown",
       "review": "Cleared text with new composer text and active10second expiry. Thin progress line only, no numeric tick; no automatic draft creation. Full gallery retained."
     },
-    "settings-search=Notifications": {
-      "fixture": "settings-search",
-      "review": "Real Preferences page selected by apply_flags settings-search prefix; captures actual settings widgets and model, not a standalone control harness."
+    "preferences-fixture,settings-search=Notifications,dark": {
+      "fixture": "preferences-fixture",
+      "review": "Seed existing networks_sample inventory so real Accounts and Local AI settings are available; dark appearance matches approved sketches."
     },
-    "settings-search=Appearance": {
-      "fixture": "settings-search",
-      "review": "Real Preferences page selected by apply_flags settings-search prefix; captures actual settings widgets and model, not a standalone control harness."
+    "preferences-fixture,settings-search=Appearance,dark": {
+      "fixture": "preferences-fixture",
+      "review": "Seed existing networks_sample inventory so real Accounts and Local AI settings are available; dark appearance matches approved sketches."
     },
-    "settings-search=Accounts": {
-      "fixture": "settings-search",
-      "review": "Real Preferences page selected by apply_flags settings-search prefix; captures actual settings widgets and model, not a standalone control harness."
+    "preferences-fixture,settings-search=Accounts,dark": {
+      "fixture": "preferences-fixture",
+      "review": "Seed existing networks_sample inventory so real Accounts and Local AI settings are available; dark appearance matches approved sketches."
     },
-    "settings-search=Local": {
-      "fixture": "settings-search",
-      "review": "Real Preferences page selected by apply_flags settings-search prefix; captures actual settings widgets and model, not a standalone control harness."
+    "preferences-fixture,settings-search=Local,dark": {
+      "fixture": "preferences-fixture",
+      "review": "Seed existing networks_sample inventory so real Accounts and Local AI settings are available; dark appearance matches approved sketches."
     }
   }
 }

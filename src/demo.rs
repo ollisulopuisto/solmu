@@ -3779,6 +3779,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.typing.clear();
                 app.scroll_to_bottom = true;
             }
+            "preferences-fixture" => {
+                networks_sample(app);
+                app.page = Page::Settings;
+            }
             "settings" => app.page = Page::Settings,
             choice if choice.starts_with("settings-search=") => {
                 app.page = Page::Settings;
