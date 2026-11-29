@@ -39,8 +39,28 @@ permissions:
 
 # Copilot Triage's own workflow does the rest, and updates with its v0 tag.
 jobs:
-  triage:
+  credentials:
     if: github.event_name == 'workflow_dispatch' || github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      # Use trusted default-branch code for pull_request_target events.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Check credential availability
+        id: check
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+        run: bash contrib/triage-auth-preflight.sh
+
+  triage:
+    needs: credentials
+    if: needs.credentials.outputs.configured == 'true'
     uses: crmne/copilot-triage/.github/workflows/assess.yml@v0
     secrets: inherit
     with:
