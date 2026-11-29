@@ -1915,6 +1915,19 @@ the deleted-item Undo on successful send, before sent_removals is eventually
 cleared, so Undo cannot resurrect a sent draft. Added that exact transition;
 19local state tests pass. Fresh CI remains required after this change.
 
+## Bubble URL labels and preview settings,29November
+
+Bridge bare-hostname links now paint their explicit HTTP/HTTPS destination on
+one visible label. The source and copy/export paths retain the address;
+unrelated targets, paths and explicit scheme differences are not hidden.
+Local preview cards offer their Privacy shortcut once per message rather
+than once per URL. No preview consent/network policy or stored content changes.
+Traced markup parse/display/links, click-target layout, bridge mapping and
+preview fetch consumers. Added scheme/target regression and two-card rendered
+label-count test. Main c91bf60 and open498/499 plus recently closed PRs checked
+for overlap. Local lib clippy, fmt/diff and23selector tests pass; full native
+test checking exceeds local bounded compilation without diagnostics. Runtime
+tests and before/after demo captures still owed via native CI. No merge.
 ## Hover routes in tight reply stacks,29November
 
 A fixed eight-pixel approach above the chain can overlap an adjacent bubble's

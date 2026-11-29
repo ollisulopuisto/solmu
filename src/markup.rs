@@ -1712,6 +1712,36 @@ fn display_spans(spans: Vec<Span>) -> Vec<Span> {
 }
 
 fn named_link_line(mut line: Vec<Span>) -> Vec<Span> {
+    // Address labels can occur in the middle of prose, several times on
+    // one line. Resolve each exact label/target pair before title handling.
+    let mut i = 0;
+    while i + 3 < line.len() {
+        let pair = line[i].link.as_ref().and_then(|_| {
+            let target = line[i + 2].link.as_deref()?;
+            let resource = target.split(['?', '#']).next()?;
+            let bare = resource
+                .strip_prefix("https://")
+                .or_else(|| resource.strip_prefix("http://"))?;
+            let label = line[i].text.as_str();
+            (line[i + 1].text == " ("
+                && line[i + 3].text.starts_with(')')
+                && !line[i].mono
+                && !label.contains(['?', '#'])
+                && (label.trim_end_matches('/') == resource.trim_end_matches('/')
+                    || (!label.contains("://")
+                        && label.trim_end_matches('/') == bare.trim_end_matches('/'))))
+            .then(|| target.to_owned())
+        });
+        if let Some(target) = pair {
+            line[i].link = Some(target);
+            line[i + 3].text.remove(0);
+            line.drain(i + 1..i + 3);
+            if line[i + 1].text.is_empty() {
+                line.remove(i + 1);
+            }
+        }
+        i += 1;
+    }
     let n = line.len();
     if n < 3 || line[n - 1].text != ")" {
         return line;
@@ -2530,6 +2560,52 @@ mod tests {
     }
 
     #[test]
+    fn bare_bridge_url_labels_keep_the_explicit_scheme_once() {
+        for (label, target) in [
+            ("messenger.com", "http://messenger.com"),
+            ("facebook.com", "http://facebook.com"),
+            ("example.com/path", "https://example.com/path?q=one_two"),
+        ] {
+            let source = format!("{label} ({target})");
+            let spans = display_spans(parse(&source, &[]));
+            assert_eq!(
+                spans.iter().map(|s| s.text.as_str()).collect::<String>(),
+                label
+            );
+            assert!(spans.iter().all(|s| s.link.as_deref() == Some(target)));
+            assert_eq!(links(&source), vec![target]);
+            assert_eq!(
+                plain(&source, &[]),
+                source,
+                "copy/export preserves the target"
+            );
+        }
+        let prose = "visit messenger.com (http://messenger.com), then facebook.com (http://facebook.com) now";
+        let spans = display_spans(parse(prose, &[]));
+        assert_eq!(
+            spans.iter().map(|s| s.text.as_str()).collect::<String>(),
+            "visit messenger.com, then facebook.com now"
+        );
+        assert_eq!(
+            links(prose),
+            vec!["http://messenger.com", "http://facebook.com"]
+        );
+        for source in [
+            "example.com (http://other.com)",
+            "https://example.com (http://example.com)",
+            "example.com/a (http://example.com/b)",
+        ] {
+            assert_eq!(
+                display_spans(parse(source, &[]))
+                    .iter()
+                    .map(|s| s.text.as_str())
+                    .collect::<String>(),
+                source
+            );
+        }
+    }
+
+    #[test]
     fn wrapped_clean_url_label_uses_the_full_target_on_every_character() {
         let ctx = egui::Context::default();
         let target = "https://www.instagram.com/reel/DemoReel/?id=123_456&is_sponsored=false";
@@ -2596,11 +2672,19 @@ mod tests {
                 "copy/export retains both original addresses"
             );
         }
+        let prose = "See https://example.com/a (https://example.com/a?tracking=1) now";
+        assert_eq!(
+            display_spans(parse(prose, &[]))
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<String>(),
+            "See https://example.com/a now"
+        );
+        assert_eq!(links(prose), vec!["https://example.com/a?tracking=1"]);
         for source in [
             "https://example.com/a (https://example.com/b?tracking=1)",
             "https://example.com/a (https://other.example.com/a?tracking=1)",
             "https://example.com/a?q=one (https://example.com/a?q=two)",
-            "See https://example.com/a (https://example.com/a?tracking=1)",
             "https://example.com/a\n(https://example.com/a?tracking=1)",
             "`https://example.com/a` (https://example.com/a?tracking=1)",
         ] {
