@@ -40,8 +40,8 @@ if [ ! -f "$CONFIG_DIR/scheduler-token" ]; then
 fi
 chmod 600 "$CONFIG_DIR/scheduler-token"
 
-# 4. systemd user unit (the repo's solmu-scheduler.service).
-cp "$REPO_ROOT/contrib/send-later/solmu-scheduler.service" "$UNIT_DIR/solmu-scheduler.service"
+# 4. Install the shipped legacy-named unit under the current service name.
+cp "$REPO_ROOT/contrib/send-later/zapfast-scheduler.service" "$UNIT_DIR/solmu-scheduler.service"
 systemctl --user daemon-reload
 systemctl --user enable --now solmu-scheduler
 echo "Running. For it to survive logout: loginctl enable-linger \"$USER\" (needs your OK on a shared host)."
