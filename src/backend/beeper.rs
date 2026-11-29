@@ -6901,15 +6901,29 @@ fn hydrated_feed_message(entry: &serde_json::Value) -> bool {
             .and_then(|value| value.as_str())
             .is_some_and(|text| !text.is_empty())
     };
+    // isSender must be an explicit boolean: a partial own-message upsert
+    // that omits it would map from_me to false, flipping an outgoing
+    // message to incoming and notifying for the user's own send. The
+    // timestamp must parse, or the message would sort at 0, ahead of the
+    // whole transcript.
+    let valid_timestamp = object
+        .get("timestamp")
+        .and_then(|value| value.as_str())
+        .is_some_and(|ts| jiff::Timestamp::from_str(ts).is_ok());
+    let explicit_sender = object
+        .get("isSender")
+        .and_then(|value| value.as_bool())
+        .is_some();
     let has_content = non_empty("text")
         || object
             .get("attachments")
             .and_then(|value| value.as_array())
             .is_some_and(|items| !items.is_empty());
     non_empty("id")
-        && non_empty("timestamp")
         && non_empty("senderID")
         && non_empty("type")
+        && valid_timestamp
+        && explicit_sender
         && has_content
 }
 
@@ -11257,6 +11271,71 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, Event::ChatPreview { .. }))
         );
+    }
+
+    #[test]
+    fn a_feed_entry_without_is_sender_falls_back_to_polling() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let mut applied = HashSet::new();
+        // A partial own-message upsert can omit isSender; mapping it would
+        // flip an outgoing message to incoming and could wrongly notify.
+        let mut missing = feed_entry("m1", "feed-chat", "hello");
+        missing.as_object_mut().unwrap().remove("isSender");
+        assert!(!apply_feed_messages(
+            &api,
+            &chat,
+            vec![missing],
+            true,
+            &mut applied,
+            &emit
+        ));
+        // A non-boolean isSender is no better.
+        let mut wrong_type = feed_entry("m2", "feed-chat", "hello");
+        wrong_type["isSender"] = serde_json::json!("false");
+        assert!(!apply_feed_messages(
+            &api,
+            &chat,
+            vec![wrong_type],
+            true,
+            &mut applied,
+            &emit
+        ));
+        assert!(applied.is_empty());
+        assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_feed_entry_with_an_unparseable_timestamp_falls_back_to_polling() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let mut applied = HashSet::new();
+        // A timestamp that does not parse would sort the message at 0,
+        // ahead of the whole transcript.
+        let mut entry = feed_entry("m1", "feed-chat", "hello");
+        entry["timestamp"] = serde_json::json!("not-a-time");
+        assert!(!apply_feed_messages(
+            &api,
+            &chat,
+            vec![entry],
+            true,
+            &mut applied,
+            &emit
+        ));
+        assert!(applied.is_empty());
+        assert!(events.lock().unwrap().is_empty());
     }
 
     #[test]
