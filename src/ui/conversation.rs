@@ -11497,6 +11497,20 @@ fn album_tile(
                 message: message.id.clone(),
             });
         }
+    } else if media.path.is_none()
+        && ui.is_rect_visible(rect)
+        && matches!(media.state, MediaState::Idle)
+        && auto_download_allowed(media, false, view.auto_download)
+    {
+        // Albums bypass the single-media widget. Match its automatic download
+        // policy per visible member, including our own synced media, which
+        // incoming-only background prefetch excludes. A manual click wins.
+        actions.push(Action::Download {
+            manual: false,
+            card: None,
+            chat: message.chat.clone(),
+            message: message.id.clone(),
+        });
     }
     ui.ctx()
         .data_mut(|data| data.insert_temp(album_tile_id(&view.chat.id, &message.id), rect));
@@ -17918,6 +17932,92 @@ mod tests {
             Some(&worker),
             true,
         );
+    }
+
+    #[test]
+    fn visible_album_tiles_start_each_eligible_member_automatically() {
+        with_still_view(|view| {
+            for auto_download in [false, true] {
+                let view = &View {
+                    auto_download,
+                    ..*view
+                };
+                let ctx = egui::Context::default();
+                crate::theme::install(&ctx);
+                let mut messages: Vec<_> = (0..2)
+                    .map(|index| {
+                        let mut m =
+                            crate::archive::tests::message("album-chat", "pending", 0, false);
+                        m.id = format!("album-auto-{index}");
+                        m.content = Content::Image {
+                            caption: None,
+                            motion: None,
+                            media: Media {
+                                album: Some("album".into()),
+                                mime: "image/jpeg".into(),
+                                size: 1000,
+                                width: Some(100),
+                                height: Some(100),
+                                path: None,
+                                state: MediaState::Idle,
+                            },
+                        };
+                        m
+                    })
+                    .collect();
+                // Include our own synced image: incoming-only prefetch does not cover it.
+                messages[1].from_me = true;
+                for state in [
+                    MediaState::Downloading,
+                    MediaState::Failed("do not retry".into()),
+                ] {
+                    let mut excluded = messages[0].clone();
+                    excluded.content.media_mut().unwrap().state = state;
+                    messages.push(excluded);
+                }
+                let mut oversized = messages[0].clone();
+                oversized.content.media_mut().unwrap().size = u64::MAX;
+                messages.push(oversized);
+                let mut cached = messages[0].clone();
+                cached.content.media_mut().unwrap().path = Some(PathBuf::from("cached.jpg"));
+                messages.push(cached);
+                let mut actions = Vec::new();
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    for (index, message) in messages.iter().enumerate() {
+                        album_tile(
+                            ui,
+                            view,
+                            message,
+                            vec2(100.0, 100.0),
+                            0,
+                            index,
+                            &mut actions,
+                        );
+                    }
+                });
+                output.textures_delta.clear();
+                let ids: Vec<_> = actions
+                    .iter()
+                    .filter_map(|action| match action {
+                        Action::Download {
+                            manual: false,
+                            card: None,
+                            message,
+                            ..
+                        } => Some(message.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(
+                    ids,
+                    if auto_download {
+                        vec!["album-auto-0", "album-auto-1"]
+                    } else {
+                        vec![]
+                    }
+                );
+            }
+        });
     }
 
     #[test]
