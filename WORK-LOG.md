@@ -1889,3 +1889,24 @@ Own review traced send completion through draft acknowledgements: invalidate
 the deleted-item Undo on successful send, before sent_removals is eventually
 cleared, so Undo cannot resurrect a sent draft. Added that exact transition;
 19local state tests pass. Fresh CI remains required after this change.
+
+## Preferences P1-P4 grid,29November
+
+Implements the approved sketches:720point column, shared label/control rows,
+32point controls,12point row padding, shared type/spacing rules, compact Accounts
+table with technical identity on hover and per-account backgrounds in Appearance.
+Local AI and Voice notes use concise controls without their long introductions.
+Translation strings use gettext calls; no generated catalogs. No network-policy,
+model install, account key or settings serialization changes. Existing profile
+draft logic retained. Media tool errors remain available on hover.
+
+Own pre-push review traced each moved account setting through SettingsChanged,
+stable account widget IDs, section search and theme picker tests; translation
+request remains click-only and local engine availability gating is retained.
+No new dependencies. Main c91bf60, all open498-501 and recent merged PRs checked
+for overlap; this shares widgets but does not touch code-copy/link routes.
+Lib check/clippy,fmt/diff,23selector and13workflow tests pass. Isolated native
+egui harness runs both shared-grid tests; it caught/fixed test texture cleanup.
+Actual shared-row pixels inspected with synthetic labels/controls. That is
+not a full-app demo capture:Accounts and narrow-window interactions plus full
+app tests/screenshots remain owed through native CI. No merge or DMG.

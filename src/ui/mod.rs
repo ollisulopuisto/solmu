@@ -36,6 +36,7 @@ mod reply_tail;
 pub(crate) mod reply_threads;
 pub(crate) mod send_later;
 pub mod settings;
+pub(crate) mod settings_grid;
 pub mod switcher;
 mod transcript_text;
 pub mod update;

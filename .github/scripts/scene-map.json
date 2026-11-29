@@ -818,6 +818,10 @@
     "src/write_journal.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
+    },
+    "src/ui/settings_grid.rs": {
+      "coverage": "full",
+      "reason": "Shared settings layout: all gallery scenes retained until native visual verification."
     }
   },
   "contracts": {
@@ -994,7 +998,8 @@
     "src/write_api.rs": "3c278bbd0e14e85f18cad28c49b5ec7e05205e8ea2874ff8d135afb6b316c140",
     "src/write_grants.rs": "2902dab3636f495e99bbc35f97c4d5245b33111c729bc618e1ce9cd32b224afd",
     "src/write_journal.rs": "e9f7187146dee44c1e49e2534f217a91258f381347a9fec8ab9d49a2a3d89d9f",
-    "Cargo.toml": "54e3b5f12e7cd5c28f9aac7a793dff6ac313a3f4a96c594db139dc27dd51a615"
+    "Cargo.toml": "54e3b5f12e7cd5c28f9aac7a793dff6ac313a3f4a96c594db139dc27dd51a615",
+    "src/ui/settings_grid.rs": "d4c49767349eda2fb630f5862a256d149593e8fc203932f7076be11ca2455b74"
   },
   "scene_reviews": {
     "translation-review,dark": {
