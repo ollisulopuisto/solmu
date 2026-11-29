@@ -7899,7 +7899,8 @@ mod tests {
             );
             let phone = phone_links[0];
             let phone_last = *phone_links.last().unwrap();
-            let previous = crate::ui::focus::control(&ctx, crate::ui::focus::Stop::Emoji).unwrap();
+            // The overflow button is the stop before the transcript's phone links.
+            let previous = crate::ui::focus::control(&ctx, crate::ui::focus::Stop::More).unwrap();
             let next = crate::ui::focus::control(&ctx, crate::ui::focus::Stop::ChatSearch).unwrap();
             let open_menu =
                 |app: &mut App, from: egui::Id, target: egui::Id, tab: egui::Modifiers| {
@@ -24622,6 +24623,18 @@ mod tests {
         let ctx = egui::Context::default();
         app.attach(&ctx);
         render(&mut app, &ctx);
+        for _ in 0..3 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        // The drafts icon shows only while a draft is saved.
+        app.draft_shelves_loaded = true;
+        let saved_in = app.open_chat.clone().expect("a chat is open");
+        let saved = app.draft_states.entry(saved_in).or_default();
+        saved.loaded = true;
+        saved.shelf = vec![crate::draft_state::Parked {
+            id: 1,
+            text: "A saved draft".into(),
+        }];
         for _ in 0..3 {
             frame_sized(&mut app, &ctx, 780.0, Vec::new());
         }

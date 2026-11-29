@@ -1939,10 +1939,10 @@ pub(crate) fn composer_with_capabilities(
             let view_once_width = if view_once { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
             let schedule_kind = schedule_indicator(app, chat);
             let schedule_width = if schedule_kind.is_some() { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
-            // Send options sit against Send and exist only for a message
-            // that could be sent: an empty field has nothing to delay.
-            let later_visible = app.editing.is_none() && super::send_later::enabled(app);
-            let later_width = if later_visible {
+            // Send options sit against Send. Their slot is always kept, drawn
+            // or not, so the field keeps its width when the first character
+            // arrives a frame after the row was laid out.
+            let later_width = if app.editing.is_none() {
                 super::send_later::width(ui.ctx()) + ui.spacing().item_spacing.x
             } else { 0.0 };
             // Infrequent actions share one overflow button. While the

@@ -141,6 +141,8 @@ pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool) {
         self::open(ui.ctx(), app, chat);
     }
     if !enabled {
+        // An empty field has nothing to delay: keep the slot, draw nothing.
+        ui.add_space(SEND_OPTIONS_EDGE);
         return;
     }
     let expanded = egui::Popup::is_id_open(ui.ctx(), popup_id());
