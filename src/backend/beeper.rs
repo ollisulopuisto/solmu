@@ -3154,7 +3154,19 @@ pub(crate) fn plain_rich_text(raw: &str) -> String {
                 || ["<li", "</li", "<ul", "</ul", "<ol", "</ol"]
                     .iter()
                     .any(|tag| rest.to_ascii_lowercase().starts_with(tag)));
-        if blocked.is_some() || list_source_indent {
+        // Block tags already contributed the paragraph separator. Pretty-printed
+        // bridge HTML may put source newlines/indentation between those tags;
+        // rendering that whitespace as content adds a second set of blank rows.
+        // Do not normalize actual text, hard breaks, or preformatted code.
+        let paragraph_source_indent = !in_pre
+            && run.trim().is_empty()
+            && out.ends_with("\n\n")
+            && ["<p", "<div"].iter().any(|name| {
+                rest.get(..name.len())
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
+                    && rest[name.len()..].starts_with(|c: char| c == '>' || c.is_ascii_whitespace())
+            });
+        if blocked.is_some() || list_source_indent || paragraph_source_indent {
             continue;
         }
         let chars: Vec<_> = run.chars().collect();
@@ -9245,6 +9257,31 @@ mod tests {
         assert_eq!(plain_rich_text("<p>one</p><p>two</p>"), "one\n\ntwo");
         assert_eq!(plain_rich_text("<p>one<br>two</p>"), "one\ntwo");
     }
+    #[test]
+    fn rich_html_source_indent_does_not_add_paragraph_rows() {
+        for separator in ["\n", "\r\n", "\n    ", "\n\n"] {
+            let html = format!(
+                "<p>First paragraph.</p>{separator}<p>Second paragraph.</p>{separator}<p>Third paragraph.</p>"
+            );
+            assert_eq!(
+                plain_rich_text(&html),
+                "First paragraph.\n\nSecond paragraph.\n\nThird paragraph."
+            );
+        }
+        assert_eq!(
+            plain_rich_text("<div>First</div>\n  <div>Second</div>"),
+            "First\n\nSecond"
+        );
+        // Real in-paragraph whitespace and preformatted blank lines survive.
+        assert_eq!(plain_rich_text("<p>First\n\nSecond</p>"), "First\n\nSecond");
+        assert_eq!(
+            plain_rich_text("<pre>first\n\nthird</pre>"),
+            "```\nfirst\n\nthird\n```"
+        );
+        assert_eq!(plain_rich_text("First\n\n\nSecond"), "First\n\n\nSecond");
+        assert_eq!(plain_rich_text("<p>one<br>two</p>"), "one\ntwo");
+    }
+
     #[test]
     fn rich_html_keeps_breaks_inside_preformatted_code() {
         assert_eq!(
