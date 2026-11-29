@@ -12005,7 +12005,7 @@ fn rich_body(
 
 /// One Copy code button at the top right of each fenced code panel. The
 /// click copies the exact block contents, fences and prose excluded, and the
-/// label briefly swaps to Copied. Plain selection drags stay untouched.
+/// icon briefly swaps to a check. Plain selection drags stay untouched.
 fn copy_code_buttons(
     ui: &mut egui::Ui,
     view: &View<'_>,
@@ -12028,16 +12028,17 @@ fn copy_code_buttons(
         let copied_id = id.with(("copied", index));
         let copied_at: Option<std::time::Instant> = ui.ctx().data(|data| data.get_temp(copied_id));
         let copied = copied_at.is_some_and(|at| at.elapsed().as_secs_f32() < 1.2);
-        if copied {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(300));
+        if copied && let Some(at) = copied_at {
+            ui.ctx().request_repaint_after(
+                std::time::Duration::from_millis(1200).saturating_sub(at.elapsed()),
+            );
         }
         let label = if copied {
             crate::i18n::gettext(view.locale, "Copied")
         } else {
             crate::i18n::gettext(view.locale, "Copy code")
         };
-        let response = markup::put_copy_button(ui, panel, label.as_ref(), palette.accent);
+        let response = markup::put_copy_icon(ui, panel, label.as_ref(), palette.accent, copied);
         if response.clicked() {
             crate::transcript::copy_literal(ui.ctx(), block.text.clone());
             ui.ctx()
@@ -12408,6 +12409,7 @@ fn local_link_previews(
         return false;
     }
     let mut drawn = false;
+    let mut preferences = false;
     for url in markup::links(text)
         .into_iter()
         .filter(|url| url.starts_with("https://"))
@@ -12437,7 +12439,7 @@ fn local_link_previews(
             continue;
         }
         drawn = true;
-        let requested = state.is_some();
+        preferences |= state.is_some() && !view.auto_previews;
         ui.add_space(5.0);
         ui.push_id(("local-preview", &url), |ui| {
             ui.set_max_width(width);
@@ -12497,10 +12499,18 @@ fn local_link_previews(
                     }
                 }
             }
-            if requested && !view.auto_previews && ui.small_button(crate::i18n::gettext(view.locale, "Automatic previews in Preferences > Privacy")).clicked() {
-                actions.push(Action::LinkPreviewPreferences);
-            }
         });
+    }
+    // One settings affordance per message, not one under every URL card.
+    if preferences
+        && ui
+            .small_button(crate::i18n::gettext(
+                view.locale,
+                "Automatic previews in Preferences > Privacy",
+            ))
+            .clicked()
+    {
+        actions.push(Action::LinkPreviewPreferences);
     }
     drawn
 }
@@ -18008,6 +18018,68 @@ mod tests {
                 );
             }
         });
+    }
+
+    #[test]
+    fn several_local_previews_offer_preferences_once() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let worker = crate::preview_worker::Worker::new();
+        for url in ["https://example.com/one", "https://example.com/two"] {
+            worker.seed_fixture(
+                "test",
+                url,
+                crate::link_preview::Preview {
+                    title: Some("Synthetic preview".into()),
+                    description: None,
+                    image: None,
+                    no_store: false,
+                },
+            );
+        }
+        with_still_view_and(
+            |view| {
+                let message =
+                    crate::archive::tests::message("1@s.whatsapp.net", "previews", 0, false);
+                let mut actions = Vec::new();
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    assert!(local_link_previews(
+                        ui,
+                        view,
+                        &message,
+                        "https://example.com/one https://example.com/two",
+                        None,
+                        300.0,
+                        &mut actions
+                    ));
+                });
+                fn count(shape: &egui::Shape, label: &str) -> usize {
+                    match shape {
+                        egui::Shape::Text(text) => usize::from(text.galley.text() == label),
+                        egui::Shape::Vec(parts) => {
+                            parts.iter().map(|part| count(part, label)).sum()
+                        }
+                        _ => 0,
+                    }
+                }
+                let label = crate::i18n::gettext(
+                    view.locale,
+                    "Automatic previews in Preferences > Privacy",
+                );
+                assert_eq!(
+                    output
+                        .shapes
+                        .iter()
+                        .map(|shape| count(&shape.shape, &label))
+                        .sum::<usize>(),
+                    1
+                );
+                assert!(actions.is_empty(), "painting cached cards must not fetch");
+                output.textures_delta.clear();
+            },
+            Some(&worker),
+            true,
+        );
     }
 
     /// Runs `check` with a still view of one plain chat, as a footer test

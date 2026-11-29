@@ -53,7 +53,8 @@
     "draft-shelf-confirmed,light",
     "draft-clear-recovery,light",
     "draft-clear-countdown,dark",
-    "draft-clear-countdown,light"
+    "draft-clear-countdown,light",
+    "code-copy-preview"
   ],
   "modules": {
     "src/a11y.rs": {
@@ -1208,6 +1209,10 @@
     "draft-clear-countdown,light": {
       "fixture": "draft-clear-countdown",
       "review": "Cleared text with new composer text and active10second expiry. Thin progress line only, no numeric tick; no automatic draft creation. Full gallery retained."
+    },
+    "code-copy-preview": {
+      "fixture": "code-copy-preview",
+      "review": "Actual chat message with fenced Python code; normal native Copy control, no stand-in controls."
     }
   }
 }
