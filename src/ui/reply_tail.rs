@@ -25,6 +25,29 @@ pub fn chain_geometry(body: Rect, own: bool) -> Rect {
     Rect::from_min_size(pos2(x, body.top() - 36.0), vec2(30.0, 30.0))
 }
 
+/// Source handles point down from the right edge, opposite the incoming reply cue.
+/// Kept inside the body's horizontal span so narrow chats need no new gutter.
+pub fn source_chain_geometry(body: Rect) -> Rect {
+    Rect::from_min_size(
+        pos2(body.right() - 30.0, body.bottom() + 18.0),
+        vec2(30.0, 30.0),
+    )
+}
+
+pub fn paint_source(painter: &Painter, body: Rect, ink: Color32) {
+    let chain = source_chain_geometry(body);
+    let x = chain.center().x;
+    painter.line_segment(
+        [body.right_bottom(), pos2(x, body.bottom() + 12.0)],
+        Stroke::new(1.8, ink),
+    );
+    painter.line_segment(
+        [pos2(x, body.bottom() + 12.0), pos2(x, chain.center().y)],
+        Stroke::new(1.8, ink),
+    );
+    paint_chain(painter, chain.center(), ink);
+}
+
 /// Albums connect straight to their own tile top, with no filled side tail.
 pub fn album_connector(body: Rect, own: bool) -> [egui::Pos2; 2] {
     let chain = chain_geometry(body, own);
@@ -64,6 +87,10 @@ pub fn paint(painter: &Painter, body: Rect, own: bool, ink: Color32) {
     // second, differently shaped extension here.
     // Two interlocking links above the tail, with their own exact-source target.
     let centre = chain_geometry(body, own).center();
+    paint_chain(painter, centre, ink);
+}
+
+fn paint_chain(painter: &Painter, centre: egui::Pos2, ink: Color32) {
     let stroke = Stroke::new(1.6, ink.gamma_multiply(0.85));
     for offset in [-3.5, 3.5] {
         let link = Rect::from_center_size(centre + vec2(offset, -offset * 0.6), vec2(9.0, 13.0));
@@ -80,6 +107,20 @@ pub fn interact(ui: &mut egui::Ui, rect: Rect, id: egui::Id) -> egui::Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn source_handle_points_down_at_right_without_covering_body_or_next_row() {
+        for width in [40.0, 180.0] {
+            let body = Rect::from_min_size(pos2(80., 100.), vec2(width, 100.));
+            let source = source_chain_geometry(body);
+            assert_eq!(source.right(), body.right());
+            assert!(source.left() >= body.left());
+            assert!(source.top() > body.bottom());
+            assert!(source.bottom() <= body.bottom() + SLOT_HEIGHT);
+            assert!(!source.intersects(body));
+            assert!(!source.intersects(chain_geometry(body, false)));
+        }
+    }
+
     #[test]
     fn resting_stub_reaches_chain_and_fades_above_it() {
         let body = Rect::from_min_size(pos2(80., 100.), vec2(180., 100.));

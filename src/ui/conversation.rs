@@ -6417,10 +6417,7 @@ fn bubble(
     }
     // Reserve the chain slot before layout, not on hover, so neighbouring
     // messages and their media cannot be covered and hover never reflows.
-    if !in_thread_pass()
-        && album.is_none()
-        && (message.quoted.is_some() || super::reply_threads::has_replies(ui.ctx(), message))
-    {
+    if !in_thread_pass() && album.is_none() && message.quoted.is_some() {
         ui.add_space(super::reply_tail::SLOT_HEIGHT);
     }
     let mut response = None;
@@ -6537,6 +6534,16 @@ fn bubble(
                 );
                 let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(seam));
                 painter.add(shape.clone());
+            }
+            for member in album.unwrap_or(std::slice::from_ref(message)) {
+                if !super::reply_threads::has_replies(ui.ctx(), member)
+                    || in_thread_pass()
+                    || view.selecting
+                {
+                    ui.ctx().data_mut(|d| {
+                        d.remove::<Rect>(bubble_id(&member.chat, &member.id).with("source-quote"))
+                    });
+                }
             }
             // Every reaction belongs to its own message. Flow pills and the
             // timestamp together, wrapping rather than covering either one.
@@ -6672,6 +6679,20 @@ fn bubble(
                     ui.ctx()
                         .data_mut(|data| data.remove::<Rect>(footer_id(&last.chat, &last.id)));
                 }
+            }
+            // Source handles live below footer/reactions, never on top of either.
+            // Albums reserve a slot after each tile row in album_content instead.
+            if album.is_none()
+                && !in_thread_pass()
+                && !view.selecting
+                && !matches!(message.content, Content::Revoked)
+                && super::reply_threads::has_replies(ui.ctx(), message)
+                && let Some(body) = &response
+            {
+                let mut anchor = body.rect;
+                anchor.max.y = anchor.bottom().max(ui.cursor().top());
+                source_reply_chip(ui, view, message, anchor);
+                ui.add_space(super::reply_tail::SLOT_HEIGHT + 6.0);
             }
             if let Some(body) = &response {
                 let mut painted = body.clone();
@@ -7828,6 +7849,7 @@ fn bubble_frame(
         .data_mut(|data| data.insert_temp(bubble_id.with("paint-pass"), paint_pass));
     ui.ctx().data_mut(|data| {
         data.remove::<Rect>(bubble_id.with("quote"));
+
         if let Some(items) = album {
             for item in items {
                 data.remove::<Rect>(self::bubble_id(&item.chat, &item.id).with("quote"));
@@ -7844,7 +7866,7 @@ fn bubble_frame(
     {
         if let Some(items) = album {
             for item in items {
-                if (item.quoted.is_some() || super::reply_threads::has_replies(ui.ctx(), item))
+                if item.quoted.is_some()
                     && let Some((tile, _)) = tiles.iter().find(|(_, id)| id == &item.id)
                 {
                     // Each tile owns its chain directly above its own column.
@@ -7852,7 +7874,7 @@ fn bubble_frame(
                     quote_chip(ui, view, item, item.quoted.as_ref(), *tile, true, actions);
                 }
             }
-        } else if message.quoted.is_some() || super::reply_threads::has_replies(ui.ctx(), message) {
+        } else if message.quoted.is_some() {
             quote_chip(
                 ui,
                 view,
@@ -8559,6 +8581,52 @@ fn quoted_sender_name(view: &View<'_>, quoted: &crate::model::Quoted, you: &str)
         you.to_owned()
     } else {
         (view.names_or)(&quoted.sender, quoted.sender_name.as_deref())
+    }
+}
+
+/// An exact loaded source, not a reply count or a promise about unloaded history.
+fn source_reply_chip(ui: &mut egui::Ui, view: &View<'_>, message: &Message, body: Rect) {
+    let fill = if message.from_me {
+        view.palette.bubble_out
+    } else {
+        view.palette.bubble_in
+    };
+    let ink = theme::readable_on(
+        view.palette.window,
+        view.palette.raised_edge(fill),
+        view.palette.text,
+        3.0,
+    );
+    let rect = super::reply_tail::source_chain_geometry(body);
+    super::reply_tail::paint_source(ui.painter(), body, ink);
+    let id = bubble_id(&message.chat, &message.id);
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(id.with("source-quote"), rect);
+        // Preserve the existing root thread-entry target; a middle node keeps
+        // its original quote target as well as its new downward source target.
+        if message.quoted.is_none() {
+            d.insert_temp(id.with("quote"), rect);
+        }
+    });
+    let label = crate::i18n::gettext(view.locale, "Open thread · known loaded replies only");
+    let response = super::reply_tail::interact(
+        ui,
+        rect,
+        id.with(if message.quoted.is_none() {
+            "chain-open-thread"
+        } else {
+            "source-open-thread"
+        }),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .on_hover_text(label.as_ref());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_ref())
+    });
+    theme::reveal_focus(&response);
+    theme::focus_outline(ui, response.id, rect, 6.0);
+    if response.clicked() {
+        super::reply_threads::open_for_message(ui.ctx(), message);
     }
 }
 
@@ -11444,11 +11512,7 @@ fn album_content(
     for (row, chunk) in messages.chunks(columns).enumerate() {
         // A chain sits above its own tile. Reserve that space for each
         // media row, so a later row cannot place it over earlier media.
-        if !in_thread_pass()
-            && chunk.iter().any(|message| {
-                message.quoted.is_some() || super::reply_threads::has_replies(ui.ctx(), message)
-            })
-        {
+        if !in_thread_pass() && chunk.iter().any(|message| message.quoted.is_some()) {
             ui.add_space(super::reply_tail::SLOT_HEIGHT);
         }
         // An own bubble lays out right to left; the grid keeps reading order.
@@ -11472,6 +11536,21 @@ fn album_content(
                 }
             },
         );
+        if !in_thread_pass() && !view.selecting {
+            let mut source = false;
+            for message in chunk {
+                if !matches!(message.content, Content::Revoked)
+                    && super::reply_threads::has_replies(ui.ctx(), message)
+                    && let Some((body, _)) = tiles.iter().find(|(_, id)| id == &message.id)
+                {
+                    source_reply_chip(ui, view, message, *body);
+                    source = true;
+                }
+            }
+            if source {
+                ui.add_space(super::reply_tail::SLOT_HEIGHT + 6.0);
+            }
+        }
     }
 
     for message in messages {

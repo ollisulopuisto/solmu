@@ -2078,3 +2078,20 @@ latest instead of highlighted, then passed after the fix. Full shortcut/menu
 and hover route regression tests added. Local native test/check compilation
 exceeded the command window, so exact-head CI remains required. No UI styling,
 version bump, DMG or merge in this change.
+
+## 2026-11-29 Source-message downward reply handle
+
+Approved mirrored A: a quiet downward stem and chain at the source message's
+right edge, opposite the incoming reply marker. Existing upward reply glyph
+and exact-quote navigation remain. Reuse loaded-history exact chat/message
+reply index and thread-opening route; do not infer counts or fetch history.
+Ordinary source markers follow footer/reactions; albums reserve bottom slots
+per tile row. Both directions remain on a message that is also a reply.
+No markers inside thread view or while selecting. Checked main b405ed6,
+open #511-#521 and recent merges, no duplicate source-handle change; #514
+may need adjacent album conflict resolution when integrated. Review traced
+reply frame collection/routing, albums, footer/reaction flow and stale temp
+geometry. Production cargo check passes; 9 production reply-tail tests pass
+in isolation. Full native test compile exceeded local execution limits, not
+claimed passed. Native CI/captures remain required. Separate from compact
+footer proposal and version bump. No merge or release.
