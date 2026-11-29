@@ -6539,6 +6539,7 @@ fn bubble(
                 if !super::reply_threads::has_replies(ui.ctx(), member)
                     || in_thread_pass()
                     || view.selecting
+                    || matches!(member.content, Content::Revoked)
                 {
                     ui.ctx().data_mut(|d| {
                         d.remove::<Rect>(bubble_id(&member.chat, &member.id).with("source-quote"))
@@ -7849,7 +7850,6 @@ fn bubble_frame(
         .data_mut(|data| data.insert_temp(bubble_id.with("paint-pass"), paint_pass));
     ui.ctx().data_mut(|data| {
         data.remove::<Rect>(bubble_id.with("quote"));
-
         if let Some(items) = album {
             for item in items {
                 data.remove::<Rect>(self::bubble_id(&item.chat, &item.id).with("quote"));
@@ -8604,9 +8604,6 @@ fn source_reply_chip(ui: &mut egui::Ui, view: &View<'_>, message: &Message, body
         d.insert_temp(id.with("source-quote"), rect);
         // Preserve the existing root thread-entry target; a middle node keeps
         // its original quote target as well as its new downward source target.
-        if message.quoted.is_none() {
-            d.insert_temp(id.with("quote"), rect);
-        }
     });
     let label = crate::i18n::gettext(view.locale, "Open thread · known loaded replies only");
     let response = super::reply_tail::interact(
@@ -11639,6 +11636,10 @@ fn album_tile(
     _column: usize,
     actions: &mut Vec<Action>,
 ) -> Option<Rect> {
+    ui.ctx().data_mut(|d| {
+        d.remove::<Rect>(bubble_id(&message.chat, &message.id).with("source-quote"));
+    });
+
     let media = message.content.media()?;
     let (_, rect) = ui.allocate_space(size);
     // Membership can change as image bursts arrive or history is inserted.

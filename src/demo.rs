@@ -6760,7 +6760,7 @@ mod tests {
             }
             let id = bubble_id(chat, "refined-original");
             let rect = ctx
-                .data(|d| d.get_temp::<egui::Rect>(id.with("quote")))
+                .data(|d| d.get_temp::<egui::Rect>(id.with("source-quote")))
                 .expect("parent retains thread navigation");
             let before = ctx
                 .data(|d| d.get_temp::<egui::Rect>(footer_id(chat, "refined-original")))
