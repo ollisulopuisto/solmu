@@ -558,6 +558,9 @@ pub struct App {
     pub chat_search_truncated: bool,
     /// Whether an answer for the current query and day is still due.
     pub chat_search_pending: bool,
+    pub linked_search_request: u64,
+    pub linked_search_members: Vec<crate::merged::Member>,
+    pub linked_search_progress: Option<(usize, usize, usize)>,
     pub beeper_chat_search_error: Option<String>,
     /// The result the arrow keys have reached, if any.
     pub chat_search_selected: Option<usize>,
@@ -1693,6 +1696,9 @@ impl App {
             chat_search_memo: Default::default(),
             chat_search_truncated: false,
             chat_search_pending: false,
+            linked_search_request: 0,
+            linked_search_members: vec![],
+            linked_search_progress: None,
             beeper_chat_search_error: None,
             chat_search_selected: None,
             chat_search_day: None,
@@ -2113,6 +2119,10 @@ impl App {
         self.account_menu = false;
         // The info panel shows the previous account's chat and its listing.
         self.close_info();
+        self.backend.send(Command::StopLinkedSearch);
+        self.linked_search_request = self.linked_search_request.wrapping_add(1);
+        self.linked_search_members.clear();
+        self.linked_search_progress = None;
         self.chat_search_open = false;
         self.beeper_chat_search_error = None;
         self.chat_search.clear();
@@ -5777,6 +5787,41 @@ impl App {
                     self.refresh_info_media(&chat);
                 }
             }
+            Event::LinkedSearch {
+                request,
+                members,
+                messages,
+                completed,
+                total,
+                pages,
+                running,
+                partial,
+                error,
+            } => {
+                if live
+                    && request == self.linked_search_request
+                    && members == self.linked_search_members
+                    && members == self.linked_search_sources()
+                {
+                    self.chat_search_hits = messages
+                        .into_iter()
+                        .filter(|m| {
+                            members.iter().any(|member| {
+                                member.chat == m.chat
+                                    && self
+                                        .chat(&m.chat)
+                                        .is_some_and(|chat| member.matches(chat) && !chat.locked)
+                            })
+                        })
+                        .collect();
+                    self.chat_search_revision = self.chat_search_revision.wrapping_add(1);
+                    self.chat_search_pending = running;
+                    self.chat_search_truncated = partial;
+                    self.linked_search_progress = Some((completed, total, pages));
+                    self.beeper_chat_search_error = error;
+                    self.chat_search_selected = None;
+                }
+            }
             Event::ChatHits {
                 chat,
                 query,
@@ -5790,6 +5835,7 @@ impl App {
                 // arrive too late to matter.
                 let (want_from, want_until) = self.chat_search_range();
                 if live
+                    && self.linked_search_members.is_empty()
                     && self.open_chat.as_deref() == Some(chat.as_str())
                     && query == self.chat_search.trim()
                     && from == want_from
@@ -6882,6 +6928,7 @@ impl App {
                 error,
             } => {
                 if live
+                    && self.linked_search_members.is_empty()
                     && self.open_chat.as_deref() == Some(&chat)
                     && query == self.chat_search.trim()
                     && (from, until) == self.chat_search_range()
@@ -7687,6 +7734,10 @@ impl App {
     }
 
     fn close_chat_search(&mut self) {
+        self.backend.send(Command::StopLinkedSearch);
+        self.linked_search_request = self.linked_search_request.wrapping_add(1);
+        self.linked_search_members.clear();
+        self.linked_search_progress = None;
         self.chat_search_open = false;
         self.chat_search.clear();
         self.chat_search_revision = self.chat_search_revision.wrapping_add(1);
@@ -7724,6 +7775,13 @@ impl App {
     /// fails. Unknown message dates never match a day filter; file mtimes
     /// are not message dates. Querying never starts transcription.
     pub fn chat_search_results(&self) -> std::sync::Arc<[Message]> {
+        // Membership/lock changes must hide old results before the next event.
+        if !self.linked_search_members.is_empty() {
+            if self.linked_search_members != self.linked_search_sources() {
+                return Vec::new().into();
+            }
+            return self.chat_search_hits.clone().into();
+        }
         let saved = self
             .open_chat
             .as_deref()
@@ -7843,6 +7901,24 @@ impl App {
         }
     }
 
+    pub fn linked_search_sources(&self) -> Vec<crate::merged::Member> {
+        let Some(chat) = self.current_chat() else {
+            return vec![];
+        };
+        let Some(person) = crate::ui::merged::person_for_view(self, chat) else {
+            return vec![];
+        };
+        let mut members = crate::ui::merged::valid_members(self, person, chat);
+        members.sort_by(|a, b| {
+            (&a.origin, &a.account, &a.chat).cmp(&(&b.origin, &b.account, &b.chat))
+        });
+        members.dedup();
+        if members.len() > 8 {
+            return vec![];
+        }
+        members
+    }
+
     /// Asks for the open chat's matches, for the query and day in force.
     fn request_chat_search(&mut self) {
         self.chat_search_selected = None;
@@ -7853,12 +7929,35 @@ impl App {
             .clone()
             .filter(|_| !query.is_empty() || from.is_some())
         else {
+            self.backend.send(Command::StopLinkedSearch);
+            self.linked_search_request = self.linked_search_request.wrapping_add(1);
+            self.linked_search_members.clear();
+            self.linked_search_progress = None;
             self.chat_search_revision = self.chat_search_revision.wrapping_add(1);
             self.chat_search_hits.clear();
             self.chat_search_truncated = false;
             self.chat_search_pending = false;
             return;
         };
+        self.backend.send(Command::StopLinkedSearch);
+        self.linked_search_request = self.linked_search_request.wrapping_add(1);
+        self.linked_search_members = self.linked_search_sources();
+        self.linked_search_progress = None;
+        if !self.linked_search_members.is_empty() {
+            self.chat_search_pending = true;
+            self.chat_search_hits.clear();
+            self.chat_search_revision = self.chat_search_revision.wrapping_add(1);
+            self.chat_search_truncated = false;
+            self.beeper_chat_search_error = None;
+            self.backend.send(Command::SearchLinkedMessages {
+                request: self.linked_search_request,
+                members: self.linked_search_members.clone(),
+                query,
+                from,
+                until,
+            });
+            return;
+        }
         // The earlier matches stay listed until the answer replaces them, so
         // the list does not blink empty on every keystroke.
         self.chat_search_pending = true;
@@ -13629,7 +13728,18 @@ impl App {
                     query: self.search.trim().into(),
                 });
             }
+            Action::StopLinkedSearch => {
+                self.backend.send(Command::StopLinkedSearch);
+                self.linked_search_request = self.linked_search_request.wrapping_add(1);
+                self.chat_search_pending = false;
+                self.chat_search_truncated = true;
+                self.beeper_chat_search_error =
+                    Some(crate::i18n::gettext(self.locale, "Stopped").into_owned());
+            }
             Action::ChatSearchMore => {
+                if !self.linked_search_members.is_empty() {
+                    return;
+                }
                 if let Some(chat) = self.open_chat.clone() {
                     let (from, until) = self.chat_search_range();
                     self.chat_search_pending = true;
@@ -28631,6 +28741,73 @@ mod tests {
         assert!(!app.chat_search_open);
         assert!(app.chat_search.is_empty());
         assert!(app.focus_composer, "closing hands the keyboard back");
+    }
+
+    #[test]
+    fn linked_api_search_is_exact_cancellable_and_hides_membership_changes() {
+        let mut app = app();
+        let (backend, mut commands, _events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let mut members = vec![];
+        for id in ["linked-a", "linked-b"] {
+            let mut chat = Chat::new(id.into(), id.into());
+            chat.backend_origin = Some("http://fixture".into());
+            chat.backend_account = Some(format!("account-{id}"));
+            chat.kind = crate::model::ChatKind::Direct;
+            members.push(crate::merged::Member::of(&chat).unwrap());
+            app.chats.push(chat);
+        }
+        app.settings.beeper.people.push(crate::merged::Person {
+            name: "Fixture".into(),
+            members: members.clone(),
+            primary: None,
+        });
+        app.open_chat = Some("linked-a".into());
+        app.apply(Action::ChatSearch("draft".into()), &ctx);
+        let request = app.linked_search_request;
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(sent.iter().any(|c| matches!(c,Command::SearchLinkedMessages {members:m,query,..} if m.len()==2 && query=="draft")));
+        assert!(
+            !sent
+                .iter()
+                .any(|c| matches!(c, Command::SearchChatMessages { .. }))
+        );
+        let result = |request| Event::LinkedSearch {
+            request,
+            members: members.clone(),
+            messages: vec![
+                message("linked-a", "same", 1),
+                message("linked-b", "same", 2),
+            ],
+            completed: 1,
+            total: 2,
+            pages: 2,
+            running: true,
+            partial: true,
+            error: None,
+        };
+        app.apply_backend_event(result(request.wrapping_sub(1)), true);
+        assert!(app.chat_search_results().is_empty());
+        app.apply_backend_event(result(request), true);
+        assert_eq!(app.chat_search_results().len(), 2);
+        app.apply(Action::StopLinkedSearch, &ctx);
+        assert!(!app.chat_search_pending);
+        assert!(app.chat_search_truncated);
+        app.apply_backend_event(result(request), true);
+        assert!(
+            !app.chat_search_pending,
+            "late result cannot restart stopped query"
+        );
+        app.chats
+            .iter_mut()
+            .find(|c| c.id == "linked-b")
+            .unwrap()
+            .locked = true;
+        assert!(
+            app.chat_search_results().is_empty(),
+            "lock change hides old results immediately"
+        );
     }
 
     #[test]

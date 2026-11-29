@@ -245,6 +245,12 @@ pub(super) fn caption_header(ui: &mut egui::Ui, margin: Vec2) -> super::CaptionR
 /// the search comes back as it was with the header's Search.
 fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
     let palette = app.palette;
+    if !app.linked_search_members.is_empty()
+        && app.linked_search_members != app.linked_search_sources()
+        && app.chat_search_pending
+    {
+        app.actions.push(Action::StopLinkedSearch);
+    }
     let hits = app.chat_search_results();
     let (scroll_to, mut picked) = keyboard(app, ui, &hits);
     let mut calendar_button = Rect::NOTHING;
@@ -350,15 +356,32 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
         });
         return;
     }
-    if app.open_chat.as_deref().is_some_and(|id| {
-        app.settings
-            .beeper
-            .people
-            .iter()
-            .any(|person| person.members.iter().any(|member| member.chat == id))
-    }) {
-        ui.add(egui::Label::new(egui::RichText::new("This API search covers the selected member chat only. Use the linked timeline search for all loaded sources.").color(palette.secondary)).wrap());
+    if !app.linked_search_members.is_empty() {
+        if app.chat_search_pending {
+            ui.horizontal(|ui| {
+                theme::spinner(ui, 14.0, palette.secondary);
+                if let Some((done, total, _)) = app.linked_search_progress {
+                    ui.label(format!("{done}/{total}"));
+                }
+                if ui
+                    .button(crate::i18n::gettext(app.locale, "Stop"))
+                    .clicked()
+                {
+                    app.actions.push(Action::StopLinkedSearch);
+                }
+            });
+        }
+        if !app.chat_search_pending
+            && app.chat_search_truncated
+            && ui
+                .button(crate::i18n::gettext(app.locale, "Retry"))
+                .clicked()
+        {
+            app.actions
+                .push(Action::ChatSearch(app.chat_search.clone()));
+        }
     }
+
     // Local caps are independent of backend pagination. Show this before
     // empty/error returns too, since oversized files can leave no visible hit.
     if !app.chat_search.trim().is_empty()
@@ -403,7 +426,7 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
                     picked = true;
                 }
             }
-            if app.chat_search_truncated {
+            if app.chat_search_truncated && app.linked_search_members.is_empty() {
                 if !app.beeper_accounts.is_empty()
                     && ui
                         .button(if app.beeper_chat_search_error.is_some() {

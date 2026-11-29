@@ -2610,6 +2610,33 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     Some(crate::settings::TranscriptionEngine::Local);
                 app.local_whisper_presence = crate::model_presence::Presence::known(false);
             }
+            "linked-api-search" => {
+                linked_sample(app);
+                app.chat_search_open = true;
+                app.chat_search = "draft".into();
+                app.linked_search_members = app.linked_search_sources();
+                app.linked_search_progress = Some((1, 2, 3));
+                app.chat_search_pending = true;
+                app.chat_search_truncated = true;
+                let members = app.linked_search_members.clone();
+                app.chat_search_hits = members
+                    .iter()
+                    .enumerate()
+                    .map(|(index, member)| {
+                        message(
+                            &member.chat,
+                            &format!("linked-search-{index}"),
+                            false,
+                            crate::util::now() - index as i64 * 86400,
+                            Content::text(if index == 0 {
+                                "The revised draft is ready."
+                            } else {
+                                "I sent the draft on this network."
+                            }),
+                        )
+                    })
+                    .collect();
+            }
             "voice-transcripts" | "voice-transcripts-search" | "chat-transcript-search" => {
                 apply_flags(app, Some("info-voice"));
                 let account = app.account().id.0.clone();
