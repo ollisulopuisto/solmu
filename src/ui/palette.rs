@@ -1,4 +1,4 @@
-//! The command palette (Ctrl+P): keyboard-first access to chats, quick
+//! The command palette (Ctrl+P): keyboard-first access to quick
 //! filters and common actions. Message search stays in the existing
 //! search fields; the palette finds and acts, Alfred-style.
 
@@ -118,34 +118,10 @@ impl PaletteRow {
 /// Computes the palette rows for a query. Pure over app state, so the
 /// ordering and matching are testable without a frame.
 ///
-/// Order: matching chats (list order, at most 8), then filters, then
-/// commands. An empty query shows the first chats, every filter and
-/// every command, so the palette is discoverable before typing.
+/// Order: filters, then commands. Chat jumping belongs to Cmd+K.
 pub fn entries(app: &App, query: &str) -> Vec<PaletteEntry> {
     let needle = query.trim().to_lowercase();
     let mut out = Vec::new();
-    for chat in &app.chats {
-        if chat.locked {
-            continue;
-        }
-        let title = app.chat_title(chat);
-        if !needle.is_empty()
-            && !crate::util::search_key(&app.chat_search_names(chat))
-                .contains(&crate::util::search_key(&needle))
-        {
-            continue;
-        }
-        let detail = chat.network.clone().unwrap_or_default();
-        out.push(PaletteEntry {
-            title,
-            detail,
-            keys: None,
-            row: PaletteRow::Chat(chat.id.clone()),
-        });
-        if out.len() >= 8 {
-            break;
-        }
-    }
     for filter in ChatFilter::EVERY {
         let title = filter.label(app.locale).into_owned();
         if !needle.is_empty() && !title.to_lowercase().contains(&needle) {
@@ -243,20 +219,47 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let down = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowDown));
     let up = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowUp));
     let enter = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+    // Option+digits can also produce Text (for example @ on Finnish Macs).
+    // Consume the physical chord and its text before the search edit sees it.
+    let position = ui.input_mut(|input| {
+        let keys = [
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+            Key::Num7,
+            Key::Num8,
+            Key::Num9,
+        ];
+        let picked = keys
+            .into_iter()
+            .enumerate()
+            .find_map(|(index, key)| input.consume_key(Modifiers::ALT, key).then_some(index + 1));
+        if picked.is_some() {
+            input
+                .events
+                .retain(|event| !matches!(event, egui::Event::Text(_)));
+        }
+        picked
+    });
     if down && !entries.is_empty() {
         app.palette_selected = (app.palette_selected + 1) % entries.len();
     }
     if up && !entries.is_empty() {
         app.palette_selected = (app.palette_selected + entries.len() - 1) % entries.len();
     }
-    let chosen = if enter && !entries.is_empty() {
+    let chosen = if let Some(index) = position.filter(|index| *index < entries.len()) {
+        app.palette_selected = index;
+        Some(entries[index].row.clone())
+    } else if enter && !entries.is_empty() {
         Some(entries[app.palette_selected].row.clone())
     } else {
         None
     };
 
     let width = ui.available_width();
-    let hint = crate::i18n::gettext(app.locale, "Chats, filters, actions");
+    let hint = crate::i18n::gettext(app.locale, "Filters, actions");
     let search = widgets::search_field(
         ui,
         &palette,
@@ -311,26 +314,47 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     theme::regular(11.0),
                     palette.secondary,
                 );
-                let hint_x = if index == app.palette_selected {
-                    ui.painter().text(
-                        rect.right_center() + vec2(-10.0, 0.0),
-                        egui::Align2::RIGHT_CENTER,
-                        "⏎",
-                        theme::regular(13.0),
-                        palette.secondary,
-                    );
-                    -34.0
-                } else {
-                    -10.0
-                };
-                if let Some(hint) = &entry.keys {
-                    ui.painter().text(
-                        rect.right_center() + vec2(hint_x, 0.0),
-                        egui::Align2::RIGHT_CENTER,
-                        hint,
+                let key_width = entry.keys.as_ref().map_or(0.0, |hint| {
+                    let galley = ui.painter().layout_no_wrap(
+                        hint.clone(),
                         theme::regular(12.0),
                         palette.secondary,
                     );
+                    let width = galley.size().x;
+                    ui.painter().galley(
+                        egui::pos2(
+                            rect.right() - 10.0 - width,
+                            rect.center().y - galley.size().y / 2.0,
+                        ),
+                        galley,
+                        palette.secondary,
+                    );
+                    width + 10.0
+                });
+                if index < 9 {
+                    let label = if index == 0 {
+                        "⏎".to_owned()
+                    } else {
+                        format!("⌥{}", index + 1)
+                    };
+                    let text =
+                        ui.painter()
+                            .layout_no_wrap(label, theme::regular(11.0), palette.secondary);
+                    let pill = egui::Rect::from_center_size(
+                        egui::pos2(
+                            rect.right() - 10.0 - key_width - (text.size().x + 10.0) / 2.0,
+                            rect.center().y,
+                        ),
+                        text.size() + vec2(10.0, 4.0),
+                    );
+                    ui.painter().rect_stroke(
+                        pill,
+                        4.0,
+                        egui::Stroke::new(1.0, palette.secondary.gamma_multiply(0.45)),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter()
+                        .galley(pill.center() - text.size() / 2.0, text, palette.secondary);
                 }
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
@@ -364,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_query_lists_chats_filters_and_commands() {
+    fn empty_query_lists_filters_and_commands() {
         let (_root, app) = app();
         let rows = entries(&app, "");
         assert!(
@@ -384,20 +408,15 @@ mod tests {
     }
 
     #[test]
-    fn query_matches_chat_titles_case_insensitively() {
+    fn palette_does_not_search_chats() {
         let (_root, mut app) = app();
-        let mut chat = crate::model::Chat::new("1@example".into(), "Mikael".into());
-        chat.network = Some("WhatsApp".into());
-        app.chats.push(chat);
-        let rows = entries(&app, "mik");
-        assert_eq!(rows.len(), 1);
-        assert!(matches!(&rows[0].row, PaletteRow::Chat(id) if id == "1@example"));
-        assert_eq!(rows[0].detail, "WhatsApp");
-        // No match: only the command/filter rows that contain the needle.
+        app.chats
+            .push(crate::model::Chat::new("1@example".into(), "Mikael".into()));
+        assert!(entries(&app, "mik").is_empty());
         assert!(
-            entries(&app, "zzz-no-such-chat")
+            entries(&app, "")
                 .iter()
-                .all(|e| !matches!(e.row, PaletteRow::Chat(_)))
+                .all(|entry| !matches!(entry.row, PaletteRow::Chat(_)))
         );
     }
 
@@ -516,7 +535,51 @@ mod tests {
     }
 
     #[test]
-    fn chat_rows_cap_at_eight() {
+    fn option_row_chord_is_consumed_before_focused_query_text_in_real_frame() {
+        let (_root, mut app) = app();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        app.dialog = Some(Dialog::Palette);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(700.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input.clone(), |ui| show(&mut app, ui));
+        output.textures_delta.clear();
+        let expected = entries(&app, "")[1].row.clone();
+        let mut keyed = input;
+        keyed.modifiers = Modifiers::ALT;
+        keyed.events = vec![
+            egui::Event::Key {
+                key: Key::Num2,
+                physical_key: Some(Key::Num2),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::ALT,
+            },
+            egui::Event::Text("@".into()),
+        ];
+        let mut output = ctx.run_ui(keyed, |ui| show(&mut app, ui));
+        output.textures_delta.clear();
+        assert!(
+            app.palette_query.is_empty(),
+            "Option text must not enter the query"
+        );
+        assert_eq!(app.palette_selected, 1);
+        assert!(matches!(expected, PaletteRow::Filter(_)));
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::SetChatFilter(_))),
+            "row activation must queue its filter"
+        );
+    }
+
+    #[test]
+    fn chat_rows_are_absent_even_with_many_chats() {
         let (_root, mut app) = app();
         for i in 0..12 {
             app.chats.push(crate::model::Chat::new(
@@ -528,6 +591,6 @@ mod tests {
             .iter()
             .filter(|e| matches!(e.row, PaletteRow::Chat(_)))
             .count();
-        assert_eq!(chats, 8);
+        assert_eq!(chats, 0);
     }
 }

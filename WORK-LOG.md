@@ -2314,3 +2314,15 @@ content and reply quotes are unchanged. Synthetic real-app dark/light capture
 scene and selector regression added. Local cargo check passes; isolated exact
 production selector test passes. Native suites/captures pending, no Mac physical
 interaction or live send tested. No merge/version bump.
+
+## Cmd+P Option row picking
+
+Current main b405ed6 and open/recent PRs inspected. Cmd+P now lists filters and
+actions only; chat jumping remains Cmd+K. Placeholder uses gettext. Option2-9
+consumes the physical chord before the focused search edit and drops its text
+event in that frame; matching row executes, absent row consumes without action.
+First row shows Enter, rows2-9 show small outlined Option pills left of existing
+entry shortcut labels. Cmd digits unchanged. Added actual egui-frame regression
+with focused field plus Finnish @ text. Native Mac captures and full suites
+pending; cargo check passes. No physical Mac keyboard-layout verification or
+merge/version bump. Existing command execution paths reused.

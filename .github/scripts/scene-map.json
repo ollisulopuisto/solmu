@@ -93,7 +93,11 @@
     "image-burst-replied,dark",
     "image-burst-replied,light",
     "quote-chat-preview,dark",
-    "quote-chat-preview,light"
+    "quote-chat-preview,light",
+    "palette-options,dark",
+    "palette-options,light",
+    "palette-options-query,dark",
+    "palette-options-query,light"
   ],
   "modules": {
     "src/a11y.rs": {
@@ -1423,6 +1427,22 @@
     "quote-chat-preview,light": {
       "fixture": "quote-chat-preview",
       "review": "Real chat list: commentary after leading blockquote, quote-only fallback. Synthetic messages only."
+    },
+    "palette-options,dark": {
+      "fixture": "palette-options",
+      "review": "Actual command palette: filters/actions only, outlined Enter/Option position keycaps left of entry shortcut keys. No extra hint line."
+    },
+    "palette-options,light": {
+      "fixture": "palette-options",
+      "review": "Actual command palette: filters/actions only, outlined Enter/Option position keycaps left of entry shortcut keys. No extra hint line."
+    },
+    "palette-options-query,dark": {
+      "fixture": "palette-options-query",
+      "review": "Actual command palette: filters/actions only, outlined Enter/Option position keycaps left of entry shortcut keys. No extra hint line."
+    },
+    "palette-options-query,light": {
+      "fixture": "palette-options-query",
+      "review": "Actual command palette: filters/actions only, outlined Enter/Option position keycaps left of entry shortcut keys. No extra hint line."
     }
   }
 }
