@@ -1,3 +1,20 @@
+## 2026-11-29: Degraded linked-person fallback
+
+A saved local person link with fewer than two exact available members no longer
+owns an empty conversation pane. Render the ordinary source chat; keep the saved
+link for a quiet translated Remove local link action in Contact info. Do not
+infer replacement bridge identities. The surviving multi-member partial note is
+translated and no longer yellow. Shortcut/menu ownership, attachment destination
+and cached-reply detection follow the effective view, not just saved membership.
+Locked/invalid source attachment routing still refuses.
+
+Added fallback cases for missing, locked, changed-account, changed-origin and
+duplicate peers plus restored-member and ordinary-reply checks. Local cargo test
+could not start: no cargo/rustup installed. No red/green or native screenshot
+claim; existing CI must run Rust checks. Own review traced conversation gate,
+keyboard/menu consumers, attachment callers, cached replies and Contact info.
+No schema, credential, workflow or version change. No merge without owner yes.
+
 ## 2026-11-26: Recovery countdown, selected sketch1
 
 First new text starts10seconds; thin quiet progress edge. At zero dismiss the
