@@ -3120,17 +3120,23 @@ fn draft_controls(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                             {
                                 state.pin_auto();
                             }
-                            if state.pending.is_none()
-                                && theme::icon_button(
-                                    ui,
-                                    Icon::Trash,
-                                    14.0,
-                                    palette.secondary,
-                                    palette.text,
-                                    &crate::i18n::gettext(app.locale, "Delete draft"),
-                                )
-                                .clicked()
-                            {
+                            let delete_ready = state.loaded
+                                && state.pending.is_none()
+                                && !(state.deleted_draft.is_some() && state.staged_shelf.is_some());
+                            let delete = ui
+                                .add_enabled_ui(delete_ready, |ui| {
+                                    theme::icon_button(
+                                        ui,
+                                        Icon::Trash,
+                                        14.0,
+                                        palette.secondary,
+                                        palette.text,
+                                        &crate::i18n::gettext(app.locale, "Delete draft"),
+                                    )
+                                    .clicked()
+                                })
+                                .inner;
+                            if delete {
                                 state.delete_draft(draft.id);
                             }
                         });
