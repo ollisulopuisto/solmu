@@ -50,6 +50,21 @@ print('{"ok":true}')
                 self.assertFalse(Path(header_path).exists())
                 self.assertFalse(Path(header_path + '.response').exists())
 
+    def test_copy_destination_matches_launchd_program(self):
+        match = re.search(r'let copy = remote\(connection, """\n(.*?)\n        """, stdin: binaryData\)', SOURCE, re.S)
+        self.assertIsNotNone(match)
+        script = 'set -e\n' + '\n'.join(line[8:] for line in match.group(1).splitlines())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home, _, env = self.sandbox(root)
+            result = subprocess.run(['sh', '-c', script], env=env,
+                                    input=b'new-daemon-fixture', capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            program = re.search(r'<key>ProgramArguments</key>\s*<array>\s*<string>([^<]+)</string>', SOURCE).group(1)
+            installed = Path(program.replace('$APP_SUPPORT', str(home / 'Library/Application Support/zapfast')))
+            self.assertEqual(installed.read_bytes(), b'new-daemon-fixture')
+            self.assertTrue(installed.stat().st_mode & 0o111)
+
     def test_copy_failure_does_not_replace_existing_binary(self):
         match = re.search(r'let copy = remote\(connection, """\n(.*?)\n        """, stdin: binaryData\)', SOURCE, re.S)
         self.assertIsNotNone(match)
@@ -57,7 +72,7 @@ print('{"ok":true}')
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             home, bin_dir, env = self.sandbox(root)
-            binary = home / 'Library/Application Support/zapfast/bin/zapfast-scheduler'
+            binary = home / 'Library/Application Support/zapfast/bin/solmu-scheduler'
             binary.parent.mkdir(parents=True)
             binary.write_bytes(b'old-working-daemon')
             broken_cat = bin_dir / 'cat'

@@ -277,7 +277,7 @@ func launch(_ connection: Connection) throws {
         trap 'rm -f "$stage"' EXIT
         cat > "$stage"
         chmod 755 "$stage"
-        mv "$stage" "$HOME/Library/Application Support/zapfast/bin/zapfast-scheduler"
+        mv "$stage" "$HOME/Library/Application Support/zapfast/bin/solmu-scheduler"
         """, stdin: binaryData)
         guard copy.0 == 0 else { installFailed(connection, stage: "copying the scheduler") ; return }
         let tokens = remote(connection, """
