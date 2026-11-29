@@ -6883,6 +6883,36 @@ fn poll_newer(
     false
 }
 
+/// A `message.upserted` entry is usable only as a full hydrated message.
+/// Beeper also sends id-only stubs and partial patches (a reactions update
+/// carries the id and the reactions alone), and every field but `id` has a
+/// serde default, so decoding alone cannot tell a stub from a message: a
+/// stub would map to an empty message and the upsert-by-id merge would
+/// erase the loaded text, media and sender. Require explicit identity and
+/// content fields; anything less falls back to the ordinary poll, which
+/// returns the full row.
+fn hydrated_feed_message(entry: &serde_json::Value) -> bool {
+    let Some(object) = entry.as_object() else {
+        return false;
+    };
+    let non_empty = |key: &str| {
+        object
+            .get(key)
+            .and_then(|value| value.as_str())
+            .is_some_and(|text| !text.is_empty())
+    };
+    let has_content = non_empty("text")
+        || object
+            .get("attachments")
+            .and_then(|value| value.as_array())
+            .is_some_and(|items| !items.is_empty());
+    non_empty("id")
+        && non_empty("timestamp")
+        && non_empty("senderID")
+        && non_empty("type")
+        && has_content
+}
+
 /// Apply a hydrated `message.upserted` payload without an HTTP round trip.
 /// An open or watched (`live`) chat gets the messages and any notification
 /// at once; every chat gets its row preview at once. Returns false when the
@@ -6900,6 +6930,15 @@ fn apply_feed_messages(
     }
     let mut wires: Vec<BeeperMessage> = Vec::with_capacity(entries.len());
     for entry in entries {
+        // A delete tombstone is usable with the id alone. Anything else
+        // must be a full hydrated message, or the ordinary poll handles it.
+        let tombstone = entry
+            .get("isDeleted")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        if !tombstone && !hydrated_feed_message(&entry) {
+            return false;
+        }
         match serde_json::from_value::<BeeperMessage>(entry) {
             // A payload naming another chat is never written into this one.
             Ok(wire) if wire.chat_id.is_empty() || wire.chat_id == *chat => wires.push(wire),
@@ -11128,6 +11167,92 @@ mod tests {
             &emit,
         ));
         assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_id_only_feed_entry_falls_back_to_polling() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let mut applied = HashSet::new();
+        // An id-only stub still decodes: every field but id has a serde
+        // default. Mapping it would upsert an empty message over the loaded
+        // one, erasing text, media and sender, so it must fall back instead.
+        assert!(!apply_feed_messages(
+            &api,
+            &chat,
+            vec![serde_json::json!({"id": "m1"})],
+            true,
+            &mut applied,
+            &emit
+        ));
+        assert!(applied.is_empty());
+        assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_reaction_patch_feed_entry_falls_back_to_polling() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let mut applied = HashSet::new();
+        // A reactions patch is an id plus the reactions alone. It decodes
+        // to an empty message, which the upsert-by-id merge would write
+        // over the loaded one; the ordinary poll returns the full row.
+        assert!(!apply_feed_messages(
+            &api,
+            &chat,
+            vec![serde_json::json!({
+                "id": "m1",
+                "reactions": [{"participantID": "@bob:beeper.local", "reactionKey": "thumbsup"}]
+            })],
+            true,
+            &mut applied,
+            &emit
+        ));
+        assert!(applied.is_empty());
+        assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_id_only_delete_tombstone_still_applies() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let chat: ChatId = "feed-chat".into();
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let mut applied = HashSet::new();
+        // A tombstone needs the id alone; the hydration gate must not
+        // reject it.
+        assert!(apply_feed_messages(
+            &api,
+            &chat,
+            vec![serde_json::json!({"id": "m1", "isDeleted": true})],
+            true,
+            &mut applied,
+            &emit
+        ));
+        let events = events.into_inner().unwrap();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::MessageDeleted { chat: c, id } if c == "feed-chat" && id == "m1"
+        )));
+        assert!(!events.iter().any(|e| matches!(e, Event::Messages { .. })));
+        assert!(!events.iter().any(|e| matches!(e, Event::Incoming { .. })));
+        assert!(!events.iter().any(|e| matches!(e, Event::ChatPreview { .. })));
     }
 
     #[test]
