@@ -1,3 +1,11 @@
+## 2026-11-29: Code-block copy icon
+
+Replaced fenced-code Copy code text with a Copy icon and Check feedback, keeping
+translated tooltip/accessibility labels and exact block clipboard text. Stable
+20pt hit region stays above code selection; feedback schedules one expiry wake
+instead of polling. Tests cover icon-only paint, accessibility and header bounds.
+Own review traced all helper call sites, clipped panels, RTL/header language pills
+and exact-block copy. Native test execution pending; no merge without owner yes.
 ## 2026-11-29: Degraded linked-person fallback
 
 A saved local person link with fewer than two exact available members no longer

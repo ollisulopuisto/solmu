@@ -1516,7 +1516,7 @@ pub fn code_panel_rects(
 pub fn copy_button_rect(panel: Rect) -> Rect {
     Rect::from_min_max(
         Pos2::new(
-            (panel.max.x - 82.0).max(panel.min.x + 6.0),
+            (panel.max.x - 26.0).max(panel.min.x + 6.0),
             panel.min.y - 24.0,
         ),
         Pos2::new(panel.max.x - 6.0, panel.min.y - 4.0),
@@ -1524,22 +1524,46 @@ pub fn copy_button_rect(panel: Rect) -> Rect {
 }
 
 /// Render a real accessible button in the separate20pt control band.
+#[cfg(test)]
 pub fn put_copy_button(
     ui: &mut egui::Ui,
     panel: Rect,
     label: &str,
     color: Color32,
 ) -> egui::Response {
-    // Limit the themed minimum height so selection stays clear of the header.
+    put_copy_icon(ui, panel, label, color, false)
+}
+
+/// An icon-only control with an accessible name and the same selection-safe band.
+pub fn put_copy_icon(
+    ui: &mut egui::Ui,
+    panel: Rect,
+    label: &str,
+    color: Color32,
+    copied: bool,
+) -> egui::Response {
     let rect = copy_button_rect(panel);
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect)
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    let response = ui.interact(
+        rect,
+        ui.id().with(("code-copy", panel.min.y.to_bits())),
+        egui::Sense::click(),
     );
-    child.spacing_mut().interact_size.y = 20.0;
-    child.spacing_mut().button_padding = egui::vec2(4.0, 0.0);
-    child.add(egui::Button::new(egui::RichText::new(label).small().color(color)).frame(false))
+    let icon = if copied {
+        crate::theme::Icon::Check
+    } else {
+        crate::theme::Icon::Copy
+    };
+    icon.image(color, 16.0).paint_at(
+        ui,
+        Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0)),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
+    crate::theme::reveal_focus(&response);
+    response
+        .on_hover_text(label)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Paints the quiet inset panels behind each run of [`RowKind::Code`] or
@@ -3742,6 +3766,34 @@ mod monospace_tests {
                         response.rect
                     );
                 }
+            }
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn copy_control_is_an_icon_with_stable_feedback_geometry() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let panel = Rect::from_min_size(egui::pos2(0.0, 40.0), egui::vec2(200.0, 80.0));
+            let normal = put_copy_icon(ui, panel, "Copy code", Color32::WHITE, false);
+            let copied = put_copy_icon(ui, panel, "Copied", Color32::WHITE, true);
+            assert_eq!(normal.rect, copied.rect);
+            assert_eq!(normal.rect.size(), egui::vec2(20.0, 20.0));
+            assert!(!normal.rect.intersects(panel));
+            for layer in ui
+                .ctx()
+                .memory(|memory| memory.layer_ids().collect::<Vec<_>>())
+            {
+                ui.ctx().graphics(|graphics| {
+                    if let Some(list) = graphics.get(layer) {
+                        for shape in list.all_entries() {
+                            if let egui::Shape::Text(text) = &shape.shape {
+                                assert!(!["Copy code", "Copied"].contains(&text.galley.text()));
+                            }
+                        }
+                    }
+                });
             }
         });
         output.textures_delta.clear();
