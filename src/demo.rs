@@ -6760,7 +6760,7 @@ mod tests {
             }
             let id = bubble_id(chat, "refined-original");
             let rect = ctx
-                .data(|d| d.get_temp::<egui::Rect>(id.with("quote")))
+                .data(|d| d.get_temp::<egui::Rect>(id.with("source-quote")))
                 .expect("parent retains thread navigation");
             let before = ctx
                 .data(|d| d.get_temp::<egui::Rect>(footer_id(chat, "refined-original")))
@@ -6776,9 +6776,13 @@ mod tests {
                 .data(|d| d.get_temp::<egui::Rect>(footer_id(chat, "refined-original")))
                 .unwrap();
             assert_eq!(before, after, "hover must not shift the timestamp");
+            let body = ctx
+                .data(|d| d.get_temp::<egui::Rect>(id.with("rect")))
+                .unwrap();
+            assert_eq!(rect.right(), body.right(), "source handle is on the right");
             assert!(
-                rect.bottom() <= before.top(),
-                "chain entry stays above its bubble clock"
+                rect.top() >= before.top(),
+                "source chain entry stays beside/below its bubble clock"
             );
             assert!(
                 ctx.data(
@@ -6820,6 +6824,70 @@ mod tests {
                 ctx.data(|d| d.get_temp::<crate::reply_graph::Key>(scope))
                     .map(|k| k.id),
                 Some("refined-original".into())
+            );
+        }
+    }
+
+    #[test]
+    fn source_handles_keep_both_directions_and_disappear_without_loaded_replies() {
+        use crate::ui::conversation::bubble_id;
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut app = app();
+            apply_flags(&mut app, Some("refined-thread"));
+            app.settings.theme = theme;
+            let chat = SAMPLES[0].id;
+            let history = app.conversations.get_mut(chat).unwrap();
+            let parent = history
+                .messages
+                .iter()
+                .find(|m| m.id == "refined-reply-one")
+                .unwrap()
+                .clone();
+            let child = history
+                .messages
+                .iter_mut()
+                .find(|m| m.id == "refined-reply-two")
+                .unwrap();
+            let q = child.quoted.as_mut().unwrap();
+            q.id = parent.id.clone();
+            q.sender = parent.sender;
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            for _ in 0..4 {
+                streak_test_frame(&mut app, &ctx, 1180.0, 1000.0, vec![]);
+            }
+            let id = bubble_id(chat, "refined-reply-one");
+            let source = ctx
+                .data(|d| d.get_temp::<egui::Rect>(id.with("source-quote")))
+                .unwrap();
+            let reply = ctx
+                .data(|d| d.get_temp::<egui::Rect>(id.with("quote")))
+                .unwrap();
+            let body = ctx
+                .data(|d| d.get_temp::<egui::Rect>(id.with("rect")))
+                .unwrap();
+            assert_eq!(source.right(), body.right());
+            assert!(source.top() > body.bottom());
+            assert!(reply.bottom() < body.top());
+            assert!(!source.intersects(reply));
+            assert!(
+                ctx.data(|d| d.get_temp::<egui::Rect>(
+                    bubble_id(chat, "refined-normal").with("source-quote")
+                ))
+                .is_none()
+            );
+            // Removing the only child must remove the downward marker too.
+            app.conversations
+                .get_mut(chat)
+                .unwrap()
+                .messages
+                .retain(|m| m.id != "refined-reply-two");
+            for _ in 0..4 {
+                streak_test_frame(&mut app, &ctx, 1180.0, 1000.0, vec![]);
+            }
+            assert!(
+                ctx.data(|d| d.get_temp::<egui::Rect>(id.with("source-quote")))
+                    .is_none()
             );
         }
     }
