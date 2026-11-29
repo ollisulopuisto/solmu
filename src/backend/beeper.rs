@@ -12123,7 +12123,7 @@ mod tests {
             .unwrap();
         }
         let requests = server.join().unwrap();
-        for (requests, source) in requests.chunks_exact(2).zip(sources) {
+        for (requests, source) in requests.as_chunks::<2>().0.iter().zip(sources) {
             assert!(requests[0].0.starts_with("POST /v1/chats/chat/messages "));
             assert!(
                 requests[1]
