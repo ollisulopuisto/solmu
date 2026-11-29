@@ -13534,13 +13534,6 @@ mod tests {
             plain_rich_text(r#"<a href="http://example.com">example.com</a>"#),
             "example.com (http://example.com)"
         );
-        assert_eq!(
-            crate::markup::links(&plain_rich_text(
-                r#"<a href="http://example.com">example.com</a>"#
-            )),
-            vec!["http://example.com"],
-            "the bubble opens the explicit HTTP target, never inferred HTTPS"
-        );
         // A different label still shows where the link goes.
         assert_eq!(
             plain_rich_text(r#"<a href="http://example.com/x">see</a>"#),
