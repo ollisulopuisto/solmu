@@ -640,7 +640,15 @@ mod tests {
                 // path. Paste is checked from its dispatch branch without reading
                 // the runner's clipboard merely to validate registry wiring.
                 if *id == "paste" {
-                    return !include_str!("macos.rs").contains("\"paste\" => {");
+                    let source = include_str!("macos.rs");
+                    let edit_body = source
+                        .split("fn edit_event(id:")
+                        .nth(1)
+                        .unwrap()
+                        .split("fn action(id:")
+                        .next()
+                        .unwrap();
+                    return !edit_body.contains("\"paste\" => {");
                 }
                 action(id).is_none() && edit_event(id).is_none()
             })

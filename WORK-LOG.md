@@ -2239,7 +2239,7 @@ bypass Action through native text responder and egui input events, not an
 unhandled-command defect. Source inventory red check initially rejected
 those valid paths, corrected the test's domain rather than production.
 Extracted actual action/MENU_COMMANDS tests pass with explicit minimal enum
-stand-ins, and source inventory checks 26 registry menu bindings. macOS-native
+stand-ins, and source inventory checks 27 registry menu bindings. macOS-native
 CI must run the actual full contract; no local Mac test claim. Test-only,
 no version, runtime or UI change. Own review traced menu event pump and both
 edit/action paths. No merge.
