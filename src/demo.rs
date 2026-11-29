@@ -2870,7 +2870,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     "discord-paragraphs",
                     false,
                     crate::util::now(),
-                    Content::text(&crate::backend::beeper::plain_rich_text(source)),
+                    Content::text(crate::backend::beeper::plain_rich_text(source)),
                 );
                 app.conversations.get_mut(chat).unwrap().messages = vec![row];
                 app.scroll_to_bottom = false;
