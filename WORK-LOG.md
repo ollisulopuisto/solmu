@@ -1,3 +1,23 @@
+## 2026-11-29: Attached given-reaction chips (approved sketch R3)
+
+Owner rejected the detached reaction row ("the emoji reactions should connect
+with the bubble") and picked sketch R3 over R1/R2 on WhatsApp. Chips now ride
+the bubble's bottom-right edge: same-tone fill (the bubble's own surface,
+accent-tinted only for our chosen reaction), a chat-background ring stroked
+outside each chip cutting its silhouette out of the bubble, and a 12px tuck
+into the edge. Padded bubbles grow the same 12px bottom margin when reacted,
+so the chip crosses only empty margin, never text or media; bare pictures keep
+zero margin and the chip overlays the picture corner. The ring colour is the
+resolved conversation wallpaper colour threaded through View as
+chat_background (palette.chat would miss custom backgrounds and network tints).
+36px native emoji and 13px counts unchanged; hover names and click-toggle
+unchanged. Tests: rewritten tuck/padding geometry test (both directions),
+updated own-tint expectation to the tinted chip fill, new fill+ring shape test.
+Local: rustfmt clean; the 2-CPU sandbox cannot finish a solmu crate build
+(rustc is killed mid-codegen), so unit tests run in CI. Rebased over merged
+#499/#500 (code copy icon, bridge URL dedupe); conflicts limited to
+WORK-LOG.md. No merge without owner yes.
+
 ## 2026-11-29: Code-block copy icon
 
 Replaced fenced-code Copy code text with a Copy icon and Check feedback, keeping
@@ -6,6 +26,7 @@ translated tooltip/accessibility labels and exact block clipboard text. Stable
 instead of polling. Tests cover icon-only paint, accessibility and header bounds.
 Own review traced all helper call sites, clipped panels, RTL/header language pills
 and exact-block copy. Native test execution pending; no merge without owner yes.
+
 ## 2026-11-29: Degraded linked-person fallback
 
 A saved local person link with fewer than two exact available members no longer

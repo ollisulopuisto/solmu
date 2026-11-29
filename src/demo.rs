@@ -6897,8 +6897,15 @@ mod tests {
                             "reaction and clock collide: {reaction:?}/{footer:?}"
                         );
                         assert!(
-                            reaction.top() >= rect(index).bottom() + 1.0,
-                            "reaction clears bubble content"
+                            reaction.top()
+                                >= rect(index).bottom()
+                                    - crate::ui::conversation::GIVEN_REACTION_TUCK
+                                    - 1.0,
+                            "reaction tucks only into the grown padding, never over content: {reaction:?}"
+                        );
+                        assert!(
+                            reaction.bottom() > rect(index).bottom() + 1.0,
+                            "reaction crosses the bubble's bottom edge: {reaction:?}"
                         );
                         assert!(
                             footer.top() >= reaction.bottom() - 1.0,
