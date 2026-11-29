@@ -3013,10 +3013,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     crate::draft_state::Parked {
                         id: 1,
                         text: "First retained draft: send the revised agenda after checking the dates.".into(),
+                        auto: false,
+                        seen: true,
                     },
                     crate::draft_state::Parked {
                         id: 2,
                         text: "Second retained draft: ask Alex about the slides before Friday.".into(),
+                        auto: false,
+                        seen: true,
                     },
                 ];
                 if matches!(part, "draft-clear-recovery" | "draft-clear-countdown") {
@@ -3024,6 +3028,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         "The longer message that was just cleared remains available here.\n",
                         "Keep it for later, undo into an empty composer, or dismiss it and carry on."
                     ).into());
+                }
+                if let Some(text) = state.recovery.clone() {
+                    state.capture_auto(&text);
                 }
                 if part == "draft-clear-countdown" {
                     state.text = "Actually, the new plan is".into();
@@ -13969,12 +13976,12 @@ mod tests {
     }
 
     #[test]
-    fn select_all_backspace_offers_recovery_at_the_configured_threshold() {
+    fn select_all_backspace_captures_even_below_the_legacy_threshold() {
         for (length, threshold, recover) in [
-            (29, 30, false),
+            (29, 30, true),
             (30, 30, true),
             (31, 30, true),
-            (30, 40, false),
+            (30, 40, true),
         ] {
             let mut app = app();
             app.settings.draft_recovery_min_chars = threshold;
@@ -27455,6 +27462,8 @@ mod rail_tests {
                 .push(crate::draft_state::Parked {
                     id,
                     text: "PRIVATE_PREVIEW_MUST_NOT_RENDER".into(),
+                    auto: false,
+                    seen: true,
                 });
         }
         for size in [egui::vec2(1180.0, 780.0), egui::vec2(760.0, 560.0)] {
