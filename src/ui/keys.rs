@@ -68,6 +68,13 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         sticker_view_keys(app, ctx);
         return;
     }
+    if message_shortcuts_allowed(app, ctx)
+        && super::conversation::has_reply_highlight(app, ctx)
+        && take_exact(ctx, Modifiers::COMMAND, Key::R)
+    {
+        super::conversation::reply_to_highlight(app, ctx);
+        return;
+    }
     if super::conversation::hover_grid_keyboard(app, ctx) {
         return;
     }
@@ -1209,8 +1216,26 @@ fn latest_incoming_action(app: &App) -> Option<Action> {
     if linked_person(app, chat).is_some() {
         return None;
     }
-    app.conversations
-        .get(&chat.id)?
+    let conversation = app.conversations.get(&chat.id)?;
+    if app.messages_focused
+        && let Some(message) = app.message_cursor.get(&chat.id).and_then(|id| {
+            conversation
+                .messages
+                .iter()
+                .find(|m| &m.id == id && m.chat == chat.id)
+        })
+    {
+        // A highlighted outgoing bubble is just as intentional as an incoming one.
+        // Do not silently reply elsewhere when the highlighted row cannot be quoted.
+        return (!matches!(
+            message.content,
+            crate::model::Content::Revoked
+                | crate::model::Content::Call { .. }
+                | crate::model::Content::PhoneOnly { .. }
+        ))
+        .then(|| Action::Reply(message.id.clone()));
+    }
+    conversation
         .messages
         .iter()
         .filter(|message| {
@@ -3439,6 +3464,65 @@ mod tests {
             assert!(!super::super::message_key_menu::is_open(&ctx));
         }
     }
+    #[test]
+    fn command_r_prefers_highlighted_message_and_native_menu_agrees() {
+        let (_root, mut app, ids) = app_with_chats(1);
+        let chat = ids[0].clone();
+        app.open_chat = Some(chat.clone());
+        app.conversations.insert(
+            chat.clone(),
+            crate::app::Conversation {
+                messages: vec![
+                    shortcut_message(&chat, "highlighted", false, 10),
+                    shortcut_message(&chat, "latest-incoming", true, 20),
+                ],
+                ..Default::default()
+            },
+        );
+        app.message_cursor.insert(chat, "highlighted".into());
+        app.messages_focused = true;
+        let ctx = egui::Context::default();
+        press(&mut app, &ctx, Key::R, Modifiers::COMMAND);
+        assert_eq!(app.actions, [Action::Reply("highlighted".into())]);
+        assert_eq!(
+            menu_actions(&app, "chat-quote-reply"),
+            [Action::Reply("highlighted".into())]
+        );
+    }
+
+    #[test]
+    fn command_r_stale_or_unfocused_cursor_falls_back_but_revoked_highlight_does_not() {
+        let (_root, mut app, ids) = app_with_chats(1);
+        let chat = ids[0].clone();
+        app.open_chat = Some(chat.clone());
+        app.conversations.insert(
+            chat.clone(),
+            crate::app::Conversation {
+                messages: vec![
+                    shortcut_message(&chat, "older", true, 10),
+                    shortcut_message(&chat, "latest", true, 20),
+                ],
+                ..Default::default()
+            },
+        );
+        app.message_cursor.insert(chat.clone(), "missing".into());
+        app.messages_focused = true;
+        assert_eq!(
+            latest_incoming_action(&app),
+            Some(Action::Reply("latest".into()))
+        );
+        app.message_cursor.insert(chat.clone(), "older".into());
+        app.messages_focused = false;
+        assert_eq!(
+            latest_incoming_action(&app),
+            Some(Action::Reply("latest".into()))
+        );
+        app.messages_focused = true;
+        app.conversations.get_mut(&chat).unwrap().messages[0].content =
+            crate::model::Content::Revoked;
+        assert_eq!(latest_incoming_action(&app), None);
+    }
+
     #[test]
     fn command_r_quotes_latest_incoming_in_ordinary_chat_despite_later_outgoing() {
         let (_root, mut app, ids) = app_with_chats(1);
