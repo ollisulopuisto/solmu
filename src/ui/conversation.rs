@@ -2389,82 +2389,6 @@ pub(crate) fn composer_with_capabilities(
                 app.actions.push(Action::SendRecording);
                 app.focus_composer = true;
             }
-            if app.settings.show_shortcut_hints {
-                let hint_text = match (enter_sends, attachments) {
-                    (true, true) => crate::i18n::gettext(app.locale, "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~ · Ctrl+V pastes a picture"),
-                    (false, true) => crate::i18n::gettext(app.locale, "Ctrl+Enter sends · *bold* _italic_ ~strike~ · Ctrl+V pastes a picture"),
-                    (true, false) => crate::i18n::gettext(app.locale, "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~ · Text only"),
-                    (false, false) => crate::i18n::gettext(app.locale, "Ctrl+Enter sends · *bold* _italic_ ~strike~ · Text only"),
-                };
-                let hint = super::keys::label(
-                    format!(
-                        "{} · {}",
-                        hint_text.as_ref(),
-                        crate::i18n::gettext(app.locale, "Shift+Ctrl+Enter schedules")
-                    )
-                    .as_str(),
-                );
-                // A narrow composer wraps the full hint onto three lines,
-                // which crowds the window's bottom edge: show only how to
-                // send there, and let the button beside the hint open the
-                // full list.
-                let compact = super::keys::label(
-                    crate::i18n::gettext(
-                        app.locale,
-                        if enter_sends {
-                            "Enter sends"
-                        } else {
-                            "Ctrl+Enter sends"
-                        },
-                    )
-                    .as_ref(),
-                );
-                ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    if theme::icon_button(
-                        ui,
-                        Icon::X,
-                        13.0,
-                        palette.dim,
-                        palette.secondary,
-                        crate::i18n::gettext(app.locale, "Hide shortcut hints (bring them back from Keyboard shortcuts)").as_ref(),
-                    )
-                    .clicked()
-                    {
-                        app.actions.push(Action::SetShortcutHints(false));
-                    }
-                    // Reserve room for both icons and wrap long hints instead of clipping
-                    // the rightmost text into the shortcut-list button on narrow windows.
-                    let hint_width = (ui.available_width() - 32.0).max(1.0);
-                    let hint = if compact_hint(hint_width) {
-                        &compact
-                    } else {
-                        &hint
-                    };
-                    ui.add_sized(
-                        [hint_width, 0.0],
-                        egui::Label::new(egui::RichText::new(hint).font(theme::regular(11.0)).color(palette.dim))
-                            .wrap().halign(Align::Min).selectable(false),
-                    );
-                    // Open the shortcut list without consuming typed `?`.
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if theme::icon_button(
-                            ui,
-                            Icon::Keyboard,
-                            13.0,
-                            palette.dim,
-                            palette.secondary,
-                            &crate::i18n::gettext(app.locale, "All shortcuts ({})")
-                                .replace("{}", &super::keys::label("Ctrl+/")),
-                        )
-                        .clicked()
-                        {
-                            app.actions.push(Action::ShowDialog(Dialog::Shortcuts));
-                        }
-                    });
-                });
-                ui.add_space(4.0);
-            }
         });
     // A bottom panel is placed from last frame's height. When the composer
     // grows or shrinks, lay the frame out again so it never shows the field
@@ -2483,13 +2407,6 @@ pub(crate) fn composer_with_capabilities(
     ui.ctx()
         .data_mut(|data| data.insert_temp(super::composer_rect_id(), shown.response.rect));
     draft_shelf_overlay(app, ui, &chat.id, shown.response.rect);
-}
-
-/// Below this hint width the full shortcut hint wraps onto a third line
-/// and crowds the composer's bottom edge, so a narrow window shows only
-/// how to send; the button beside the hint opens the full list.
-fn compact_hint(hint_width: f32) -> bool {
-    hint_width < 300.0
 }
 
 /// Corner radius of the composer's rounded field.
@@ -15494,15 +15411,6 @@ mod tests {
             ctx.data(|data| data.get_temp::<Rect>(egui::Id::new("chat-connection-status")))
                 .is_some()
         );
-    }
-
-    #[test]
-    fn a_narrow_composer_shows_the_compact_shortcut_hint() {
-        // 640-point window: the conversation column leaves ~240 for the hint.
-        assert!(compact_hint(240.0));
-        // 700-point window: ~300 fits the full hint on two lines.
-        assert!(!compact_hint(300.0));
-        assert!(!compact_hint(520.0));
     }
 
     #[test]
