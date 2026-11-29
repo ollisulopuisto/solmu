@@ -3148,6 +3148,7 @@ fn edit_strip(app: &mut App, ui: &mut egui::Ui) {
                     palette.text,
                     &crate::i18n::gettext(app.locale, "Stop editing (Esc)"),
                 )
+                .tab_stop(Stop::Composer)
                 .clicked()
                 {
                     app.actions.push(Action::CancelEdit);
