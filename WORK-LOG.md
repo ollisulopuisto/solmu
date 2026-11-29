@@ -2045,3 +2045,21 @@ unchanged and contextual. New tab stop `More`. The shortcut hint line under the 
 `send_later::button`, `width`, field-width arithmetic, draft shelf anchor and
 tab-order tests. Files: ui/conversation.rs, ui/send_later.rs, ui/focus.rs,
 demo.rs tests. Separate from preferences/albums work. No merge.
+## 2026-11-29 Hover-grid modifier shortcuts
+
+Separate fix/grid-digit-composer branch. Existing plain-digit dispatch was
+unreachable with composer focus: a deliberate guard dismissed the grid and
+left the digit for the editor. Owner then requested modified shortcuts and
+Cmd-R rather than a second Reply binding. Chord is physical Command+Control
+plus 1-7 or 9 on macOS; 8 is unbound and Reply shows Cmd-R (targeting fix #509).
+Control alone remains available to Spaces. Existing Command/Option digits and
+Linux/Windows Control-digit favourites remain untouched. Only exact grid
+chords bypass the editor/native-command guards; ordinary digits still type.
+One shared registry updates the cell hints. Checked current main, open
+#502/#506/#509 and recent merges for overlap. #509 touches the same module
+but owns Cmd-R target selection, not digit dispatch. Extracted production
+selector failed first on the new chord, then passed. All16 production
+hover_actions tests pass standalone; added composer-focus regression while
+preserving the original plain-typing test. Physical key delivery on a user's
+macOS desktop is not verified here; native CI/captures remain required. No
+workflow, version bump, DMG or merge.
