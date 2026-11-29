@@ -136,6 +136,7 @@ mod tests {
     #[test]
     fn settings_rows_share_control_edges_and_height() {
         let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
         let palette = crate::theme::Palette::dark();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             ui.set_width(680.0);

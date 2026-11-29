@@ -1505,6 +1505,9 @@ fn voice_settings(ui: &mut egui::Ui, app: &mut App) {
                 }
             },
         );
+        if app.local_whisper_presence.get() == Some(true) {
+            ui.label(gettext(locale, "Model installed."));
+        }
         if app.local_whisper_presence.get().is_none() {
             ui.label(gettext(locale, "Checking downloaded model…"));
         }
