@@ -1457,32 +1457,38 @@ fn voice_settings(ui: &mut egui::Ui, app: &mut App) {
     );
     let mut choice = before.0;
     widgets::setting_row(ui, &palette, &gettext(locale, "Transcription"), "", |ui| {
-        egui::ComboBox::from_id_salt("transcription-engine")
-            .width(grid::MENU_WIDTH.min(ui.available_width()))
-            .selected_text(match choice {
-                TranscriptionEngine::Off => gettext(locale, "Off"),
-                TranscriptionEngine::Local => gettext(locale, "On this computer"),
-                TranscriptionEngine::Wyoming => gettext(locale, "My server"),
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(
-                    &mut choice,
-                    TranscriptionEngine::Off,
-                    gettext(locale, "Off"),
-                );
-                ui.add_enabled_ui(crate::whisper_runtime::artifact().is_some(), |ui| {
-                    ui.selectable_value(
-                        &mut choice,
+        ui.scope(|ui| {
+            ui.spacing_mut().button_padding = vec2(4.0, 6.0);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                for (engine, label) in [
+                    (TranscriptionEngine::Off, gettext(locale, "Off")),
+                    (
                         TranscriptionEngine::Local,
                         gettext(locale, "On this computer"),
+                    ),
+                    (TranscriptionEngine::Wyoming, gettext(locale, "My server")),
+                ] {
+                    let enabled = engine != TranscriptionEngine::Local
+                        || crate::whisper_runtime::artifact().is_some();
+                    let response = ui.add_enabled(
+                        enabled,
+                        egui::Button::new(egui::RichText::new(label).font(theme::regular(12.0)))
+                            .selected(choice == engine)
+                            .min_size(vec2(0.0, grid::CONTROL_HEIGHT)),
                     );
-                });
-                ui.selectable_value(
-                    &mut choice,
-                    TranscriptionEngine::Wyoming,
-                    gettext(locale, "My server"),
-                );
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(
+                            egui::Id::new(("transcription-choice", engine as u8)),
+                            response.rect,
+                        )
+                    });
+                    if response.clicked() {
+                        choice = engine;
+                    }
+                }
             });
+        });
     });
     if choice != before.0 {
         app.settings.transcription_engine = Some(choice);
@@ -2860,6 +2866,76 @@ mod tests {
         assert!(
             !buttons.contains(&"About"),
             "the About section must not open a second About dialog"
+        );
+    }
+
+    #[test]
+    fn voice_engine_segments_are_inline_and_pick_server_directly() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let draw = |app: &mut App, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(600.0, 700.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.set_width(560.0);
+                    grid::style(ui);
+                    grid::begin_card(ui);
+                    voice_settings(ui, app);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        draw(&mut app, vec![]);
+        let rect = |engine: crate::settings::TranscriptionEngine| {
+            ctx.data(|data| {
+                data.get_temp::<egui::Rect>(egui::Id::new(("transcription-choice", engine as u8)))
+            })
+            .expect("visible segment")
+        };
+        let off = rect(crate::settings::TranscriptionEngine::Off);
+        let local = rect(crate::settings::TranscriptionEngine::Local);
+        let server = rect(crate::settings::TranscriptionEngine::Wyoming);
+        assert!((off.top() - local.top()).abs() < 1.0 && (local.top() - server.top()).abs() < 1.0);
+        assert!(off.right() <= local.left() + 1.0 && local.right() <= server.left() + 1.0);
+        let at = server.center();
+        draw(
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        assert_eq!(
+            app.settings.transcription_engine(),
+            crate::settings::TranscriptionEngine::Wyoming
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::SettingsChanged))
         );
     }
 

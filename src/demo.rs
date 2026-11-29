@@ -3781,6 +3781,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "preferences-fixture" => {
                 networks_sample(app);
+                app.settings.transcription_engine =
+                    Some(crate::settings::TranscriptionEngine::Local);
+                app.local_whisper_presence = crate::model_presence::Presence::known(true);
                 app.page = Page::Settings;
             }
             "settings" => app.page = Page::Settings,

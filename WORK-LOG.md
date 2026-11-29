@@ -1972,3 +1972,10 @@ Added actual dark Voice page to gallery to finish P4 comparison. Library demo
 check passes, fmt/diff clean; local test codegen/check-tests exceed execution
 window without compiler error, native tests remain gate. No new pixel claim
 until next exact-head native gallery. No merge permission.
+
+Final real Voice capture exposed remaining P4 mismatch: engine picker was still
+a dropdown. Replace with compact inline Off/On this computer/My server segments,
+same runtime-availability gate and SettingsChanged semantics. Added direct-click
+server selection + same-row geometry regression. Preferences fixture chooses
+installed Local state to make engine actions visible for P4 screenshot only;
+no runtime download or production setting change. Demo library check passes.
