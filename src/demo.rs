@@ -23049,6 +23049,12 @@ mod tests {
         let chat = app.open_chat.clone().unwrap();
         let text = "A deleted composer message";
         frame_with(&mut app, &ctx, vec![egui::Event::Text(text.into())]);
+        // Let egui commit the typed text as a distinct undo checkpoint.
+        // Without elapsed editor time, typing and deletion are one edit group,
+        // and Undo correctly returns to the initial empty composer.
+        for _ in 0..90 {
+            frame_with(&mut app, &ctx, Vec::new());
+        }
         // Select and delete through the real TextEdit, not direct state edits.
         frame_with(
             &mut app,
