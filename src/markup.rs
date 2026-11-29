@@ -2648,11 +2648,19 @@ mod tests {
                 "copy/export retains both original addresses"
             );
         }
+        let prose = "See https://example.com/a (https://example.com/a?tracking=1) now";
+        assert_eq!(
+            display_spans(parse(prose, &[]))
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<String>(),
+            "See https://example.com/a now"
+        );
+        assert_eq!(links(prose), vec!["https://example.com/a?tracking=1"]);
         for source in [
             "https://example.com/a (https://example.com/b?tracking=1)",
             "https://example.com/a (https://other.example.com/a?tracking=1)",
             "https://example.com/a?q=one (https://example.com/a?q=two)",
-            "See https://example.com/a (https://example.com/a?tracking=1)",
             "https://example.com/a\n(https://example.com/a?tracking=1)",
             "`https://example.com/a` (https://example.com/a?tracking=1)",
         ] {
