@@ -76,30 +76,27 @@ pub fn row(ui: &mut Ui, palette: &Palette, label: &str, hint: &str, control: imp
             Layout::top_down(Align::Min),
             |ui| {
                 ui.set_width(labels);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(label)
-                            .font(theme::medium(14.0))
-                            .color(palette.text),
-                    )
-                    .wrap(),
-                );
+                super::widgets::rich_text(ui, label, theme::medium(14.0), palette.text);
                 if !hint.is_empty() {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(hint)
-                                .font(theme::regular(13.0))
-                                .color(palette.secondary),
-                        )
-                        .wrap(),
+                    let line = super::widgets::line(
+                        ui,
+                        hint,
+                        theme::regular(13.0),
+                        palette.secondary,
+                        labels,
+                        usize::MAX,
                     );
+                    let (rect, _) = ui.allocate_exact_size(line.size(), egui::Sense::hover());
+                    if ui.is_rect_visible(rect) {
+                        line.paint(ui, rect.min, palette.secondary);
+                    }
                 }
             },
         );
         let height = left.response.rect.height().max(CONTROL_HEIGHT);
         let right = ui.allocate_ui_with_layout(
             vec2(controls, height),
-            Layout::right_to_left(Align::Center),
+            Layout::right_to_left(Align::Center).with_main_wrap(true),
             |ui| {
                 ui.set_width(controls);
                 ui.spacing_mut().text_edit_width = TEXT_WIDTH.min(controls);

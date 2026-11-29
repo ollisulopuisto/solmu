@@ -999,7 +999,7 @@
     "src/write_grants.rs": "2902dab3636f495e99bbc35f97c4d5245b33111c729bc618e1ce9cd32b224afd",
     "src/write_journal.rs": "e9f7187146dee44c1e49e2534f217a91258f381347a9fec8ab9d49a2a3d89d9f",
     "Cargo.toml": "54e3b5f12e7cd5c28f9aac7a793dff6ac313a3f4a96c594db139dc27dd51a615",
-    "src/ui/settings_grid.rs": "d4c49767349eda2fb630f5862a256d149593e8fc203932f7076be11ca2455b74"
+    "src/ui/settings_grid.rs": "c9fdf25f3384bacfe3cf8bed493b420022b7b704190fce266df6da7be111159d"
   },
   "scene_reviews": {
     "translation-review,dark": {

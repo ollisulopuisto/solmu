@@ -1116,6 +1116,10 @@ fn accounts_table(ui: &mut egui::Ui, app: &mut App) {
     let locale = app.locale;
     let palette = app.palette;
     let accounts = beeper_account_rows(app);
+    if accounts.is_empty() {
+        ui.label(gettext(locale, "Waiting for account inventory."));
+        return;
+    }
     egui::ScrollArea::horizontal()
         .id_salt("preferences-account-table")
         .show(ui, |ui| {
