@@ -2150,3 +2150,19 @@ No claim this deploys or fully recovers owner setup: companion needs install /
 health verification on the actual Server host and client forward/token path.
 Own review checked binary/unit names and runtime loopback/token configuration.
 No runtime/UI/version change. No merge without exact-head yes.
+
+## 2026-11-29 Linked explicit Load older advances the earliest source (#528)
+
+Separate fix/linked-load-older, main b405ed6, no overlap with source-handle
+#522 or background-search proposal. Issue #528 first. CatchUp had treated
+oldest <= target as finished before any request, so the oldest-loaded chat
+never advanced. Now each eligible source gets one request per explicit
+operation, then follows the existing fixed alignment target. In-flight and
+empty-page/no-progress states are checked before reached; exhausted and
+unavailable sources still stop. No background loop, new control, remote
+search, provider change or version bump. Failing-first exact production
+planner test asked only newer before fix, both afterward. Six production
+planner tests pass in isolation without model stand-ins. Production cargo
+check passes. Full native CI still required. Own review traced the header
+click, UI driver, per-member cooldown/exhaustion and stop notes; no body,
+read state, sending or stored message change. No merge.
