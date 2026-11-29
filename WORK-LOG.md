@@ -2095,3 +2095,20 @@ geometry. Production cargo check passes; 9 production reply-tail tests pass
 in isolation. Full native test compile exceeded local execution limits, not
 claimed passed. Native CI/captures remain required. Separate from compact
 footer proposal and version bump. No merge or release.
+
+## 2026-11-30 Linux Send Later installer (#535)
+
+Owner screenshot: scheduler unreachable at localhost23376/v1/scheduled.
+This is the companion scheduler connection, before Discord/network delivery.
+Recorded server moved from Studio to Linux Cubi Nov28; live service/tunnel
+state not accessible or verified. Launcher intentionally offers auto-install
+only on Darwin. Found reproducible Linux installer defect: source unit path
+solmu-scheduler.service does not exist; shipped file is zapfast-scheduler.service.
+Real installer in isolated fake HOME with prebuilt fixture and stub systemctl
+fails before daemon enable, then passes after source-path correction.
+Installed service name remains solmu-scheduler. Token kept and mode0600,
+no token argv/logs. No live accounts, hosts, queues, tunnels or services touched.
+No claim this deploys or fully recovers owner setup: companion needs install /
+health verification on the actual Server host and client forward/token path.
+Own review checked binary/unit names and runtime loopback/token configuration.
+No runtime/UI/version change. No merge without exact-head yes.
