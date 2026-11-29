@@ -1481,7 +1481,7 @@ const PALETTE: Shortcut = Shortcut {
     id: "palette",
     keys: &[(Modifiers::COMMAND, Key::P)],
     label: Some("Ctrl+P"),
-    description: Some("Command palette: chats, filters, actions"),
+    description: Some("Command palette: filters, actions"),
     menu: Some(MenuItem {
         id: "go-palette",
         text: "Command Palette\u{2026}",
@@ -2409,7 +2409,7 @@ mod tests {
         let expected: Vec<(&str, &str)> = vec![
             ("Ctrl+K", "Jump between recent chats"),
             ("Ctrl+Shift+F", "Search all messages and chats"),
-            ("Ctrl+P", "Command palette: chats, filters, actions"),
+            ("Ctrl+P", "Command palette: filters, actions"),
             ("Ctrl+F", "Search within this chat"),
             (
                 "Ctrl+R",
