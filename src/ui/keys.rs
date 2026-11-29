@@ -3492,7 +3492,7 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_reply_remains_owned_when_saved_link_cannot_render() {
+    fn ordinary_reply_works_when_saved_link_cannot_render() {
         let (_root, mut app, ids) = app_with_chats(1);
         let chat = ids[0].clone();
         app.chats[0].backend_origin = Some("origin".into());
@@ -3512,8 +3512,8 @@ mod tests {
             },
         );
         assert!(
-            latest_incoming_action(&app).is_none(),
-            "linked view owns its unavailable state"
+            latest_incoming_action(&app) == Some(Action::Reply("incoming".into())),
+            "the ordinary chat owns reply when the linked view cannot render"
         );
         let duplicate = app.chats[0].clone();
         app.chats.push(duplicate);

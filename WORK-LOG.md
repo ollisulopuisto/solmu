@@ -1,3 +1,20 @@
+## 2026-11-29: Degraded linked-person fallback
+
+A saved local person link with fewer than two exact available members no longer
+owns an empty conversation pane. Render the ordinary source chat; keep the saved
+link for a quiet translated Remove local link action in Contact info. Do not
+infer replacement bridge identities. The surviving multi-member partial note is
+translated and no longer yellow. Shortcut/menu ownership, attachment destination
+and cached-reply detection follow the effective view, not just saved membership.
+Locked/invalid source attachment routing still refuses.
+
+Added fallback cases for missing, locked, changed-account, changed-origin and
+duplicate peers plus restored-member and ordinary-reply checks. Local cargo test
+could not start: no cargo/rustup installed. No red/green or native screenshot
+claim; existing CI must run Rust checks. Own review traced conversation gate,
+keyboard/menu consumers, attachment callers, cached replies and Contact info.
+No schema, credential, workflow or version change. No merge without owner yes.
+
 ## 2026-11-26: Recovery countdown, selected sketch1
 
 First new text starts10seconds; thin quiet progress edge. At zero dismiss the
@@ -1903,3 +1920,17 @@ label-count test. Main c91bf60 and open498/499 plus recently closed PRs checked
 for overlap. Local lib clippy, fmt/diff and23selector tests pass; full native
 test checking exceeds local bounded compilation without diagnostics. Runtime
 tests and before/after demo captures still owed via native CI. No merge.
+## Hover routes in tight reply stacks,29November
+
+A fixed eight-pixel approach above the chain can overlap an adjacent bubble's
+seven-pixel clearance even when the chain endpoint itself is clear. Reproduce
+with preceding bubble13pixels above the chain: test fails on main, passes
+with a fallback to the exact chain endpoint. The ordinary route is tried
+first. Existing obstacle inflation, viewport limits and source identity remain;
+thread view still paints no routes. Added refusal when chain endpoint is
+covered. All7 standalone router tests pass; fmt/diff pass. Own review traced
+quote_chip -> reply_threads::row -> finish -> route_to_chain, current-pass
+metadata, offscreen and hidden target skips. This fixes a demonstrated geometry
+case, not a proven sole cause of the user's screenshot. Native UI capture
+and full CI remain owed. Separate from URL/preview and preferences PRs; main
+c91bf60/open498-500/recent495 inspected. No merge or release.

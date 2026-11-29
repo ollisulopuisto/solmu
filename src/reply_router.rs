@@ -98,7 +98,12 @@ pub fn route_to_chain(
     {
         return None;
     }
-    route_ports(source, target, others, viewport, start, end, a, b)
+    route_ports(source, target, others, viewport, start, end, a, b).or_else(|| {
+        // A nearby bubble may leave room for the chain but not for the
+        // extra eight-pixel approach above it. End at the same visible
+        // chain port rather than silently dropping an otherwise safe route.
+        route_ports(source, target, others, viewport, start, end, a, end)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -231,6 +236,35 @@ mod tests {
         assert!(p.windows(2).all(|p| p[0].x == p[1].x || p[0].y == p[1].y));
         assert!(p.windows(2).all(|p| !blocked(p[0], p[1], &[target])));
     }
+    #[test]
+    fn tight_reply_stack_can_reach_the_chain_without_extra_approach_space() {
+        let source = r(50., 50., 350., 100.);
+        let target = r(300., 300., 500., 350.);
+        let chain = r(470., 264., 500., 294.);
+        let previous = r(300., 210., 500., 251.);
+        let path = route_to_chain(source, target, chain, &[previous], view())
+            .expect("the visible chain has a clear route around the preceding reply");
+        assert_eq!(path.last(), Some(&Point { x: 485., y: 264. }));
+        assert!(
+            path.windows(2)
+                .all(|p| !blocked(p[0], p[1], &[previous.inflate(PAD), target]))
+        );
+    }
+
+    #[test]
+    fn fallback_never_crosses_a_bubble_covering_the_chain() {
+        assert!(
+            route_to_chain(
+                r(50., 50., 350., 100.),
+                r(300., 300., 500., 350.),
+                r(470., 264., 500., 294.),
+                &[r(300., 210., 500., 270.)],
+                view()
+            )
+            .is_none()
+        );
+    }
+
     #[test]
     fn chain_outside_viewport_is_not_routed_to() {
         assert!(
