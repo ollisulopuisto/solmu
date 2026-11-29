@@ -633,6 +633,53 @@ pub fn drain(hidden: bool) -> Vec<Action> {
 mod tests {
     use super::*;
 
+    fn unhandled_menu_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+        ids.into_iter()
+            .filter(|id| {
+                // Edit items deliberately bypass Action and use the responder/event
+                // path. Paste is checked from its dispatch branch without reading
+                // the runner's clipboard merely to validate registry wiring.
+                if *id == "paste" {
+                    return !include_str!("macos.rs").contains("\"paste\" => {");
+                }
+                action(id).is_none() && edit_event(id).is_none()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_registered_menu_binding_resolves_to_a_native_action() {
+        use crate::ui::keys::{REGISTRY, Row};
+        let ids = REGISTRY.iter().filter_map(|row| match row {
+            Row::Binding(binding) => binding.menu.as_ref().map(|menu| menu.id),
+            Row::Help(_, _) => None,
+        });
+        assert_eq!(unhandled_menu_ids(ids), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn every_registered_menu_command_reaches_its_exact_dispatch_id() {
+        let commands = crate::ui::keys::MENU_COMMANDS;
+        let mut unique = std::collections::HashSet::new();
+        for id in commands {
+            assert!(unique.insert(*id), "duplicate menu command: {id}");
+            assert!(
+                matches!(action(id), Some(Action::MenuCommand(command)) if command == *id),
+                "menu command {id} is missing or routed to a different command"
+            );
+        }
+    }
+
+    #[test]
+    fn registry_contract_detects_a_new_unhandled_menu_binding() {
+        // The contract must fail for an added accelerator without a handler,
+        // rather than silently skipping it or accepting an empty action list.
+        assert_eq!(
+            unhandled_menu_ids(["search", "test-unhandled-menu-command"]),
+            ["test-unhandled-menu-command"]
+        );
+    }
+
     #[test]
     fn native_find_and_global_search_have_fixed_separate_scopes() {
         assert!(matches!(action("search"), Some(Action::OpenChatSearch)));
