@@ -244,6 +244,10 @@ fn show_inner(app: &mut App, ui: &mut egui::Ui) {
     if super::merged::show(app, ui, &chat) {
         return;
     }
+    // Establish thread ownership before deciding where the composer lives.
+    // Seeding it later in messages can register the same composer first on
+    // the background layer and then on the thread layer in one frame.
+    super::reply_threads::begin(app, ui, std::slice::from_ref(&chat.id));
     // On a vibrant window the messages scroll on under the header, as in
     // Messages: the header and any banner go on a layer above them.
     if app.conversation_palette().vibrant() {
