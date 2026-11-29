@@ -1338,6 +1338,7 @@ mod tests {
     #[test]
     fn reply_mode_keeps_wide_thread_inset_and_places_composer_inside_it() {
         let (_dir, mut app, ctx) = seeded();
+        crate::theme::install(&ctx);
         let chat = app.current_chat().unwrap().clone();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
