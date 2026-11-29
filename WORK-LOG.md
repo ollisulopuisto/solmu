@@ -2063,3 +2063,18 @@ hover_actions tests pass standalone; added composer-focus regression while
 preserving the original plain-typing test. Physical key delivery on a user's
 macOS desktop is not verified here; native CI/captures remain required. No
 workflow, version bump, DMG or merge.
+## 2026-11-29 Cmd-R respects the highlighted message
+
+Separate fix/reply-highlighted branch. Ordinary keyboard and macOS menu replies
+now prefer the focused transcript cursor (including outgoing messages). The
+retained hover outline takes priority before the action grid discards modified
+keys; the macOS menu route shares that target and linked-source reply routing.
+Live account, chat, source identity, content and send permission are rechecked.
+Unreplyable highlights do not silently select another message. No highlight
+keeps the existing latest-incoming fallback. Existing linked search fallback
+is unchanged. Main eba2652, open #502/#506 and recent merged PRs inspected;
+no overlapping fix found. Failing-first extracted production selector reproduced
+latest instead of highlighted, then passed after the fix. Full shortcut/menu
+and hover route regression tests added. Local native test/check compilation
+exceeded the command window, so exact-head CI remains required. No UI styling,
+version bump, DMG or merge in this change.

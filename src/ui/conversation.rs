@@ -5489,6 +5489,69 @@ pub(crate) fn hover_keeps_message(ctx: &egui::Context, chat: &str, message: &str
                 .is_some_and(|ids| ids.contains(message))
         })
 }
+/// The retained outline is an explicit target, not a request for the newest message.
+fn reply_highlight(app: &App, ctx: &egui::Context) -> Option<HoverSnapshot> {
+    ctx.data(|d| d.get_temp::<HoverSnapshot>(hover_snapshot_id()))
+        .filter(|s| {
+            app.open_chat == s.open_chat
+                && app.account().id.0 == s.account
+                && !app.app_lock.is_locked()
+                && app.chat(&s.chat.id).is_some_and(|chat| {
+                    !chat.locked
+                        && chat.backend_origin == s.chat.backend_origin
+                        && chat.backend_account == s.chat.backend_account
+                })
+                && app.conversations.get(&s.chat.id).is_some_and(|c| {
+                    c.messages
+                        .iter()
+                        .any(|m| m.id == s.message.id && m.chat == s.chat.id)
+                })
+        })
+}
+pub(crate) fn has_reply_highlight(app: &App, ctx: &egui::Context) -> bool {
+    reply_highlight(app, ctx).is_some()
+}
+pub(crate) fn reply_to_highlight(app: &mut App, ctx: &egui::Context) -> bool {
+    if !app.chat_view()
+        || app.show_update
+        || app.reaction_target.is_some()
+        || super::keys::window_owned(app)
+        || egui::Popup::is_any_open(ctx)
+    {
+        return false;
+    }
+    let Some(snapshot) = reply_highlight(app, ctx) else {
+        return false;
+    };
+    // Recheck live content and permissions. A stale capability must never quote
+    // a revoked/phone-only message or fall through to an unrelated newest one.
+    let can_reply = app.chat(&snapshot.chat.id).is_some_and(|c| c.can_send())
+        && app
+            .conversations
+            .get(&snapshot.chat.id)
+            .and_then(|c| c.message(&snapshot.message.id))
+            .is_some_and(|m| {
+                !matches!(
+                    m.content,
+                    Content::Revoked | Content::PhoneOnly { .. } | Content::Call { .. }
+                )
+            });
+    if can_reply {
+        if app.selection.is_some() {
+            app.actions.push(Action::CancelSelection);
+        }
+        // A linked source must never be treated as an ordinary chat if its
+        // source-routing state is unavailable.
+        if !super::merged::reply_to_hover_target(app, ctx, &snapshot.chat, &snapshot.message.id)
+            && app.current_chat().is_some_and(|c| c.id == snapshot.chat.id)
+            && !super::keys::linked_view(app)
+        {
+            app.actions.push(Action::Reply(snapshot.message.id));
+        }
+    }
+    dismiss_hover_grid(ctx);
+    true
+}
 pub(crate) fn hover_grid_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<HoverSnapshot>(hover_snapshot_id()).is_some())
 }
@@ -16336,6 +16399,83 @@ mod tests {
             }
             assert!(actions.is_empty(), "old side hit targets must not exist");
         });
+    }
+
+    #[test]
+    fn command_r_and_native_menu_reply_to_hover_highlight_not_latest() {
+        for (native, revoked) in [(false, false), (true, false), (false, true), (true, true)] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut app, _) = App::headless(
+                crate::paths::AppDirs::under(root.path()),
+                crate::settings::Settings::default(),
+            );
+            crate::demo::populate(&mut app);
+            let chat = app.current_chat().unwrap().clone();
+            let message = app.conversations[&chat.id].messages[0].clone();
+            let ctx = egui::Context::default();
+            let rect = Rect::from_min_size(pos2(80.0, 180.0), vec2(200.0, 50.0));
+            let snapshot = HoverSnapshot {
+                area_id: egui::Id::new("test-hover"),
+                open_chat: app.open_chat.clone(),
+                account: app.account().id.0.clone(),
+                counts: Default::default(),
+                bubble_id: egui::Id::new("test-bubble"),
+                chat: chat.clone(),
+                message: message.clone(),
+                geometry: super::super::hover_actions::Geometry::beside_pointer(
+                    rect,
+                    Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0)),
+                    7,
+                    rect.center(),
+                )
+                .unwrap(),
+                bounds: Rect::EVERYTHING,
+                bubble_rect: rect,
+                palette: Palette::dark(),
+                locale: app.locale,
+                quick: vec![],
+                mine: None,
+                starred: false,
+                can_reply: true,
+                can_star: true,
+                label: String::new(),
+                from_thread: false,
+                frame: 0,
+                pointer: None,
+                transit_origin: rect.center(),
+                exit: Default::default(),
+                last_focus: None,
+                visited_grid: false,
+            };
+            ctx.data_mut(|d| d.insert_temp(hover_snapshot_id(), snapshot));
+            if revoked {
+                app.conversations.get_mut(&chat.id).unwrap().messages[0].content = Content::Revoked;
+            }
+            if native {
+                app.apply(Action::MenuCommand("chat-quote-reply".into()), &ctx);
+            } else {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        events: vec![egui::Event::Key {
+                            key: Key::R,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: Modifiers::COMMAND,
+                        }],
+                        ..Default::default()
+                    },
+                    |ui| super::super::keys::handle(&mut app, ui.ctx()),
+                );
+                output.textures_delta.clear();
+            }
+            if revoked {
+                assert!(app.actions.is_empty());
+            } else {
+                assert_eq!(app.actions, [Action::Reply(message.id)]);
+            }
+            assert!(!hover_grid_open(&ctx));
+        }
     }
 
     #[test]

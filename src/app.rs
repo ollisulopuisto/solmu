@@ -13268,6 +13268,11 @@ impl App {
                 if crate::ui::message_key_menu::is_open(ctx) {
                     return;
                 }
+                if id == "chat-quote-reply"
+                    && crate::ui::conversation::reply_to_highlight(self, ctx)
+                {
+                    return;
+                }
                 let actions = crate::ui::keys::menu_actions(self, &id);
                 if id == "chat-quote-reply" && crate::ui::keys::linked_view(self) {
                     let message =
