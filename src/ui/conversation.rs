@@ -2143,7 +2143,7 @@ pub(crate) fn composer_with_capabilities(
                                     (true, false) => crate::i18n::gettext(app.locale, "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~ · Text only"),
                                     (false, false) => crate::i18n::gettext(app.locale, "Ctrl+Enter sends · *bold* _italic_ ~strike~ · Text only"),
                                 };
-                                let _ = output.response.clone().on_hover_text(super::keys::label(keys_hint.as_ref()));
+                                let _ = output.response.response.clone().on_hover_text(super::keys::label(keys_hint.as_ref()));
                                 for (start, length, cluster) in &clusters {
                                     let Some(bounds) = crate::bidi::char_bounds(
                                         &output.galley,
@@ -2406,7 +2406,9 @@ pub(crate) fn composer_with_capabilities(
     // grows or shrinks, lay the frame out again so it never shows the field
     // hanging below the window or a gap above it for a frame.
     let send_options_now = app.editing.is_none() && super::send_later::enabled(app);
-    let send_options_laid_out = ui.ctx().data(|data| data.get_temp::<bool>(send_options_shown_id()));
+    let send_options_laid_out = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(send_options_shown_id()));
     if send_options_laid_out.is_some_and(|shown| shown != send_options_now) {
         ui.ctx().request_discard("send options appeared or went");
     }
