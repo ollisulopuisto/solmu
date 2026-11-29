@@ -69,6 +69,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         return;
     }
     if message_shortcuts_allowed(app, ctx)
+        && !super::message_key_menu::is_open(ctx)
         && super::conversation::has_reply_highlight(app, ctx)
         && take_exact(ctx, Modifiers::COMMAND, Key::R)
     {
