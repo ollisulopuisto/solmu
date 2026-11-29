@@ -45,6 +45,11 @@ impl Worker {
                         pending.take()
                     };
                     if let Some(job) = job {
+                        // Pause across job boundaries as well as between pages.
+                        // Replaced queries cannot burst requests while typing.
+                        if !pause(&state, job.0) {
+                            continue;
+                        }
                         run(&api, &state, job, &|event| {
                             let _ = events.send(event);
                             waker.wake();
