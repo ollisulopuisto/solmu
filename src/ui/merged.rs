@@ -98,6 +98,10 @@ pub(crate) fn has_reply(app: &App, ctx: &egui::Context, source: &Member) -> bool
         .people
         .iter()
         .find(|p| p.members.contains(source))
+        .filter(|person| {
+            app.chat(&source.chat)
+                .is_some_and(|chat| valid_members(app, person, chat).len() >= 2)
+        })
         .is_some_and(|p| {
             let key = egui::Id::new(("linked-person-state", &p.members));
             ctx.data(|data| data.get_temp::<State>(key))
@@ -148,6 +152,11 @@ pub(crate) fn attachment_destination(
         return Ok(None);
     };
     let valid = valid_members(app, person, chat);
+    // A degraded link renders the ordinary chat. Never use its old destination
+    // or cached reply state, but keep refusing a locked/invalid visible source.
+    if valid.len() < 2 && valid.contains(&current) {
+        return Ok(None);
+    }
     if !(2..=8).contains(&valid.len()) {
         return Err(crate::i18n::gettext(
             app.locale,
@@ -280,9 +289,8 @@ fn bounded_note(ui: &mut egui::Ui, palette: &crate::theme::Palette, text: &str, 
     ui.painter().galley(rect.min, galley, palette.text);
 }
 
-/// Whether this exact chat is owned by the linked view, including its
-/// unavailable-member state. Shortcut dispatch must use the same predicate.
-pub(super) fn person_for_view<'a>(app: &'a App, chat: &Chat) -> Option<&'a Person> {
+/// Saved exact membership, independent of whether the timeline can render.
+fn saved_person_for_view<'a>(app: &'a App, chat: &Chat) -> Option<&'a Person> {
     if chat.backend_account.is_none()
         || chat.kind != ChatKind::Direct
         || app.chats.iter().filter(|c| c.id == chat.id).count() != 1
@@ -297,19 +305,20 @@ pub(super) fn person_for_view<'a>(app: &'a App, chat: &Chat) -> Option<&'a Perso
         .find(|p| p.members.contains(&current))
 }
 
+/// Only an available linked timeline owns shortcuts and message routing.
+pub(super) fn person_for_view<'a>(app: &'a App, chat: &Chat) -> Option<&'a Person> {
+    saved_person_for_view(app, chat).filter(|person| valid_members(app, person, chat).len() >= 2)
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
-    let Some(person) = person_for_view(app, chat).cloned() else {
+    let Some(person) = saved_person_for_view(app, chat).cloned() else {
         // Linking lives in Contact info; the conversation top stays clean.
         return false;
     };
     let valid = valid_members(app, &person, chat);
     if valid.len() < 2 {
         app.ensure_person_loaded(&[]);
-        if ui.button("Remove local link").clicked() {
-            app.unlink_person(&person);
-        }
-        ui.colored_label(egui::Color32::YELLOW,"Linked person unavailable: member identity missing or locked. Open members separately.");
-        return true;
+        return false;
     }
     if valid.len() > 8 {
         ui.label("Linked view supports up to 8 exact member chats.");
@@ -543,10 +552,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
         }
     }
     if valid.len() != person.members.len() {
-        ui.colored_label(
-            egui::Color32::YELLOW,
+        ui.label(crate::i18n::gettext(
+            app.locale,
             "Some linked chats are unavailable or locked; they are excluded.",
-        );
+        ));
     }
     if searching {
         ui.horizontal(|ui| {
@@ -1971,6 +1980,19 @@ pub(crate) fn sidebar(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
             Picker::default()
         });
     if let Some(person) = &person {
+        if valid_members(app, person, chat).len() < 2 {
+            // Keep recovery local and quiet. Never guess replacement identities
+            // after a bridge re-link; removing the link enables the normal picker.
+            if ui
+                .small_button(crate::i18n::gettext(app.locale, "Remove local link"))
+                .clicked()
+            {
+                app.ensure_person_loaded(&[]);
+                app.unlink_person(person);
+                ui.ctx().data_mut(|d| d.insert_temp(key, Picker::default()));
+            }
+            return true;
+        }
         bounded_note(
             ui,
             &palette,
@@ -2357,7 +2379,7 @@ mod tests {
             "no visible-chat fallback"
         );
         app.chats[1].backend_account = Some("replacement-account".into());
-        assert!(attachment_destination(&app, &ctx).is_err());
+        assert_eq!(attachment_destination(&app, &ctx), Ok(None));
     }
 
     #[test]
@@ -2471,14 +2493,51 @@ mod tests {
     }
 
     #[test]
-    fn a_locked_member_keeps_the_link_with_its_warning() {
+    fn unavailable_links_fall_through_without_removing_saved_members() {
+        for reason in ["missing", "locked", "account", "origin", "duplicate"] {
+            let (wa, mut tg, person) = ada_pair();
+            match reason {
+                "locked" => tg.locked = true,
+                "account" => tg.backend_account = Some("relinked-account".into()),
+                "origin" => tg.backend_origin = Some("replacement-server".into()),
+                _ => {}
+            }
+            let mut chats = vec![wa.clone()];
+            if reason != "missing" {
+                chats.push(tg.clone());
+            }
+            if reason == "duplicate" {
+                chats.push(tg);
+            }
+            let (_dir, mut app, ctx) = linked_app(chats, vec![person.clone()]);
+            app.open_chat = Some(wa.id.clone());
+            let key = egui::Id::new(("linked-person-state", &person.members));
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    key,
+                    State {
+                        reply: Some((person.members[0].clone(), "old-reply".into())),
+                        ..Default::default()
+                    },
+                );
+            });
+            assert!(!has_reply(&app, &ctx, &person.members[0]), "{reason}");
+            assert!(!handled(&mut app, &ctx, &wa), "{reason}");
+            assert!(person_for_view(&app, &wa).is_none(), "{reason}");
+            assert!(!super::super::keys::linked_view(&app), "{reason}");
+            assert_eq!(attachment_destination(&app, &ctx), Ok(None), "{reason}");
+            assert_eq!(app.settings.beeper.people, vec![person], "{reason}");
+        }
+    }
+
+    #[test]
+    fn restored_member_reenables_the_saved_link_without_repairing_identity() {
         let (wa, mut tg, person) = ada_pair();
         tg.locked = true;
         let (_dir, mut app, ctx) = linked_app(vec![wa.clone(), tg], vec![person]);
-        assert!(
-            handled(&mut app, &ctx, &wa),
-            "the link still owns the row and explains itself instead of splitting"
-        );
+        assert!(!handled(&mut app, &ctx, &wa));
+        app.chats[1].locked = false;
+        assert!(handled(&mut app, &ctx, &wa));
     }
 
     fn sample_message(chat: &str, id: &str, timestamp: i64) -> crate::model::Message {
