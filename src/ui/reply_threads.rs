@@ -1345,6 +1345,52 @@ mod tests {
         assert_eq!(current(&ctx).unwrap().id, "1");
     }
     #[test]
+    fn thread_bar_is_icons_only_with_no_text() {
+        let ctx = egui::Context::default();
+        let scope = egui::Id::new("thread-bar-test-scope");
+        let f = Frame {
+            scope,
+            active: true,
+            ..Default::default()
+        };
+        ctx.data_mut(|d| d.insert_temp(frame_id(), std::sync::Arc::new(std::sync::Mutex::new(f))));
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                scope,
+                Key {
+                    chat: "chat".into(),
+                    id: "root".into(),
+                },
+            )
+        });
+        assert!(active(&ctx));
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(500., 400.),
+            )),
+            ..Default::default()
+        };
+        ctx.enable_accesskit();
+        let out = ctx.run_ui(input, |ui| {
+            assert!(bar(ui, crate::i18n::Locale::default()));
+        });
+        let text = out
+            .shapes
+            .iter()
+            .filter(|s| matches!(s.shape, egui::Shape::Text(_)))
+            .count();
+        assert_eq!(text, 0, "the thread bar draws no text");
+        let labels: Vec<String> = out
+            .platform_output
+            .accesskit_update
+            .iter()
+            .flat_map(|u| u.nodes.iter())
+            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .collect();
+        assert!(labels.iter().any(|l| l == "Back to full chat"), "{labels:?}");
+    }
+    #[test]
     fn thread_has_no_routes_even_for_non_root_replies_and_hover() {
         let ctx = egui::Context::default();
         let scope = egui::Id::new("thread-route-test-scope");
