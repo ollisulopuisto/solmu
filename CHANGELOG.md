@@ -15,8 +15,9 @@ this is the whole scheme. Older releases (`v0.24.21` and before) keep their numb
 
 ## Unreleased
 
-- Show given reactions as larger emoji without pill backgrounds, with a thin underline for your own reaction.
-- Place given reactions over the lower-right bubble edge, wrapping long rows without covering the next message.
+## 26.11.18
+
+- Attach given reactions to the bubble's lower-right edge as quiet same-tone chips ringed with the chat background; your own reaction keeps a tinted chip, and long rows wrap without covering the next message.
 
 ## 26.11.17
 
