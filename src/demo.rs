@@ -2887,6 +2887,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "quote-chat-preview" => {
                 app.typing.clear();
+                // Recent hides read chats when another row is unread. Show
+                // every sample so both preview cases are actually captured.
+                app.flat_group_ui.show_all.insert(None);
                 let samples = [
                     "> Old quoted question\n> More quoted context\n\nMy new answer is ready for review.",
                     "> Quote-only message\n>> Nested quoted line",
