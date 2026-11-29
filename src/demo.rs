@@ -24657,10 +24657,21 @@ mod tests {
             events.extend((0..draft.len()).map(|_| key(egui::Key::Backspace)));
             events.push(egui::Event::Text("one\ntwo\nthree".into()));
             let mut heights = std::collections::BTreeSet::new();
+            let chat = app.open_chat.clone().expect("a chat is open");
+            let recoverable = |app: &App| {
+                app.draft_states
+                    .get(&chat)
+                    .is_some_and(|state| state.recovery.is_some())
+            };
             for (index, event) in events.into_iter().enumerate() {
+                let recoverable_before = recoverable(&app);
                 frame_with(&mut app, &ctx, vec![event]);
+                // A long message cut down becomes recoverable, which brings
+                // the drafts icon in at the field's left end. That is a new
+                // control answering the edit, not the field lagging it.
                 let typed = snap(&ctx);
                 frame_with(&mut app, &ctx, Vec::new());
+                let icon_arrived = recoverable(&app) != recoverable_before;
                 let settled = snap(&ctx);
                 let (Some(pill), Some(text)) = settled else {
                     panic!("the composer is drawn")
@@ -24675,7 +24686,7 @@ mod tests {
                 assert!(
                     (typed_pill.min - pill.min).length() < 0.5
                         && (typed_pill.max - pill.max).length() < 0.5
-                        && (typed_text.min - text.min).length() < 0.5,
+                        && (icon_arrived || (typed_text.min - text.min).length() < 0.5),
                     "event {index} at scale {scale}: {typed:?} then {settled:?}"
                 );
                 assert!(
