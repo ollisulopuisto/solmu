@@ -321,7 +321,8 @@ mod tests {
             ] {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut request = [0; 4096];
-                stream.read(&mut request).unwrap();
+                let n = stream.read(&mut request).unwrap();
+                assert!(n > 0);
                 write!(
                     stream,
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -365,7 +366,8 @@ mod tests {
             ] {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut request = [0; 4096];
-                stream.read(&mut request).unwrap();
+                let n = stream.read(&mut request).unwrap();
+                assert!(n > 0);
                 write!(stream,"HTTP/1.1 {status}\r\nRetry-After: 60\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
             }
             listener.set_nonblocking(true).unwrap();
