@@ -4730,6 +4730,21 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.open_chat = Some(chat.into());
                 app.scroll_to_bottom = true;
             }
+            "edit-live" => {
+                let chat = SAMPLES[0].id;
+                app.open_chat = Some(chat.to_owned());
+                app.conversations.get_mut(chat).unwrap().messages = vec![message(
+                    chat,
+                    "live-own",
+                    true,
+                    crate::util::now(),
+                    Content::text("The original message stays stored."),
+                )];
+                app.editing = Some("live-own".into());
+                app.composer =
+                    "The edited message is shown here while I type.\n\nStill not sent.".into();
+                app.focus_composer = true;
+            }
             "edit" => {
                 let chat = SAMPLES[0].id;
                 app.open_chat = Some(chat.to_owned());
@@ -18519,6 +18534,39 @@ mod tests {
             .take_demo_commands()
             .iter()
             .all(|command| !matches!(command, crate::backend::Command::SendText { .. }))
+    }
+
+    #[test]
+    fn edit_preview_changes_only_painted_text_and_cancel_restores_original() {
+        let mut app = app();
+        apply_flags(&mut app, Some("edit-live"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.backend.record_demo_commands();
+        render(&mut app, &ctx);
+        let chat = sample_ids()[0];
+        let key = crate::ui::conversation::bubble_id(chat, "live-own").with("displayed-edit-body");
+        let drawn = || ctx.data(|d| d.get_temp::<Content>(key)).unwrap();
+        assert!(matches!(drawn(), Content::Text {text,..} if text.contains("edited message")));
+        assert!(
+            matches!(&app.conversations[chat].message("live-own").unwrap().content, Content::Text {text,..} if text == "The original message stays stored.")
+        );
+        app.composer = "Second local revision".into();
+        render(&mut app, &ctx);
+        assert!(matches!(drawn(), Content::Text {text,..} if text == "Second local revision"));
+        assert!(!app.backend.take_demo_commands().iter().any(|c| matches!(
+            c,
+            crate::backend::Command::SendText { .. } | crate::backend::Command::EditText { .. }
+        )));
+        app.apply(crate::model::Action::CancelEdit, &ctx);
+        render(&mut app, &ctx);
+        assert!(
+            matches!(drawn(), Content::Text {text,..} if text == "The original message stays stored.")
+        );
+        assert!(!app.backend.take_demo_commands().iter().any(|c| matches!(
+            c,
+            crate::backend::Command::SendText { .. } | crate::backend::Command::EditText { .. }
+        )));
     }
 
     /// Quick Replies are a submenu of the message menu whose choice is only
