@@ -551,7 +551,6 @@ mod tests {
         output.textures_delta.clear();
         let expected = entries(&app, "")[1].row.clone();
         let mut keyed = input;
-        keyed.modifiers = Modifiers::ALT;
         keyed.events = vec![
             egui::Event::Key {
                 key: Key::Num2,
