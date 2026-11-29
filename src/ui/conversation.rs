@@ -16425,7 +16425,7 @@ mod tests {
                 geometry: super::super::hover_actions::Geometry::beside_pointer(
                     rect,
                     Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0)),
-                    1,
+                    7,
                     rect.center(),
                 )
                 .unwrap(),
