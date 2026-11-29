@@ -625,14 +625,27 @@ pub fn bar(ui: &mut egui::Ui, locale: crate::i18n::Locale) -> bool {
         .fill(ui.visuals().faint_bg_color)
         .inner_margin(8)
         .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                back = ui
-                    .button(crate::i18n::gettext(locale, "‹ Back to full chat"))
-                    .clicked();
-                ui.label(crate::i18n::gettext(
-                    locale,
-                    "Thread · known loaded replies only",
-                ));
+            ui.horizontal(|ui| {
+                let (dim, text) = (ui.visuals().weak_text_color(), ui.visuals().text_color());
+                back = crate::theme::icon_button(
+                    ui,
+                    crate::theme::Icon::ArrowLeft,
+                    16.0,
+                    dim,
+                    text,
+                    &crate::i18n::gettext(locale, "Back to full chat"),
+                )
+                .clicked();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    crate::theme::icon_button(
+                        ui,
+                        crate::theme::Icon::Info,
+                        16.0,
+                        dim,
+                        text,
+                        &crate::i18n::gettext(locale, "Thread · known loaded replies only"),
+                    );
+                });
             });
         });
     if back {
@@ -1388,7 +1401,10 @@ mod tests {
             .flat_map(|u| u.nodes.iter())
             .filter_map(|(_, n)| n.label().map(str::to_owned))
             .collect();
-        assert!(labels.iter().any(|l| l == "Back to full chat"), "{labels:?}");
+        assert!(
+            labels.iter().any(|l| l == "Back to full chat"),
+            "{labels:?}"
+        );
     }
     #[test]
     fn thread_has_no_routes_even_for_non_root_replies_and_hover() {
