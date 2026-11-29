@@ -1,19 +1,27 @@
 //! One 3x3 message action grid. Six reactions, gap, then picker/Reply/Star.
 use egui::{Color32, Rect, Stroke, pos2, vec2};
-/// One registry owns both visible corner hints and modal bare-key dispatch.
+/// One registry owns both visible corner hints and modified-key dispatch.
 pub const GRID_KEYS: [(egui::Key, &str); 9] = [
-    (egui::Key::Num1, "1"),
-    (egui::Key::Num2, "2"),
-    (egui::Key::Num3, "3"),
-    (egui::Key::Num4, "4"),
-    (egui::Key::Num5, "5"),
-    (egui::Key::Num6, "6"),
-    (egui::Key::Num7, "7"),
-    (egui::Key::Num8, "8"),
-    (egui::Key::Num9, "9"),
+    (egui::Key::Num1, "⌃⌘1"),
+    (egui::Key::Num2, "⌃⌘2"),
+    (egui::Key::Num3, "⌃⌘3"),
+    (egui::Key::Num4, "⌃⌘4"),
+    (egui::Key::Num5, "⌃⌘5"),
+    (egui::Key::Num6, "⌃⌘6"),
+    (egui::Key::Num7, "⌃⌘7"),
+    (egui::Key::Num8, "⌘R"),
+    (egui::Key::Num9, "⌃⌘9"),
 ];
 pub fn grid_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<usize> {
-    if modifiers != egui::Modifiers::NONE {
+    // mac_cmd distinguishes this from the existing Ctrl-digit favourites
+    // accelerator on Linux/Windows. Exact physical modifiers reject Option/Shift.
+    if !modifiers.ctrl
+        || !modifiers.mac_cmd
+        || !modifiers.command
+        || modifiers.alt
+        || modifiers.shift
+        || key == egui::Key::Num8
+    {
         return None;
     }
     GRID_KEYS
@@ -441,8 +449,25 @@ mod tests {
         let mut keys = std::collections::HashSet::new();
         for (cell, (key, label)) in GRID_KEYS.iter().enumerate() {
             assert!(keys.insert(*key));
-            assert_eq!(*label, (cell + 1).to_string());
-            assert_eq!(grid_key(*key, egui::Modifiers::NONE), Some(cell));
+            assert_eq!(
+                *label,
+                if cell == 7 {
+                    "⌘R".to_owned()
+                } else {
+                    format!("⌃⌘{}", cell + 1)
+                }
+            );
+            let chord = egui::Modifiers {
+                ctrl: true,
+                mac_cmd: true,
+                command: true,
+                ..egui::Modifiers::NONE
+            };
+            assert_eq!(grid_key(*key, chord), (cell != 7).then_some(cell));
+            assert_eq!(grid_key(*key, egui::Modifiers::NONE), None);
+            assert_eq!(grid_key(*key, egui::Modifiers::CTRL), None);
+            assert_eq!(grid_key(*key, chord | egui::Modifiers::SHIFT), None);
+            assert_eq!(grid_key(*key, chord | egui::Modifiers::ALT), None);
             assert_eq!(grid_key(*key, egui::Modifiers::COMMAND), None);
         }
         assert!(click_feedback(0., false) > click_feedback(0.1, false));
