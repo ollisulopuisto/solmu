@@ -434,6 +434,11 @@ fn sections(app: &App) -> Vec<Section> {
         ],
         local_ai_settings,
     );
+    let mut local_try = Section::new(translated(locale, "Try it"));
+    local_try.block(
+        vec!["Local AI".into(), "Translate locally".into()],
+        local_ai_try,
+    );
     // Voice-note transcription is not Beeper-specific: every mode that
     // can play a voice note must reach these controls, so the section is
     // always listed, unlike the Beeper-only one above.
@@ -1106,6 +1111,7 @@ fn sections(app: &App) -> Vec<Section> {
     // Live sessions always offer Beeper settings. Offline demos only show
     // them when their seeded account inventory makes them meaningful.
     if !app.backend.is_offline() || !app.beeper_accounts.is_empty() {
+        sections.insert(0, local_try);
         sections.insert(0, local_ai);
         sections.insert(0, accounts);
         sections.insert(0, beeper);
@@ -1125,6 +1131,9 @@ fn accounts_table(ui: &mut egui::Ui, app: &mut App) {
     egui::ScrollArea::horizontal()
         .id_salt("preferences-account-table")
         .show(ui, |ui| {
+            // Preserve readable identity and headers. Narrow settings panes
+            // scroll this table rather than shrinking names to three letters.
+            ui.set_min_width(700.0);
             egui::Grid::new("preferences-accounts")
                 .spacing(vec2(12.0, 12.0))
                 .min_row_height(44.0)
@@ -1137,12 +1146,34 @@ fn accounts_table(ui: &mut egui::Ui, app: &mut App) {
                         gettext(locale, "Sound"),
                         gettext(locale, "Theme"),
                     ] {
-                        theme::text(ui, title, theme::regular(12.0), palette.secondary);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(title)
+                                    .font(theme::regular(12.0))
+                                    .color(palette.secondary),
+                            )
+                            .extend(),
+                        );
                     }
                     ui.end_row();
                     for (id, (label, raw_id, origin, status)) in accounts {
-                        theme::text(ui, &label, theme::medium(14.0), palette.text)
+                        let identity = ui
+                            .add_sized(
+                                vec2(180.0, 44.0),
+                                egui::Label::new(
+                                    egui::RichText::new(&label)
+                                        .font(theme::medium(14.0))
+                                        .color(palette.text),
+                                )
+                                .wrap(),
+                            )
                             .on_hover_text(format!("{raw_id}\n{origin}\n{status}"));
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(
+                                beeper_account_widget_id(&id, "Account identity"),
+                                identity.rect,
+                            )
+                        });
                         let settings = app.settings.beeper.accounts.entry(id.clone()).or_default();
                         let before = settings.clone();
                         ui.push_id(("notifications", &id), |ui| {
@@ -1368,18 +1399,22 @@ fn local_ai_settings(ui: &mut egui::Ui, app: &mut App) {
     if before != app.settings.beeper {
         app.actions.push(Action::SettingsChanged);
     }
-    theme::text(
-        ui,
-        gettext(locale, "Try it"),
-        theme::medium(14.0),
-        palette.text,
-    );
+}
+
+fn local_ai_try(ui: &mut egui::Ui, app: &mut App) {
+    use crate::i18n::gettext;
+    let locale = app.locale;
+    let palette = app.palette;
     ui.add_sized(
         vec2(ui.available_width(), 96.0),
         egui::TextEdit::multiline(&mut app.local_ai.input),
     );
     let ready = !app.local_ai.input.trim().is_empty() && !app.local_ai.busy();
-    let status = app.local_ai.status.clone();
+    let status = if app.local_ai.status.is_empty() {
+        gettext(locale, "Only this test text is sent.").into_owned()
+    } else {
+        app.local_ai.status.clone()
+    };
     widgets::setting_row(ui, &palette, &status, "", |ui| {
         if ui
             .add_enabled(ready, egui::Button::new(gettext(locale, "Translate")))
@@ -2826,6 +2861,53 @@ mod tests {
             !buttons.contains(&"About"),
             "the About section must not open a second About dialog"
         );
+    }
+
+    #[test]
+    fn narrow_account_table_keeps_identity_readable_and_scrolls_controls() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        app.beeper_accounts.insert(
+            "http://127.0.0.1:23373".into(),
+            vec![crate::backend::BeeperAccountInfo {
+                id: "wa-personal".into(),
+                name: "Personal".into(),
+                network: "WhatsApp".into(),
+                status: "connected".into(),
+                own_user_id: None,
+            }],
+        );
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(600.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                ui.set_width(560.0);
+                grid::style(ui);
+                accounts_table(ui, &mut app);
+            },
+        );
+        output.textures_delta.clear();
+        let account = serde_json::to_string(&("http://127.0.0.1:23373", "wa-personal")).unwrap();
+        let identity = ctx
+            .data(|data| {
+                data.get_temp::<egui::Rect>(beeper_account_widget_id(&account, "Account identity"))
+            })
+            .expect("identity exposes its allocated rect");
+        assert!(
+            identity.width() >= 180.0,
+            "identity must not collapse into Dis..."
+        );
+        assert!(identity.height() >= 44.0);
     }
 
     /// The account panel's theme combo is reachable by clicks alone: the

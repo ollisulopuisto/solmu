@@ -1962,3 +1962,13 @@ metadata, offscreen and hidden target skips. This fixes a demonstrated geometry
 case, not a proven sole cause of the user's screenshot. Native UI capture
 and full CI remain owed. Separate from URL/preview and preferences PRs; main
 c91bf60/open498-500/recent495 inspected. No merge or release.
+
+Actual dark app review at e9bf767 (full native green) caught Accounts identity
+and header truncation at1024with sidebar, not visible in standalone harness.
+Keep minimum700px table content under horizontal scrolling,180px wrapping
+identity cell and nontruncated headers, narrow geometry regression. Local AI
+Try it is now a separate searchable card matching P2, with privacy helper.
+Added actual dark Voice page to gallery to finish P4 comparison. Library demo
+check passes, fmt/diff clean; local test codegen/check-tests exceed execution
+window without compiler error, native tests remain gate. No new pixel claim
+until next exact-head native gallery. No merge permission.

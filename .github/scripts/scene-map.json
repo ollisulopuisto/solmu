@@ -58,7 +58,8 @@
     "preferences-fixture,settings-search=Appearance,dark",
     "preferences-fixture,settings-search=Accounts,dark",
     "preferences-fixture,settings-search=Local,dark",
-    "code-copy-preview"
+    "code-copy-preview",
+    "preferences-fixture,settings-search=Voice,dark"
   ],
   "modules": {
     "src/a11y.rs": {
@@ -743,7 +744,8 @@
         "preferences-fixture,settings-search=Notifications,dark",
         "preferences-fixture,settings-search=Appearance,dark",
         "preferences-fixture,settings-search=Accounts,dark",
-        "preferences-fixture,settings-search=Local,dark"
+        "preferences-fixture,settings-search=Local,dark",
+        "preferences-fixture,settings-search=Voice,dark"
       ],
       "reason": "ui::main_view dispatches show only on Page::Settings, wallpaper_show only Page::Wallpaper. Gallery settings fixtures plus unconditional before/after settings-about captures. No settings page in other fixtures."
     },
@@ -1242,6 +1244,10 @@
     "code-copy-preview": {
       "fixture": "code-copy-preview",
       "review": "Actual chat message with fenced Python code; normal native Copy control, no stand-in controls."
+    },
+    "preferences-fixture,settings-search=Voice,dark": {
+      "fixture": "preferences-fixture",
+      "review": "Real Voice notes page in dark theme for P4 comparison."
     }
   }
 }
