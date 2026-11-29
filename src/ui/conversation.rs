@@ -5540,14 +5540,13 @@ pub(crate) fn reply_to_highlight(app: &mut App, ctx: &egui::Context) -> bool {
         if app.selection.is_some() {
             app.actions.push(Action::CancelSelection);
         }
-        if !super::merged::reply_to_hover_target(app, ctx, &snapshot.chat, &snapshot.message.id) {
-            // A linked source must never be treated as an ordinary chat if its
-            // source-routing state is unavailable.
-            if app.current_chat().is_some_and(|c| c.id == snapshot.chat.id)
-                && !super::keys::linked_view(app)
-            {
-                app.actions.push(Action::Reply(snapshot.message.id));
-            }
+        // A linked source must never be treated as an ordinary chat if its
+        // source-routing state is unavailable.
+        if !super::merged::reply_to_hover_target(app, ctx, &snapshot.chat, &snapshot.message.id)
+            && app.current_chat().is_some_and(|c| c.id == snapshot.chat.id)
+            && !super::keys::linked_view(app)
+        {
+            app.actions.push(Action::Reply(snapshot.message.id));
         }
     }
     dismiss_hover_grid(ctx);
