@@ -6690,7 +6690,7 @@ fn bubble(
                 && super::reply_threads::has_replies(ui.ctx(), message)
                 && let Some(body) = &response
             {
-                source_reply_chip(ui, view, message, body.rect);
+                source_reply_chip(ui, view, message, body.rect, ui.cursor().top());
                 ui.add_space(super::reply_tail::SLOT_HEIGHT + 6.0);
             }
             if let Some(body) = &response {
@@ -8583,7 +8583,13 @@ fn quoted_sender_name(view: &View<'_>, quoted: &crate::model::Quoted, you: &str)
 }
 
 /// An exact loaded source, not a reply count or a promise about unloaded history.
-fn source_reply_chip(ui: &mut egui::Ui, view: &View<'_>, message: &Message, body: Rect) {
+fn source_reply_chip(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    body: Rect,
+    bottom: f32,
+) {
     let fill = if message.from_me {
         view.palette.bubble_out
     } else {
@@ -8595,8 +8601,10 @@ fn source_reply_chip(ui: &mut egui::Ui, view: &View<'_>, message: &Message, body
         view.palette.text,
         3.0,
     );
-    let rect = super::reply_tail::source_chain_geometry(body);
-    super::reply_tail::paint_source(ui.painter(), body, ink);
+    let mut anchor = body;
+    anchor.max.y = body.bottom().max(bottom);
+    let rect = super::reply_tail::source_chain_geometry(anchor);
+    super::reply_tail::paint_source(ui.painter(), body, anchor, ink);
     let id = bubble_id(&message.chat, &message.id);
     ui.ctx().data_mut(|d| {
         d.insert_temp(id.with("source-quote"), rect);
@@ -11538,7 +11546,7 @@ fn album_content(
                     && super::reply_threads::has_replies(ui.ctx(), message)
                     && let Some((body, _)) = tiles.iter().find(|(_, id)| id == &message.id)
                 {
-                    source_reply_chip(ui, view, message, *body);
+                    source_reply_chip(ui, view, message, *body, body.bottom());
                     source = true;
                 }
             }

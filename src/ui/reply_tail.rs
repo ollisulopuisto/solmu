@@ -34,8 +34,8 @@ pub fn source_chain_geometry(body: Rect) -> Rect {
     )
 }
 
-pub fn paint_source(painter: &Painter, body: Rect, ink: Color32) {
-    let chain = source_chain_geometry(body);
+pub fn paint_source(painter: &Painter, body: Rect, anchor: Rect, ink: Color32) {
+    let chain = source_chain_geometry(anchor);
     let x = chain.center().x;
     painter.line_segment(
         [body.right_bottom(), pos2(x, body.bottom() + 12.0)],
