@@ -54,7 +54,17 @@
     "draft-clear-recovery,light",
     "draft-clear-countdown,dark",
     "draft-clear-countdown,light",
-    "code-copy-preview"
+    "code-copy-preview",
+    "refined-thread,quick-look-first,dark",
+    "refined-thread,quick-look-first,light",
+    "refined-thread,quick-look-mid,dark",
+    "refined-thread,quick-look-mid,light",
+    "refined-thread,quick-look-last,dark",
+    "refined-thread,quick-look-last,light",
+    "refined-thread,quick-look-reply,dark",
+    "refined-thread,quick-look-reply,light",
+    "refined-thread,quick-look-narrow,dark",
+    "refined-thread,quick-look-narrow,light"
   ],
   "modules": {
     "src/a11y.rs": {
@@ -1213,6 +1223,46 @@
     "code-copy-preview": {
       "fixture": "code-copy-preview",
       "review": "Actual chat message with fenced Python code; normal native Copy control, no stand-in controls."
+    },
+    "refined-thread,quick-look-first,dark": {
+      "fixture": "refined-thread",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "refined-thread,quick-look-first,light": {
+      "fixture": "refined-thread",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "refined-thread,quick-look-mid,dark": {
+      "fixture": "refined-thread",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "refined-thread,quick-look-mid,light": {
+      "fixture": "refined-thread",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "refined-thread,quick-look-last,dark": {
+      "fixture": "refined-thread",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "refined-thread,quick-look-last,light": {
+      "fixture": "refined-thread",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "refined-thread,quick-look-reply,dark": {
+      "fixture": "refined-thread",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "refined-thread,quick-look-reply,light": {
+      "fixture": "refined-thread",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "refined-thread,quick-look-narrow,dark": {
+      "fixture": "refined-thread",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
+    },
+    "refined-thread,quick-look-narrow,light": {
+      "fixture": "refined-thread",
+      "review": "Reviewed against demo::apply_flags and UI dispatch at pinned contracts. Full modules retain this scene; isolated module coverage is listed per module."
     }
   }
 }
