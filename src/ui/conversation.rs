@@ -2672,7 +2672,7 @@ fn unsent_voice_strip(app: &mut App, ui: &mut egui::Ui, samples: usize) {
 fn draft_button_visible(app: &App, chat: &str) -> bool {
     app.draft_states
         .get(chat)
-        .is_some_and(|s| s.shelf_open || !s.shelf.is_empty() || s.recovery.is_some())
+        .is_some_and(|s| s.shelf_open || !s.visible_shelf().is_empty())
 }
 
 /// Width of the overflow button: its 22-point icon and `icon_button`'s padding.
@@ -2691,11 +2691,12 @@ fn save_composer_draft(app: &mut App, chat: &str) {
     let loaded = app.draft_shelves_loaded;
     let state = app.draft_states.entry(chat.into()).or_default();
     state.loaded |= loaded;
-    state.recovery_fraction(Instant::now());
-    if let Some(recovery) = state.recovery.clone() {
-        state.keep_text(&recovery, false);
+    if state.shelf_open && state.auto_draft().is_some() {
+        state.pin_auto();
     } else if !current.trim().is_empty() {
         state.keep_text(&current, true);
+    } else {
+        state.pin_auto();
     }
 }
 

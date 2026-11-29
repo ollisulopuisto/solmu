@@ -229,7 +229,11 @@ impl State {
         }
     }
     pub fn keep_text(&mut self, text: &str, clear_composer: bool) -> bool {
-        if !self.loaded || self.staged_shelf.is_some() || text.trim().is_empty() {
+        if !self.loaded
+            || self.pending.is_some()
+            || self.clear_after_save.is_some()
+            || text.trim().is_empty()
+        {
             return false;
         }
         self.resumed = None;
@@ -422,6 +426,23 @@ mod tests {
         assert_eq!(s.visible_shelf().iter().filter(|d| d.auto).count(), 1);
         assert_eq!(s.auto_draft().unwrap().text, "new");
         assert!(s.visible_shelf().iter().any(|d| !d.auto && d.text == "old"));
+    }
+
+    #[test]
+    fn keeping_current_text_does_not_discard_staged_auto_slot() {
+        let mut s = State {
+            loaded: true,
+            ..Default::default()
+        };
+        s.capture_auto("deleted");
+        assert!(s.keep_text("current composer", true));
+        assert_eq!(s.auto_draft().unwrap().text, "deleted");
+        assert!(
+            s.visible_shelf()
+                .iter()
+                .any(|d| !d.auto && d.text == "current composer")
+        );
+        assert!(!s.keep_text("duplicate", true));
     }
 
     #[test]
