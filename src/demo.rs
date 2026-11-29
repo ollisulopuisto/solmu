@@ -18528,12 +18528,33 @@ mod tests {
         render(app, ctx);
     }
 
-    /// True while no frame has asked the backend to send anything.
-    fn nothing_sent(app: &mut App) -> bool {
-        app.backend
-            .take_demo_commands()
+    fn assert_quick_sent(app: &mut App, text: &str) {
+        let commands = app.backend.take_demo_commands();
+        let sent: Vec<_> = commands
             .iter()
-            .all(|command| !matches!(command, crate::backend::Command::SendText { .. }))
+            .filter_map(|c| match c {
+                crate::backend::Command::SendQuickReply {
+                    chat,
+                    text,
+                    quoting,
+                } => Some((chat, text, quoting)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sent.len(),
+            1,
+            "one selection must send exactly once: {sent:?}"
+        );
+        let (chat, actual, quoting) = sent[0];
+        assert_eq!(chat, sample_ids()[0]);
+        assert_eq!(actual, text);
+        assert_eq!(quoting.id, "ada-link");
+        assert_eq!(quoting.source_chat(chat), chat);
+        assert!(!commands.iter().any(|c| matches!(
+            c,
+            crate::backend::Command::SendText { .. } | crate::backend::Command::EditText { .. }
+        )));
     }
 
     #[test]
@@ -18569,102 +18590,155 @@ mod tests {
         )));
     }
 
-    /// Quick Replies are a submenu of the message menu whose choice is only
-    /// ever reviewed in the composer: picking Yes fills the draft, focuses
-    /// it, closes the menu and sends nothing.
+    /// Click the actual painted submenu and inspect the backend command.
     #[test]
-    fn quick_replies_fill_the_composer_without_sending() {
+    fn quick_replies_send_immediately_as_a_reply() {
         let mut app = app();
         let ctx = egui::Context::default();
         app.attach(&ctx);
         app.backend.record_demo_commands();
-        assert!(app.composer.is_empty());
         let rows = quick_replies_open(&mut app, &ctx);
         click_painted(&mut app, &ctx, rows.yes.center());
-        assert_eq!(
-            app.composer, "Yes",
-            "the choice is reviewed in the composer"
-        );
-        assert!(
-            ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))),
-            "the composer takes focus"
-        );
-        assert!(
-            nothing_sent(&mut app),
-            "a quick reply never sends immediately"
-        );
+        assert!(app.composer.is_empty());
+        assert_quick_sent(&mut app, "Yes");
         let chat = sample_ids()[0].to_owned();
         let popup = crate::ui::conversation::bubble_id(&chat, "ada-link").with("popup");
-        assert!(!egui::Popup::is_id_open(&ctx, popup), "the menu closed");
+        assert!(!egui::Popup::is_id_open(&ctx, popup));
     }
 
-    /// A quick reply never overwrites what the reader has written: with a
-    /// draft in the composer the choice is refused with the keep-or-clear
-    /// toast, the draft is intact, and nothing is sent.
     #[test]
-    fn a_quick_reply_never_overwrites_a_written_draft() {
+    fn a_quick_reply_preserves_a_written_draft_and_edit() {
         let mut app = app();
         let ctx = egui::Context::default();
         app.attach(&ctx);
         app.backend.record_demo_commands();
         app.composer = "My own draft".into();
+        app.editing = Some("mine".into());
+        app.reply_to = Some("another".to_owned().into());
+        app.drafts.insert(sample_ids()[0].into(), "parked".into());
         let rows = quick_replies_open(&mut app, &ctx);
         click_painted(&mut app, &ctx, rows.yes.center());
-        assert_eq!(app.composer, "My own draft", "the written draft is kept");
-        assert!(
-            app.toasts
-                .iter()
-                .any(|toast| toast.message.contains("Keep or clear")),
-            "the refusal says why"
-        );
-        assert!(nothing_sent(&mut app), "and still nothing is sent");
+        assert_eq!(app.composer, "My own draft");
+        assert_eq!(app.editing.as_deref(), Some("mine"));
+        assert_eq!(app.reply_to.as_ref().unwrap().id, "another");
+        assert_eq!(app.drafts[sample_ids()[0]], "parked");
+        assert_quick_sent(&mut app, "Yes");
     }
 
-    /// A second quick reply while the first still sits untouched is refused
-    /// like a second share link: the keep-or-clear toast, the first text
-    /// stays, and nothing is sent.
     #[test]
-    fn a_second_quick_reply_keeps_the_first_until_it_is_cleared() {
+    fn each_explicit_quick_reply_selection_sends_its_own_choice() {
         let mut app = app();
         let ctx = egui::Context::default();
         app.attach(&ctx);
         app.backend.record_demo_commands();
         let rows = quick_replies_open(&mut app, &ctx);
         click_painted(&mut app, &ctx, rows.yes.center());
-        assert_eq!(app.composer, "Yes");
+        assert_quick_sent(&mut app, "Yes");
         let rows = quick_replies_open(&mut app, &ctx);
         click_painted(&mut app, &ctx, rows.no.center());
-        assert_eq!(app.composer, "Yes", "the untouched first choice stays");
-        assert!(
-            app.toasts
-                .iter()
-                .any(|toast| toast.message.contains("Keep or clear")),
-            "the refusal says why"
-        );
-        assert!(nothing_sent(&mut app), "and nothing is sent");
+        assert_quick_sent(&mut app, "No");
+        assert!(app.composer.is_empty());
     }
 
-    /// From the starred list a quick reply opens the message's own chat and
-    /// puts the choice in its composer, the way Reply navigates there first.
     #[test]
-    fn a_quick_reply_from_the_starred_list_opens_the_chat_first() {
+    fn a_quick_reply_from_starred_sends_to_source_without_navigation() {
         let mut app = app();
         apply_flags(&mut app, Some("star-menu"));
         let ctx = egui::Context::default();
         app.attach(&ctx);
         app.backend.record_demo_commands();
         let other = sample_ids()[1].to_owned();
-        app.open_chat = Some(other);
+        app.open_chat = Some(other.clone());
+        app.composer = "other chat draft".into();
         let rows = quick_replies_open(&mut app, &ctx);
         click_painted(&mut app, &ctx, rows.later.center());
-        let chat = sample_ids()[0].to_owned();
-        assert_eq!(
-            app.open_chat.as_deref(),
-            Some(chat.as_str()),
-            "the message's chat opened"
-        );
-        assert_eq!(app.composer, "Later", "the choice waits in its composer");
-        assert!(nothing_sent(&mut app), "and nothing is sent");
+        assert_eq!(app.open_chat.as_deref(), Some(other.as_str()));
+        assert_eq!(app.composer, "other chat draft");
+        assert_quick_sent(&mut app, "Later");
+    }
+
+    #[test]
+    fn quick_reply_revalidates_destination_and_original_before_sending() {
+        for state in [
+            "missing",
+            "revoked",
+            "pending",
+            "failed",
+            "read-only",
+            "left",
+            "locked",
+            "account",
+            "bridge",
+            "duplicate",
+            "disconnected",
+        ] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            app.backend.record_demo_commands();
+            let chat = sample_ids()[0].to_owned();
+            let member = crate::ui::flat_groups::member(&app, app.chat(&chat).unwrap());
+            let mut member = member;
+            match state {
+                "missing" => app.conversations.get_mut(&chat).unwrap().messages.clear(),
+                "revoked" | "pending" | "failed" => {
+                    let m = app
+                        .conversations
+                        .get_mut(&chat)
+                        .unwrap()
+                        .messages
+                        .iter_mut()
+                        .find(|m| m.id == "ada-link")
+                        .unwrap();
+                    match state {
+                        "revoked" => m.content = Content::Revoked,
+                        "pending" => m.status = Delivery::Pending,
+                        _ => m.status = Delivery::Failed,
+                    }
+                }
+                "read-only" => {
+                    app.chats
+                        .iter_mut()
+                        .find(|c| c.id == chat)
+                        .unwrap()
+                        .read_only = true
+                }
+                "left" => app.chats.iter_mut().find(|c| c.id == chat).unwrap().left = true,
+                "locked" => app.chats.iter_mut().find(|c| c.id == chat).unwrap().locked = true,
+                "account" => member.account = "other-account".into(),
+                "bridge" => {
+                    app.chats
+                        .iter_mut()
+                        .find(|c| c.id == chat)
+                        .unwrap()
+                        .backend_account = Some("replacement".into())
+                }
+                "duplicate" => {
+                    let duplicate = app.chat(&chat).unwrap().clone();
+                    app.chats.push(duplicate);
+                }
+                "disconnected" => app.link = crate::backend::LinkStatus::Starting,
+                _ => unreachable!(),
+            }
+            app.composer = "untouched".into();
+            app.apply(
+                crate::model::Action::SendQuickReply {
+                    member,
+                    message: "ada-link".into(),
+                    text: "Yes".into(),
+                },
+                &ctx,
+            );
+            assert!(
+                !app.backend.take_demo_commands().iter().any(|c| matches!(
+                    c,
+                    crate::backend::Command::SendQuickReply { .. }
+                        | crate::backend::Command::SendText { .. }
+                )),
+                "{state}"
+            );
+            assert_eq!(app.composer, "untouched", "{state}");
+        }
     }
 
     #[test]

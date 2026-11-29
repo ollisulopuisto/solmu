@@ -10155,9 +10155,8 @@ fn context_menu(
             message: message.id.clone(),
         });
     }
-    // Quick Replies: a canned Yes/No/Later the reader reviews in the
-    // composer. Choosing one only fills the composer, the way a share
-    // link's text does; it never sends, and a written draft is kept.
+    // Choosing a quick reply sends it now, quoting this exact message.
+    // It never borrows or consumes an unrelated composer draft.
     if !matches!(message.content, Content::Revoked)
         && (!matches!(origin, MenuOrigin::Chat) || message.from_me)
     {
@@ -10171,16 +10170,15 @@ fn context_menu(
         widgets::submenu(ui, &palette, Icon::MessageCircle, &label, &items, |ui| {
             for text in &quick_replies {
                 if widgets::menu_item(ui, &palette, None, text.as_ref()) {
-                    if matches!(origin, MenuOrigin::List) {
-                        actions.push(Action::OpenMessage {
+                    actions.push(Action::SendQuickReply {
+                        member: crate::flat_groups::Member {
+                            account: view.transcription_account.to_owned(),
+                            origin: view.chat.backend_origin.clone(),
+                            bridge_account: view.chat.backend_account.clone(),
                             chat: chat.clone(),
-                            message: message.id.clone(),
-                        });
-                    }
-                    actions.push(Action::PrefillComposer {
-                        chat: chat.clone(),
+                        },
+                        message: message.id.clone(),
                         text: text.to_string(),
-                        mentions: Vec::new(),
                     });
                     ui.close();
                 }

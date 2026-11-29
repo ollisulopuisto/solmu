@@ -149,23 +149,13 @@ fn choose(app: &mut App, ctx: &egui::Context, menu: &Menu, index: usize) {
         return;
     };
     if menu.templates {
-        // Same draft guard and exact-member route as pointer Quick Replies.
-        if app.composer.trim().is_empty()
-            && app.reply_to.is_none()
-            && app.editing.is_none()
-            && !app.drafts.contains_key(&menu.owner)
-            && app.pending.is_empty()
-            && let Some(person) = app
-                .current_chat()
-                .and_then(|c| super::merged::person_for_view(app, c))
-            && let Some(member) = person.members.iter().find(|m| m.chat == menu.chat).cloned()
-        {
-            super::merged::prepare_destination(app, ctx, &member);
-        }
-        app.actions.push(Action::PrefillComposer {
-            chat: menu.owner.clone(),
+        let Some(chat) = app.chat(&menu.chat) else {
+            return;
+        };
+        app.actions.push(Action::SendQuickReply {
+            member: super::flat_groups::member(app, chat),
+            message: menu.message.clone(),
             text: text.clone(),
-            mentions: Vec::new(),
         });
     } else {
         app.actions.push(Action::React {

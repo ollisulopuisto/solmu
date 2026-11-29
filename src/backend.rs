@@ -170,6 +170,12 @@ pub enum Command {
         vote: crate::archive::PollVote,
         choices: Option<Vec<usize>>,
     },
+    /// One-click quoted send. Failures are reported without touching drafts.
+    SendQuickReply {
+        chat: ChatId,
+        text: String,
+        quoting: crate::model::ReplyTarget,
+    },
     SendText {
         draft: Option<(ChatId, u64)>,
         chat: ChatId,

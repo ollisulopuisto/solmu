@@ -4556,6 +4556,7 @@ pub fn run(
                             &draft_path, &api.base_url, &emit, &mut draft_warning_shown);
                     },
                     Ok(Command::Shutdown) => return,
+                    Ok(Command::SendQuickReply { text, .. }) => emit(Event::Error(format!("Quick reply not sent: Beeper is not connected. Nothing was queued for retry.\n{text}"))),
                     Ok(Command::SendText { chat, text, .. }) => emit(Event::BeeperSendUncertain {
                         chat, text, message: "Beeper is not connected yet. Text restored; nothing was sent or queued for automatic retry.".into(),
                     }),
@@ -4700,6 +4701,21 @@ pub fn run(
                     (Command::LoadChat { chat, before: None }, Some(token))
                 }
                 cmd => (cmd, None),
+            };
+            let quick_reply = matches!(&cmd, Command::SendQuickReply { .. });
+            let cmd = match cmd {
+                Command::SendQuickReply {
+                    chat,
+                    text,
+                    quoting,
+                } => Command::SendText {
+                    draft: None,
+                    chat,
+                    text,
+                    quoting: Some(quoting),
+                    mentions: Vec::new(),
+                },
+                cmd => cmd,
             };
             match cmd {
                 Command::BeeperMedia(job) => {
@@ -5061,6 +5077,12 @@ pub fn run(
                         .as_ref()
                         .is_some_and(|q| q.source_chat(&chat) != chat)
                     {
+                        if quick_reply {
+                            emit(Event::Error(format!(
+                                "Quick reply not sent: the quoted message is unavailable.\n{text}"
+                            )));
+                            continue;
+                        }
                         emit(Event::SendRefused {
                             chat,
                             quoting,
@@ -5092,11 +5114,18 @@ pub fn run(
                             if not_found(&e) {
                                 dead_chats.insert(chat.clone());
                             }
-                            emit(Event::BeeperSendUncertain {
-                                chat: chat.clone(),
-                                text,
-                                message: send_error_copy(&e),
-                            })
+                            if quick_reply {
+                                emit(Event::Error(format!(
+                                    "Quick reply: {}\n{text}",
+                                    send_error_copy(&e)
+                                )));
+                            } else {
+                                emit(Event::BeeperSendUncertain {
+                                    chat: chat.clone(),
+                                    text,
+                                    message: send_error_copy(&e),
+                                });
+                            }
                         }
                     }
                     // Pull the echo (and anything else new) straight away.
@@ -11568,6 +11597,22 @@ mod tests {
         let files = collect_until(&event_rx, Duration::from_secs(2), &|e| {
             matches!(e, Event::BeeperFilesUncertain { .. })
         });
+        tx.send(Command::SendQuickReply {
+            chat: "exact-work".into(),
+            text: "quick reply never replaces draft".into(),
+            quoting: "original".to_owned().into(),
+        })
+        .unwrap();
+        let quick = collect_until(
+            &event_rx,
+            Duration::from_secs(2),
+            &|e| matches!(e, Event::Error(message) if message.contains("Quick reply")),
+        );
+        assert!(quick.iter().any(|e| matches!(e, Event::Error(message) if message.contains("quick reply never replaces draft"))));
+        assert!(!quick.iter().any(|e| matches!(
+            e,
+            Event::BeeperSendUncertain { .. } | Event::SendRefused { .. }
+        )));
         healthy.store(true, Ordering::Relaxed);
         let recovered = collect_until(&event_rx, Duration::from_secs(8), &|e| {
             matches!(e, Event::Chats(_))
