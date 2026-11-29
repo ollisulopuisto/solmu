@@ -2216,9 +2216,7 @@ pub(crate) fn composer_with_capabilities(
                                 if response.changed() {
                                     if app.editing.is_none() && app.composer_holds_draft() {
                                         let text = app.composer.clone();
-                                        let threshold = app.settings.draft_recovery_min_chars;
                                         let state = app.draft_states.entry(chat.id.clone()).or_default();
-                                        state.recovery_min_chars = Some(threshold);
                                         state.edit(&before_edit, &text, deleting);
                                     }
                                     app.actions.push(Action::Composing {
@@ -2697,7 +2695,7 @@ fn unsent_voice_strip(app: &mut App, ui: &mut egui::Ui, samples: usize) {
 fn draft_button_visible(app: &App, chat: &str) -> bool {
     app.draft_states
         .get(chat)
-        .is_some_and(|s| s.shelf_open || !s.shelf.is_empty() || s.recovery.is_some())
+        .is_some_and(|s| s.shelf_open || !s.visible_shelf().is_empty())
 }
 
 /// Width of the overflow button: its 22-point icon and `icon_button`'s padding.
@@ -2716,11 +2714,12 @@ fn save_composer_draft(app: &mut App, chat: &str) {
     let loaded = app.draft_shelves_loaded;
     let state = app.draft_states.entry(chat.into()).or_default();
     state.loaded |= loaded;
-    state.recovery_fraction(Instant::now());
-    if let Some(recovery) = state.recovery.clone() {
-        state.keep_text(&recovery, false);
+    if state.shelf_open && state.auto_draft().is_some() {
+        state.pin_auto();
     } else if !current.trim().is_empty() {
         state.keep_text(&current, true);
+    } else {
+        state.pin_auto();
     }
 }
 
@@ -2824,10 +2823,18 @@ pub(crate) fn draft_row_id(chat: &str, draft: u64) -> egui::Id {
 fn draft_button(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     let palette = app.conversation_palette();
     let open = app.draft_states.get(chat).is_some_and(|s| s.shelf_open);
-    let count = app.draft_states.get(chat).map_or(0, |s| s.shelf.len());
+    let count = app
+        .draft_states
+        .get(chat)
+        .map_or(0, |s| s.visible_shelf().len());
+    let unseen = app
+        .draft_states
+        .get(chat)
+        .and_then(|s| s.auto_draft())
+        .is_some_and(|d| !d.seen);
     let response = ui
         .push_id(draft_button_id(chat), |ui| {
-            let color = if open {
+            let color = if open || unseen {
                 palette.accent
             } else if count == 0 {
                 palette.dim
@@ -2856,7 +2863,35 @@ fn draft_button(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                     format!("{} ({count})", crate::i18n::gettext(app.locale, "Drafts")),
                 )
             });
-            response.on_hover_text(crate::i18n::gettext(app.locale, "Drafts"))
+            if unseen {
+                let center = rect.left_center() + vec2(13.0, 0.0);
+                let reduced = app.settings.reduce_motion;
+                let angle = if reduced {
+                    0.0
+                } else {
+                    ui.input(|i| i.time) as f32 * 2.0
+                };
+                let points: Vec<_> = (0..=28)
+                    .map(|n| {
+                        let a = angle
+                            + n as f32 / 28.0 * if reduced { std::f32::consts::TAU } else { 4.7 };
+                        center + vec2(a.cos(), a.sin()) * 14.0
+                    })
+                    .collect();
+                ui.painter()
+                    .add(egui::Shape::line(points, Stroke::new(1.5, palette.accent)));
+                if !reduced {
+                    ui.ctx().request_repaint_after(Duration::from_millis(33));
+                }
+            }
+            response.on_hover_text(crate::i18n::gettext(
+                app.locale,
+                if unseen {
+                    "Latest deleted text. Open Drafts; pin to keep it."
+                } else {
+                    "Drafts"
+                },
+            ))
         })
         .inner;
     ui.ctx()
@@ -2938,10 +2973,7 @@ fn draft_controls(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     }
     let mut state = app.draft_states.remove(chat).unwrap_or_default();
     state.loaded |= app.draft_shelves_loaded;
-    let recovery_fraction = state.recovery_fraction(Instant::now());
-    if recovery_fraction.is_some() {
-        ui.ctx().request_repaint_after(Duration::from_secs(1));
-    }
+    state.recovery_fraction(Instant::now());
     #[cfg(test)]
     ui.ctx().data_mut(|d| {
         d.insert_temp(
@@ -2980,53 +3012,8 @@ fn draft_controls(app: &mut App, ui: &mut egui::Ui, chat: &str) {
             }
         });
     }
-    if let Some(recovery) = state.recovery.clone() {
-        let recovery_group = ui.group(|ui| {
-            ui.horizontal(|ui| {
-                if state.staged_shelf.is_none()
-                    && ui
-                        .button(format!(
-                            "{}  {}",
-                            crate::i18n::gettext(app.locale, "Save deleted text as draft"),
-                            super::keys::hint("save-draft").unwrap_or_default()
-                        ))
-                        .clicked()
-                {
-                    state.keep_text(&recovery, false);
-                }
-                if ui
-                    .add_enabled(
-                        app.composer.is_empty(),
-                        egui::Button::new(crate::i18n::gettext(app.locale, "Restore text")),
-                    )
-                    .clicked()
-                {
-                    app.composer = recovery.clone();
-                    state.text = recovery;
-                    state.recovery = None;
-                    state.touch();
-                }
-                if ui
-                    .button(crate::i18n::gettext(app.locale, "Dismiss"))
-                    .clicked()
-                {
-                    state.recovery = None;
-                }
-            });
-        });
-        if let Some(fraction) = recovery_fraction {
-            let rect = recovery_group.response.rect;
-            let y = rect.bottom() - 1.0;
-            ui.painter().line_segment(
-                [
-                    pos2(rect.left(), y),
-                    pos2(rect.left() + rect.width() * fraction, y),
-                ],
-                Stroke::new(2.0, app.conversation_palette().accent),
-            );
-        }
-    }
     if state.shelf_open {
+        state.see_auto();
         let palette = app.conversation_palette();
         widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
             ui.set_width(ui.available_width());
@@ -3068,13 +3055,16 @@ fn draft_controls(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                 .max_height((ui.available_height() - 70.0).clamp(30.0, 180.0))
                 .id_salt(("draft-shelf", chat))
                 .show(ui, |ui| {
-                    if state.shelf.is_empty() {
+                    if state.visible_shelf().is_empty() {
                         ui.label(crate::i18n::gettext(app.locale, "No saved drafts"));
                     }
-                    for (index, draft) in state.shelf.clone().into_iter().enumerate() {
+                    for (index, draft) in state.visible_shelf().to_vec().into_iter().enumerate() {
                         ui.horizontal(|ui| {
-                            let width = (ui.available_width() - 26.0 - ui.spacing().item_spacing.x)
-                                .max(0.0);
+                            let controls = if draft.auto { 52.0 } else { 26.0 };
+                            let width = (ui.available_width()
+                                - controls
+                                - ui.spacing().item_spacing.x * if draft.auto { 2.0 } else { 1.0 })
+                            .max(0.0);
                             let response = ui
                                 .push_id(("draft-row", chat, draft.id), |ui| {
                                     let (rect, response) = ui.allocate_exact_size(
@@ -3091,7 +3081,15 @@ fn draft_controls(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                                     } else {
                                         "-".to_owned()
                                     };
-                                    let label = format!("{}   {}", index + 1, stamp);
+                                    let label = if draft.auto {
+                                        format!(
+                                            "{}   {}",
+                                            crate::i18n::gettext(app.locale, "Latest deleted text"),
+                                            draft.text.chars().take(45).collect::<String>()
+                                        )
+                                    } else {
+                                        format!("{}   {}", index + 1, stamp)
+                                    };
                                     let galley = widgets::line(
                                         ui,
                                         &label,
@@ -3132,18 +3130,36 @@ fn draft_controls(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                                 app.focus_composer = true;
                                 state.shelf_open = false;
                             }
-                            if state.staged_shelf.is_none()
-                                && state.pending.is_none()
+                            if draft.auto
                                 && theme::icon_button(
                                     ui,
-                                    Icon::Trash,
+                                    Icon::Pin,
                                     14.0,
                                     palette.secondary,
                                     palette.text,
-                                    &crate::i18n::gettext(app.locale, "Delete draft"),
+                                    &crate::i18n::gettext(app.locale, "Pin draft · Shift-Cmd-S"),
                                 )
                                 .clicked()
                             {
+                                state.pin_auto();
+                            }
+                            let delete_ready = state.loaded
+                                && state.pending.is_none()
+                                && !(state.deleted_draft.is_some() && state.staged_shelf.is_some());
+                            let delete = ui
+                                .add_enabled_ui(delete_ready, |ui| {
+                                    theme::icon_button(
+                                        ui,
+                                        Icon::Trash,
+                                        14.0,
+                                        palette.secondary,
+                                        palette.text,
+                                        &crate::i18n::gettext(app.locale, "Delete draft"),
+                                    )
+                                    .clicked()
+                                })
+                                .inner;
+                            if delete {
                                 state.delete_draft(draft.id);
                             }
                         });

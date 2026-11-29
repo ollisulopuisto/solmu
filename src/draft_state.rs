@@ -4,6 +4,10 @@ use std::time::{Duration, Instant};
 pub struct Parked {
     pub id: u64,
     pub text: String,
+    #[serde(default)]
+    pub auto: bool,
+    #[serde(default)]
+    pub seen: bool,
 }
 #[derive(Default)]
 pub struct State {
@@ -38,15 +42,70 @@ pub fn can_write_shelf(loaded: bool, store_available: bool) -> bool {
 }
 
 impl State {
-    pub fn delete_draft(&mut self, id: u64) -> bool {
-        if self.pending.is_some() || self.staged_shelf.is_some() {
+    pub fn visible_shelf(&self) -> &[Parked] {
+        self.staged_shelf.as_deref().unwrap_or(&self.shelf)
+    }
+    pub fn auto_draft(&self) -> Option<&Parked> {
+        self.visible_shelf().iter().find(|d| d.auto)
+    }
+    pub fn capture_auto(&mut self, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let mut shelf = self.visible_shelf().to_vec();
+        shelf.retain(|d| !d.auto);
+        shelf.insert(
+            0,
+            Parked {
+                id: crate::util::now() as u64 * 1000 + self.revision,
+                text: text.into(),
+                auto: true,
+                seen: false,
+            },
+        );
+        self.staged_shelf = Some(shelf);
+        self.touch();
+    }
+    pub fn pin_auto(&mut self) -> bool {
+        if !self.loaded {
             return false;
         }
-        let Some(draft) = self.shelf.iter().find(|d| d.id == id).cloned() else {
+        let mut shelf = self.visible_shelf().to_vec();
+        let Some(auto) = shelf.iter_mut().find(|d| d.auto) else {
+            return false;
+        };
+        auto.auto = false;
+        auto.seen = true;
+        self.staged_shelf = Some(shelf);
+        self.touch();
+        true
+    }
+    pub fn see_auto(&mut self) {
+        let mut shelf = self.visible_shelf().to_vec();
+        if let Some(auto) = shelf.iter_mut().find(|d| d.auto && !d.seen) {
+            auto.seen = true;
+            self.staged_shelf = Some(shelf);
+            self.touch();
+        }
+    }
+    pub fn delete_draft(&mut self, id: u64) -> bool {
+        if !self.loaded {
+            return false;
+        }
+        if self.pending.is_some() || self.deleted_draft.is_some() && self.staged_shelf.is_some() {
+            return false;
+        }
+        let Some(draft) = self.visible_shelf().iter().find(|d| d.id == id).cloned() else {
             return false;
         };
         self.deleted_draft = Some(draft);
-        self.staged_shelf = Some(self.shelf.iter().filter(|d| d.id != id).cloned().collect());
+        self.staged_shelf = Some(
+            self.visible_shelf()
+                .iter()
+                .filter(|d| d.id != id)
+                .cloned()
+                .collect(),
+        );
         self.touch();
         true
     }
@@ -60,8 +119,12 @@ impl State {
         if self.sent_removals.contains(&draft.id) {
             return false;
         }
-        let draft = self.deleted_draft.take().unwrap();
-        let mut shelf = self.shelf.clone();
+        let mut draft = self.deleted_draft.take().unwrap();
+        if draft.auto && self.auto_draft().is_some() {
+            draft.auto = false;
+            draft.seen = true;
+        }
+        let mut shelf = self.visible_shelf().to_vec();
         if !shelf.iter().any(|d| d.id == draft.id) {
             shelf.push(draft);
         }
@@ -71,7 +134,12 @@ impl State {
     }
 
     pub fn resume(&mut self, id: u64) -> Option<String> {
-        let text = self.shelf.iter().find(|d| d.id == id)?.text.clone();
+        let text = self
+            .visible_shelf()
+            .iter()
+            .find(|d| d.id == id)?
+            .text
+            .clone();
         self.resumed = Some(id);
         self.text = text.clone();
         self.touch();
@@ -112,14 +180,6 @@ impl State {
             return;
         }
         self.clear_after_save = None;
-        if !after.trim().is_empty()
-            && self.recovery.is_some()
-            && self.recovery_left.is_none()
-            && self.staged_recovery.is_none()
-        {
-            self.recovery_left = Some(Duration::from_secs(10));
-            self.recovery_started = Some(Instant::now());
-        }
         if after.trim().is_empty() {
             self.resumed = None;
         }
@@ -129,10 +189,8 @@ impl State {
             }
             if after.is_empty() {
                 let original = self.deletion_start.take().unwrap_or_else(|| before.into());
-                if !original.trim().is_empty()
-                    && (original.chars().count() >= self.recovery_min_chars.unwrap_or(30)
-                        || original.contains('\n'))
-                {
+                if !original.trim().is_empty() {
+                    self.capture_auto(&original);
                     self.recovery = Some(original);
                     self.recovery_left = None;
                     self.recovery_started = None;
@@ -155,6 +213,9 @@ impl State {
             self.recovery_started = None;
             return None;
         }
+        if self.auto_draft().is_some() {
+            return None;
+        }
         let left = self.recovery_left?;
         let start = *self.recovery_started.get_or_insert(now);
         let remaining = left.saturating_sub(now.saturating_duration_since(start));
@@ -168,14 +229,20 @@ impl State {
         }
     }
     pub fn keep_text(&mut self, text: &str, clear_composer: bool) -> bool {
-        if !self.loaded || self.staged_shelf.is_some() || text.trim().is_empty() {
+        if !self.loaded
+            || self.pending.is_some()
+            || self.clear_after_save.is_some()
+            || text.trim().is_empty()
+        {
             return false;
         }
         self.resumed = None;
-        let mut shelf = self.shelf.clone();
+        let mut shelf = self.visible_shelf().to_vec();
         shelf.push(Parked {
             id: crate::util::now() as u64 * 1000 + self.revision,
             text: text.into(),
+            auto: false,
+            seen: true,
         });
         if clear_composer {
             self.text = text.into();
@@ -218,7 +285,9 @@ impl State {
         if ok {
             if let Some(shelf) = self.pending_shelf.take() {
                 self.shelf = shelf;
-                self.staged_shelf = None;
+                if revision == self.revision {
+                    self.staged_shelf = None;
+                }
                 if self.pending_recovery.is_some() && self.recovery == self.pending_recovery {
                     self.recovery = None;
                 }
@@ -274,6 +343,130 @@ impl State {
 mod tests {
     use super::*;
     #[test]
+    fn latest_deleted_text_replaces_only_auto_slot_and_pin_keeps_it() {
+        let mut s = State {
+            loaded: true,
+            ..Default::default()
+        };
+        s.edit("hi", "", true);
+        assert_eq!(s.auto_draft().unwrap().text, "hi");
+        s.edit("new text", "", true);
+        assert_eq!(s.auto_draft().unwrap().text, "new text");
+        assert_eq!(s.visible_shelf().len(), 1);
+        assert!(s.pin_auto());
+        s.edit("third", "", true);
+        assert_eq!(s.auto_draft().unwrap().text, "third");
+        assert_eq!(s.visible_shelf().iter().filter(|d| !d.auto).count(), 1);
+        assert!(
+            s.visible_shelf()
+                .iter()
+                .any(|d| !d.auto && d.text == "new text")
+        );
+    }
+
+    #[test]
+    fn pending_auto_ack_keeps_newer_replacement_and_pin() {
+        let mut s = State {
+            loaded: true,
+            ..Default::default()
+        };
+        s.capture_auto("first");
+        let old = s.revision;
+        s.pending = Some(old);
+        s.pending_shelf = s.staged_shelf.clone();
+        s.capture_auto("second");
+        assert!(s.pin_auto());
+        s.ack(old, true);
+        assert!(
+            s.visible_shelf()
+                .iter()
+                .any(|d| d.text == "second" && !d.auto)
+        );
+        assert!(s.staged_shelf.is_some());
+        assert_ne!(s.confirmed, Some(s.revision));
+    }
+    #[test]
+    fn partial_delete_and_whitespace_never_replace_auto_slot() {
+        let mut s = State {
+            loaded: true,
+            ..Default::default()
+        };
+        s.capture_auto("keep");
+        s.edit("new text", "new", true);
+        assert_eq!(s.auto_draft().unwrap().text, "keep");
+        s.edit("new", "newer", false);
+        s.edit("  ", "", true);
+        assert_eq!(s.auto_draft().unwrap().text, "keep");
+    }
+    #[test]
+    fn preload_auto_cannot_be_pinned_or_deleted_before_loaded_merge() {
+        let mut s = State::default();
+        s.capture_auto("captured early");
+        let id = s.auto_draft().unwrap().id;
+        assert!(!s.pin_auto());
+        assert!(!s.delete_draft(id));
+        assert!(s.auto_draft().is_some());
+    }
+
+    #[test]
+    fn undo_old_auto_preserves_new_auto_as_the_only_replaceable_slot() {
+        let mut s = State {
+            loaded: true,
+            ..Default::default()
+        };
+        s.capture_auto("old");
+        let id = s.auto_draft().unwrap().id;
+        assert!(s.delete_draft(id));
+        s.pending = Some(s.revision);
+        s.ack(s.revision, true);
+        s.capture_auto("new");
+        s.pending = Some(s.revision);
+        s.ack(s.revision, true);
+        assert!(s.undo_delete());
+        assert_eq!(s.visible_shelf().iter().filter(|d| d.auto).count(), 1);
+        assert_eq!(s.auto_draft().unwrap().text, "new");
+        assert!(s.visible_shelf().iter().any(|d| !d.auto && d.text == "old"));
+    }
+
+    #[test]
+    fn keeping_current_text_does_not_discard_staged_auto_slot() {
+        let mut s = State {
+            loaded: true,
+            ..Default::default()
+        };
+        s.capture_auto("deleted");
+        assert!(s.keep_text("current composer", true));
+        assert_eq!(s.auto_draft().unwrap().text, "deleted");
+        assert!(
+            s.visible_shelf()
+                .iter()
+                .any(|d| !d.auto && d.text == "current composer")
+        );
+        assert!(!s.keep_text("duplicate", true));
+    }
+
+    #[test]
+    fn serde_legacy_and_auto_shelf_roundtrip() {
+        let old: Vec<Parked> = serde_json::from_str(r#"[{"id":7,"text":"legacy"}]"#).unwrap();
+        assert!(!old[0].auto);
+        let mut s = State {
+            loaded: true,
+            shelf: old,
+            ..Default::default()
+        };
+        s.capture_auto("latest deletion");
+        let bytes = serde_json::to_vec(s.visible_shelf()).unwrap();
+        let loaded: Vec<Parked> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(loaded.iter().filter(|d| d.auto).count(), 1);
+        assert_eq!(
+            loaded.iter().find(|d| d.auto).unwrap().text,
+            "latest deletion"
+        );
+        assert!(!loaded.iter().find(|d| d.auto).unwrap().seen);
+        assert!(loaded.iter().any(|d| !d.auto && d.text == "legacy"));
+    }
+
+    #[test]
     fn continuous_edits_cannot_postpone_autosave_forever() {
         let mut s = State {
             loaded: true,
@@ -318,35 +511,18 @@ mod tests {
     }
 
     #[test]
-    fn new_text_starts_one_countdown_and_navigation_pauses_it() {
+    fn new_text_does_not_expire_auto_draft() {
         let mut s = State {
             loaded: true,
-            recovery_min_chars: Some(1),
             ..Default::default()
         };
         s.edit("previous text", "", true);
-        let now = Instant::now();
-        assert!(
-            s.recovery_fraction(now).is_none(),
-            "deletion alone has no timer"
-        );
         s.edit("", "new", false);
-        let start = s.recovery_started.unwrap();
-        s.edit("new", "new text", false);
-        assert_eq!(
-            s.recovery_started,
-            Some(start),
-            "do not reset on more typing"
-        );
-        s.pause_recovery(start + Duration::from_secs(4));
-        let resumed = start + Duration::from_secs(100);
-        assert!((s.recovery_fraction(resumed).unwrap() - 0.6).abs() < 0.01);
         assert!(
-            s.recovery_fraction(resumed + Duration::from_secs(6))
+            s.recovery_fraction(Instant::now() + Duration::from_secs(600))
                 .is_none()
         );
-        assert!(s.recovery.is_none());
-        assert!(s.staged_shelf.is_none(), "expiry must not auto-save");
+        assert_eq!(s.auto_draft().unwrap().text, "previous text");
     }
     #[test]
     fn keep_text_stages_without_claiming_saved_before_ack() {
@@ -368,10 +544,14 @@ mod tests {
                 Parked {
                     id: 1,
                     text: "same".into(),
+                    auto: false,
+                    seen: true,
                 },
                 Parked {
                     id: 2,
                     text: "same".into(),
+                    auto: false,
+                    seen: true,
                 },
             ],
             ..Default::default()
@@ -441,9 +621,9 @@ mod tests {
         assert_eq!(s.shelf.len(), 2);
     }
     #[test]
-    fn recovery_uses_thirty_unicode_characters_by_default_and_keeps_newline_rule() {
+    fn auto_capture_accepts_any_nonblank_text_ignoring_old_threshold() {
         for (text, recover) in [
-            ("x".repeat(29), false),
+            ("x".repeat(29), true),
             ("ä".repeat(30), true),
             ("x".repeat(31), true),
             ("a\nb".into(), true),
@@ -458,7 +638,7 @@ mod tests {
             ..Default::default()
         };
         s.edit(&"x".repeat(30), "", true);
-        assert!(s.recovery.is_none());
+        assert!(s.recovery.is_some());
         s.edit("two\nlines", "", true);
         assert!(
             s.recovery.is_some(),
@@ -490,6 +670,8 @@ mod tests {
         s.staged_shelf = Some(vec![Parked {
             id: 1,
             text: "kept".into(),
+            auto: false,
+            seen: true,
         }]);
         s.pending = Some(s.revision);
         s.ack(s.revision, true);
@@ -509,6 +691,8 @@ mod tests {
         s.pending_shelf = Some(vec![Parked {
             id: 1,
             text: "old text".into(),
+            auto: false,
+            seen: true,
         }]);
         s.ack(1, true);
         assert_eq!(s.recovery.as_deref(), Some("newer text"));
@@ -526,6 +710,8 @@ mod tests {
         s.pending_shelf = Some(vec![Parked {
             id: 2,
             text: "composer text".into(),
+            auto: false,
+            seen: true,
         }]);
         s.ack(s.revision, true);
         assert_eq!(s.recovery.as_deref(), Some("unrelated"));
@@ -560,6 +746,8 @@ mod tests {
         s.staged_shelf = Some(vec![Parked {
             id: 1,
             text: "text".into(),
+            auto: false,
+            seen: true,
         }]);
         s.touch();
         s.pending = Some(s.revision);
@@ -593,6 +781,8 @@ mod shelf_tests {
             shelf: vec![Parked {
                 id: 1,
                 text: "sent".into(),
+                auto: false,
+                seen: true,
             }],
             ..Default::default()
         };
@@ -617,10 +807,14 @@ mod shelf_tests {
                 Parked {
                     id: 1,
                     text: "same".into(),
+                    auto: false,
+                    seen: true,
                 },
                 Parked {
                     id: 2,
                     text: "same".into(),
+                    auto: false,
+                    seen: true,
                 },
             ],
             ..Default::default()

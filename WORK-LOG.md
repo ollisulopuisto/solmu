@@ -2086,3 +2086,11 @@ version bump, DMG or merge in this change.
 - No backend, persistence, dependencies, network access or version change.
 - Local verification: cargo fmt; cargo check --features demo passed. Added a regression test for quick look versus embedded-composer mode. Full local test compilation did not finish within the available execution window. Native tests and actual dark/light captures are pending CI, not claimed as passed.
 - Own review traced modal callers, composer panel IDs, keyboard focus, default send targets, explicit cross-chat quotes, narrow layout, thread close and loading/source guards. A follow-up visual check is required before treating this UI as ready.
+## Latest deleted-text auto-draft
+
+- One replaceable nonblank full-deletion slot per chat/account, stored in the existing local encrypted shelf; pin promotes it to a retained draft. Next whole deletion replaces only the auto slot.
+- No toast or banner. Unseen auto text lights the Drafts icon with a moving ring (static for reduced motion). Shelf has preview, pin, delete and empty-composer-only resume.
+- Partial deletion, send-clear, chat switches and internal resets do not replace the slot. No expiry or 30-character gate. Existing arrays remain readable through defaulted fields, no storage-key migration.
+- Checked current main and open PRs; reuses existing composer/shelf and revision-aware archive transaction, no new network access, dependencies or version change. #506 composer-controls integration must be retained.
+- Own review covers every shelf consumer, initial-load merging, stale acknowledgements, send-removal identity, pin-versus-replacement and undo after a later auto capture. Undo preserves a newer auto slot by restoring the older auto as retained.
+- Local production-state extraction (serde derives removed only) passed 24 tests; app cargo check --features demo passed before final rebase. Full native tests, serde persistence tests and running UI captures remain pending CI. No claim of completed app interaction validation.
