@@ -11252,7 +11252,11 @@ mod tests {
         )));
         assert!(!events.iter().any(|e| matches!(e, Event::Messages { .. })));
         assert!(!events.iter().any(|e| matches!(e, Event::Incoming { .. })));
-        assert!(!events.iter().any(|e| matches!(e, Event::ChatPreview { .. })));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::ChatPreview { .. }))
+        );
     }
 
     #[test]
