@@ -5205,7 +5205,19 @@ impl App {
             Event::DraftShelf(shelves) => {
                 for (chat, shelf) in shelves {
                     let state = self.draft_states.entry(chat).or_default();
-                    if !state.loaded && state.staged_shelf.is_none() {
+                    if !state.loaded {
+                        if let Some(staged) = state.staged_shelf.as_mut() {
+                            // Only locally captured auto text may predate the initial load.
+                            // Keep the loaded pinned shelf and overlay that latest slot.
+                            let local_auto: Vec<_> =
+                                staged.iter().filter(|d| d.auto).cloned().collect();
+                            *staged = shelf
+                                .iter()
+                                .filter(|d| !d.auto || local_auto.is_empty())
+                                .cloned()
+                                .collect();
+                            staged.extend(local_auto);
+                        }
                         state.shelf = shelf;
                     }
                 }
@@ -34760,6 +34772,8 @@ mod conversation_palette_tests {
         state.shelf = vec![crate::draft_state::Parked {
             id: 7,
             text: "send this".into(),
+            auto: false,
+            seen: true,
         }];
         state.resume(7);
         app.send_text("owner".into(), "send this".into(), None);
@@ -34781,10 +34795,14 @@ mod conversation_palette_tests {
             crate::draft_state::Parked {
                 id: 1,
                 text: "same".into(),
+                auto: false,
+                seen: true,
             },
             crate::draft_state::Parked {
                 id: 2,
                 text: "same".into(),
+                auto: false,
+                seen: true,
             },
         ];
         state.resume(2);

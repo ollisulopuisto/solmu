@@ -111,10 +111,12 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         let state = app.draft_states.entry(chat).or_default();
         state.loaded |= loaded;
         state.recovery_fraction(std::time::Instant::now());
-        if let Some(recovery) = state.recovery.clone() {
-            state.keep_text(&recovery, false);
+        if state.shelf_open && state.auto_draft().is_some() {
+            state.pin_auto();
         } else if !current.trim().is_empty() {
             state.keep_text(&current, true);
+        } else {
+            state.pin_auto();
         }
         return;
     }
@@ -3165,7 +3167,10 @@ mod tests {
         assert_eq!(state.clear_after_save.as_deref(), Some("current message"));
         app.draft_states.remove(&chat);
         app.composer.clear();
-        app.draft_states.entry(chat.clone()).or_default().recovery = Some("cleared message".into());
+        app.draft_states
+            .entry(chat.clone())
+            .or_default()
+            .capture_auto("cleared message");
         assert!(!press(&mut app, &ctx, Key::S, COMMAND_SHIFT));
         assert_eq!(
             app.draft_states[&chat].staged_shelf.as_ref().unwrap()[0].text,

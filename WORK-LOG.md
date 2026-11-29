@@ -2063,3 +2063,11 @@ hover_actions tests pass standalone; added composer-focus regression while
 preserving the original plain-typing test. Physical key delivery on a user's
 macOS desktop is not verified here; native CI/captures remain required. No
 workflow, version bump, DMG or merge.
+## Latest deleted-text auto-draft
+
+- One replaceable nonblank full-deletion slot per chat/account, stored in the existing local encrypted shelf; pin promotes it to a retained draft. Next whole deletion replaces only the auto slot.
+- No toast or banner. Unseen auto text lights the Drafts icon with a moving ring (static for reduced motion). Shelf has preview, pin, delete and empty-composer-only resume.
+- Partial deletion, send-clear, chat switches and internal resets do not replace the slot. No expiry or 30-character gate. Existing arrays remain readable through defaulted fields, no storage-key migration.
+- Checked current main and open PRs; reuses existing composer/shelf and revision-aware archive transaction, no new network access, dependencies or version change. #506 composer-controls integration must be retained.
+- Own review covers every shelf consumer, initial-load merging, stale acknowledgements, send-removal identity, pin-versus-replacement and undo after a later auto capture. Undo preserves a newer auto slot by restoring the older auto as retained.
+- Local production-state extraction (serde derives removed only) passed 24 tests; app cargo check --features demo passed before final rebase. Full native tests, serde persistence tests and running UI captures remain pending CI. No claim of completed app interaction validation.
