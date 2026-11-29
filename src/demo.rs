@@ -39,6 +39,14 @@ pub fn send_later_menu() -> bool {
     SHOT_SEND_LATER.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static SHOT_COMPOSE_MORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set by the `compose-more` shot page: the composer's More actions menu is
+/// captured open.
+pub fn compose_more_menu() -> bool {
+    SHOT_COMPOSE_MORE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Set by the `rail-bottom` shot page: the navigation rail is captured
 /// scrolled to its end, as after a wheel scroll, proving the lower
 /// sections stay reachable.
@@ -3129,6 +3137,48 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "preview-privacy" | "tracking-privacy" => {
                 app.page = Page::Settings;
                 app.settings_search = "Privacy".into();
+            }
+            // The compose bar: idle (only the frequent controls), with a
+            // message, saved drafts and a scheduled message waiting, and
+            // with the More actions menu open.
+            "compose-idle" | "compose-context" | "compose-more" => {
+                let chat = SAMPLES[0].id.to_owned();
+                app.open_chat = Some(chat.clone());
+                app.composer.clear();
+                if part == "compose-more" {
+                    SHOT_COMPOSE_MORE.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                if part == "compose-context" {
+                    app.composer = "Thanks, that works for me.".into();
+                    app.draft_shelves_loaded = true;
+                    let state = app.draft_states.entry(chat.clone()).or_default();
+                    state.loaded = true;
+                    state.shelf = vec![
+                        crate::draft_state::Parked {
+                            id: 1,
+                            text: "First retained draft: send the revised agenda.".into(),
+                        },
+                        crate::draft_state::Parked {
+                            id: 2,
+                            text: "Second retained draft: ask Alex about the slides.".into(),
+                        },
+                    ];
+                    let now = crate::util::now();
+                    app.scheduled_messages = Some(vec![crate::scheduler::ScheduledMessage {
+                        id: "compose-context-1".into(),
+                        account_id: app.account().id.0.clone(),
+                        chat_id: chat,
+                        text: "See you tomorrow.".into(),
+                        reply_to: None,
+                        due_at: now + 86_400,
+                        created_at: now,
+                        state: crate::scheduler::State::Scheduled,
+                        attempts: 0,
+                        error: None,
+                        sent_message_id: None,
+                        repeat: None,
+                    }]);
+                }
             }
             "short-chat" => short_chat_sample(app),
             "chat-menu" => app.open_chat_menu = Some(app.chats[0].id.clone()),
@@ -7933,7 +7983,8 @@ mod tests {
             );
             let phone = phone_links[0];
             let phone_last = *phone_links.last().unwrap();
-            let previous = crate::ui::focus::control(&ctx, crate::ui::focus::Stop::Emoji).unwrap();
+            // The overflow button is the stop before the transcript's phone links.
+            let previous = crate::ui::focus::control(&ctx, crate::ui::focus::Stop::More).unwrap();
             let next = crate::ui::focus::control(&ctx, crate::ui::focus::Stop::ChatSearch).unwrap();
             let open_menu =
                 |app: &mut App, from: egui::Id, target: egui::Id, tab: egui::Modifiers| {
@@ -24395,6 +24446,77 @@ mod tests {
         }
     }
 
+    /// An idle composer offers only the frequent controls: attach, emoji,
+    /// the message field, the overflow menu and Send or record. Drafts,
+    /// scheduled messages, View once and Send options appear only when they
+    /// apply.
+    #[test]
+    fn the_idle_composer_offers_only_frequent_controls() {
+        use crate::ui::focus::Stop;
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let stops: Vec<Stop> = crate::ui::focus::stops(&ctx)
+            .into_iter()
+            .map(|(stop, _)| stop)
+            .collect();
+        for stop in [Stop::Attach, Stop::Emoji, Stop::More, Stop::Send] {
+            assert!(stops.contains(&stop), "{stop:?} is always offered");
+        }
+        for stop in [Stop::SendLater, Stop::Schedule, Stop::ViewOnce] {
+            assert!(!stops.contains(&stop), "{stop:?} waits until it applies");
+        }
+        let chat = app.open_chat.clone().unwrap();
+        assert!(
+            ctx.data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::draft_button_id(&chat)))
+                .is_none(),
+            "no drafts icon without a saved draft"
+        );
+    }
+
+    /// Send options sit against Send, after the overflow button, and exist
+    /// only while there is a message to send.
+    #[test]
+    fn send_options_group_with_send_once_there_is_text() {
+        use crate::ui::focus::Stop;
+        let mut app = app();
+        app.composer = "A synthetic draft".into();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let rect = |stop| {
+            let id = crate::ui::focus::stops(&ctx)
+                .into_iter()
+                .find(|(found, _)| *found == stop)
+                .map(|(_, id)| id)
+                .unwrap_or_else(|| panic!("{stop:?} is drawn"));
+            ctx.read_response(id).unwrap().rect
+        };
+        let (more, later, send) = (rect(Stop::More), rect(Stop::SendLater), rect(Stop::Send));
+        assert!(
+            more.right() <= later.left(),
+            "overflow precedes Send options"
+        );
+        let gap = send.left() - later.right();
+        assert!(
+            (0.0..=8.0).contains(&gap),
+            "Send options end {gap} before Send"
+        );
+        app.composer.clear();
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        assert!(
+            crate::ui::focus::control(&ctx, Stop::SendLater).is_none(),
+            "an empty field has nothing to delay"
+        );
+    }
+
     /// The text starts right after the plus and emoji pair, as close to the
     /// emoji as the emoji is to the plus, not a field's width away.
     #[test]
@@ -24540,10 +24662,21 @@ mod tests {
             events.extend((0..draft.len()).map(|_| key(egui::Key::Backspace)));
             events.push(egui::Event::Text("one\ntwo\nthree".into()));
             let mut heights = std::collections::BTreeSet::new();
+            let chat = app.open_chat.clone().expect("a chat is open");
+            let recoverable = |app: &App| {
+                app.draft_states
+                    .get(&chat)
+                    .is_some_and(|state| state.recovery.is_some())
+            };
             for (index, event) in events.into_iter().enumerate() {
+                let recoverable_before = recoverable(&app);
                 frame_with(&mut app, &ctx, vec![event]);
+                // A long message cut down becomes recoverable, which brings
+                // the drafts icon in at the field's left end. That is a new
+                // control answering the edit, not the field lagging it.
                 let typed = snap(&ctx);
                 frame_with(&mut app, &ctx, Vec::new());
+                let icon_arrived = recoverable(&app) != recoverable_before;
                 let settled = snap(&ctx);
                 let (Some(pill), Some(text)) = settled else {
                     panic!("the composer is drawn")
@@ -24558,7 +24691,7 @@ mod tests {
                 assert!(
                     (typed_pill.min - pill.min).length() < 0.5
                         && (typed_pill.max - pill.max).length() < 0.5
-                        && (typed_text.min - text.min).length() < 0.5,
+                        && (icon_arrived || (typed_text.min - text.min).length() < 0.5),
                     "event {index} at scale {scale}: {typed:?} then {settled:?}"
                 );
                 assert!(
@@ -24583,6 +24716,18 @@ mod tests {
         let ctx = egui::Context::default();
         app.attach(&ctx);
         render(&mut app, &ctx);
+        for _ in 0..3 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        // The drafts icon shows only while a draft is saved.
+        app.draft_shelves_loaded = true;
+        let saved_in = app.open_chat.clone().expect("a chat is open");
+        let saved = app.draft_states.entry(saved_in).or_default();
+        saved.loaded = true;
+        saved.shelf = vec![crate::draft_state::Parked {
+            id: 1,
+            text: "A saved draft".into(),
+        }];
         for _ in 0..3 {
             frame_sized(&mut app, &ctx, 780.0, Vec::new());
         }
@@ -24889,6 +25034,7 @@ mod tests {
                 Stop::Send,
                 Stop::Attach,
                 Stop::Emoji,
+                Stop::More,
                 Stop::ChatSearch,
                 Stop::Messages,
                 Stop::Chats,
@@ -25007,6 +25153,7 @@ mod tests {
                         Stop::Send,
                         Stop::Attach,
                         Stop::Emoji,
+                        Stop::More,
                         Stop::ChatSearch,
                         Stop::Messages,
                         Stop::Chats,

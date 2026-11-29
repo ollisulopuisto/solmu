@@ -1634,6 +1634,7 @@ pub(crate) fn composer_with_capabilities(
     attachments: bool,
     mut send_extras: Option<ComposerExtras>,
 ) {
+    run_more_pending(app, ui.ctx());
     let palette = app.conversation_palette();
     let shown = egui::Panel::bottom("composer")
         .show_separator_line(false)
@@ -1938,9 +1939,19 @@ pub(crate) fn composer_with_capabilities(
             let view_once_width = if view_once { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
             let schedule_kind = schedule_indicator(app, chat);
             let schedule_width = if schedule_kind.is_some() { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
-            let later_width = if app.editing.is_none() {
+            // Send options sit against Send and exist only for a message that
+            // could be sent: an empty field has nothing to delay. The first
+            // character changes that mid-frame, so the frame is laid out
+            // again below once it has.
+            let later_visible = app.editing.is_none() && super::send_later::enabled(app);
+            ui.ctx().data_mut(|data| data.insert_temp(send_options_shown_id(), later_visible));
+            let later_width = if later_visible {
                 super::send_later::width(ui.ctx()) + ui.spacing().item_spacing.x
             } else { 0.0 };
+            // Infrequent actions share one overflow button. While the
+            // keyboard dock for reactions is open it is not offered again.
+            let more_visible = app.editing.is_none() && !super::message_key_menu::is_open(ui.ctx());
+            let more_width = if more_visible { MORE_EDGE + ui.spacing().item_spacing.x } else { 0.0 };
             let extras_width = send_extras
                 .as_ref()
                 .map(|extras| extras.width + ui.spacing().item_spacing.x)
@@ -1977,11 +1988,13 @@ pub(crate) fn composer_with_capabilities(
                 // the send button is in the right one.
                 ui.add_space((line / 2.0 - PLUS_EDGE / 2.0).max(0.0));
                 if app.editing.is_none() {
-                    last_line(ui, line, |ui| draft_button(app, ui, &chat.id));
+                    if draft_button_visible(app, &chat.id) {
+                        last_line(ui, line, |ui| draft_button(app, ui, &chat.id));
+                    }
                     if attachments {
                     let tools = last_line(ui, line, |ui| theme::icon_button(
                         ui,
-                        Icon::Plus,
+                        Icon::Paperclip,
                         22.0,
                         if app.composer_tools_open {
                             palette.accent
@@ -2021,7 +2034,7 @@ pub(crate) fn composer_with_capabilities(
                 }
                 // The send button closes the row, flush with the field's end.
                 let field_width =
-                    (ui.available_width() - button_width - SEND_BUTTON_GAP - view_once_width - schedule_width - extras_width - later_width - if super::message_key_menu::is_open(ui.ctx()) { 0.0 } else { super::message_key_menu::buttons_width(ui) + ui.spacing().item_spacing.x } - ui.spacing().item_spacing.x).max(0.0);
+                    (ui.available_width() - button_width - SEND_BUTTON_GAP - view_once_width - schedule_width - extras_width - later_width - more_width - ui.spacing().item_spacing.x).max(0.0);
 
                 // The ink is centred on the controls, not the line box: the
                 // span from a capital's top to a descender's bottom sits as far
@@ -2122,6 +2135,15 @@ pub(crate) fn composer_with_capabilities(
                                     })
                                     .layouter(&mut layouter)
                                     .show(ui);
+                                // The keys the message box answers to, on hover
+                                // instead of a line of text under the bar.
+                                let keys_hint = match (enter_sends, attachments) {
+                                    (true, true) => crate::i18n::gettext(app.locale, "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~ · Ctrl+V pastes a picture"),
+                                    (false, true) => crate::i18n::gettext(app.locale, "Ctrl+Enter sends · *bold* _italic_ ~strike~ · Ctrl+V pastes a picture"),
+                                    (true, false) => crate::i18n::gettext(app.locale, "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~ · Text only"),
+                                    (false, false) => crate::i18n::gettext(app.locale, "Ctrl+Enter sends · *bold* _italic_ ~strike~ · Text only"),
+                                };
+                                let _ = output.response.response.clone().on_hover_text(super::keys::label(keys_hint.as_ref()));
                                 for (start, length, cluster) in &clusters {
                                     let Some(bounds) = crate::bidi::char_bounds(
                                         &output.galley,
@@ -2252,11 +2274,17 @@ pub(crate) fn composer_with_capabilities(
                         ui.add_space(bottom);
                         });
                     });
-                if app.editing.is_none() {
-                    last_line(ui, line, |ui| super::send_later::button(app, ui, chat, schedule_key));
-                }
-                if !super::message_key_menu::is_open(ui.ctx()) {
-                    last_line(ui, line, |ui| super::message_key_menu::buttons(app, ui));
+                if more_visible {
+                    let more = last_line(ui, line, |ui| theme::icon_button(
+                        ui,
+                        Icon::Ellipsis,
+                        22.0,
+                        palette.secondary,
+                        palette.text,
+                        &crate::i18n::gettext(app.locale, "More actions"),
+                    ))
+                    .tab_stop(Stop::More);
+                    composer_more_menu(app, chat, &more);
                 }
                 if let Some(extras) = send_extras.as_mut() {
                     last_line(ui, line, |ui| (extras.render)(app, ui));
@@ -2268,12 +2296,15 @@ pub(crate) fn composer_with_capabilities(
                 {
                     app.actions.push(Action::SetPendingViewOnce(!app.pending_view_once));
                 }
-                if let Some(recurring) = schedule_kind
-                    && last_line(ui, line, |ui| schedule_button(app, ui, recurring))
+                if let Some((recurring, count)) = schedule_kind
+                    && last_line(ui, line, |ui| schedule_button(app, ui, recurring, count))
                         .tab_stop(Stop::Schedule)
                         .clicked()
                 {
                     app.actions.push(Action::ShowDialog(Dialog::ScheduledList));
+                }
+                if app.editing.is_none() {
+                    last_line(ui, line, |ui| super::send_later::button(app, ui, chat, schedule_key));
                 }
                 let ready = !app.composer.trim().is_empty()
                     || !app.pending.is_empty()
@@ -2370,86 +2401,17 @@ pub(crate) fn composer_with_capabilities(
                 app.actions.push(Action::SendRecording);
                 app.focus_composer = true;
             }
-            if app.settings.show_shortcut_hints {
-                let hint_text = match (enter_sends, attachments) {
-                    (true, true) => crate::i18n::gettext(app.locale, "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~ · Ctrl+V pastes a picture"),
-                    (false, true) => crate::i18n::gettext(app.locale, "Ctrl+Enter sends · *bold* _italic_ ~strike~ · Ctrl+V pastes a picture"),
-                    (true, false) => crate::i18n::gettext(app.locale, "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~ · Text only"),
-                    (false, false) => crate::i18n::gettext(app.locale, "Ctrl+Enter sends · *bold* _italic_ ~strike~ · Text only"),
-                };
-                let hint = super::keys::label(
-                    format!(
-                        "{} · {}",
-                        hint_text.as_ref(),
-                        crate::i18n::gettext(app.locale, "Shift+Ctrl+Enter schedules")
-                    )
-                    .as_str(),
-                );
-                // A narrow composer wraps the full hint onto three lines,
-                // which crowds the window's bottom edge: show only how to
-                // send there, and let the button beside the hint open the
-                // full list.
-                let compact = super::keys::label(
-                    crate::i18n::gettext(
-                        app.locale,
-                        if enter_sends {
-                            "Enter sends"
-                        } else {
-                            "Ctrl+Enter sends"
-                        },
-                    )
-                    .as_ref(),
-                );
-                ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    if theme::icon_button(
-                        ui,
-                        Icon::X,
-                        13.0,
-                        palette.dim,
-                        palette.secondary,
-                        crate::i18n::gettext(app.locale, "Hide shortcut hints (bring them back from Keyboard shortcuts)").as_ref(),
-                    )
-                    .clicked()
-                    {
-                        app.actions.push(Action::SetShortcutHints(false));
-                    }
-                    // Reserve room for both icons and wrap long hints instead of clipping
-                    // the rightmost text into the shortcut-list button on narrow windows.
-                    let hint_width = (ui.available_width() - 32.0).max(1.0);
-                    let hint = if compact_hint(hint_width) {
-                        &compact
-                    } else {
-                        &hint
-                    };
-                    ui.add_sized(
-                        [hint_width, 0.0],
-                        egui::Label::new(egui::RichText::new(hint).font(theme::regular(11.0)).color(palette.dim))
-                            .wrap().halign(Align::Min).selectable(false),
-                    );
-                    // Open the shortcut list without consuming typed `?`.
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if theme::icon_button(
-                            ui,
-                            Icon::Keyboard,
-                            13.0,
-                            palette.dim,
-                            palette.secondary,
-                            &crate::i18n::gettext(app.locale, "All shortcuts ({})")
-                                .replace("{}", &super::keys::label("Ctrl+/")),
-                        )
-                        .clicked()
-                        {
-                            app.actions.push(Action::ShowDialog(Dialog::Shortcuts));
-                        }
-                    });
-                });
-                ui.add_space(4.0);
-            }
         });
     // A bottom panel is placed from last frame's height. When the composer
     // grows or shrinks, lay the frame out again so it never shows the field
     // hanging below the window or a gap above it for a frame.
+    let send_options_now = app.editing.is_none() && super::send_later::enabled(app);
+    let send_options_laid_out = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(send_options_shown_id()));
+    if send_options_laid_out.is_some_and(|shown| shown != send_options_now) {
+        ui.ctx().request_discard("send options appeared or went");
+    }
     let height = shown.response.rect.height();
     let height_id = egui::Id::new("composer-panel-height");
     let previous = ui.ctx().data_mut(|data| {
@@ -2466,11 +2428,8 @@ pub(crate) fn composer_with_capabilities(
     draft_shelf_overlay(app, ui, &chat.id, shown.response.rect);
 }
 
-/// Below this hint width the full shortcut hint wraps onto a third line
-/// and crowds the composer's bottom edge, so a narrow window shows only
-/// how to send; the button beside the hint opens the full list.
-fn compact_hint(hint_width: f32) -> bool {
-    hint_width < 300.0
+fn send_options_shown_id() -> egui::Id {
+    egui::Id::new("composer-send-options-shown")
 }
 
 /// Corner radius of the composer's rounded field.
@@ -2708,6 +2667,129 @@ fn unsent_voice_strip(app: &mut App, ui: &mut egui::Ui, samples: usize) {
         });
     });
     strip_gap(ui);
+}
+
+/// Saved drafts show their icon and count only while there is something to
+/// open: a saved draft, a recoverable cleared one, or the open shelf itself.
+fn draft_button_visible(app: &App, chat: &str) -> bool {
+    app.draft_states
+        .get(chat)
+        .is_some_and(|s| s.shelf_open || !s.shelf.is_empty() || s.recovery.is_some())
+}
+
+/// Width of the overflow button: its 22-point icon and `icon_button`'s padding.
+const MORE_EDGE: f32 = 22.0 + theme::ICON_BUTTON_PAD;
+
+fn more_pending_id() -> egui::Id {
+    egui::Id::new("composer-more-pending")
+}
+
+/// Keep the composer's text as a saved draft, as Ctrl+Shift+S does.
+fn save_composer_draft(app: &mut App, chat: &str) {
+    if app.editing.is_some() || !app.pending.is_empty() || !app.composer_holds_draft() {
+        return;
+    }
+    let current = app.composer.clone();
+    let loaded = app.draft_shelves_loaded;
+    let state = app.draft_states.entry(chat.into()).or_default();
+    state.loaded |= loaded;
+    state.recovery_fraction(Instant::now());
+    if let Some(recovery) = state.recovery.clone() {
+        state.keep_text(&recovery, false);
+    } else if !current.trim().is_empty() {
+        state.keep_text(&current, true);
+    }
+}
+
+/// The overflow menu: actions that are useful but not frequent. React and
+/// Quick Reply open their numbered dock for the latest incoming message once
+/// this menu has closed; their keys and the buttons beside each message work
+/// as before.
+fn composer_more_menu(app: &mut App, chat: &Chat, more: &egui::Response) {
+    let palette = app.conversation_palette();
+    let can_save = app.pending.is_empty() && app.composer_holds_draft();
+    let mut save = false;
+    let mut scheduled = false;
+    let mut pending: Option<u8> = None;
+    #[cfg(feature = "demo")]
+    if crate::demo::compose_more_menu()
+        && !egui::Popup::is_id_open(&more.ctx, more.id.with("composer-more"))
+    {
+        egui::Popup::open_id(&more.ctx, more.id.with("composer-more"));
+    }
+    egui::Popup::menu(more)
+        .id(more.id.with("composer-more"))
+        .align(egui::RectAlign::TOP_END)
+        .width(260.0)
+        .frame(widgets::menu_frame(&palette))
+        .show(|ui| {
+            let hint = |binding: &str| -> String {
+                super::keys::hint(binding)
+                    .map(|found| found.to_string())
+                    .unwrap_or_default()
+            };
+            let label = |text: &'static str| crate::i18n::gettext(app.locale, text).into_owned();
+            save = widgets::menu_item_hinted(
+                ui,
+                &palette,
+                Some(Icon::Copy),
+                &label("Save draft"),
+                can_save,
+                Some(hint("save-draft").as_str()),
+            );
+            scheduled = widgets::menu_item(
+                ui,
+                &palette,
+                Some(Icon::Clock),
+                &label("Scheduled messages"),
+            );
+            if widgets::menu_item_hinted(
+                ui,
+                &palette,
+                Some(Icon::Smile),
+                &label("React to latest incoming"),
+                true,
+                Some(hint("message-react-menu").as_str()),
+            ) {
+                pending = Some(0);
+            }
+            if widgets::menu_item_hinted(
+                ui,
+                &palette,
+                Some(Icon::MessageCircle),
+                &label("Quick reply"),
+                true,
+                Some(hint("message-template-menu").as_str()),
+            ) {
+                pending = Some(1);
+            }
+            if save || scheduled || pending.is_some() {
+                ui.close();
+            }
+        });
+    if save {
+        save_composer_draft(app, &chat.id);
+        app.focus_composer = true;
+    }
+    if scheduled {
+        app.actions.push(Action::ShowDialog(Dialog::ScheduledList));
+    }
+    if let Some(kind) = pending {
+        more.ctx
+            .data_mut(|d| d.insert_temp(more_pending_id(), kind));
+        more.ctx.request_repaint();
+    }
+}
+
+/// Open the dock a closed overflow menu asked for. The dock refuses to open
+/// while any popup is up, so this waits for the frame after the menu closes.
+fn run_more_pending(app: &mut App, ctx: &egui::Context) {
+    if egui::Popup::is_any_open(ctx) {
+        return;
+    }
+    if let Some(kind) = ctx.data_mut(|d| d.remove_temp::<u8>(more_pending_id())) {
+        super::message_key_menu::open(app, ctx, kind == 1);
+    }
 }
 
 pub(crate) fn draft_button_id(chat: &str) -> egui::Id {
@@ -15355,15 +15437,6 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_composer_shows_the_compact_shortcut_hint() {
-        // 640-point window: the conversation column leaves ~240 for the hint.
-        assert!(compact_hint(240.0));
-        // 700-point window: ~300 fits the full hint on two lines.
-        assert!(!compact_hint(300.0));
-        assert!(!compact_hint(520.0));
-    }
-
-    #[test]
     fn account_read_receipt_privacy_hides_read_ticks_only_in_outgoing_dms() {
         use crate::model::ChatKind;
 
@@ -19824,10 +19897,11 @@ fn pending_strip(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(4.0);
 }
 
-/// Whether the open chat has a pending Send Later item: `Some(false)` for
-/// a one-time schedule, `Some(true)` when a repeating series is among them.
+/// Whether the open chat has a pending Send Later item: `Some((false, n))` for
+/// one-time schedules, `Some((true, n))` when a repeating series is among the
+/// `n` pending.
 /// Asks for the queue once so the icon is right after a restart.
-fn schedule_indicator(app: &mut App, chat: &Chat) -> Option<bool> {
+fn schedule_indicator(app: &mut App, chat: &Chat) -> Option<(bool, usize)> {
     use crate::scheduler::State;
     if app.scheduled_messages.is_none() {
         if !app.scheduled_requested && !app.settings.scheduler_url.is_empty() {
@@ -19854,13 +19928,16 @@ fn schedule_indicator(app: &mut App, chat: &Chat) -> Option<bool> {
     if pending.is_empty() {
         None
     } else {
-        Some(pending.iter().any(|item| item.repeat.is_some()))
+        Some((
+            pending.iter().any(|item| item.repeat.is_some()),
+            pending.len(),
+        ))
     }
 }
 
 /// The schedule mark beside Send: a clock for a one-time send, the
 /// refresh arrows for a repeating one. It opens the Send Later queue.
-fn schedule_button(app: &App, ui: &mut egui::Ui, recurring: bool) -> egui::Response {
+fn schedule_button(app: &App, ui: &mut egui::Ui, recurring: bool, count: usize) -> egui::Response {
     let palette = app.conversation_palette();
     let label = if recurring {
         "A repeating message is scheduled in this chat"
@@ -19888,6 +19965,14 @@ fn schedule_button(app: &App, ui: &mut egui::Ui, recurring: bool) -> egui::Respo
             Icon::Clock
         };
         theme::paint_icon(ui, icon, rect, 24.0, palette.secondary);
+        // How many are waiting, small at the icon's lower right.
+        ui.painter().text(
+            rect.right_bottom() - vec2(4.0, 5.0),
+            Align2::RIGHT_BOTTOM,
+            count.to_string(),
+            theme::semibold(10.5),
+            palette.accent,
+        );
     }
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
