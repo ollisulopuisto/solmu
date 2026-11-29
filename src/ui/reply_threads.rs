@@ -257,12 +257,12 @@ pub const MODAL_MIN_WIDTH: f32 = 560.0;
 /// the background list rendering (dimmed under the overlay) but yields
 /// scrolling and keyboard focus to the thread.
 pub fn modal(app: &App, ui: &egui::Ui) -> bool {
-    ui.available_width() >= MODAL_MIN_WIDTH && owns(app, ui.ctx()) && !interactive(ui.ctx())
+    ui.available_width() >= MODAL_MIN_WIDTH && owns(app, ui.ctx())
 }
 
-/// The quick look is read-only. "Open thread to reply" switches the same
-/// thread to the full thread view, where the composer replies into it.
-fn interactive(ctx: &egui::Context) -> bool {
+/// The quick look is read-only. "Open thread to reply" activates a composer
+/// inside the same inset thread. Narrow windows use the full thread view.
+pub(crate) fn interactive(ctx: &egui::Context) -> bool {
     frame(ctx).is_some_and(|shared| {
         let f = shared.lock().unwrap_or_else(|e| e.into_inner());
         ctx.data(|d| d.get_temp::<bool>(f.scope.with("interactive")))
@@ -926,9 +926,9 @@ fn thread_scroll(app: &mut App, ui: &mut egui::Ui, chat: &crate::model::Chat, ro
 
 /// The open thread as an inset modal over the dimmed chat: accent border and
 /// banner, its own scroll, a click on the dimmed backdrop or Esc to close.
-/// The composer stays outside, in the dimmed window below.
+/// Quick look leaves the composer dimmed outside; reply mode embeds it.
 /// `backdrop` is everything the dim veil covers, composer included; `area`
-/// is just the message region the modal panel insets itself into.
+/// is the region the panel insets itself into, including the composer in reply mode.
 pub fn modal_overlay(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -958,9 +958,10 @@ pub fn modal_overlay(
         close(&ctx);
         return;
     }
+    let composing = interactive(&ctx);
     let rect = egui::Rect::from_min_max(
         area.min + egui::vec2(42.0, 28.0),
-        area.max - egui::vec2(42.0, 56.0),
+        area.max - egui::vec2(42.0, if composing { 12.0 } else { 56.0 }),
     );
     let tint = crate::theme::tinted_strength(palette.window, palette.accent, 0.08);
     let mut back = false;
@@ -1054,28 +1055,35 @@ pub fn modal_overlay(
                             });
                         ui.add_space(2.0);
                         let body = ui.available_rect_before_wrap();
-                        let footer = egui::Rect::from_min_max(
-                            egui::pos2(body.left() + 8.0, body.bottom() - 40.0),
-                            body.max,
-                        );
-                        let list = body.with_max_y(footer.top());
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
-                            thread_scroll(app, ui, chat, &root);
-                        });
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(footer), |ui| {
-                            if crate::theme::icon_button(
-                                ui,
-                                crate::theme::Icon::Reply,
-                                18.0,
-                                palette.accent,
-                                palette.accent_hover,
-                                &crate::i18n::gettext(app.locale, "Open thread to reply"),
-                            )
-                            .clicked()
-                            {
-                                reply = true;
-                            }
-                        });
+                        if composing {
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                                super::conversation::composer(app, ui, chat);
+                                thread_scroll(app, ui, chat, &root);
+                            });
+                        } else {
+                            let footer = egui::Rect::from_min_max(
+                                egui::pos2(body.left() + 8.0, body.bottom() - 40.0),
+                                body.max,
+                            );
+                            let list = body.with_max_y(footer.top());
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+                                thread_scroll(app, ui, chat, &root);
+                            });
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(footer), |ui| {
+                                if crate::theme::icon_button(
+                                    ui,
+                                    crate::theme::Icon::Reply,
+                                    18.0,
+                                    palette.accent,
+                                    palette.accent_hover,
+                                    &crate::i18n::gettext(app.locale, "Open thread to reply"),
+                                )
+                                .clicked()
+                                {
+                                    reply = true;
+                                }
+                            });
+                        }
                     });
             });
         });
@@ -1083,6 +1091,7 @@ pub fn modal_overlay(
         close(&ctx);
     } else if reply {
         open_to_reply(&ctx);
+        app.focus_composer = true;
     } else if let Some(root) = go
         && let Some(shared) = frame(&ctx)
     {
@@ -1326,6 +1335,43 @@ mod tests {
             |c| matches!(c,crate::backend::Command::SendText {quoting:Some(q),..} if q.id=="3")
         ));
     }
+    #[test]
+    fn reply_mode_keeps_wide_thread_inset_and_places_composer_inside_it() {
+        let (_dir, mut app, ctx) = seeded();
+        crate::theme::install(&ctx);
+        let chat = app.current_chat().unwrap().clone();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900., 700.),
+            )),
+            ..Default::default()
+        };
+        let mut quick = ctx.run_ui(input.clone(), |ui| {
+            assert!(modal(&app, ui));
+            assert!(!interactive(ui.ctx()));
+            let area = ui.available_rect_before_wrap();
+            modal_overlay(&mut app, ui, &chat, area, area);
+        });
+        quick.textures_delta.clear();
+        assert!(!quick.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Replying in this thread"))));
+        open_to_reply(&ctx);
+        let mut composing = ctx.run_ui(input, |ui| {
+            assert!(interactive(ui.ctx()));
+            assert!(
+                modal(&app, ui),
+                "Reply must keep the inset thread, not escape into full chat"
+            );
+            let area = ui.available_rect_before_wrap();
+            modal_overlay(&mut app, ui, &chat, area, area);
+        });
+        composing.textures_delta.clear();
+        assert!(composing.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Replying in this thread"))));
+        close(&ctx);
+        assert!(!interactive(&ctx));
+        assert!(!owns(&app, &ctx));
+    }
+
     #[test]
     fn thread_send_defaults_to_latest_loaded_member_and_stops_after_close() {
         let (_dir, app, ctx) = seeded();
