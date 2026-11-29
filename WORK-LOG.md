@@ -2196,3 +2196,13 @@ is later added. Rebased onto main8e3b24c, only WORKLOG conflict both kept.
 Three guard tests including supplied-token-still-disabled and13 existing
 workflow tests pass. Workflow change needs exacthead yes before merge.
 Manual backlog workflow is not dispatched or changed by this PR.
+## Cmd+K Option row picking
+
+Current main b405ed6/open PRs checked. Approved sketch kept: network icons,
+outlined Enter row1 and Option2-9 position pills, no hint line. Consume physical
+Option chord and generated text before the focused query edit, reuse existing
+chat opening route. Cmd digit tab/favorite shortcuts unchanged. Actual egui
+frame regression includes Finnish @ Text and exact second-chat action.
+Native dark/light capture scenes added. Local cargo check passes, native suite
+and actual pixel review pending. No physical Mac layout verification, no
+merge/version bump. Cmd+P515 is separate, no copied command-palette changes.
