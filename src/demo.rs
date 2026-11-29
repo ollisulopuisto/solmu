@@ -18664,6 +18664,7 @@ mod tests {
             "revoked",
             "pending",
             "failed",
+            "unknown",
             "read-only",
             "left",
             "locked",
@@ -18681,7 +18682,7 @@ mod tests {
             let mut member = member;
             match state {
                 "missing" => app.conversations.get_mut(&chat).unwrap().messages.clear(),
-                "revoked" | "pending" | "failed" => {
+                "revoked" | "pending" | "failed" | "unknown" => {
                     let m = app
                         .conversations
                         .get_mut(&chat)
@@ -18693,7 +18694,8 @@ mod tests {
                     match state {
                         "revoked" => m.content = Content::Revoked,
                         "pending" => m.status = Delivery::Pending,
-                        _ => m.status = Delivery::Failed,
+                        "failed" => m.status = Delivery::Failed,
+                        _ => m.status = Delivery::Unknown,
                     }
                 }
                 "read-only" => {

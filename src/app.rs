@@ -11030,7 +11030,10 @@ impl App {
                     || original.is_none_or(|m| {
                         m.chat != member.chat
                             || matches!(m.content, Content::Revoked | Content::Call { .. })
-                            || matches!(m.status, Delivery::Pending | Delivery::Failed)
+                            || matches!(
+                                m.status,
+                                Delivery::Pending | Delivery::Failed | Delivery::Unknown
+                            )
                     })
                     || text.trim().is_empty()
                 {
