@@ -1942,3 +1942,14 @@ metadata, offscreen and hidden target skips. This fixes a demonstrated geometry
 case, not a proven sole cause of the user's screenshot. Native UI capture
 and full CI remain owed. Separate from URL/preview and preferences PRs; main
 c91bf60/open498-500/recent495 inspected. No merge or release.
+
+## 2026-11-29 Thread quick look (sketch T3)
+
+Opening a reply thread in a wide window shows a read-only quick-look overlay:
+previous/next icons step between loaded threads (oldest first, no wrap), a
+position counter, close, and an "Open thread to reply" icon that switches the
+same thread to the full thread view where the composer replies into it.
+Left/Right step threads when no text field has the keys; Esc closes to the same
+chat position as before. Ordering and stepping live in `reply_graph` with unit
+tests. Not touched: preferences, #499-#502, compose bar. Native capture and CI
+remain owed.

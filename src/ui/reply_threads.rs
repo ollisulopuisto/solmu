@@ -219,6 +219,7 @@ pub fn leave_for_navigation(ctx: &egui::Context) {
         ctx.data_mut(|d| {
             d.remove::<Key>(f.scope);
             d.remove::<bool>(f.scope.with("restore"));
+            d.remove::<bool>(f.scope.with("interactive"));
         });
     }
 }
@@ -227,6 +228,7 @@ pub fn close(ctx: &egui::Context) {
         let f = f.lock().unwrap_or_else(|e| e.into_inner());
         ctx.data_mut(|d| {
             d.remove::<Key>(f.scope);
+            d.remove::<bool>(f.scope.with("interactive"));
             d.insert_temp(f.scope.with("restore"), true);
         });
         ctx.request_repaint();
@@ -241,7 +243,24 @@ pub const MODAL_MIN_WIDTH: f32 = 560.0;
 /// the background list rendering (dimmed under the overlay) but yields
 /// scrolling and keyboard focus to the thread.
 pub fn modal(app: &App, ui: &egui::Ui) -> bool {
-    ui.available_width() >= MODAL_MIN_WIDTH && owns(app, ui.ctx())
+    ui.available_width() >= MODAL_MIN_WIDTH && owns(app, ui.ctx()) && !interactive(ui.ctx())
+}
+
+/// The quick look is read-only. "Open thread to reply" switches the same
+/// thread to the full thread view, where the composer replies into it.
+fn interactive(ctx: &egui::Context) -> bool {
+    frame(ctx).is_some_and(|shared| {
+        let f = shared.lock().unwrap_or_else(|e| e.into_inner());
+        ctx.data(|d| d.get_temp::<bool>(f.scope.with("interactive")))
+            .unwrap_or(false)
+    })
+}
+fn open_to_reply(ctx: &egui::Context) {
+    if let Some(shared) = frame(ctx) {
+        let f = shared.lock().unwrap_or_else(|e| e.into_inner());
+        ctx.data_mut(|d| d.insert_temp(f.scope.with("interactive"), true));
+        ctx.request_repaint();
+    }
 }
 
 /// Whether this message takes part in any loaded reply relationship.
@@ -671,7 +690,11 @@ pub fn open_for_message(ctx: &egui::Context, message: &Message) {
             };
             root = parent.clone();
         }
-        ctx.data_mut(|d| d.insert_temp(f.scope, root));
+        ctx.data_mut(|d| {
+            d.insert_temp(f.scope, root);
+            // A newly opened thread starts as a quick look.
+            d.remove::<bool>(f.scope.with("interactive"));
+        });
         ctx.request_repaint();
     }
 }
@@ -914,6 +937,18 @@ pub fn modal_overlay(
     );
     let tint = crate::theme::tinted_strength(palette.window, palette.accent, 0.08);
     let mut back = false;
+    let mut reply = false;
+    let mut go: Option<Key> = None;
+    let (title, position, previous, next) = quick_look_header(app, &ctx, chat, &root);
+    // Left and Right step between threads unless a text field has the keys.
+    if !ctx.egui_wants_keyboard_input() {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
+            go = previous.clone();
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) {
+            go = next.clone();
+        }
+    }
     egui::Area::new(egui::Id::new("reply-thread-modal"))
         .order(egui::Order::Foreground)
         .fixed_pos(rect.min)
@@ -937,33 +972,52 @@ pub fn modal_overlay(
                                 sw: 0,
                                 se: 0,
                             })
-                            .inner_margin(egui::Margin::symmetric(12, 8))
+                            .inner_margin(egui::Margin::symmetric(12, 6))
                             .show(ui, |ui| {
                                 ui.set_min_width(rect.width() - 4.0);
                                 ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(crate::i18n::gettext(
+                                    let tint = palette.on_accent;
+                                    let dim = tint.gamma_multiply(0.4);
+                                    let step = |ui: &mut egui::Ui, icon, tip: &str, on: bool| {
+                                        let color = if on { tint } else { dim };
+                                        crate::theme::icon_button(ui, icon, 16.0, color, tint, tip)
+                                            .clicked()
+                                            && on
+                                    };
+                                    if step(
+                                        ui,
+                                        crate::theme::Icon::ChevronLeft,
+                                        &crate::i18n::gettext(app.locale, "Previous thread"),
+                                        previous.is_some(),
+                                    ) {
+                                        go = previous.clone();
+                                    }
+                                    ui.label(egui::RichText::new(&title).strong().color(tint))
+                                        .on_hover_text(crate::i18n::gettext(
                                             app.locale,
-                                            "IN THREAD",
-                                        ))
-                                        .strong()
-                                        .color(palette.on_accent),
-                                    );
+                                            "Known loaded replies only",
+                                        ));
+                                    ui.label(egui::RichText::new(&position).color(tint));
+                                    if step(
+                                        ui,
+                                        crate::theme::Icon::ChevronRight,
+                                        &crate::i18n::gettext(app.locale, "Next thread"),
+                                        next.is_some(),
+                                    ) {
+                                        go = next.clone();
+                                    }
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        egui::RichText::new(crate::i18n::gettext(
-                                                            app.locale,
-                                                            "‹ Back to full chat (Esc)",
-                                                        ))
-                                                        .color(palette.on_accent),
-                                                    )
-                                                    .fill(palette.accent),
-                                                )
-                                                .clicked()
+                                            if crate::theme::icon_button(
+                                                ui,
+                                                crate::theme::Icon::X,
+                                                16.0,
+                                                tint,
+                                                tint,
+                                                &crate::i18n::gettext(app.locale, "Close (Esc)"),
+                                            )
+                                            .clicked()
                                             {
                                                 back = true;
                                             }
@@ -972,22 +1026,86 @@ pub fn modal_overlay(
                                 });
                             });
                         ui.add_space(2.0);
-                        ui.label(
-                            egui::RichText::new(crate::i18n::gettext(
-                                app.locale,
-                                "Thread · known loaded replies only",
-                            ))
-                            .small()
-                            .color(palette.secondary),
+                        let body = ui.available_rect_before_wrap();
+                        let footer = egui::Rect::from_min_max(
+                            egui::pos2(body.left() + 8.0, body.bottom() - 40.0),
+                            body.max,
                         );
-                        ui.add_space(2.0);
-                        thread_scroll(app, ui, chat, &root);
+                        let list = body.with_max_y(footer.top());
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+                            thread_scroll(app, ui, chat, &root);
+                        });
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(footer), |ui| {
+                            if crate::theme::icon_button(
+                                ui,
+                                crate::theme::Icon::Reply,
+                                18.0,
+                                palette.accent,
+                                palette.accent_hover,
+                                &crate::i18n::gettext(app.locale, "Open thread to reply"),
+                            )
+                            .clicked()
+                            {
+                                reply = true;
+                            }
+                        });
                     });
             });
         });
     if back {
         close(&ctx);
+    } else if reply {
+        open_to_reply(&ctx);
+    } else if let Some(root) = go
+        && let Some(shared) = frame(&ctx)
+    {
+        let f = shared.lock().unwrap_or_else(|e| e.into_inner());
+        ctx.data_mut(|d| d.insert_temp(f.scope, root));
+        ctx.request_repaint();
     }
+}
+
+/// Title (first line of the root message), "n / N" position among the loaded
+/// threads, and the neighbouring roots to step to.
+fn quick_look_header(
+    app: &App,
+    ctx: &egui::Context,
+    chat: &crate::model::Chat,
+    root: &Key,
+) -> (String, String, Option<Key>, Option<Key>) {
+    let Some(shared) = frame(ctx) else {
+        return Default::default();
+    };
+    let (replies, parents) = {
+        let f = shared.lock().unwrap_or_else(|e| e.into_inner());
+        (f.replies.clone(), f.parents.clone())
+    };
+    let messages = app.conversations.get(&chat.id).map(|c| &c.messages);
+    let find = |key: &Key| {
+        messages.and_then(|all| all.iter().find(|m| m.chat == key.chat && m.id == key.id))
+    };
+    let roots = crate::reply_graph::thread_roots(&replies, &parents, |key| {
+        find(key).map_or(i64::MAX, |m| m.timestamp)
+    });
+    let position = roots
+        .iter()
+        .position(|r| r == root)
+        .map(|at| format!("{} / {}", at + 1, roots.len()))
+        .unwrap_or_default();
+    let title = find(root)
+        .map(|m| m.content.summary_in(app.locale))
+        .unwrap_or_default();
+    let title = if title.chars().count() > 36 {
+        format!("{}…", title.chars().take(35).collect::<String>().trim_end())
+    } else {
+        title
+    };
+    (
+        title,
+        position,
+        crate::reply_graph::neighbour(&roots, root, -1),
+        crate::reply_graph::neighbour(&roots, root, 1),
+    )
 }
 #[cfg(test)]
 mod tests {
