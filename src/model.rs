@@ -503,7 +503,13 @@ impl LastMessage {
         // row or the previous message. Strip nested quote markers too.
         std::borrow::Cow::Owned(
             body.lines()
-                .map(|line| line.trim_start().trim_start_matches('>').trim_start())
+                .map(|line| {
+                    let mut line = line.trim_start();
+                    while let Some(rest) = line.strip_prefix('>') {
+                        line = rest.trim_start();
+                    }
+                    line
+                })
                 .filter(|line| !line.is_empty())
                 .collect::<Vec<_>>()
                 .join(" "),
@@ -4439,7 +4445,7 @@ mod tests {
             "My answer"
         );
         assert_eq!(preview("  > quote\n\n  Answer\nMore"), "Answer");
-        assert_eq!(preview("> quote only\n>> nested"), "quote only nested");
+        assert_eq!(preview("> quote only\n> > nested"), "quote only nested");
         assert_eq!(preview("Normal first\n> later quote"), "Normal first");
         assert_eq!(preview(""), "");
     }
