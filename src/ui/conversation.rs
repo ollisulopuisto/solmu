@@ -12014,12 +12014,10 @@ fn copy_code_buttons(
         let copied_id = id.with(("copied", index));
         let copied_at: Option<std::time::Instant> = ui.ctx().data(|data| data.get_temp(copied_id));
         let copied = copied_at.is_some_and(|at| at.elapsed().as_secs_f32() < 1.2);
-        if copied {
-            if let Some(at) = copied_at {
-                ui.ctx().request_repaint_after(
-                    std::time::Duration::from_millis(1200).saturating_sub(at.elapsed()),
-                );
-            }
+        if copied && let Some(at) = copied_at {
+            ui.ctx().request_repaint_after(
+                std::time::Duration::from_millis(1200).saturating_sub(at.elapsed()),
+            );
         }
         let label = if copied {
             crate::i18n::gettext(view.locale, "Copied")
