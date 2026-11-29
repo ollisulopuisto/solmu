@@ -57,7 +57,8 @@
     "preferences-fixture,settings-search=Notifications,dark",
     "preferences-fixture,settings-search=Appearance,dark",
     "preferences-fixture,settings-search=Accounts,dark",
-    "preferences-fixture,settings-search=Local,dark"
+    "preferences-fixture,settings-search=Local,dark",
+    "code-copy-preview"
   ],
   "modules": {
     "src/a11y.rs": {
@@ -1237,6 +1238,10 @@
     "preferences-fixture,settings-search=Local,dark": {
       "fixture": "preferences-fixture",
       "review": "Seed existing networks_sample inventory so real Accounts and Local AI settings are available; dark appearance matches approved sketches."
+    },
+    "code-copy-preview": {
+      "fixture": "code-copy-preview",
+      "review": "Actual chat message with fenced Python code; normal native Copy control, no stand-in controls."
     }
   }
 }

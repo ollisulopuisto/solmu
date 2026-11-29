@@ -4572,6 +4572,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.editing = Some(id.into());
                 app.focus_composer = true;
             }
+            "code-copy-preview" => {
+                let chat = SAMPLES[0].id;
+                let row = message(chat, "code-copy-preview", false, crate::util::now(),
+                    Content::Text { text: "A code block with its Copy icon:\n```python\nprint('Hello from Solmu')\nfor item in messages:\n    print(item.text)\n```".into(), preview: None });
+                app.conversations.entry(chat.into()).or_default().messages = vec![row];
+                app.open_chat = Some(chat.into());
+                app.scroll_to_bottom = true;
+            }
             "edit" => {
                 let chat = SAMPLES[0].id;
                 app.open_chat = Some(chat.to_owned());

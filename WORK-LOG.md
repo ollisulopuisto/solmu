@@ -1,3 +1,11 @@
+## 2026-11-29: Code-block copy icon
+
+Replaced fenced-code Copy code text with a Copy icon and Check feedback, keeping
+translated tooltip/accessibility labels and exact block clipboard text. Stable
+20pt hit region stays above code selection; feedback schedules one expiry wake
+instead of polling. Tests cover icon-only paint, accessibility and header bounds.
+Own review traced all helper call sites, clipped panels, RTL/header language pills
+and exact-block copy. Native test execution pending; no merge without owner yes.
 ## 2026-11-29: Degraded linked-person fallback
 
 A saved local person link with fewer than two exact available members no longer
@@ -1927,6 +1935,19 @@ egui harness runs both shared-grid tests; it caught/fixed test texture cleanup.
 Actual shared-row pixels inspected with synthetic labels/controls. That is
 not a full-app demo capture:Accounts and narrow-window interactions plus full
 app tests/screenshots remain owed through native CI. No merge or DMG.
+## Bubble URL labels and preview settings,29November
+
+Bridge bare-hostname links now paint their explicit HTTP/HTTPS destination on
+one visible label. The source and copy/export paths retain the address;
+unrelated targets, paths and explicit scheme differences are not hidden.
+Local preview cards offer their Privacy shortcut once per message rather
+than once per URL. No preview consent/network policy or stored content changes.
+Traced markup parse/display/links, click-target layout, bridge mapping and
+preview fetch consumers. Added scheme/target regression and two-card rendered
+label-count test. Main c91bf60 and open498/499 plus recently closed PRs checked
+for overlap. Local lib clippy, fmt/diff and23selector tests pass; full native
+test checking exceeds local bounded compilation without diagnostics. Runtime
+tests and before/after demo captures still owed via native CI. No merge.
 ## Hover routes in tight reply stacks,29November
 
 A fixed eight-pixel approach above the chain can overlap an adjacent bubble's

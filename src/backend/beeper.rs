@@ -13528,8 +13528,8 @@ mod tests {
                 assert!(plain_rich_text(&html).contains("example.com"), "{html}");
             }
         }
-        // An http-only address keeps its scheme: the renderer would link the
-        // bare label as https.
+        // An http-only address retains its explicit destination in the source.
+        // Bubble painting hides the redundant suffix, but never guesses HTTPS.
         assert_eq!(
             plain_rich_text(r#"<a href="http://example.com">example.com</a>"#),
             "example.com (http://example.com)"
