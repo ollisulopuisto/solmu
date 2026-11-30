@@ -8689,21 +8689,17 @@ fn source_reply_chip(
     body: Rect,
     bottom: f32,
 ) {
-    let fill = if message.from_me {
-        view.palette.bubble_out
-    } else {
-        view.palette.bubble_in
-    };
-    let ink = theme::readable_on(
+    // An accent badge that keeps 3:1 against the window in both themes.
+    let badge = theme::readable_on(
         view.palette.window,
-        view.palette.raised_edge(fill),
+        view.palette.accent,
         view.palette.text,
         3.0,
     );
     let mut anchor = body;
     anchor.max.y = body.bottom().max(bottom);
     let rect = super::reply_tail::source_chain_geometry(anchor);
-    super::reply_tail::paint_source(ui.painter(), body, anchor, ink);
+    super::reply_tail::paint_source(ui.painter(), anchor, badge, view.palette.on_accent);
     let id = bubble_id(&message.chat, &message.id);
     ui.ctx().data_mut(|d| {
         d.insert_temp(id.with("source-quote"), rect);
