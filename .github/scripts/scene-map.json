@@ -91,7 +91,9 @@
     "image-burst-reacted,dark",
     "image-burst-reacted,light",
     "image-burst-replied,dark",
-    "image-burst-replied,light"
+    "image-burst-replied,light",
+    "quote-chat-preview,dark",
+    "quote-chat-preview,light"
   ],
   "modules": {
     "src/a11y.rs": {
@@ -1413,6 +1415,14 @@
     "image-burst-replied,light": {
       "fixture": "image-burst-replied",
       "review": "Synthetic dynamic media gallery retains its grid after a reaction to one member and a later reply to that image. Check per-image thread target and reaction pills."
+    },
+    "quote-chat-preview,dark": {
+      "fixture": "quote-chat-preview",
+      "review": "Real chat list: commentary after leading blockquote, quote-only fallback. Synthetic messages only."
+    },
+    "quote-chat-preview,light": {
+      "fixture": "quote-chat-preview",
+      "review": "Real chat list: commentary after leading blockquote, quote-only fallback. Synthetic messages only."
     }
   }
 }
