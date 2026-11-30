@@ -34,18 +34,37 @@ pub fn source_chain_geometry(body: Rect) -> Rect {
     )
 }
 
-pub fn paint_source(painter: &Painter, body: Rect, anchor: Rect, ink: Color32) {
-    let chain = source_chain_geometry(anchor);
-    let x = chain.center().x;
-    painter.line_segment(
-        [body.right_bottom(), pos2(x, body.bottom() + 12.0)],
-        Stroke::new(1.8, ink),
-    );
-    painter.line_segment(
-        [pos2(x, body.bottom() + 12.0), pos2(x, chain.center().y)],
-        Stroke::new(1.8, ink),
-    );
-    paint_chain(painter, chain.center(), ink);
+/// Radius of the round badge that carries the chain on a source handle.
+pub const SOURCE_BADGE_RADIUS: f32 = 10.0;
+
+/// Badge centre inside the source target, lifted a little to leave room for
+/// the chevron under it. Everything stays inside the target and its slot.
+pub fn source_badge_centre(anchor: Rect) -> egui::Pos2 {
+    let target = source_chain_geometry(anchor);
+    pos2(target.center().x, target.center().y - 2.0)
+}
+
+/// The downward chevron's tip, still above the end of the 48 px slot.
+pub fn source_chevron_tip(anchor: Rect) -> egui::Pos2 {
+    let centre = source_badge_centre(anchor);
+    pos2(centre.x, centre.y + SOURCE_BADGE_RADIUS + 5.0)
+}
+
+/// A dotted stem drops from the bubble into a round accent badge holding the
+/// chain, with a small chevron pointing at the next message.
+pub fn paint_source(painter: &Painter, anchor: Rect, badge: Color32, glyph: Color32) {
+    let centre = source_badge_centre(anchor);
+    let mut y = anchor.bottom() + 3.0;
+    while y + 1.2 < centre.y - SOURCE_BADGE_RADIUS - 2.0 {
+        painter.circle_filled(pos2(centre.x, y), 1.2, badge);
+        y += 4.0;
+    }
+    painter.circle_filled(centre, SOURCE_BADGE_RADIUS, badge);
+    paint_chain_scaled(painter, centre, glyph, 0.7, 1.4);
+    let tip = source_chevron_tip(anchor);
+    let stroke = Stroke::new(1.8, badge);
+    painter.line_segment([pos2(tip.x - 4.0, tip.y - 3.0), tip], stroke);
+    painter.line_segment([pos2(tip.x + 4.0, tip.y - 3.0), tip], stroke);
 }
 
 /// Albums connect straight to their own tile top, with no filled side tail.
@@ -91,10 +110,17 @@ pub fn paint(painter: &Painter, body: Rect, own: bool, ink: Color32) {
 }
 
 fn paint_chain(painter: &Painter, centre: egui::Pos2, ink: Color32) {
-    let stroke = Stroke::new(1.6, ink.gamma_multiply(0.85));
+    paint_chain_scaled(painter, centre, ink.gamma_multiply(0.85), 1.0, 1.6);
+}
+
+fn paint_chain_scaled(painter: &Painter, centre: egui::Pos2, ink: Color32, scale: f32, width: f32) {
+    let stroke = Stroke::new(width, ink);
     for offset in [-3.5, 3.5] {
-        let link = Rect::from_center_size(centre + vec2(offset, -offset * 0.6), vec2(9.0, 13.0));
-        painter.rect_stroke(link, 4.0, stroke, egui::StrokeKind::Inside);
+        let link = Rect::from_center_size(
+            centre + vec2(offset, -offset * 0.6) * scale,
+            vec2(9.0, 13.0) * scale,
+        );
+        painter.rect_stroke(link, 4.0 * scale, stroke, egui::StrokeKind::Inside);
     }
 }
 
@@ -121,6 +147,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn source_badge_and_chevron_stay_in_target_and_slot() {
+        for width in [40.0, 180.0] {
+            let body = Rect::from_min_size(pos2(80., 100.), vec2(width, 100.));
+            let target = source_chain_geometry(body);
+            let centre = source_badge_centre(body);
+            let badge = Rect::from_center_size(centre, vec2(2.0, 2.0) * SOURCE_BADGE_RADIUS);
+            assert!(target.contains_rect(badge));
+            assert!(
+                badge.top() > body.bottom() + 8.0,
+                "room for the dotted stem"
+            );
+            let tip = source_chevron_tip(body);
+            assert!(tip.y > badge.bottom());
+            assert!(tip.y <= body.bottom() + SLOT_HEIGHT);
+            assert_eq!(centre.x, target.center().x);
+        }
+    }
     #[test]
     fn resting_stub_reaches_chain_and_fades_above_it() {
         let body = Rect::from_min_size(pos2(80., 100.), vec2(180., 100.));
