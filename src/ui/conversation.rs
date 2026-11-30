@@ -3114,7 +3114,11 @@ fn draft_controls(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                                     14.0,
                                     palette.secondary,
                                     palette.text,
-                                    &crate::i18n::gettext(app.locale, "Pin draft · Shift-Cmd-S"),
+                                    &format!(
+                                        "{} · {}",
+                                        crate::i18n::gettext(app.locale, "Pin draft"),
+                                        super::keys::hint("save-draft").unwrap_or_default(),
+                                    ),
                                 )
                                 .clicked()
                             {

@@ -13981,14 +13981,8 @@ mod tests {
 
     #[test]
     fn select_all_backspace_captures_even_below_the_legacy_threshold() {
-        for (length, threshold, recover) in [
-            (29, 30, true),
-            (30, 30, true),
-            (31, 30, true),
-            (30, 40, true),
-        ] {
+        for length in [1, 29, 30, 31, 40] {
             let mut app = app();
-            app.settings.draft_recovery_min_chars = threshold;
             let ctx = egui::Context::default();
             app.attach(&ctx);
             app.focus_composer = true;
@@ -14008,10 +14002,8 @@ mod tests {
             );
             assert!(app.composer.is_empty());
             let state = &app.draft_states[app.open_chat.as_ref().unwrap()];
-            assert_eq!(state.recovery.is_some(), recover, "{length}/{threshold}");
-            if recover {
-                assert_eq!(state.recovery.as_deref(), Some(text.as_str()));
-            }
+            assert!(state.recovery.is_some(), "length {length}");
+            assert_eq!(state.recovery.as_deref(), Some(text.as_str()));
         }
     }
 
