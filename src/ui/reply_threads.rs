@@ -826,6 +826,19 @@ pub fn ordinary(app: &mut App, ui: &mut egui::Ui, chat: &crate::model::Chat) -> 
     true
 }
 
+/// Side space between the modal border and its bubbles. The full-bleed thread
+/// view keeps its edge-to-edge list; only the inset modal gets this margin.
+const MODAL_INSET: f32 = 14.0;
+
+fn inset_thread_scroll(app: &mut App, ui: &mut egui::Ui, chat: &crate::model::Chat, root: &Key) {
+    let inner = ui
+        .available_rect_before_wrap()
+        .shrink2(egui::vec2(MODAL_INSET, 0.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+        thread_scroll(app, ui, chat, root);
+    });
+}
+
 /// The thread's own scrolling list of linked bubbles, shared by the
 /// full-bleed thread view and the modal: only the frame around it differs.
 /// Queued in-thread jumps land here, and paged scrolling (PgUp/PgDn, Home,
@@ -1058,7 +1071,7 @@ pub fn modal_overlay(
                         if composing {
                             ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
                                 super::conversation::composer(app, ui, chat);
-                                thread_scroll(app, ui, chat, &root);
+                                inset_thread_scroll(app, ui, chat, &root);
                             });
                         } else {
                             let footer = egui::Rect::from_min_max(
@@ -1067,7 +1080,7 @@ pub fn modal_overlay(
                             );
                             let list = body.with_max_y(footer.top());
                             ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
-                                thread_scroll(app, ui, chat, &root);
+                                inset_thread_scroll(app, ui, chat, &root);
                             });
                             ui.scope_builder(egui::UiBuilder::new().max_rect(footer), |ui| {
                                 if crate::theme::icon_button(
@@ -1354,6 +1367,21 @@ mod tests {
             modal_overlay(&mut app, ui, &chat, area, area);
         });
         quick.textures_delta.clear();
+        let modal_rect = egui::Rect::from_min_max(
+            egui::pos2(42.0, 28.0),
+            egui::pos2(900.0 - 42.0, 700.0 - 56.0),
+        );
+        let rects: Vec<egui::Rect> = frame(&ctx)
+            .map(|f| f.lock().unwrap().rects.values().copied().collect())
+            .unwrap_or_default();
+        assert!(!rects.is_empty(), "the thread draws its bubbles");
+        for rect in rects {
+            assert!(
+                rect.left() >= modal_rect.left() + MODAL_INSET - 0.5
+                    && rect.right() <= modal_rect.right() - MODAL_INSET + 0.5,
+                "bubble {rect:?} must keep space from the modal border {modal_rect:?}"
+            );
+        }
         assert!(!quick.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Replying in this thread"))));
         open_to_reply(&ctx);
         let mut composing = ctx.run_ui(input, |ui| {
