@@ -201,7 +201,11 @@ jobs:
             scenes="$SELECTED_SCENES"
           fi
           if [ "$scenes" = baseline ]; then scenes=""; fi
-          for page in $scenes; do
+          # Two launches at a time: each one waits 8 s, so the gallery no
+          # longer runs them back to back. xargs fails if any scene fails.
+          [ -z "$scenes" ] || printf '%s\n' $scenes | xargs -n1 -P2 bash -c '
+            set -e
+            page="$1"
             hover=()
             case "$page" in
               refined-thread,dark|refined-thread,light) hover=(--demo-hover 480,367) ;;
@@ -210,7 +214,7 @@ jobs:
             target/debug/solmu --demo --demo-page "$page" "${hover[@]}" \
               --demo-shot "$RUNNER_TEMP/solmu-$page.png" --demo-shot-delay 8000
             test -s "$RUNNER_TEMP/solmu-$page.png"
-          done
+          ' _
           # A synthetic app-bundle path exercises the real metadata lookup.
           # No account, launcher, signing identity or private data is used.
           bundle="$RUNNER_TEMP/about-review/Solmu.app/Contents"
@@ -277,7 +281,11 @@ jobs:
             scenes="$SELECTED_SCENES"
           fi
           if [ "$scenes" = baseline ]; then scenes=""; fi
-          for page in $scenes; do
+          # Two launches at a time: each one waits 8 s, so the gallery no
+          # longer runs them back to back. xargs fails if any scene fails.
+          [ -z "$scenes" ] || printf '%s\n' $scenes | xargs -n1 -P2 bash -c '
+            set -e
+            page="$1"
             hover=()
             case "$page" in
               refined-thread,dark|refined-thread,light) hover=(--demo-hover 480,367) ;;
@@ -286,7 +294,7 @@ jobs:
             target/debug/solmu --demo --demo-page "$page" "${hover[@]}" \
               --demo-shot "$RUNNER_TEMP/solmu-$page.png" --demo-shot-delay 8000
             test -s "$RUNNER_TEMP/solmu-$page.png"
-          done
+          ' _
           # A synthetic app-bundle path exercises the real metadata lookup.
           # No account, launcher, signing identity or private data is used.
           bundle="$RUNNER_TEMP/about-review/Solmu.app/Contents"
