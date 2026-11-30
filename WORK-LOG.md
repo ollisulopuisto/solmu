@@ -2334,3 +2334,7 @@ macOS window smoke test step on main had grown from 771s to 892s against a
 writing its last captures. Raised timeout-minutes from 15 to 25 on that step in
 both places (portable leg and mac-test job). Other job timeouts unchanged. No
 scene, test or version change; owner approved this workflow edit for this PR only.
+
+## Thread modal side padding
+
+Issue #543. Current main inspected (0f57b77) and open/recent PRs: none touch the thread modal list. The inset thread modal now gives its bubble list 14 px of space on the left and right, so incoming and outgoing bubbles no longer sit against the accent border. Only the modal changes; the full-bleed thread view keeps its edge-to-edge list. Added an egui-frame regression asserting every drawn bubble keeps that space. No cargo available locally: compile, tests and before/after captures come from CI. Before capture is main f1555b8 quick-look scenes. No version bump.
