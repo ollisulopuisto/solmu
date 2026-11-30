@@ -200,7 +200,7 @@ pub enum Stopped {
 /// reaches back less far than a quiet one, and the merged view only shows a
 /// gap-free stretch back to the newest of their starts. This keeps paging the
 /// chats that start after `target` (the oldest message on screen when it was
-/// pressed), so the timeline fills in below it, and records which chats could
+/// pressed), after first requesting one older page from every eligible chat, so the timeline fills in below it, and records which chats could
 /// not follow instead of dropping them silently.
 #[derive(Clone, Debug)]
 pub struct CatchUp {
@@ -228,9 +228,11 @@ impl CatchUp {
             let Some(oldest) = member.oldest else {
                 continue;
             };
-            let reached = oldest <= self.target;
+            // Each explicit operation advances every eligible source at least
+            // once, even the source already at the alignment boundary.
+            let reached = oldest <= self.target && self.asked.contains_key(&member.chat);
             let given_up = self.stopped.contains_key(&member.chat);
-            if member.exhausted || reached || given_up {
+            if member.exhausted || given_up {
                 continue;
             }
             if member.busy {
@@ -238,7 +240,7 @@ impl CatchUp {
             } else if self.asked.get(&member.chat) == Some(&oldest) {
                 self.stopped
                     .insert(member.chat.clone(), Stopped::NoProgress);
-            } else {
+            } else if !reached {
                 requests.push(member.chat.clone());
             }
         }
@@ -310,6 +312,35 @@ mod tests {
             },
             chats,
         )
+    }
+
+    #[test]
+    fn explicit_catch_up_requests_the_earliest_member_and_each_other_member_once() {
+        let mut catch = CatchUp::new(100);
+        let mut members = vec![
+            Paging {
+                chat: "oldest".into(),
+                oldest: Some(100),
+                exhausted: false,
+                busy: false,
+            },
+            Paging {
+                chat: "newer".into(),
+                oldest: Some(200),
+                exhausted: false,
+                busy: false,
+            },
+        ];
+        assert_eq!(catch.plan(&members).0, vec!["oldest", "newer"]);
+        catch.asked("oldest", 100);
+        catch.asked("newer", 200);
+        members[0].oldest = Some(50);
+        members[1].oldest = Some(90);
+        assert!(catch.plan(&members).0.is_empty());
+        assert!(catch.stopped().next().is_none());
+        // A second explicit click starts a new operation and must advance again.
+        let mut next = CatchUp::new(50);
+        assert_eq!(next.plan(&members).0, vec!["oldest", "newer"]);
     }
 
     #[test]
@@ -735,6 +766,29 @@ mod catch_up_tests {
         }
         let stopped: Vec<_> = catch_up.stopped().collect();
         assert_eq!(stopped, [("stuck", Stopped::NoProgress)]);
+    }
+
+    #[test]
+    fn earliest_member_waits_for_its_request_and_reports_an_empty_page() {
+        let mut catch = CatchUp::new(100);
+        let mut members = vec![Paging {
+            chat: "oldest".into(),
+            oldest: Some(100),
+            exhausted: false,
+            busy: true,
+        }];
+        assert_eq!(catch.plan(&members), (vec![], true));
+        members[0].busy = false;
+        assert_eq!(catch.plan(&members).0, vec!["oldest"]);
+        catch.asked("oldest", 100);
+        members[0].busy = true;
+        assert_eq!(catch.plan(&members), (vec![], true));
+        members[0].busy = false;
+        assert!(catch.plan(&members).0.is_empty());
+        assert_eq!(
+            catch.stopped().collect::<Vec<_>>(),
+            vec![("oldest", Stopped::NoProgress)]
+        );
     }
 
     #[test]
