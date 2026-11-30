@@ -85,7 +85,9 @@
     "switcher-options,dark",
     "switcher-options,light",
     "discord-paragraphs,dark",
-    "discord-paragraphs,light"
+    "discord-paragraphs,light",
+    "linked-older-empty,dark",
+    "linked-older-empty,light"
   ],
   "modules": {
     "src/a11y.rs": {
@@ -1383,6 +1385,14 @@
     "discord-paragraphs,light": {
       "fixture": "discord-paragraphs",
       "review": "Synthetic bridge HTML passes through the production mapper before native message layout. Checks paragraph-source whitespace without private Discord content."
+    },
+    "linked-older-empty,dark": {
+      "fixture": "linked-older-empty",
+      "review": "Actual linked timeline with stopped-history no-progress planner note visible."
+    },
+    "linked-older-empty,light": {
+      "fixture": "linked-older-empty",
+      "review": "Actual linked timeline with stopped-history no-progress planner note visible."
     }
   }
 }

@@ -230,12 +230,36 @@ fn older_note(app: &App, catch_up: &crate::merged::CatchUp) -> Option<String> {
     }
     if !empty.is_empty() {
         parts.push(format!(
-            "{}: no older messages came back; this may be as far back as it goes.",
-            empty.join(", ")
+            "{}: {}",
+            empty.join(", "),
+            crate::i18n::gettext(app.locale, "No older messages returned.")
         ));
     }
     (!parts.is_empty()).then(|| parts.join(" "))
 }
+// Drive the real no-progress planner, not a separately drawn screenshot label.
+#[cfg(any(test, feature = "demo"))]
+fn empty_page_fixture(app: &App, person: &Person, ctx: &egui::Context) {
+    let Some(member) = person.members.first() else {
+        return;
+    };
+    let mut catch_up = crate::merged::CatchUp::new(100);
+    catch_up.asked(&member.chat, 100);
+    catch_up.plan(&[crate::merged::Paging {
+        chat: member.chat.clone(),
+        oldest: Some(100),
+        exhausted: false,
+        busy: false,
+    }]);
+    let key = egui::Id::new(("linked-person-state", &person.members));
+    ctx.data_mut(|data| {
+        let mut state = data.get_temp::<State>(key).unwrap_or_default();
+        state.catch_up = None;
+        state.older_note = older_note(app, &catch_up);
+        data.insert_temp(key, state);
+    });
+}
+
 /// Command maps to Cmd on macOS and Ctrl elsewhere, matching the rest of the app.
 pub fn latest_reply_shortcut() -> egui::KeyboardShortcut {
     egui::KeyboardShortcut::new(
@@ -327,6 +351,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
     let ids: Vec<_> = valid.iter().map(|m| m.chat.clone()).collect();
     app.ensure_person_loaded(&ids);
     super::reply_threads::begin(app, ui, &ids);
+    #[cfg(feature = "demo")]
+    if crate::demo::older_empty() {
+        empty_page_fixture(app, &person, ui.ctx());
+    }
     let key = egui::Id::new(("linked-person-state", &person.members));
     let mut state = ui
         .ctx()
@@ -2344,6 +2372,50 @@ mod tests {
             primary: None,
         };
         (wa, tg, person)
+    }
+
+    #[test]
+    fn stopped_history_note_reaches_the_real_linked_view_pixels() {
+        let (wa, tg, person) = ada_pair();
+        let (_dir, mut app, ctx) = linked_app(vec![wa.clone(), tg], vec![person.clone()]);
+        empty_page_fixture(&app, &person, &ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1024.0, 677.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                assert!(show(&mut app, ui, &wa));
+            },
+        );
+        let expected = format!("{}: No older messages returned.", network_label(&wa));
+        assert!(
+            output.shapes.iter().any(|shape| matches!(
+                &shape.shape, egui::Shape::Text(text) if text.galley.text() == expected
+            )),
+            "stopped-history note must be painted by the actual linked view"
+        );
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn empty_older_page_note_is_short_without_claiming_exhaustion() {
+        let (wa, tg, person) = ada_pair();
+        let (_dir, app, _ctx) = linked_app(vec![wa.clone(), tg], vec![person]);
+        let mut catch_up = crate::merged::CatchUp::new(100);
+        assert!(older_note(&app, &catch_up).is_none());
+        catch_up.asked(&wa.id, 100);
+        catch_up.plan(&[crate::merged::Paging {
+            chat: wa.id.clone(),
+            oldest: Some(100),
+            exhausted: false,
+            busy: false,
+        }]);
+        let expected = format!("{}: No older messages returned.", network_label(&wa));
+        assert_eq!(older_note(&app, &catch_up), Some(expected));
     }
 
     #[test]
