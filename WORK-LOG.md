@@ -2166,3 +2166,33 @@ planner tests pass in isolation without model stand-ins. Production cargo
 check passes. Full native CI still required. Own review traced the header
 click, UI driver, per-member cooldown/exhaustion and stop notes; no body,
 read state, sending or stored message change. No merge.
+## 2026-11-29 Issue assessment credential preflight (#532)
+
+Issue first: #532, example run 46307615573, failed assess job 141486466970.
+Actual log: no Copilot authentication, no evidence read and no submitted
+assessment; copilot-token and fallback API-key inputs were empty. Caller
+already inherits secrets, upstream already maps COPILOT_GITHUB_TOKEN.
+Credential-name listing was forbidden, so missing versus unavailable is
+unresolved. No token is copied, created, exposed or re-scoped here.
+
+Preflight reports unavailable and skips expensive repeated auth-failure
+attempts, with an explicit warning and job summary. It does NOT restore
+assessment. Actual recovery requires configuring an owner-approved Copilot
+credential with Copilot access; not replaced with Actions GITHUB_TOKEN or
+a paid provider. Nonempty but invalid token still fails in real triage.
+Trusted default-branch checkout only, even for pull_request_target, read-only
+permissions in the preflight job, no persisted checkout credential.
+Three offline contract tests fail first, pass after implementation, including
+no-secret-output and absent/present cases. bash -n and diff check pass.
+Own review checked event gate, reusable-job needs/output expression, token
+scope and no automatic paid fallback. No live triage invoked. No merge.
+
+## 2026-11-30 Owner declines Copilot assessment (#532)
+
+Current direction: no Copilot, no token and no paid provider. Preflight now
+always emits configured=false with explicit disabled warning/summary. It no
+longer reads the Copilot secret and cannot enable assessment if a credential
+is later added. Rebased onto main8e3b24c, only WORKLOG conflict both kept.
+Three guard tests including supplied-token-still-disabled and13 existing
+workflow tests pass. Workflow change needs exacthead yes before merge.
+Manual backlog workflow is not dispatched or changed by this PR.
