@@ -2699,7 +2699,7 @@ fn html_code_language(tag: &str) -> Option<String> {
     .then_some(language)
 }
 
-fn plain_rich_text(raw: &str) -> String {
+pub(crate) fn plain_rich_text(raw: &str) -> String {
     let lower = raw.to_ascii_lowercase();
     let known = [
         "p",

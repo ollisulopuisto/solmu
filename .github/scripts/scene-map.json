@@ -77,7 +77,9 @@
     "compose-context,dark",
     "compose-context,light",
     "compose-more,dark",
-    "compose-more,light"
+    "compose-more,light",
+    "edit-live,dark",
+    "edit-live,light"
   ],
   "modules": {
     "src/a11y.rs": {
@@ -1343,6 +1345,14 @@
     "linked-api-search,light": {
       "fixture": "linked-api-search",
       "review": "Synthetic real linked search pane with progressive results and Stop. Full coverage retained."
+    },
+    "edit-live,dark": {
+      "fixture": "edit-live",
+      "review": "Local edit preview with unsent marker, X cancel control and unchanged stored original."
+    },
+    "edit-live,light": {
+      "fixture": "edit-live",
+      "review": "Local edit preview with unsent marker, X cancel control and unchanged stored original."
     }
   }
 }

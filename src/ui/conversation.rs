@@ -3140,10 +3140,16 @@ fn edit_strip(app: &mut App, ui: &mut egui::Ui) {
             theme::icon(ui, Icon::Pencil, 16.0, palette.accent);
             theme::text(ui, "Editing message", theme::semibold(12.5), palette.accent);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .button(crate::i18n::gettext(app.locale, "Cancel"))
-                    .on_hover_text("Stop editing (Esc)")
-                    .clicked()
+                if theme::icon_button(
+                    ui,
+                    Icon::X,
+                    16.0,
+                    palette.secondary,
+                    palette.text,
+                    &crate::i18n::gettext(app.locale, "Stop editing (Esc)"),
+                )
+                .tab_stop(Stop::Composer)
+                .clicked()
                 {
                     app.actions.push(Action::CancelEdit);
                 }
@@ -3271,6 +3277,8 @@ struct View<'a> {
     /// The message the composer is editing: its bubble keeps an accent
     /// outline, so what is being edited is unambiguous.
     editing: Option<&'a str>,
+    /// Local-only composer Markdown. Never written into stored messages.
+    edit_preview: Option<&'a str>,
     /// Active pins of this chat, for the notices in the transcript.
     pin_notices: &'a [crate::archive::Pinned],
     reaction: Option<&'a str>,
@@ -3726,6 +3734,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         neighbour_width: None,
         covered_top: None,
         editing: app.editing.as_deref(),
+        edit_preview: app.editing.as_ref().map(|_| app.composer.as_str()),
         palette,
         chat_background: app.conversation_wallpaper().color,
         locale: app.locale,
@@ -7443,6 +7452,28 @@ fn bubble_margin(palette: &Palette, message: &Message, over_picture: bool) -> Ma
     margin
 }
 
+fn edited_preview(
+    message: &Message,
+    editing: Option<&str>,
+    source: Option<&str>,
+) -> Option<Message> {
+    if !message.from_me
+        || editing != Some(message.id.as_str())
+        || !matches!(message.content, Content::Text { .. })
+    {
+        return None;
+    }
+    let source = source?;
+    let mut html = String::new();
+    pulldown_cmark::html::push_html(
+        &mut html,
+        pulldown_cmark::Parser::new_ext(source, pulldown_cmark::Options::ENABLE_STRIKETHROUGH),
+    );
+    let mut preview = message.clone();
+    preview.content = Content::text(crate::backend::beeper::plain_rich_text(&html));
+    Some(preview)
+}
+
 /// Draws a message bubble and its menu.
 #[allow(clippy::too_many_arguments)]
 fn bubble_frame(
@@ -7519,17 +7550,35 @@ fn bubble_frame(
         }
         return unhide;
     }
+    // Draw from a private replacement, but retain the original for all menus,
+    // archive/search/quote state and network actions below.
+    let preview = edited_preview(message, view.editing, view.edit_preview);
+    let displayed = preview.as_ref().unwrap_or(message);
+    #[cfg(any(test, feature = "demo"))]
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            bubble_id(&view.chat.id, &message.id).with("displayed-edit-body"),
+            displayed.content.clone(),
+        )
+    });
     let outside_palette = view.palette;
     let own = message.from_me;
     let owner = bubble_id(&view.chat.id, &message.id);
     // Bubble text uses its contrast palette; metadata uses the panel palette.
     let view = &View {
+        neighbour_width: if preview.is_some() {
+            None
+        } else {
+            view.neighbour_width
+        },
+        local_previews: view.local_previews && preview.is_none(),
+        auto_previews: view.auto_previews && preview.is_none(),
         link_menu_owner: Some(owner),
         palette: view.palette.on_bubble(own),
         ..*view
     };
     let palette = view.palette;
-    let fill = if bubbleless(&palette, message) {
+    let fill = if bubbleless(&palette, displayed) {
         Color32::TRANSPARENT
     } else if own {
         palette.bubble_out
@@ -7617,7 +7666,7 @@ fn bubble_frame(
             let edge = theme::readable_on(fill, palette.accent, palette.text, 4.5);
             theme::text(
                 ui,
-                crate::i18n::gettext(view.locale, "EDITING"),
+                crate::i18n::gettext(view.locale, "EDITING · NOT SENT"),
                 theme::semibold(12.0),
                 edge,
             );
@@ -7653,7 +7702,7 @@ fn bubble_frame(
                     })
                     .or_else(|| album.map(|_| CARD_WIDTH.min(cap)))
                     .or_else(|| {
-                        settled_width(ui, view, message, cap).map(|width| {
+                        settled_width(ui, view, displayed, cap).map(|width| {
                             if own {
                                 width.max((120.0 - inset).max(0.0)).min(cap)
                             } else {
@@ -7714,8 +7763,8 @@ fn bubble_frame(
             None
         } else {
             match settled {
-                Some(width) => content(ui, view, message, width, reserve, actions),
-                None => content(ui, view, message, cap, reserve, actions),
+                Some(width) => content(ui, view, displayed, width, reserve, actions),
+                None => content(ui, view, displayed, cap, reserve, actions),
             }
         };
         if let Some(record) = pending
@@ -9592,6 +9641,7 @@ pub(crate) fn list_menu(
         pending_media: None,
         link_menu_owner: None,
         editing: None,
+        edit_preview: None,
         sender_hue: None,
         hide_grouped_status: false,
         show_timestamp: true,
@@ -9694,7 +9744,11 @@ pub(crate) fn linked_bubble(
     let view = View {
         pending_media: Some(&app.pending_media),
         link_menu_owner: None,
-        editing: None,
+        editing: app
+            .editing
+            .as_deref()
+            .filter(|_| app.open_chat.as_deref() == Some(chat.id.as_str())),
+        edit_preview: app.editing.as_ref().map(|_| app.composer.as_str()),
         sender_hue: None,
         hide_grouped_status: false,
         show_timestamp,
@@ -18144,6 +18198,21 @@ mod tests {
     }
 
     #[test]
+    fn edit_preview_is_local_exact_own_text_and_keeps_the_original() {
+        let mut original = crate::archive::tests::message("1@s.whatsapp.net", "own-edit", 0, true);
+        original.content = Content::text("stored original");
+        let display = edited_preview(&original, Some("own-edit"), Some("**new** text")).unwrap();
+        assert!(
+            matches!(&display.content, Content::Text {text,..} if text.contains("new") && !text.contains("**"))
+        );
+        assert!(matches!(&original.content, Content::Text {text,..} if text == "stored original"));
+        assert!(edited_preview(&original, None, Some("changed")).is_none());
+        assert!(edited_preview(&original, Some("other"), Some("changed")).is_none());
+        original.from_me = false;
+        assert!(edited_preview(&original, Some("own-edit"), Some("changed")).is_none());
+    }
+
+    #[test]
     fn the_edited_message_bubble_keeps_an_accent_outline() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
@@ -18173,7 +18242,7 @@ mod tests {
                 assert_eq!(marked, Some(expected), "editing {editing:?}: outline flag");
                 fn has_tag(shape: &egui::Shape) -> bool {
                     match shape {
-                        egui::Shape::Text(text) => text.galley.text() == "EDITING",
+                        egui::Shape::Text(text) => text.galley.text() == "EDITING · NOT SENT",
                         egui::Shape::Vec(parts) => parts.iter().any(has_tag),
                         _ => false,
                     }
@@ -18890,6 +18959,7 @@ mod tests {
             pending_media: None,
             link_menu_owner: None,
             editing: None,
+            edit_preview: None,
             sender_hue: None,
             hide_grouped_status: false,
             show_timestamp: true,
