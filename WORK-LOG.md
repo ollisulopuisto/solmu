@@ -2326,6 +2326,7 @@ entry shortcut labels. Cmd digits unchanged. Added actual egui-frame regression
 with focused field plus Finnish @ text. Native Mac captures and full suites
 pending; cargo check passes. No physical Mac keyboard-layout verification or
 merge/version bump. Existing command execution paths reused.
+
 ## CI smoke step time budget
 
 macOS window smoke test step on main had grown from 771s to 892s against a
