@@ -2226,3 +2226,20 @@ no blanket newline collapsing, send/edit, provider, version or workflow change.
 A failing-first extracted exact production mapper test reproduced the added row;
 eight focused mapping/style tests pass after, and cargo check with demo passes.
 Full native CI, actual Mac pixels and the user's live message remain pending.
+## 2026-11-29 Native menu / keymap dispatch contract tests
+
+Separate test/menu-keymap-contract, main b405ed6. Requested all-repo keymap
+consistency coverage. Main/open/recent PRs inspected, no overlapping test.
+Tests enumerate registry-backed native menu entries and require Action or
+real edit-event routing; all MENU_COMMANDS ids must become the same exact
+Action::MenuCommand, with no duplicates. A synthetic unhandled menu id
+proves contract rejection. Paste branch is checked without reading the
+clipboard. No bug found: undo/redo/cut/copy/paste/select-all intentionally
+bypass Action through native text responder and egui input events, not an
+unhandled-command defect. Source inventory red check initially rejected
+those valid paths, corrected the test's domain rather than production.
+Extracted actual action/MENU_COMMANDS tests pass with explicit minimal enum
+stand-ins, and source inventory checks 27 registry menu bindings. macOS-native
+CI must run the actual full contract; no local Mac test claim. Test-only,
+no version, runtime or UI change. Own review traced menu event pump and both
+edit/action paths. No merge.
