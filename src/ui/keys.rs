@@ -3304,7 +3304,7 @@ mod tests {
             assert!(super::super::message_key_menu::is_open(&ctx));
             press(&mut app, &ctx, Key::Num1, Modifiers::NONE);
             assert!(app.actions.iter().any(|a| if templates {
-                matches!(a, Action::PrefillComposer { .. })
+                matches!(a, Action::SendQuickReply { .. })
             } else {
                 matches!(a, Action::React { .. })
             }));
@@ -3410,7 +3410,7 @@ mod tests {
         assert!(!super::super::message_key_menu::is_open(&ctx));
     }
     #[test]
-    fn message_key_template_only_prefills_and_preserves_existing_draft() {
+    fn message_key_template_sends_exact_reply_and_preserves_existing_draft() {
         let (_root, mut app, ids) = app_with_chats(1);
         let chat = ids[0].clone();
         app.open_chat = Some(chat.clone());
@@ -3426,16 +3426,21 @@ mod tests {
         press(&mut app, &ctx, Key::Num2, Modifiers::NONE);
         assert_eq!(
             app.actions,
-            [Action::PrefillComposer {
-                chat: chat.clone(),
+            [Action::SendQuickReply {
+                member: crate::ui::flat_groups::member(&app, app.chat(&chat).unwrap()),
+                message: "incoming".into(),
                 text: "No".into(),
-                mentions: Vec::new()
             }]
         );
         let action = app.actions.pop().unwrap();
+        app.link = crate::backend::LinkStatus::Connected;
+        app.backend.record_demo_commands();
         app.composer = "keep draft".into();
         app.apply(action, &ctx);
         assert_eq!(app.composer, "keep draft");
+        assert!(matches!(app.backend.take_demo_commands().as_slice(),
+            [crate::backend::Command::SendQuickReply { chat: actual, text, quoting }]
+            if actual == &chat && text == "No" && quoting.id == "incoming"));
     }
     #[test]
     fn message_menu_rejects_replaced_source_identity_and_revoked_target() {

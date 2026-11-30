@@ -2876,6 +2876,12 @@ pub enum Action {
     /// Restricts the in-chat search to a local calendar day.
     SetChatSearchDay(Option<jiff::civil::Date>),
     CloseChat,
+    /// Explicit one-click reply, independent of the user's parked composer.
+    SendQuickReply {
+        member: crate::flat_groups::Member,
+        message: String,
+        text: String,
+    },
     SendText {
         chat: ChatId,
         text: String,

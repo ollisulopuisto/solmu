@@ -10988,6 +10988,70 @@ impl App {
                 self.reaction_anchor = None;
                 self.emoji_jump = None;
             }
+            Action::SendQuickReply {
+                member,
+                message,
+                text,
+            } => {
+                // A retained menu may outlive its account/chat/permission. Never
+                // route by a duplicate id, consume a draft, or turn an edit into a send.
+                if member.account != self.account().id.0
+                    || self.chats.iter().filter(|c| c.id == member.chat).count() != 1
+                    || !self.chat(&member.chat).is_some_and(|chat| {
+                        crate::ui::flat_groups::member(self, chat) == member
+                            && chat.can_send()
+                            && (!chat.locked || self.locked_folder_open())
+                    })
+                    || !self.link.is_connected()
+                {
+                    self.toast_error(
+                        crate::i18n::gettext(
+                            self.locale,
+                            "Quick reply not sent: the chat is unavailable.",
+                        )
+                        .into_owned(),
+                    );
+                    return;
+                }
+                let quoting = crate::model::ReplyTarget::from(message.clone());
+                let original = self
+                    .conversations
+                    .get(&member.chat)
+                    .and_then(|c| c.message(&message))
+                    .or_else(|| {
+                        self.starred
+                            .iter()
+                            .find(|row| {
+                                row.message.chat == member.chat && row.message.id == message
+                            })
+                            .map(|row| &row.message)
+                    });
+                if !self.reply_source_visible(&quoting, &member.chat)
+                    || original.is_none_or(|m| {
+                        m.chat != member.chat
+                            || matches!(m.content, Content::Revoked | Content::Call { .. })
+                            || matches!(
+                                m.status,
+                                Delivery::Pending | Delivery::Failed | Delivery::Unknown
+                            )
+                    })
+                    || text.trim().is_empty()
+                {
+                    self.toast_error(
+                        crate::i18n::gettext(
+                            self.locale,
+                            "Quick reply not sent: the original message is unavailable.",
+                        )
+                        .into_owned(),
+                    );
+                    return;
+                }
+                self.backend.send(Command::SendQuickReply {
+                    chat: member.chat,
+                    text,
+                    quoting,
+                });
+            }
             Action::SendText {
                 chat,
                 text,

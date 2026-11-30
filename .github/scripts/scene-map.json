@@ -79,7 +79,9 @@
     "compose-more,dark",
     "compose-more,light",
     "edit-live,dark",
-    "edit-live,light"
+    "edit-live,light",
+    "quick-replies-menu,dark",
+    "quick-replies-menu,light"
   ],
   "modules": {
     "src/a11y.rs": {
@@ -1353,6 +1355,14 @@
     "edit-live,light": {
       "fixture": "edit-live",
       "review": "Local edit preview with unsent marker, X cancel control and unchanged stored original."
+    },
+    "quick-replies-menu,dark": {
+      "fixture": "quick-replies-menu",
+      "review": "Actual message submenu for immediate quoted quick replies; send semantics covered by real painted-menu interaction tests."
+    },
+    "quick-replies-menu,light": {
+      "fixture": "quick-replies-menu",
+      "review": "Actual message submenu for immediate quoted quick replies; send semantics covered by real painted-menu interaction tests."
     }
   }
 }
