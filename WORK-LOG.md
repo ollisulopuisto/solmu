@@ -2281,3 +2281,14 @@ ack and pin paths. No merge; stacked base512 remains separately unapproved.
 Owner requested KISS on the labels. Empty-page note now uses one plain sentence, No older messages returned, while retaining the source/network prefix and not claiming exhaustion. No paging/state behaviour change. Checked current main2128e03, open/recent merged PRs and existing note consumers for overlap. No duplicate note fix. Native Rust and captures not run locally, toolchain unavailable; CI remains required.
 
 Owner declined pixel waiver: added linked-older-empty dark/light native gallery scenes. Fixture drives actual CatchUp no-progress planner into real linked-view state, with a painted-text regression through show().23selector tests pass locally, native CI required for compilation and real captures.
+## 2026-11-30 macOS scheduler binary name (#537, related #535)
+
+Issue first537. Code-proven fresh-install defect: launcher's atomic copy
+writes bin/zapfast-scheduler, launchd ProgramArguments starts bin/solmu-scheduler.
+New executed copy regression extracts actual launchd path and finds no binary
+before fix; after aligning copy destination, all10 executed setup/health/
+service tests pass. Failed-copy test now protects the actual launchd binary,
+not the obsolete filename. Token/queue/service names unchanged. Own review
+traced copy, service and health paths. No live host or account touched, no
+native macOS execution claim (shell path executed with stubs in fake HOME).
+No merge or version change. Does not prove owner recovery without deployment.
