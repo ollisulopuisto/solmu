@@ -174,11 +174,29 @@ fn signature(e: ElementRef<'_>, depth: usize) -> Result<String, Error> {
 
 fn escape(text: &str) -> String {
     let mut out = String::new();
-    for ch in text.chars() {
-        if ch.is_ascii_punctuation() {
+    let mut line = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        // Escape Markdown syntax, not all ASCII punctuation. Ordinary prose
+        // punctuation must stay readable in the composer and on the wire.
+        let prefix = line.trim_start();
+        let next_space = chars.peek().is_some_and(|c| c.is_whitespace());
+        let block_marker = next_space
+            && ((matches!(ch, '-' | '+') && prefix.is_empty())
+                || (matches!(ch, '.' | ')')
+                    && !prefix.is_empty()
+                    && prefix.len() <= 9
+                    && prefix.bytes().all(|b| b.is_ascii_digit())));
+        if "\\`*_[]<>#~&-".contains(ch) || (ch == '!' && chars.peek() == Some(&'[')) || block_marker
+        {
             out.push('\\');
         }
         out.push(ch);
+        if ch == '\n' {
+            line.clear();
+        } else {
+            line.push(ch);
+        }
     }
     out
 }
@@ -331,6 +349,39 @@ fn element_markdown(e: ElementRef<'_>, depth: usize) -> Result<String, Error> {
 mod tests {
     use super::*;
     #[test]
+    fn ordinary_punctuation_stays_readable_in_edit_draft() {
+        let text = "wait matrix WA don't support editing? Yes: fine; 50% + tax = €5 @home /path!";
+        assert_eq!(markdown(&format!("<p>{text}</p>")).unwrap(), text);
+    }
+    #[test]
+    fn markdown_control_characters_still_roundtrip_literally() {
+        for html in [
+            "<p>*stars* _word_ [label](https://example.com) #tag</p>",
+            "<p>1. not a list</p>",
+            "<p>- not a list</p>",
+            "<p>&lt;tag&gt; &amp;copy;</p>",
+            "<p>back\\slash</p>",
+        ] {
+            let source = markdown(html).unwrap();
+            let mut rendered = String::new();
+            pulldown_cmark::html::push_html(
+                &mut rendered,
+                pulldown_cmark::Parser::new_ext(
+                    &source,
+                    pulldown_cmark::Options::ENABLE_STRIKETHROUGH,
+                ),
+            );
+            assert_eq!(
+                signature(Html::parse_fragment(html).root_element(), 0)
+                    .unwrap()
+                    .trim(),
+                signature(Html::parse_fragment(&rendered).root_element(), 0)
+                    .unwrap()
+                    .trim()
+            );
+        }
+    }
+    #[test]
     fn ordinary_hard_break_and_mixed_nested_list_are_editable() {
         assert_eq!(markdown("<p>one<br>two</p>").unwrap(), "one  \ntwo");
         assert_eq!(
@@ -399,7 +450,7 @@ mod tests {
         );
         assert_eq!(
             markdown("&amp;lt; &lt;tag&gt;").unwrap(),
-            "\\&lt\\; \\<tag\\>"
+            "\\&lt; \\<tag\\>"
         );
     }
     #[test]

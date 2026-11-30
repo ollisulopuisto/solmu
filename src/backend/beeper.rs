@@ -12073,7 +12073,7 @@ mod tests {
         let base_url = format!("http://{}", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
             let mut captured = Vec::new();
-            for _ in 0..2 {
+            for _ in 0..4 {
                 let (mut stream, _) = listener.accept().unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(5)))
@@ -12121,23 +12121,30 @@ mod tests {
             token: "fixture".into(),
         })
         .unwrap();
-        let source = "**hello**\n\n- first\n- second";
-        api.send_text("chat", source, None, &[]).unwrap();
-        api.mutate(
-            reqwest::Method::PUT,
-            "/v1/chats/chat/messages/message",
-            Some(serde_json::json!({"text":source})),
-        )
-        .unwrap();
+        let prepared =
+            crate::rich_edit::markdown("<p>wait matrix WA don't support editing?</p>").unwrap();
+        assert_eq!(prepared, "wait matrix WA don't support editing?");
+        let sources = ["**hello**\n\n- first\n- second", prepared.as_str()];
+        for source in sources {
+            api.send_text("chat", source, None, &[]).unwrap();
+            api.mutate(
+                reqwest::Method::PUT,
+                "/v1/chats/chat/messages/message",
+                Some(serde_json::json!({"text":source})),
+            )
+            .unwrap();
+        }
         let requests = server.join().unwrap();
-        assert!(requests[0].0.starts_with("POST /v1/chats/chat/messages "));
-        assert!(
-            requests[1]
-                .0
-                .starts_with("PUT /v1/chats/chat/messages/message ")
-        );
-        assert_eq!(requests[0].1, serde_json::json!({"text":source}));
-        assert_eq!(requests[1].1, requests[0].1);
+        for (requests, source) in requests.as_chunks::<2>().0.iter().zip(sources) {
+            assert!(requests[0].0.starts_with("POST /v1/chats/chat/messages "));
+            assert!(
+                requests[1]
+                    .0
+                    .starts_with("PUT /v1/chats/chat/messages/message ")
+            );
+            assert_eq!(requests[0].1, serde_json::json!({"text":source}));
+            assert_eq!(requests[1].1, requests[0].1);
+        }
     }
 
     #[test]
