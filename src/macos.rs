@@ -7,7 +7,9 @@ use std::cell::RefCell;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use objc2_app_kit::{NSApplication, NSText};
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem as Native, Submenu};
+use tray_icon::menu::{
+    AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem as Native, Submenu,
+};
 
 use crate::model::{Action, Dialog, Page};
 
@@ -90,11 +92,25 @@ fn registered(id: &str) -> MenuItem {
     item(entry.id, entry.text, Some(entry.accelerator))
 }
 
+/// The standard macOS About panel: name, the full package identity (manual
+/// build suffix included) and the upstream credit the in-app dialog carries.
+fn about_metadata() -> AboutMetadata {
+    AboutMetadata {
+        name: Some("Solmu".to_owned()),
+        version: Some(crate::version::display().to_owned()),
+        credits: Some(
+            "An unofficial Beeper client based on ZapFast by Carmine Paolino, built with Rust and egui."
+                .to_owned(),
+        ),
+        ..Default::default()
+    }
+}
+
 fn build_menu() -> tray_icon::menu::Result<Menu> {
     let menu = Menu::new();
     let app = Submenu::new("Solmu", true);
     app.append_items(&[
-        &item("about", "About Solmu", None),
+        &Native::about(Some("About Solmu"), Some(about_metadata())),
         &Native::separator(),
         &registered("settings"),
         &Native::separator(),
@@ -579,7 +595,6 @@ fn edit_event(id: &str) -> Option<egui::Event> {
 
 fn action(id: &str) -> Option<Action> {
     Some(match id {
-        "about" => Action::ShowDialog(Dialog::About),
         "settings" => Action::Open(Page::Settings),
         "new" => Action::ShowDialog(Dialog::NewChat),
         "close" => Action::CloseWindow,

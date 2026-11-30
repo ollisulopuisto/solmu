@@ -2338,3 +2338,7 @@ scene, test or version change; owner approved this workflow edit for this PR onl
 ## Thread modal side padding
 
 Issue #543. Current main inspected (0f57b77) and open/recent PRs: none touch the thread modal list. The inset thread modal now gives its bubble list 14 px of space on the left and right, so incoming and outgoing bubbles no longer sit against the accent border. Only the modal changes; the full-bleed thread view keeps its edge-to-edge list. Added an egui-frame regression asserting every drawn bubble keeps that space. No cargo available locally: compile, tests and before/after captures come from CI. Before capture is main f1555b8 quick-look scenes. No version bump.
+
+## Native About panel
+
+Owner asked for About in the main menu of every Mac GUI app and chose the native panel (13:19, "obviosuly native panel, yes"). Checked main and open/recent PRs first: only the in-app egui About dialog existed, reached from the app menu item; no open PR touches it. The app menu's "About Solmu" is now muda's predefined About item with metadata (name, the full package identity from version::display() including the manual build suffix, and the upstream ZapFast credit), so macOS shows its standard About panel. The egui dialog and Settings > About page stay as they are and keep their smoke scenes. The now unused "about" menu action arm is removed. No cargo locally, so compile comes from CI; the native panel is an AppKit window the demo screenshot cannot capture, so no pixel evidence from CI.
