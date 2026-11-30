@@ -3013,10 +3013,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     crate::draft_state::Parked {
                         id: 1,
                         text: "First retained draft: send the revised agenda after checking the dates.".into(),
+                        auto: false,
+                        seen: true,
                     },
                     crate::draft_state::Parked {
                         id: 2,
                         text: "Second retained draft: ask Alex about the slides before Friday.".into(),
+                        auto: false,
+                        seen: true,
                     },
                 ];
                 if matches!(part, "draft-clear-recovery" | "draft-clear-countdown") {
@@ -3024,6 +3028,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         "The longer message that was just cleared remains available here.\n",
                         "Keep it for later, undo into an empty composer, or dismiss it and carry on."
                     ).into());
+                }
+                if let Some(text) = state.recovery.clone() {
+                    state.capture_auto(&text);
                 }
                 if part == "draft-clear-countdown" {
                     state.text = "Actually, the new plan is".into();
@@ -3210,10 +3217,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         crate::draft_state::Parked {
                             id: 1,
                             text: "First retained draft: send the revised agenda.".into(),
+                            auto: false,
+                            seen: true,
                         },
                         crate::draft_state::Parked {
                             id: 2,
                             text: "Second retained draft: ask Alex about the slides.".into(),
+                            auto: false,
+                            seen: true,
                         },
                     ];
                     let now = crate::util::now();
@@ -13969,15 +13980,9 @@ mod tests {
     }
 
     #[test]
-    fn select_all_backspace_offers_recovery_at_the_configured_threshold() {
-        for (length, threshold, recover) in [
-            (29, 30, false),
-            (30, 30, true),
-            (31, 30, true),
-            (30, 40, false),
-        ] {
+    fn select_all_backspace_captures_even_below_the_legacy_threshold() {
+        for length in [1, 29, 30, 31, 40] {
             let mut app = app();
-            app.settings.draft_recovery_min_chars = threshold;
             let ctx = egui::Context::default();
             app.attach(&ctx);
             app.focus_composer = true;
@@ -13997,10 +14002,8 @@ mod tests {
             );
             assert!(app.composer.is_empty());
             let state = &app.draft_states[app.open_chat.as_ref().unwrap()];
-            assert_eq!(state.recovery.is_some(), recover, "{length}/{threshold}");
-            if recover {
-                assert_eq!(state.recovery.as_deref(), Some(text.as_str()));
-            }
+            assert!(state.recovery.is_some(), "length {length}");
+            assert_eq!(state.recovery.as_deref(), Some(text.as_str()));
         }
     }
 
@@ -24972,6 +24975,8 @@ mod tests {
         saved.shelf = vec![crate::draft_state::Parked {
             id: 1,
             text: "A saved draft".into(),
+            auto: false,
+            seen: true,
         }];
         for _ in 0..3 {
             frame_sized(&mut app, &ctx, 780.0, Vec::new());
@@ -27455,6 +27460,8 @@ mod rail_tests {
                 .push(crate::draft_state::Parked {
                     id,
                     text: "PRIVATE_PREVIEW_MUST_NOT_RENDER".into(),
+                    auto: false,
+                    seen: true,
                 });
         }
         for size in [egui::vec2(1180.0, 780.0), egui::vec2(760.0, 560.0)] {
