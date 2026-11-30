@@ -113,13 +113,7 @@ fn paint_chain(painter: &Painter, centre: egui::Pos2, ink: Color32) {
     paint_chain_scaled(painter, centre, ink.gamma_multiply(0.85), 1.0, 1.6);
 }
 
-fn paint_chain_scaled(
-    painter: &Painter,
-    centre: egui::Pos2,
-    ink: Color32,
-    scale: f32,
-    width: f32,
-) {
+fn paint_chain_scaled(painter: &Painter, centre: egui::Pos2, ink: Color32, scale: f32, width: f32) {
     let stroke = Stroke::new(width, ink);
     for offset in [-3.5, 3.5] {
         let link = Rect::from_center_size(
@@ -161,7 +155,10 @@ mod tests {
             let centre = source_badge_centre(body);
             let badge = Rect::from_center_size(centre, vec2(2.0, 2.0) * SOURCE_BADGE_RADIUS);
             assert!(target.contains_rect(badge));
-            assert!(badge.top() > body.bottom() + 8.0, "room for the dotted stem");
+            assert!(
+                badge.top() > body.bottom() + 8.0,
+                "room for the dotted stem"
+            );
             let tip = source_chevron_tip(body);
             assert!(tip.y > badge.bottom());
             assert!(tip.y <= body.bottom() + SLOT_HEIGHT);
