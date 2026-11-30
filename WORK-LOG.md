@@ -2186,3 +2186,13 @@ Three offline contract tests fail first, pass after implementation, including
 no-secret-output and absent/present cases. bash -n and diff check pass.
 Own review checked event gate, reusable-job needs/output expression, token
 scope and no automatic paid fallback. No live triage invoked. No merge.
+
+## 2026-11-30 Owner declines Copilot assessment (#532)
+
+Current direction: no Copilot, no token and no paid provider. Preflight now
+always emits configured=false with explicit disabled warning/summary. It no
+longer reads the Copilot secret and cannot enable assessment if a credential
+is later added. Rebased onto main8e3b24c, only WORKLOG conflict both kept.
+Three guard tests including supplied-token-still-disabled and13 existing
+workflow tests pass. Workflow change needs exacthead yes before merge.
+Manual backlog workflow is not dispatched or changed by this PR.

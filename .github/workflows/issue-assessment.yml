@@ -54,8 +54,6 @@ jobs:
           persist-credentials: false
       - name: Check credential availability
         id: check
-        env:
-          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
         run: bash contrib/triage-auth-preflight.sh
 
   triage:

@@ -12,7 +12,7 @@ class TriageAuthPreflight(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/issue-assessment.yml').read_text()
         self.assertIn('needs: credentials', workflow)
         self.assertIn("needs.credentials.outputs.configured == 'true'", workflow)
-        self.assertIn('COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}', workflow)
+        self.assertNotIn('COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}', workflow)
         self.assertIn('configured: ${{ steps.check.outputs.configured }}', workflow)
         self.assertIn('bash contrib/triage-auth-preflight.sh', workflow)
 
@@ -33,13 +33,13 @@ class TriageAuthPreflight(unittest.TestCase):
         output, summary, console = self.run_guard('')
         self.assertEqual(output, 'configured=false\n')
         self.assertIn('not run', summary)
-        self.assertIn('COPILOT_GITHUB_TOKEN', summary)
+        self.assertIn('disabled', summary)
         self.assertNotIn('success', summary.lower())
 
     def test_configured_token_is_never_echoed(self):
         sentinel = 'offline-test-sentinel-not-a-credential'
         output, summary, console = self.run_guard(sentinel)
-        self.assertEqual(output, 'configured=true\n')
+        self.assertEqual(output, 'configured=false\n')
         self.assertNotIn(sentinel, output + summary + console)
 
 
