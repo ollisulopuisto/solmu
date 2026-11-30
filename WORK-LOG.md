@@ -2274,3 +2274,8 @@ ack and pin paths. No merge; stacked base512 remains separately unapproved.
 - No backend, persistence, dependencies, network access or version change.
 - Local verification: cargo fmt; cargo check --features demo passed. Added a regression test for quick look versus embedded-composer mode. Full local test compilation did not finish within the available execution window. Native tests and actual dark/light captures are pending CI, not claimed as passed.
 - Own review traced modal callers, composer panel IDs, keyboard focus, default send targets, explicit cross-chat quotes, narrow layout, thread close and loading/source guards. A follow-up visual check is required before treating this UI as ready.
+
+
+## 2026-11-30 Short Load older note (#540)
+
+Owner requested KISS on the labels. Empty-page note now uses one plain sentence, No older messages returned, while retaining the source/network prefix and not claiming exhaustion. No paging/state behaviour change. Checked current main2128e03, open/recent merged PRs and existing note consumers for overlap. No duplicate note fix. Native Rust and captures not run locally, toolchain unavailable; CI remains required.

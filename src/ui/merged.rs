@@ -230,8 +230,9 @@ fn older_note(app: &App, catch_up: &crate::merged::CatchUp) -> Option<String> {
     }
     if !empty.is_empty() {
         parts.push(format!(
-            "{}: no older messages came back; this may be as far back as it goes.",
-            empty.join(", ")
+            "{}: {}",
+            empty.join(", "),
+            crate::i18n::gettext(app.locale, "No older messages returned.")
         ));
     }
     (!parts.is_empty()).then(|| parts.join(" "))
@@ -2344,6 +2345,23 @@ mod tests {
             primary: None,
         };
         (wa, tg, person)
+    }
+
+    #[test]
+    fn empty_older_page_note_is_short_without_claiming_exhaustion() {
+        let (wa, tg, person) = ada_pair();
+        let (_dir, app, _ctx) = linked_app(vec![wa.clone(), tg], vec![person]);
+        let mut catch_up = crate::merged::CatchUp::new(100);
+        assert!(older_note(&app, &catch_up).is_none());
+        catch_up.asked(&wa.id, 100);
+        catch_up.plan(&[crate::merged::Paging {
+            chat: wa.id.clone(),
+            oldest: Some(100),
+            exhausted: false,
+            busy: false,
+        }]);
+        let expected = format!("{}: No older messages returned.", network_label(&wa));
+        assert_eq!(older_note(&app, &catch_up), Some(expected));
     }
 
     #[test]
