@@ -2908,6 +2908,15 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     chat.last_activity = crate::util::now();
                 }
             }
+            "palette-options" | "palette-options-query" => {
+                app.dialog = Some(Dialog::Palette);
+                app.palette_query = if part == "palette-options-query" {
+                    "ch".into()
+                } else {
+                    String::new()
+                };
+                app.palette_selected = 0;
+            }
             "group-footer-status" => {
                 minute_gutter_sample(app);
                 let history = app.conversations.get_mut(SAMPLES[0].id).unwrap();

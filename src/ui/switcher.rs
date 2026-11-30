@@ -313,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn group_member_names_match_switcher_global_search_and_palette_without_renaming() {
+    fn group_member_names_match_switcher_and_global_search_not_action_palette() {
         let (_root, mut app) = app();
         let mut group = crate::model::Chat::new("weekend@g.us".into(), "Weekend plans".into());
         group.participants = vec!["hanna@lid".into(), "lauri@lid".into()];
@@ -334,7 +334,10 @@ mod tests {
                 .iter()
                 .any(|chat| chat.id == "weekend@g.us")
         );
-        assert!(super::super::palette::entries(&app,"Lauri Ojanen").iter().any(|entry|matches!(&entry.row,super::super::palette::PaletteRow::Chat(id) if id=="weekend@g.us")));
+        assert!(
+            super::super::palette::entries(&app, "Lauri Ojanen").is_empty(),
+            "Cmd+P searches actions/filters, not chat members"
+        );
         app.chats[0].locked = true;
         assert!(entries(&app, "lauri").is_empty());
         assert!(
