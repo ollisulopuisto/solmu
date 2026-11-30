@@ -59,8 +59,7 @@ pub fn rail_bottom() -> bool {
 
 /// Set by the `linked-reply` shot page: the linked view opens with a reply
 /// routed through a real loaded message, so its composer shows the quote.
-static SHOT_OLDER_EMPTY: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static SHOT_OLDER_EMPTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn older_empty() -> bool {
     SHOT_OLDER_EMPTY.load(std::sync::atomic::Ordering::Relaxed)
