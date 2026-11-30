@@ -81,7 +81,9 @@
     "edit-live,dark",
     "edit-live,light",
     "quick-replies-menu,dark",
-    "quick-replies-menu,light"
+    "quick-replies-menu,light",
+    "switcher-options,dark",
+    "switcher-options,light"
   ],
   "modules": {
     "src/a11y.rs": {
@@ -1363,6 +1365,14 @@
     "quick-replies-menu,light": {
       "fixture": "quick-replies-menu",
       "review": "Actual message submenu for immediate quoted quick replies; send semantics covered by real painted-menu interaction tests."
+    },
+    "switcher-options,dark": {
+      "fixture": "switcher-options",
+      "review": "Native jump menu with network icons and outlined Enter/Option position pills. No extra hint line."
+    },
+    "switcher-options,light": {
+      "fixture": "switcher-options",
+      "review": "Native jump menu with network icons and outlined Enter/Option position pills. No extra hint line."
     }
   }
 }

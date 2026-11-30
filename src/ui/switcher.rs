@@ -139,13 +139,38 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let down = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowDown));
     let up = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowUp));
     let enter = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+    let position = ui.input_mut(|input| {
+        let keys = [
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+            Key::Num7,
+            Key::Num8,
+            Key::Num9,
+        ];
+        let picked = keys
+            .into_iter()
+            .enumerate()
+            .find_map(|(index, key)| input.consume_key(Modifiers::ALT, key).then_some(index + 1));
+        if picked.is_some() {
+            input
+                .events
+                .retain(|event| !matches!(event, egui::Event::Text(_)));
+        }
+        picked
+    });
     if down && count > 0 {
         app.jump_selected = (app.jump_selected + 1) % count;
     }
     if up && count > 0 {
         app.jump_selected = (app.jump_selected + count - 1) % count;
     }
-    let chosen = if enter && app.jump_selected < entries.len() {
+    let chosen = if let Some(index) = position.filter(|index| *index < count) {
+        app.jump_selected = index;
+        Some(entries[index].id.clone())
+    } else if enter && app.jump_selected < entries.len() {
         Some(entries[app.jump_selected].id.clone())
     } else {
         None
@@ -196,28 +221,58 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 if response.hovered() {
                     app.jump_selected = index;
                 }
+                if let Some(network) = app.chat(&entry.id).and_then(|chat| chat.network.as_deref())
+                {
+                    let mark = egui::Rect::from_center_size(
+                        rect.left_center() + vec2(20.0, 0.0),
+                        vec2(20.0, 20.0),
+                    );
+                    theme::paint_network_mark(
+                        ui,
+                        theme::network_icon(network),
+                        mark,
+                        19.0,
+                        theme::network_tint(network).unwrap_or(palette.secondary),
+                    );
+                }
                 ui.painter().text(
-                    rect.left_center() + vec2(10.0, -8.0),
+                    rect.left_center() + vec2(40.0, -8.0),
                     egui::Align2::LEFT_CENTER,
                     &entry.title,
                     theme::regular(14.0),
                     palette.text,
                 );
                 ui.painter().text(
-                    rect.left_center() + vec2(10.0, 9.0),
+                    rect.left_center() + vec2(40.0, 9.0),
                     egui::Align2::LEFT_CENTER,
                     &entry.detail,
                     theme::regular(11.0),
                     palette.secondary,
                 );
-                if index == app.jump_selected {
-                    ui.painter().text(
-                        rect.right_center() + vec2(-10.0, 0.0),
-                        egui::Align2::RIGHT_CENTER,
-                        "⏎",
-                        theme::regular(13.0),
-                        palette.secondary,
+                if index < 9 {
+                    let label = if index == 0 {
+                        "⏎".to_owned()
+                    } else {
+                        format!("⌥{}", index + 1)
+                    };
+                    let text =
+                        ui.painter()
+                            .layout_no_wrap(label, theme::regular(11.0), palette.secondary);
+                    let pill = egui::Rect::from_center_size(
+                        egui::pos2(
+                            rect.right() - 10.0 - (text.size().x + 10.0) / 2.0,
+                            rect.center().y,
+                        ),
+                        text.size() + vec2(10.0, 4.0),
                     );
+                    ui.painter().rect_stroke(
+                        pill,
+                        4.0,
+                        egui::Stroke::new(1.0, palette.secondary.gamma_multiply(0.45)),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter()
+                        .galley(pill.center() - text.size() / 2.0, text, palette.secondary);
                 }
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
@@ -335,6 +390,44 @@ mod tests {
         let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
         assert_eq!(ids, ["1@example", "2@example"]);
         assert_eq!(rows[1].detail, "IRC");
+    }
+
+    #[test]
+    fn option_two_consumes_generated_text_before_query_and_opens_second_chat() {
+        let (_root, mut app) = app();
+        chat(&mut app, "one", "Ada", "WhatsApp");
+        chat(&mut app, "two", "Boris", "Discord");
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(700.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input.clone(), |ui| show(&mut app, ui));
+        output.textures_delta.clear();
+        let mut keyed = input;
+        keyed.events = vec![
+            egui::Event::ModifiersChanged(Modifiers::ALT),
+            egui::Event::Key {
+                key: Key::Num2,
+                physical_key: Some(Key::Num2),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::ALT,
+            },
+            egui::Event::Text("@".into()),
+        ];
+        let mut output = ctx.run_ui(keyed, |ui| show(&mut app, ui));
+        output.textures_delta.clear();
+        assert!(app.jump_query.is_empty());
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action,Action::OpenChat(id) if id=="two"))
+        );
     }
 
     #[test]

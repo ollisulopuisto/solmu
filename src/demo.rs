@@ -2849,6 +2849,18 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 }
                 app.conversations.get_mut(chat).unwrap().messages = vec![row];
             }
+            "switcher-options" => {
+                app.dialog = Some(Dialog::JumpToChat);
+                app.jump_query.clear();
+                app.open_tabs = app
+                    .chats
+                    .iter()
+                    .filter(|chat| !chat.locked)
+                    .take(4)
+                    .map(|chat| chat.id.clone())
+                    .collect();
+                app.jump_selected = 0;
+            }
             "group-footer-status" => {
                 minute_gutter_sample(app);
                 let history = app.conversations.get_mut(SAMPLES[0].id).unwrap();
