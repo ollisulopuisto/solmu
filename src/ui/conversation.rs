@@ -3392,8 +3392,6 @@ fn gallery_neighbors(previous: &Message, message: &Message) -> bool {
                         row.status,
                         Delivery::Pending | Delivery::Failed | Delivery::Unknown
                     )
-                    && row.quoted.is_none()
-                    && row.reactions.is_empty()
                     && !row.forwarded
                     && !row.edited
             };
@@ -16084,6 +16082,41 @@ mod tests {
         assert_eq!(album_run(&rows, 0).map(<[Message]>::len), Some(2));
         rows[1].timestamp = rows[0].timestamp - 1;
         assert!(album_run(&rows, 0).is_none());
+    }
+
+    #[test]
+    fn image_burst_membership_survives_reactions_and_per_image_replies() {
+        let mut rows = vec![
+            album_picture("one", None, "alice"),
+            album_picture("two", None, "alice"),
+            album_picture("three", None, "alice"),
+        ];
+        let before = row_starts(&rows, false);
+        rows[1].reactions.push(crate::model::Reaction {
+            sender: "bob".into(),
+            from_me: false,
+            emoji: "🎯".into(),
+        });
+        assert_eq!(row_starts(&rows, false), before);
+        assert_eq!(album_run(&rows, 0).map(<[Message]>::len), Some(3));
+        rows[1].quoted = Some(crate::model::Quoted {
+            chat: None,
+            id: "source".into(),
+            sender: "bob".into(),
+            sender_name: None,
+            summary: "That image".into(),
+            labelled: Some(false),
+            mentions: vec![],
+        });
+        assert_eq!(row_starts(&rows, false), before);
+        // Replies to a member live as later messages, never a reason to split its row.
+        let mut reply = album_picture("reply", None, "bob");
+        reply.content = Content::text("Reply to the middle image");
+        reply.quoted = rows[1].quoted.clone();
+        reply.quoted.as_mut().unwrap().id = "two".into();
+        rows.push(reply);
+        assert_eq!(row_starts(&rows, false), vec![0, 3]);
+        assert_eq!(album_run(&rows, 0).map(<[Message]>::len), Some(3));
     }
 
     #[test]

@@ -87,7 +87,11 @@
     "discord-paragraphs,dark",
     "discord-paragraphs,light",
     "linked-older-empty,dark",
-    "linked-older-empty,light"
+    "linked-older-empty,light",
+    "image-burst-reacted,dark",
+    "image-burst-reacted,light",
+    "image-burst-replied,dark",
+    "image-burst-replied,light"
   ],
   "modules": {
     "src/a11y.rs": {
@@ -1393,6 +1397,22 @@
     "linked-older-empty,light": {
       "fixture": "linked-older-empty",
       "review": "Actual linked timeline with stopped-history no-progress planner note visible."
+    },
+    "image-burst-reacted,dark": {
+      "fixture": "image-burst-reacted",
+      "review": "Synthetic dynamic media gallery retains its grid after a reaction to one member and a later reply to that image. Check per-image thread target and reaction pills."
+    },
+    "image-burst-reacted,light": {
+      "fixture": "image-burst-reacted",
+      "review": "Synthetic dynamic media gallery retains its grid after a reaction to one member and a later reply to that image. Check per-image thread target and reaction pills."
+    },
+    "image-burst-replied,dark": {
+      "fixture": "image-burst-replied",
+      "review": "Synthetic dynamic media gallery retains its grid after a reaction to one member and a later reply to that image. Check per-image thread target and reaction pills."
+    },
+    "image-burst-replied,light": {
+      "fixture": "image-burst-replied",
+      "review": "Synthetic dynamic media gallery retains its grid after a reaction to one member and a later reply to that image. Check per-image thread target and reaction pills."
     }
   }
 }
