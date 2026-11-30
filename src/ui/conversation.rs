@@ -2101,6 +2101,10 @@ pub(crate) fn composer_with_capabilities(
                                 let wrap = ui.available_width();
                                 ui.ctx().data_mut(|data| data.insert_temp(wrap_id, wrap));
                                 let before_edit = app.composer.clone();
+                                let undoing = ui.input(|input| input.events.iter().any(|event| matches!(event,
+                                    egui::Event::Key { key: Key::Z, pressed: true, modifiers, .. }
+                                        if modifiers.command && !modifiers.shift && !modifiers.alt
+                                )));
                                 let deleting = ui.input(|input| input.events.iter().any(|event| matches!(event,
                                     egui::Event::Cut | egui::Event::Key { key: Key::Backspace | Key::Delete, pressed: true, .. }
                                 )));
@@ -2195,6 +2199,7 @@ pub(crate) fn composer_with_capabilities(
                                         let text = app.composer.clone();
                                         let state = app.draft_states.entry(chat.id.clone()).or_default();
                                         state.edit(&before_edit, &text, deleting);
+                                        if undoing { state.undo_recovery(&before_edit, &text); }
                                     }
                                     app.actions.push(Action::Composing {
                                         chat: chat.id.clone(),

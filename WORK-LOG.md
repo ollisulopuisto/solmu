@@ -2251,3 +2251,18 @@ edit/action paths. No merge.
 - Checked current main and open PRs; reuses existing composer/shelf and revision-aware archive transaction, no new network access, dependencies or version change. #506 composer-controls integration must be retained.
 - Own review covers every shelf consumer, initial-load merging, stale acknowledgements, send-removal identity, pin-versus-replacement and undo after a later auto capture. Undo preserves a newer auto slot by restoring the older auto as retained.
 - Local production-state extraction (serde derives removed only) passed 24 tests; app cargo check --features demo passed before final rebase. Full native tests, serde persistence tests and running UI captures remain pending CI. No claim of completed app interaction validation.
+
+## 2026-11-30 Undo cancels deleted-text recovery
+
+Stacked on512 without changing its head. Cmd-Z event is observed before
+TextEdit and only applied after TextEdit reports the actual restored text.
+Exact empty-to-recovery restoration clears recovery/countdown bookkeeping
+and removes matching unpinned auto draft. Explicit pinned drafts stay.
+Late archive ack cannot resurrect the removed automatic copy. No global
+Undo interception, normal editor undo untouched. Two tests fail with a no-op
+implementation, all28 actual production draft-state tests pass in an isolated
+Cargo harness (only clock util stubbed). Initial direct rustc harness hit
+mismatched serde artifacts, not a code failure; Cargo harness resolves deps.
+Production demo cargo check passes. Native interaction still CI/unverified.
+No visual UI change, no version bump. Own review traced save revision/late
+ack and pin paths. No merge; stacked base512 remains separately unapproved.
