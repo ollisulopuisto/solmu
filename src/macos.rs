@@ -7,7 +7,9 @@ use std::cell::RefCell;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use objc2_app_kit::{NSApplication, NSText};
-use tray_icon::menu::{AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem as Native, Submenu};
+use tray_icon::menu::{
+    AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem as Native, Submenu,
+};
 
 use crate::model::{Action, Dialog, Page};
 
