@@ -59,6 +59,13 @@ pub fn rail_bottom() -> bool {
 
 /// Set by the `linked-reply` shot page: the linked view opens with a reply
 /// routed through a real loaded message, so its composer shows the quote.
+static SHOT_OLDER_EMPTY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn older_empty() -> bool {
+    SHOT_OLDER_EMPTY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 static SHOT_LINK_REPLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether demo captures open the linked view with a reply route.
@@ -2609,6 +2616,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.settings.transcription_engine =
                     Some(crate::settings::TranscriptionEngine::Local);
                 app.local_whisper_presence = crate::model_presence::Presence::known(false);
+            }
+            "linked-older-empty" => {
+                linked_sample(app);
+                SHOT_OLDER_EMPTY.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "linked-api-search" => {
                 linked_sample(app);

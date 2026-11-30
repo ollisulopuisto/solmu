@@ -2279,3 +2279,5 @@ ack and pin paths. No merge; stacked base512 remains separately unapproved.
 ## 2026-11-30 Short Load older note (#540)
 
 Owner requested KISS on the labels. Empty-page note now uses one plain sentence, No older messages returned, while retaining the source/network prefix and not claiming exhaustion. No paging/state behaviour change. Checked current main2128e03, open/recent merged PRs and existing note consumers for overlap. No duplicate note fix. Native Rust and captures not run locally, toolchain unavailable; CI remains required.
+
+Owner declined pixel waiver: added linked-older-empty dark/light native gallery scenes. Fixture drives actual CatchUp no-progress planner into real linked-view state, with a painted-text regression through show().23selector tests pass locally, native CI required for compilation and real captures.
