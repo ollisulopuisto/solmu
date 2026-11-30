@@ -2266,3 +2266,11 @@ mismatched serde artifacts, not a code failure; Cargo harness resolves deps.
 Production demo cargo check passes. Native interaction still CI/unverified.
 No visual UI change, no version bump. Own review traced save revision/late
 ack and pin paths. No merge; stacked base512 remains separately unapproved.
+## Thread-view composer
+
+- Checked current main and open PRs before starting. #506 changes controls inside the composer; this change reuses that composer rather than creating another send path. #509/#510 concern message action shortcuts.
+- Wide thread reply mode now keeps its inset panel and puts the existing composer at its bottom. Quick look stays read-only; its Reply icon activates that same thread. Narrow thread layout is retained.
+- A visible target summary follows the existing send-time default (latest loaded exact thread member) or the explicit Reply target. Editing and scheduled-send semantics remain unchanged.
+- No backend, persistence, dependencies, network access or version change.
+- Local verification: cargo fmt; cargo check --features demo passed. Added a regression test for quick look versus embedded-composer mode. Full local test compilation did not finish within the available execution window. Native tests and actual dark/light captures are pending CI, not claimed as passed.
+- Own review traced modal callers, composer panel IDs, keyboard focus, default send targets, explicit cross-chat quotes, narrow layout, thread close and loading/source guards. A follow-up visual check is required before treating this UI as ready.
