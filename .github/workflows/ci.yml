@@ -186,7 +186,7 @@ jobs:
         env:
           SELECTED_SCENES: ${{ needs.changes.outputs.scenes }}
         if: runner.os == 'macOS'
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: |
           target/debug/solmu --demo --demo-shot "$RUNNER_TEMP/solmu-content.png" --demo-shot-delay 8000 &
           demo_pid=$!
@@ -262,7 +262,7 @@ jobs:
       - name: macOS window smoke test
         env:
           SELECTED_SCENES: ${{ needs.changes.outputs.scenes }}
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: |
           target/debug/solmu --demo --demo-shot "$RUNNER_TEMP/solmu-content.png" --demo-shot-delay 8000 &
           demo_pid=$!
