@@ -2206,3 +2206,23 @@ frame regression includes Finnish @ Text and exact second-chat action.
 Native dark/light capture scenes added. Local cargo check passes, native suite
 and actual pixel review pending. No physical Mac layout verification, no
 merge/version bump. Cmd+P515 is separate, no copied command-palette changes.
+## 2026-11-29 Bridge paragraph source-whitespace gaps
+
+Branch `fix/discord-paragraph-gaps`, current main/open/recent PRs and branches
+checked before building. User reported oversized Discord paragraph gaps. The
+production HTML mapper reproduced three newlines instead of two for paragraph
+tags separated by source newlines: tag boundaries add a paragraph separator,
+then source indentation adds another blank row. Ignore only whitespace runs
+between an already-emitted paragraph separator and the next paragraph/div tag.
+Real in-paragraph hard breaks, raw text, and preformatted code stay untouched.
+Not yet confirmed against the user's actual bridge payload, so this is a
+reproduced mapping defect, not a claim of live Discord reproduction.
+
+Own adversarial review traced body_of, attachment captions, mentions, search and
+copy: normalization occurs once at the HTML boundary, so all consumers agree.
+The native synthetic scene uses that exact production mapper before rendering,
+not hand-normalized text. Existing list-source whitespace behavior is unchanged;
+no blanket newline collapsing, send/edit, provider, version or workflow change.
+A failing-first extracted exact production mapper test reproduced the added row;
+eight focused mapping/style tests pass after, and cargo check with demo passes.
+Full native CI, actual Mac pixels and the user's live message remain pending.

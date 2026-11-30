@@ -2861,6 +2861,20 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     .collect();
                 app.jump_selected = 0;
             }
+            "discord-paragraphs" => {
+                app.typing.clear();
+                let chat = SAMPLES[0].id;
+                let source = "<p>We took the long route through the park. The weather was cool enough for a jacket, but the path stayed dry.</p>\n<p>The dog still wanted another walk.</p>\n<p>That was enough for one afternoon.</p>";
+                let row = message(
+                    chat,
+                    "discord-paragraphs",
+                    false,
+                    crate::util::now(),
+                    Content::text(crate::backend::beeper::plain_rich_text(source)),
+                );
+                app.conversations.get_mut(chat).unwrap().messages = vec![row];
+                app.scroll_to_bottom = false;
+            }
             "group-footer-status" => {
                 minute_gutter_sample(app);
                 let history = app.conversations.get_mut(SAMPLES[0].id).unwrap();

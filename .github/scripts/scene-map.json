@@ -83,7 +83,9 @@
     "quick-replies-menu,dark",
     "quick-replies-menu,light",
     "switcher-options,dark",
-    "switcher-options,light"
+    "switcher-options,light",
+    "discord-paragraphs,dark",
+    "discord-paragraphs,light"
   ],
   "modules": {
     "src/a11y.rs": {
@@ -1373,6 +1375,14 @@
     "switcher-options,light": {
       "fixture": "switcher-options",
       "review": "Native jump menu with network icons and outlined Enter/Option position pills. No extra hint line."
+    },
+    "discord-paragraphs,dark": {
+      "fixture": "discord-paragraphs",
+      "review": "Synthetic bridge HTML passes through the production mapper before native message layout. Checks paragraph-source whitespace without private Discord content."
+    },
+    "discord-paragraphs,light": {
+      "fixture": "discord-paragraphs",
+      "review": "Synthetic bridge HTML passes through the production mapper before native message layout. Checks paragraph-source whitespace without private Discord content."
     }
   }
 }
