@@ -2326,3 +2326,10 @@ entry shortcut labels. Cmd digits unchanged. Added actual egui-frame regression
 with focused field plus Finnish @ text. Native Mac captures and full suites
 pending; cargo check passes. No physical Mac keyboard-layout verification or
 merge/version bump. Existing command execution paths reused.
+## CI smoke step time budget
+
+macOS window smoke test step on main had grown from 771s to 892s against a
+900s cap (runs 1df0b2d to f1555b8), and #515 timed out at the cap while still
+writing its last captures. Raised timeout-minutes from 15 to 25 on that step in
+both places (portable leg and mac-test job). Other job timeouts unchanged. No
+scene, test or version change; owner approved this workflow edit for this PR only.
