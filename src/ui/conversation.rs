@@ -11969,7 +11969,9 @@ fn album_layout(aspects: &[f32], width: f32, budget: f32) -> Vec<(usize, f32)> {
         let key = over.round() as i32;
         let better = match &chosen {
             None => true,
-            Some((best_key, best_area, _)) => key < *best_key || (key == *best_key && area > *best_area),
+            Some((best_key, best_area, _)) => {
+                key < *best_key || (key == *best_key && area > *best_area)
+            }
         };
         if better {
             chosen = Some((
@@ -15914,7 +15916,10 @@ mod tests {
     fn assert_rows(rows: &[(usize, f32)], counts: &[usize], heights: &[f32]) {
         assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), counts);
         for ((_, got), want) in rows.iter().zip(heights) {
-            assert!((got - want).abs() <= 1.5, "row heights {rows:?} vs {heights:?}");
+            assert!(
+                (got - want).abs() <= 1.5,
+                "row heights {rows:?} vs {heights:?}"
+            );
         }
     }
 
@@ -15923,9 +15928,21 @@ mod tests {
         // W 560, gallery budget 0.6 * 800 - 64.
         let budget = 416.0;
         assert_rows(&album_layout(&mixed(2), 560.0, budget), &[2], &[248.0]);
-        assert_rows(&album_layout(&mixed(3), 560.0, budget), &[1, 2], &[206.0, 206.0]);
-        assert_rows(&album_layout(&mixed(4), 560.0, budget), &[2, 2], &[217.0, 196.0]);
-        assert_rows(&album_layout(&mixed(6), 560.0, budget), &[3, 3], &[170.0, 170.0]);
+        assert_rows(
+            &album_layout(&mixed(3), 560.0, budget),
+            &[1, 2],
+            &[206.0, 206.0],
+        );
+        assert_rows(
+            &album_layout(&mixed(4), 560.0, budget),
+            &[2, 2],
+            &[217.0, 196.0],
+        );
+        assert_rows(
+            &album_layout(&mixed(6), 560.0, budget),
+            &[3, 3],
+            &[170.0, 170.0],
+        );
         // Nine photos hit the 160 floor of the portrait rows and overflow.
         let nine = album_layout(&mixed(9), 560.0, budget);
         assert_rows(&nine, &[3, 3, 3], &[160.0, 160.0, 160.0]);
@@ -15938,8 +15955,16 @@ mod tests {
         let budget = 326.0;
         assert_rows(&album_layout(&mixed(2), 560.0, budget), &[2], &[248.0]);
         assert_rows(&album_layout(&mixed(3), 560.0, budget), &[3], &[170.0]);
-        assert_rows(&album_layout(&mixed(4), 560.0, budget), &[2, 2], &[170.0, 153.0]);
-        assert_rows(&album_layout(&mixed(6), 560.0, budget), &[3, 3], &[161.5, 161.5]);
+        assert_rows(
+            &album_layout(&mixed(4), 560.0, budget),
+            &[2, 2],
+            &[170.0, 153.0],
+        );
+        assert_rows(
+            &album_layout(&mixed(6), 560.0, budget),
+            &[3, 3],
+            &[161.5, 161.5],
+        );
         let nine = album_layout(&mixed(9), 560.0, budget);
         assert_rows(&nine, &[3, 3, 3], &[160.0, 160.0, 160.0]);
         assert!(layout_height_sum(&nine) > budget);
@@ -15963,9 +15988,8 @@ mod tests {
                             .iter()
                             .map(|r| r.clamp(ALBUM_ASPECT_MIN, ALBUM_ASPECT_MAX))
                             .collect();
-                        let used: f32 =
-                            ratios.iter().map(|r| r * height).sum::<f32>()
-                                + ALBUM_GAP * (*photos as f32 - 1.0);
+                        let used: f32 = ratios.iter().map(|r| r * height).sum::<f32>()
+                            + ALBUM_GAP * (*photos as f32 - 1.0);
                         assert!(used <= width + 0.5, "row wider than the album: {rows:?}");
                         assert!(*height <= ALBUM_ROW_MAX + 0.01, "row too tall: {rows:?}");
                         for ratio in ratios {
