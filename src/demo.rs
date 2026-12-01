@@ -23275,6 +23275,80 @@ mod tests {
         assert_eq!(rings, 0, "no rotating arc around the Drafts icon");
     }
 
+    /// An unseen auto-draft leaves the Drafts button plain: the number shows
+    /// in the normal colour, with no accent marker beside the composer.
+    #[test]
+    fn a_waiting_auto_draft_leaves_the_drafts_button_plain() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.focus_composer = true;
+        render(&mut app, &ctx);
+        let chat = app.open_chat.clone().unwrap();
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Text("A deleted message".into())],
+        );
+        for _ in 0..90 {
+            frame_with(&mut app, &ctx, Vec::new());
+        }
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::A, egui::Modifiers::COMMAND)],
+        );
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Backspace, egui::Modifiers::NONE)],
+        );
+        assert!(
+            app.draft_states[&chat]
+                .auto_draft()
+                .is_some_and(|draft| !draft.seen),
+            "the deleted text waits as an unseen auto-draft"
+        );
+        let accent = app.conversation_palette().accent;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        let button = ctx
+            .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::draft_button_id(&chat)))
+            .expect("a waiting auto-draft draws the Drafts button");
+        let number = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text)
+                    if text.galley.text() == "1" && button.expand(2.0).contains(text.pos) =>
+                {
+                    Some(
+                        text.galley
+                            .job
+                            .sections
+                            .first()
+                            .map_or(text.fallback_color, |section| section.format.color),
+                    )
+                }
+                _ => None,
+            })
+            .expect("the Drafts button shows its number");
+        assert_ne!(number, accent, "an unseen auto-draft adds no accent colour");
+    }
+
     #[test]
     fn arrow_up_leaves_a_non_empty_composer_alone() {
         let mut app = app();
