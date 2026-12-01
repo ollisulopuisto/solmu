@@ -2012,6 +2012,11 @@ impl Backend {
             return;
         }
         let _ = self.commands.send(command);
+        // The worker idles between its timer checks. Wake it so the command
+        // starts now, not at the next tick.
+        if let Some(thread) = &self.thread {
+            thread.thread().unpark();
+        }
     }
 
     /// Captures real UI commands for an offline demo's local responder.
