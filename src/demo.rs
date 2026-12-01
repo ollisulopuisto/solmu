@@ -21601,7 +21601,7 @@ mod tests {
     }
 
     #[test]
-    fn received_album_stays_card_sized_in_a_wide_timeline() {
+    fn received_album_uses_the_wide_picture_width_in_a_wide_timeline() {
         for theme in [ThemeChoice::Dark, ThemeChoice::Light, ThemeChoice::Messages] {
             let mut app = app();
             app.settings.theme = theme;
@@ -21632,9 +21632,16 @@ mod tests {
                     )
                 })
                 .unwrap();
+            // The album takes the lone image's width, min(560, 0.65 * pane),
+            // plus the bubble's own padding: wider than the old 320-point
+            // card, never past 560 plus that padding.
             assert!(
-                rect.width() <= 342.,
-                "received album retains its 320-point content maximum: {rect:?}"
+                rect.width() > 342.,
+                "received album grows past the old 320-point card in a wide timeline: {rect:?}"
+            );
+            assert!(
+                rect.width() <= 560. + 22.,
+                "received album stays within the 560-point picture width: {rect:?}"
             );
         }
     }

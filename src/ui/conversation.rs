@@ -7807,7 +7807,7 @@ fn bubble_frame(
         let reserve = 0.0;
         let settled = album
             .filter(|_| !own)
-            .map(|_| CARD_WIDTH.min(cap))
+            .map(|_| album_width(cap, single_picture_box_now(ui.ctx())))
             .or_else(|| {
                 view.neighbour_width
                     .map(|width| {
@@ -7817,7 +7817,7 @@ fn bubble_frame(
                             width.min(cap)
                         }
                     })
-                    .or_else(|| album.map(|_| CARD_WIDTH.min(cap)))
+                    .or_else(|| album.map(|_| album_width(cap, single_picture_box_now(ui.ctx()))))
                     .or_else(|| {
                         settled_width(ui, view, displayed, cap).map(|width| {
                             if own {
@@ -8381,7 +8381,7 @@ fn natural_content_width_in(
     picture: Option<Vec2>,
 ) -> Option<f32> {
     if matches!(&message.content,Content::Image {media,..} if media.album.is_some()) {
-        return Some(CARD_WIDTH.min(cap));
+        return Some(album_width(cap, picture));
     }
     if matches!(
         message.content,
@@ -11821,8 +11821,186 @@ fn carousel_arrow(
         .on_hover_text(label)
 }
 
-/// Draws protocol albums and consecutive image bursts as one grid with one batch
-/// action, and returns where each member's tile was drawn.
+const ALBUM_GAP: f32 = 3.0;
+/// Rows aim for this height before any shrinking.
+const ALBUM_ROW_TARGET: f32 = 200.0;
+/// A row never grows taller than this, so one wide picture stays modest.
+const ALBUM_ROW_MAX: f32 = 260.0;
+/// No tile is shorter than this on either side.
+const ALBUM_MIN_SIDE: f32 = 120.0;
+/// Every picture's width over height is held inside this range before layout.
+const ALBUM_ASPECT_MIN: f32 = 0.5;
+const ALBUM_ASPECT_MAX: f32 = 2.5;
+/// Photos in one row, at most. Longer rows break the floors anyway and this
+/// keeps the search small for long bursts.
+const ALBUM_ROW_LEN_MAX: usize = 8;
+
+/// The album's width: the same `min(560, 0.65 * pane)` the lone image uses
+/// (a card width until the pane is known), never past the bubble cap.
+fn album_width(cap: f32, boxed: Option<Vec2>) -> f32 {
+    boxed.map_or(CARD_WIDTH, |boxed| boxed.x).min(cap)
+}
+
+/// Width over height of one album member, as laid out. Pictures without
+/// dimensions count as 4:3, like [`frame_size`].
+fn album_aspect(message: &Message) -> f32 {
+    match message.content.media() {
+        Some(Media {
+            width: Some(w),
+            height: Some(h),
+            ..
+        }) if *w > 0 && *h > 0 => *w as f32 / *h as f32,
+        _ => 4.0 / 3.0,
+    }
+}
+
+/// Rows of a masonry album as `(photos in the row, row height)`, in reading
+/// order. Each row is scaled so its photos and gaps fill `width`, capped at
+/// [`ALBUM_ROW_MAX`]. A tile is never under [`ALBUM_MIN_SIDE`] on its short
+/// side, so a row's height is at least `max(120, 120 / its narrowest aspect)`;
+/// a split that cannot meet that at `width` is not allowed. Every row count is
+/// tried, each with the rows nearest [`ALBUM_ROW_TARGET`]. A split taller than
+/// `budget` shrinks evenly, down to the floors and no further. The split that
+/// fits (or overflows least) with the most picture area wins. When nothing
+/// meets the floors, about the square root of the count of rows share the
+/// width and ignore the floors.
+fn album_layout(aspects: &[f32], width: f32, budget: f32) -> Vec<(usize, f32)> {
+    let n = aspects.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let a: Vec<f32> = aspects
+        .iter()
+        .map(|ratio| {
+            if ratio.is_finite() && *ratio > 0.0 {
+                ratio.clamp(ALBUM_ASPECT_MIN, ALBUM_ASPECT_MAX)
+            } else {
+                4.0 / 3.0
+            }
+        })
+        .collect();
+    let width = width.max(1.0);
+    // Justified height, capped height and floor of the row `i..j`.
+    let seg = |i: usize, j: usize| {
+        let sum: f32 = a[i..j].iter().sum();
+        let narrowest = a[i..j].iter().copied().fold(f32::MAX, f32::min);
+        let justified = (width - ALBUM_GAP * (j - i - 1) as f32) / sum;
+        (
+            justified,
+            justified.min(ALBUM_ROW_MAX),
+            ALBUM_MIN_SIDE.max(ALBUM_MIN_SIDE / narrowest),
+        )
+    };
+    let kmax = n.min(n.div_ceil(ALBUM_ROW_LEN_MAX) + 24);
+    // best[k][j]: lowest cost of the first j photos in k rows.
+    let mut best = vec![vec![f32::INFINITY; n + 1]; kmax + 1];
+    let mut cut = vec![vec![0_usize; n + 1]; kmax + 1];
+    best[0][0] = 0.0;
+    for k in 1..=kmax {
+        for j in k..=n {
+            for i in j.saturating_sub(ALBUM_ROW_LEN_MAX).max(k - 1)..j {
+                if !best[k - 1][i].is_finite() {
+                    continue;
+                }
+                let (justified, capped, floor) = seg(i, j);
+                if capped + 0.01 < floor {
+                    continue;
+                }
+                let cost = best[k - 1][i] + (justified - ALBUM_ROW_TARGET).powi(2);
+                if cost < best[k][j] {
+                    best[k][j] = cost;
+                    cut[k][j] = i;
+                }
+            }
+        }
+    }
+    let mut chosen: Option<(i32, f32, Vec<(usize, f32)>)> = None;
+    for k in 1..=kmax {
+        if !best[k][n].is_finite() {
+            continue;
+        }
+        let mut bounds = vec![n];
+        let mut j = n;
+        for row in (1..=k).rev() {
+            j = cut[row][j];
+            bounds.push(j);
+        }
+        bounds.reverse();
+        let rows: Vec<(usize, usize, f32, f32)> = bounds
+            .windows(2)
+            .map(|pair| {
+                let (_, capped, floor) = seg(pair[0], pair[1]);
+                (pair[0], pair[1], capped, floor)
+            })
+            .collect();
+        let gaps = ALBUM_GAP * (k - 1) as f32;
+        let total = |scale: f32| {
+            rows.iter()
+                .map(|(_, _, capped, floor)| (capped * scale).max(*floor))
+                .sum::<f32>()
+                + gaps
+        };
+        let scale = if total(1.0) <= budget {
+            1.0
+        } else if total(0.0) >= budget {
+            0.0
+        } else {
+            let (mut low, mut high) = (0.0_f32, 1.0_f32);
+            for _ in 0..30 {
+                let mid = (low + high) / 2.0;
+                if total(mid) <= budget {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            low
+        };
+        let heights: Vec<f32> = rows
+            .iter()
+            .map(|(_, _, capped, floor)| (capped * scale).max(*floor))
+            .collect();
+        let over = ((heights.iter().sum::<f32>() + gaps) - budget).max(0.0);
+        let area: f32 = rows
+            .iter()
+            .zip(&heights)
+            .map(|((i, j, _, _), height)| height * height * a[*i..*j].iter().sum::<f32>())
+            .sum();
+        let key = over.round() as i32;
+        let better = match &chosen {
+            None => true,
+            Some((best_key, best_area, _)) => key < *best_key || (key == *best_key && area > *best_area),
+        };
+        if better {
+            chosen = Some((
+                key,
+                area,
+                rows.iter()
+                    .zip(&heights)
+                    .map(|((i, j, _, _), height)| (j - i, *height))
+                    .collect(),
+            ));
+        }
+    }
+    if let Some((_, _, rows)) = chosen {
+        return rows;
+    }
+    // Nothing meets the floors at this width: even rows, justified to the
+    // width, over budget when they must be.
+    let k = ((n as f32).sqrt().ceil() as usize).clamp(1, n);
+    let mut rows = Vec::with_capacity(k);
+    let mut start = 0;
+    for row in 0..k {
+        let end = start + (n - start).div_ceil(k - row);
+        let (_, capped, _) = seg(start, end);
+        rows.push((end - start, capped));
+        start = end;
+    }
+    rows
+}
+
+/// Draws protocol albums and consecutive image bursts as one masonry block
+/// with one batch action, and returns where each member's tile was drawn.
 fn album_content(
     ui: &mut egui::Ui,
     view: &View<'_>,
@@ -11830,19 +12008,31 @@ fn album_content(
     width: f32,
     actions: &mut Vec<Action>,
 ) -> Vec<(Rect, String)> {
-    let gap = 3.0;
-    let columns = 2;
-    let tile = ((width - gap * (columns - 1) as f32) / columns as f32).max(80.0);
-    let tile_height = if messages
+    let gap = ALBUM_GAP;
+    let aspects: Vec<f32> = messages.iter().map(album_aspect).collect();
+    let budget = single_picture_box_now(ui.ctx()).map_or_else(
+        || SINGLE_PICTURE_UNIT_SHARE * ui.ctx().content_rect().height() - SINGLE_PICTURE_CHROME,
+        |boxed| boxed.y,
+    );
+    let layout = album_layout(&aspects, width, budget);
+    let reply_floor = messages
         .iter()
-        .any(|m| m.quoted.is_some() || super::reply_threads::has_replies(ui.ctx(), m))
-    {
-        tile.max(132.0)
-    } else {
-        tile
-    };
+        .any(|m| m.quoted.is_some() || super::reply_threads::has_replies(ui.ctx(), m));
     let mut tiles = Vec::with_capacity(messages.len());
-    for (row, chunk) in messages.chunks(columns).enumerate() {
+    let mut first = 0;
+    for (row, (count, height)) in layout.iter().copied().enumerate() {
+        let chunk = &messages[first..first + count];
+        let tile_height = if reply_floor {
+            height.max(132.0)
+        } else {
+            height
+        };
+        let row_width: f32 = aspects[first..first + count]
+            .iter()
+            .map(|ratio| ratio.clamp(ALBUM_ASPECT_MIN, ALBUM_ASPECT_MAX) * height)
+            .sum::<f32>()
+            + gap * (count - 1) as f32;
+        first += count;
         // A chain sits above its own tile. Reserve that space for each
         // media row, so a later row cannot place it over earlier media.
         if !in_thread_pass() && chunk.iter().any(|message| message.quoted.is_some()) {
@@ -11850,16 +12040,17 @@ fn album_content(
         }
         // An own bubble lays out right to left; the grid keeps reading order.
         ui.allocate_ui_with_layout(
-            vec2(tile * columns as f32 + gap, tile_height),
+            vec2(row_width, tile_height),
             Layout::left_to_right(Align::Min),
             |ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for (column, message) in chunk.iter().enumerate() {
+                    let ratio = album_aspect(message).clamp(ALBUM_ASPECT_MIN, ALBUM_ASPECT_MAX);
                     if let Some(rect) = album_tile(
                         ui,
                         view,
                         message,
-                        vec2(tile, tile_height),
+                        vec2(ratio * height, tile_height),
                         row,
                         column,
                         actions,
@@ -15703,6 +15894,130 @@ mod tests {
             assert!(laid.galley.size().x <= width + 0.5);
         });
         output.textures_delta.clear();
+    }
+
+    fn layout_height_sum(rows: &[(usize, f32)]) -> f32 {
+        rows.iter().map(|(_, h)| h).sum::<f32>() + ALBUM_GAP * (rows.len() as f32 - 1.0)
+    }
+
+    fn mixed(count: usize) -> Vec<f32> {
+        // Landscape 1.5, portrait 0.75 and square 1.0, in a fixed order.
+        match count {
+            2 => vec![1.5, 0.75],
+            3 => vec![1.5, 0.75, 1.0],
+            4 => vec![1.5, 0.75, 1.0, 1.5],
+            6 => vec![1.5, 1.0, 0.75, 1.0, 1.5, 0.75],
+            _ => vec![1.5, 0.75, 1.0, 1.0, 1.5, 0.75, 1.0, 1.5, 0.75],
+        }
+    }
+
+    fn assert_rows(rows: &[(usize, f32)], counts: &[usize], heights: &[f32]) {
+        assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), counts);
+        for ((_, got), want) in rows.iter().zip(heights) {
+            assert!((got - want).abs() <= 1.5, "row heights {rows:?} vs {heights:?}");
+        }
+    }
+
+    #[test]
+    fn album_layout_matches_the_approved_sketches_at_1000_by_800() {
+        // W 560, gallery budget 0.6 * 800 - 64.
+        let budget = 416.0;
+        assert_rows(&album_layout(&mixed(2), 560.0, budget), &[2], &[248.0]);
+        assert_rows(&album_layout(&mixed(3), 560.0, budget), &[1, 2], &[206.0, 206.0]);
+        assert_rows(&album_layout(&mixed(4), 560.0, budget), &[2, 2], &[217.0, 196.0]);
+        assert_rows(&album_layout(&mixed(6), 560.0, budget), &[3, 3], &[170.0, 170.0]);
+        // Nine photos hit the 160 floor of the portrait rows and overflow.
+        let nine = album_layout(&mixed(9), 560.0, budget);
+        assert_rows(&nine, &[3, 3, 3], &[160.0, 160.0, 160.0]);
+        assert!(layout_height_sum(&nine) > budget);
+    }
+
+    #[test]
+    fn album_layout_matches_the_approved_sketches_at_900_by_650() {
+        // W 560, gallery budget 0.6 * 650 - 64.
+        let budget = 326.0;
+        assert_rows(&album_layout(&mixed(2), 560.0, budget), &[2], &[248.0]);
+        assert_rows(&album_layout(&mixed(3), 560.0, budget), &[3], &[170.0]);
+        assert_rows(&album_layout(&mixed(4), 560.0, budget), &[2, 2], &[170.0, 153.0]);
+        assert_rows(&album_layout(&mixed(6), 560.0, budget), &[3, 3], &[161.5, 161.5]);
+        let nine = album_layout(&mixed(9), 560.0, budget);
+        assert_rows(&nine, &[3, 3, 3], &[160.0, 160.0, 160.0]);
+        assert!(layout_height_sum(&nine) > budget);
+    }
+
+    #[test]
+    fn album_layout_keeps_every_tile_readable_and_inside_the_width() {
+        for width in [320.0_f32, 400.0, 560.0] {
+            for budget in [200.0_f32, 326.0, 416.0, 900.0] {
+                for count in 1..=12 {
+                    let aspects: Vec<f32> = (0..count)
+                        .map(|i| [1.5, 0.75, 1.0, 0.4, 3.0, 1.33][i % 6])
+                        .collect();
+                    let rows = album_layout(&aspects, width, budget);
+                    assert_eq!(rows.iter().map(|r| r.0).sum::<usize>(), count);
+                    let mut first = 0;
+                    for (photos, height) in &rows {
+                        let row = &aspects[first..first + photos];
+                        first += photos;
+                        let ratios: Vec<f32> = row
+                            .iter()
+                            .map(|r| r.clamp(ALBUM_ASPECT_MIN, ALBUM_ASPECT_MAX))
+                            .collect();
+                        let used: f32 =
+                            ratios.iter().map(|r| r * height).sum::<f32>()
+                                + ALBUM_GAP * (*photos as f32 - 1.0);
+                        assert!(used <= width + 0.5, "row wider than the album: {rows:?}");
+                        assert!(*height <= ALBUM_ROW_MAX + 0.01, "row too tall: {rows:?}");
+                        for ratio in ratios {
+                            assert!(
+                                height * ratio.min(1.0) >= ALBUM_MIN_SIDE - 0.5,
+                                "tile under the minimum side: {rows:?} at {width}/{budget}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn album_layout_clamps_extreme_aspects_and_survives_a_narrow_pane() {
+        // A 10:1 strip counts as 2.5, a 1:10 tower as 0.5.
+        let strip = album_layout(&[10.0], 560.0, 600.0);
+        assert_eq!(strip.len(), 1);
+        assert!((strip[0].1 - 224.0).abs() < 1.0, "{strip:?}");
+        let tower = album_layout(&[0.1], 560.0, 600.0);
+        assert!((tower[0].1 - 260.0).abs() < 1.0, "{tower:?}");
+        // Nothing fits the floors in 200 points: still every photo, in order,
+        // and no row wider than the width.
+        let rows = album_layout(&[2.5, 2.5, 2.5, 2.5], 200.0, 300.0);
+        assert_eq!(rows.iter().map(|r| r.0).sum::<usize>(), 4);
+        for (photos, height) in rows {
+            assert!(2.5 * height * photos as f32 + ALBUM_GAP * (photos as f32 - 1.0) <= 200.5);
+        }
+        assert!(album_layout(&[], 560.0, 400.0).is_empty());
+    }
+
+    #[test]
+    fn album_without_dimensions_counts_as_four_by_three() {
+        let mut row = album_picture("plain", Some("a"), "alice");
+        if let Content::Image { media, .. } = &mut row.content {
+            media.width = None;
+            media.height = None;
+        }
+        assert!((album_aspect(&row) - 4.0 / 3.0).abs() < 1e-4);
+        if let Content::Image { media, .. } = &mut row.content {
+            media.width = Some(900);
+            media.height = Some(600);
+        }
+        assert!((album_aspect(&row) - 1.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn album_width_follows_the_lone_picture_box() {
+        assert_eq!(album_width(900.0, Some(vec2(520.0, 300.0))), 520.0);
+        assert_eq!(album_width(300.0, Some(vec2(520.0, 300.0))), 300.0);
+        assert_eq!(album_width(900.0, None), CARD_WIDTH);
     }
 
     #[test]
