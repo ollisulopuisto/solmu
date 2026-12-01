@@ -15201,9 +15201,35 @@ mod tests {
             })
             .expect("the tile was drawn")
         };
-        assert!(tile("album-0").left() < tile("album-1").left());
-        assert!(tile("album-2").left() < tile("album-3").left());
-        assert!(tile("album-1").bottom() <= tile("album-2").top());
+        // Rows are masonry rows now, so the split between rows depends on the
+        // pictures. Reading order holds either way: the next member is to the
+        // right in the same row, or starts below the previous one.
+        let ids = ["album-0", "album-1", "album-2", "album-3"];
+        let mut wrapped = false;
+        for pair in ids.windows(2) {
+            let (before, after) = (tile(pair[0]), tile(pair[1]));
+            let same_row = (before.top() - after.top()).abs() < 1.0;
+            if same_row {
+                assert!(
+                    before.right() <= after.left(),
+                    "{} then {} in one row",
+                    pair[0],
+                    pair[1]
+                );
+            } else {
+                wrapped = true;
+                assert!(
+                    before.bottom() <= after.top(),
+                    "{} then {} on the next row",
+                    pair[0],
+                    pair[1]
+                );
+            }
+        }
+        assert!(
+            tile("album-0").left() < tile("album-1").left() || wrapped,
+            "an own album still reads left to right"
+        );
     }
 
     /// A reaction to a later member shows under the album row, which
@@ -21601,7 +21627,7 @@ mod tests {
     }
 
     #[test]
-    fn received_album_stays_card_sized_in_a_wide_timeline() {
+    fn received_album_uses_the_wide_picture_width_in_a_wide_timeline() {
         for theme in [ThemeChoice::Dark, ThemeChoice::Light, ThemeChoice::Messages] {
             let mut app = app();
             app.settings.theme = theme;
@@ -21632,9 +21658,16 @@ mod tests {
                     )
                 })
                 .unwrap();
+            // The album takes the lone image's width, min(560, 0.65 * pane),
+            // plus the bubble's own padding: wider than the old 320-point
+            // card, never past 560 plus that padding.
             assert!(
-                rect.width() <= 342.,
-                "received album retains its 320-point content maximum: {rect:?}"
+                rect.width() > 342.,
+                "received album grows past the old 320-point card in a wide timeline: {rect:?}"
+            );
+            assert!(
+                rect.width() <= 560. + 22.,
+                "received album stays within the 560-point picture width: {rect:?}"
             );
         }
     }
