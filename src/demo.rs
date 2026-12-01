@@ -8303,6 +8303,69 @@ mod tests {
         }
     }
 
+    /// Clicking the Copy icon above a code block in a real message copies
+    /// that block's text, whole-app, through the same pointer path a user
+    /// takes.
+    #[test]
+    fn clicking_the_copy_icon_on_a_code_block_copies_the_block() {
+        let mut app = app();
+        apply_flags(&mut app, Some("code-copy-preview"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for _ in 0..4 {
+            render(&mut app, &ctx);
+        }
+        let button = ctx
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::new("code-copy-button-rect")))
+            .expect("the code block draws its Copy icon");
+        assert!(
+            button.min.y >= 0.0 && button.max.y <= 780.0,
+            "the icon is inside the window: {button:?}"
+        );
+        let run = |app: &mut App, events| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, 780.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            out.textures_delta.clear();
+            out.platform_output.commands
+        };
+        let press = |pressed| egui::Event::PointerButton {
+            pos: button.center(),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(
+            &mut app,
+            vec![egui::Event::PointerMoved(button.center()), press(true)],
+        );
+        let commands = run(&mut app, vec![press(false)]);
+        let copied: Vec<&str> = commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            copied,
+            vec!["print('Hello from Solmu')\nfor item in messages:\n    print(item.text)"],
+            "clicking the Copy icon copies the code block"
+        );
+    }
+
     #[test]
     fn interactive_lists_copy_codes_and_unavailable_actions_use_the_correct_paths() {
         let mut app = app();

@@ -1543,6 +1543,9 @@ pub fn put_copy_icon(
     copied: bool,
 ) -> egui::Response {
     let rect = copy_button_rect(panel);
+    #[cfg(test)]
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(egui::Id::new("code-copy-button-rect"), rect));
     let response = ui.interact(
         rect,
         ui.id().with(("code-copy", panel.min.y.to_bits())),
