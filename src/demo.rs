@@ -7262,9 +7262,7 @@ mod tests {
                     // #527: with room, the footer shares the reaction row,
                     // left of the first chip and level with it.
                     let first = ctx
-                        .data(|data| {
-                            data.get_temp::<egui::Rect>(id.with(("reaction", "❤️")))
-                        })
+                        .data(|data| data.get_temp::<egui::Rect>(id.with(("reaction", "❤️"))))
                         .unwrap();
                     assert!(
                         footer.right() <= first.left() + 1.0,

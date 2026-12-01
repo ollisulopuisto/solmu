@@ -6679,8 +6679,7 @@ fn bubble(
                         } else {
                             body.rect.left()
                         };
-                        let mut width =
-                            footer_width(ui, view.locale, last, starred, pinned, saved);
+                        let mut width = footer_width(ui, view.locale, last, starred, pinned, saved);
                         if !view.show_timestamp {
                             width -= clock_width(ui, view.locale, last);
                         }
