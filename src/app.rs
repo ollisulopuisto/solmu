@@ -9590,9 +9590,13 @@ impl App {
         let document = matches!(&staged.item, Pending::Document(_));
         let (payload, content) = match staged.item {
             Pending::File(path) | Pending::Document(path) => {
+                // The row shows the file's own size and type while it waits.
                 let media = crate::model::Media {
-                    mime: "application/octet-stream".into(),
-                    size: 0,
+                    mime: mime_guess2::from_path(&path)
+                        .first_raw()
+                        .unwrap_or("application/octet-stream")
+                        .into(),
+                    size: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
                     width: None,
                     height: None,
                     album: None,
@@ -17504,7 +17508,8 @@ mod tests {
             None,
             None,
         );
-        let Content::Document { media, .. } = &app.conversations["pending-target"].messages[0].content
+        let Content::Document { media, .. } =
+            &app.conversations["pending-target"].messages[0].content
         else {
             panic!("a video file is staged as a document row");
         };
