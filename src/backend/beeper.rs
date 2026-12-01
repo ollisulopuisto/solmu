@@ -4797,6 +4797,7 @@ pub fn run(
                     continue;
                 }
             };
+            let _span = crate::perf::command(&cmd);
             let (cmd, restoration) = match cmd {
                 Command::LoadRestoredChat { chat, token } => {
                     (Command::LoadChat { chat, before: None }, Some(token))
@@ -6141,6 +6142,7 @@ pub fn run(
             last_chat_refresh = Instant::now() - CHAT_REFRESH;
         }
         if last_msg_poll.elapsed() >= MSG_POLL {
+            let _span = crate::perf::timer("poll:messages");
             last_msg_poll = Instant::now();
             let targets = if watched_chats.is_empty() {
                 open_chat.clone().into_iter().collect()
@@ -6206,6 +6208,7 @@ pub fn run(
             });
         }
         if last_chat_refresh.elapsed() >= CHAT_REFRESH {
+            let _span = crate::perf::timer("poll:inventory");
             last_chat_refresh = Instant::now();
             let connected = refresh_inventory(&api, &mut accounts, &emit);
             read_sync.connection_state(connected);
@@ -6218,6 +6221,7 @@ pub fn run(
         // A linked person's other chats are watched, not open, and their
         // ticks stall the same way, so every watched chat is refreshed.
         if last_receipt_refresh.elapsed() >= RECEIPT_REFRESH {
+            let _span = crate::perf::timer("poll:receipts");
             last_receipt_refresh = Instant::now();
             let mut targets = watched_chats.clone();
             if let Some(open) = &open_chat

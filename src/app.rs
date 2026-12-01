@@ -4864,6 +4864,8 @@ impl App {
     }
 
     fn handle_events(&mut self) {
+        let timing = crate::perf::enabled().then(std::time::Instant::now);
+        let mut applied = 0usize;
         let mut removed = Vec::new();
         let mut deferred = Vec::new();
         let real_active = self.active;
@@ -4884,6 +4886,7 @@ impl App {
                 self.events_hidden = !live;
                 self.apply_backend_event(event, live);
                 self.events_hidden = false;
+                applied += 1;
             }
             let queued: Vec<_> = self.actions.drain(pending_before..).collect();
             deferred.extend(queued.into_iter().map(|action| (origin.clone(), action)));
@@ -4892,6 +4895,9 @@ impl App {
         self.deferred_account_actions.extend(deferred);
         for index in removed.into_iter().rev() {
             self.finish_removed(index);
+        }
+        if let Some(started) = timing {
+            crate::perf::events(started.elapsed(), applied);
         }
     }
 
@@ -15769,6 +15775,8 @@ impl App {
     }
 
     pub fn frame_ui(&mut self, ui: &mut egui::Ui) {
+        let _frame = crate::perf::frame();
+        crate::perf::flush_if_due();
         if let Some(choice) = self.media_tool_setup.poll() {
             crate::media_tools::configure(choice.clone());
             crate::animation::media_tools_changed(ui.ctx());

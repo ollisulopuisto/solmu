@@ -1,7 +1,7 @@
 //! Local performance counters for developers.
 //!
 //! Off unless the `SOLMU_PERF` environment variable is set to something other
-//! than `0`. When on, a one-line summary goes to stderr every ten seconds:
+//! than `0`. When on, a short summary goes to stderr every ten seconds:
 //! frame times, the time spent applying backend events, and how long the
 //! Beeper worker spends in each kind of command and timer-driven read.
 //! Nothing leaves the machine, and only counts, variant names and durations
@@ -9,14 +9,17 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Upper bounds, in milliseconds, of the histogram buckets. The last bucket
 /// holds everything slower.
 pub const BUCKETS_MS: [u64; 5] = [8, 16, 33, 100, u64::MAX];
 
+/// How often the summary is written while the counters are on.
+const FLUSH_EVERY: Duration = Duration::from_secs(10);
+
 /// A fixed-bucket duration histogram.
-#[allow(dead_code)] // skeleton; removed in the implementation commit
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Histogram {
     counts: [u64; 5],
@@ -25,28 +28,40 @@ pub struct Histogram {
 }
 
 impl Histogram {
-    pub fn record(&mut self, _elapsed: Duration) {}
+    pub fn record(&mut self, elapsed: Duration) {
+        let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
+        let bucket = BUCKETS_MS
+            .iter()
+            .position(|limit| micros <= limit.saturating_mul(1000))
+            .unwrap_or(BUCKETS_MS.len() - 1);
+        self.counts[bucket] += 1;
+        self.sum_micros = self.sum_micros.saturating_add(micros);
+        self.max_micros = self.max_micros.max(micros);
+    }
 
     pub fn count(&self) -> u64 {
-        0
+        self.counts.iter().sum()
     }
 
     pub fn max(&self) -> Duration {
-        Duration::ZERO
+        Duration::from_micros(self.max_micros)
     }
 
     /// Samples slower than one 60 Hz frame (16 ms).
     pub fn slow(&self) -> u64 {
-        0
+        self.counts[2..].iter().sum()
     }
 
+    /// The mean, in whole milliseconds.
     pub fn mean(&self) -> Duration {
-        Duration::ZERO
+        match self.count() {
+            0 => Duration::ZERO,
+            n => Duration::from_millis(self.sum_micros / n / 1000),
+        }
     }
 }
 
-/// Everything one summary line reports.
-#[allow(dead_code)] // skeleton; removed in the implementation commit
+/// Everything one summary reports.
 #[derive(Debug, Default)]
 pub struct Stats {
     frames: Histogram,
@@ -56,30 +71,176 @@ pub struct Stats {
 }
 
 impl Stats {
-    pub fn frame(&mut self, _elapsed: Duration) {}
+    pub fn frame(&mut self, elapsed: Duration) {
+        self.frames.record(elapsed);
+    }
 
-    pub fn events(&mut self, _elapsed: Duration, _applied: usize) {}
+    pub fn events(&mut self, elapsed: Duration, applied: usize) {
+        self.events.record(elapsed);
+        self.events_applied += applied as u64;
+    }
 
-    pub fn handler(&mut self, _kind: &str, _elapsed: Duration) {}
+    pub fn handler(&mut self, kind: &str, elapsed: Duration) {
+        self.handlers
+            .entry(kind.to_owned())
+            .or_default()
+            .record(elapsed);
+    }
 
     /// One line per section, then forgets what it counted.
     pub fn take_summary(&mut self) -> String {
+        let stats = std::mem::take(self);
         let mut out = String::new();
-        let _ = write!(out, "");
+        let _ = writeln!(
+            out,
+            "solmu-perf frames={} slow={} max={}ms mean={}ms",
+            stats.frames.count(),
+            stats.frames.slow(),
+            stats.frames.max().as_millis(),
+            stats.frames.mean().as_millis(),
+        );
+        let _ = writeln!(
+            out,
+            "solmu-perf events_applied={} batches={} max={}ms mean={}ms",
+            stats.events_applied,
+            stats.events.count(),
+            stats.events.max().as_millis(),
+            stats.events.mean().as_millis(),
+        );
+        for (kind, h) in &stats.handlers {
+            let _ = writeln!(
+                out,
+                "solmu-perf worker {kind} n={} slow={} max={}ms mean={}ms",
+                h.count(),
+                h.slow(),
+                h.max().as_millis(),
+                h.mean().as_millis(),
+            );
+        }
         out
     }
 }
 
 /// Whether the environment value turns the counters on.
-pub fn enabled_from(_value: Option<&str>) -> bool {
-    false
+pub fn enabled_from(value: Option<&str>) -> bool {
+    matches!(value, Some(v) if !v.is_empty() && v != "0")
+}
+
+/// A sink that keeps only the first few dozen characters.
+struct Prefix(String);
+
+impl std::fmt::Write for Prefix {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        const KEEP: usize = 48;
+        let room = KEEP.saturating_sub(self.0.chars().count());
+        if room == 0 {
+            // Stops the formatter, so a large payload is never rendered.
+            return Err(std::fmt::Error);
+        }
+        self.0.extend(s.chars().take(room));
+        Ok(())
+    }
 }
 
 /// The leading identifier of a value's `Debug` output, which for an enum
 /// variant is its name. Formatting stops after a few dozen characters, so a
 /// large payload is never rendered and its content never reaches a log.
-pub fn kind_of(_value: &dyn std::fmt::Debug) -> String {
-    String::new()
+pub fn kind_of(value: &dyn std::fmt::Debug) -> String {
+    let mut prefix = Prefix(String::new());
+    let _ = write!(prefix, "{value:?}");
+    prefix
+        .0
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect()
+}
+
+/// Whether the counters are on for this process.
+pub fn enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| enabled_from(std::env::var("SOLMU_PERF").ok().as_deref()))
+}
+
+fn stats() -> &'static Mutex<Stats> {
+    static STATS: OnceLock<Mutex<Stats>> = OnceLock::new();
+    STATS.get_or_init(Default::default)
+}
+
+fn with_stats(record: impl FnOnce(&mut Stats)) {
+    if enabled() {
+        record(&mut stats().lock().unwrap_or_else(|p| p.into_inner()));
+    }
+}
+
+/// Times a worker command or timer-driven read until it is dropped.
+pub struct Span {
+    kind: String,
+    started: Instant,
+}
+
+impl Drop for Span {
+    fn drop(&mut self) {
+        let elapsed = self.started.elapsed();
+        with_stats(|s| s.handler(&self.kind, elapsed));
+    }
+}
+
+/// A span named after the command's variant, or `None` when the counters are off.
+pub fn command(command: &dyn std::fmt::Debug) -> Option<Span> {
+    enabled().then(|| Span {
+        kind: kind_of(command),
+        started: Instant::now(),
+    })
+}
+
+/// A span with a fixed name, or `None` when the counters are off.
+pub fn timer(name: &'static str) -> Option<Span> {
+    enabled().then(|| Span {
+        kind: name.to_owned(),
+        started: Instant::now(),
+    })
+}
+
+/// Times one UI frame until it is dropped.
+pub struct FrameSpan(Instant);
+
+impl Drop for FrameSpan {
+    fn drop(&mut self) {
+        let elapsed = self.0.elapsed();
+        with_stats(|s| s.frame(elapsed));
+    }
+}
+
+/// A frame span, or `None` when the counters are off.
+pub fn frame() -> Option<FrameSpan> {
+    enabled().then(|| FrameSpan(Instant::now()))
+}
+
+/// Records one pass over the backend events.
+pub fn events(elapsed: Duration, applied: usize) {
+    with_stats(|s| s.events(elapsed, applied));
+}
+
+/// Writes the summary to stderr when ten seconds have passed since the last one.
+pub fn flush_if_due() {
+    if !enabled() {
+        return;
+    }
+    static LAST: OnceLock<Mutex<Instant>> = OnceLock::new();
+    let mut last = LAST
+        .get_or_init(|| Mutex::new(Instant::now()))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if last.elapsed() < FLUSH_EVERY {
+        return;
+    }
+    *last = Instant::now();
+    drop(last);
+    let summary = stats()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .take_summary();
+    eprint!("{summary}");
 }
 
 #[cfg(test)]
