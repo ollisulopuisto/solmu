@@ -8474,9 +8474,10 @@ mod tests {
             .unwrap()
         };
         assert_eq!(
-            json(5),
-            serde_json::json!({"content":"c2Vjb25kIGF0dGFjaG1lbnQ=","fileName":"second.txt"})
+            multipart_field(&requests[5], "fileName").as_deref(),
+            Some("second.txt")
         );
+        assert!(requests[5].contains("second attachment"));
         assert_eq!(
             json(6),
             serde_json::json!({"text":item.text,"attachment":{"uploadID":"uploaded-second","fileName":"second.txt"}})
@@ -8558,9 +8559,10 @@ mod tests {
             .unwrap()
         };
         assert_eq!(
-            json(6),
-            serde_json::json!({"content":"dGhpcmQgYXR0YWNobWVudA==","fileName":"third.txt"})
+            multipart_field(&requests[6], "fileName").as_deref(),
+            Some("third.txt")
         );
+        assert!(requests[6].contains("third attachment"));
         assert_eq!(
             json(7),
             serde_json::json!({"text":planned[0].text,"attachment":{"uploadID":"uploaded-third","fileName":"third.txt"}})
@@ -10771,6 +10773,13 @@ mod tests {
         assert!(!request.contains("replyToMessageID"), "{request}");
     }
 
+    fn multipart_field(request: &str, name: &str) -> Option<String> {
+        let marker = format!("name=\"{name}\"\r\n\r\n");
+        let start = request.find(&marker)? + marker.len();
+        let end = request[start..].find("\r\n")?;
+        Some(request[start..start + end].to_string())
+    }
+
     #[test]
     fn recorded_voice_declares_opus_mime_on_upload_and_message() {
         let (result, requests) = capture_typed_send_both(None, Attachment::Voice(7));
@@ -10780,11 +10789,10 @@ mod tests {
             .filter(|s| !s.is_empty())
             .collect();
         assert_eq!(requests.len(), 2);
-        let upload: serde_json::Value =
-            serde_json::from_str(requests[0].split_once("\r\n\r\n").unwrap().1).unwrap();
+        let upload_mime = multipart_field(requests[0], "mimeType");
         let send: serde_json::Value =
             serde_json::from_str(requests[1].split_once("\r\n\r\n").unwrap().1).unwrap();
-        assert_eq!(upload["mimeType"], "audio/ogg; codecs=opus");
+        assert_eq!(upload_mime.as_deref(), Some("audio/ogg; codecs=opus"));
         assert_eq!(send["attachment"]["mimeType"], "audio/ogg; codecs=opus");
         assert_eq!(send["attachment"]["type"], "voice-note");
         assert_eq!(send["attachment"]["duration"], 7);
@@ -10795,6 +10803,10 @@ mod tests {
         let (result, requests) = capture_typed_send_both(None, Attachment::Auto);
         assert!(result.is_ok());
         for request in requests.split("\n--NEXT--\n").filter(|s| !s.is_empty()) {
+            if request.contains("name=\"fileName\"") {
+                assert!(multipart_field(request, "mimeType").is_none());
+                continue;
+            }
             let body: serde_json::Value =
                 serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
             assert!(body.get("mimeType").is_none());
