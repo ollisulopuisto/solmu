@@ -11718,8 +11718,7 @@ fn album_width(cap: f32) -> f32 {
 /// [`ALBUM_MIN_TILE`], between two and four.
 fn album_grid(count: usize, width: f32) -> (usize, f32) {
     let width = width.max(0.0);
-    let fits =
-        (((width + ALBUM_GAP) / (ALBUM_MIN_TILE + ALBUM_GAP)).floor() as usize).clamp(2, 4);
+    let fits = (((width + ALBUM_GAP) / (ALBUM_MIN_TILE + ALBUM_GAP)).floor() as usize).clamp(2, 4);
     let columns = match count {
         0..=2 => 2,
         4 => 2,
@@ -11757,7 +11756,10 @@ fn album_content(
         }
         // An own bubble lays out right to left; the grid keeps reading order.
         ui.allocate_ui_with_layout(
-            vec2(tile * columns as f32 + gap * (columns - 1) as f32, tile_height),
+            vec2(
+                tile * columns as f32 + gap * (columns - 1) as f32,
+                tile_height,
+            ),
             Layout::left_to_right(Align::Min),
             |ui| {
                 ui.spacing_mut().item_spacing.x = gap;
