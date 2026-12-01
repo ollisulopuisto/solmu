@@ -8367,6 +8367,7 @@ fn natural_call_width(
     None
 }
 
+#[cfg(test)]
 fn natural_content_width(message: &Message, cap: f32, text: Option<f32>) -> Option<f32> {
     natural_content_width_in(message, cap, text, None)
 }
