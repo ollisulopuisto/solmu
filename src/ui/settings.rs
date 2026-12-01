@@ -1981,10 +1981,8 @@ fn quick_reaction_slot(ui: &mut egui::Ui, app: &mut App, slot: usize) {
             } else {
                 slot > 0
             };
-            let response = ui.add_enabled(
-                enabled,
-                egui::Button::new(arrow).min_size(vec2(32.0, 32.0)),
-            );
+            let response =
+                ui.add_enabled(enabled, egui::Button::new(arrow).min_size(vec2(32.0, 32.0)));
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(
                     egui::WidgetType::Button,

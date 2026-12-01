@@ -9920,8 +9920,8 @@ pub(crate) fn quick_slots<'a>(
         match pin {
             Some(emoji) => list.push(emoji),
             None => {
-                if let Some(emoji) = candidates
-                    .find(|emoji| emojis::get(emoji).is_some() && !taken.contains(emoji))
+                if let Some(emoji) =
+                    candidates.find(|emoji| emojis::get(emoji).is_some() && !taken.contains(emoji))
                 {
                     taken.push(emoji);
                     list.push(emoji);
@@ -19671,7 +19671,10 @@ mod reaction_tests {
     fn only_our_own_reaction_counts_as_chosen() {
         let message = with_reactions(vec![reaction(false, "😂"), reaction(true, "❤️")]);
         assert_eq!(own_reaction(&message), Some("❤️"));
-        assert_eq!(quick_reactions(&message, &[], &[]), QUICK_REACTIONS.to_vec());
+        assert_eq!(
+            quick_reactions(&message, &[], &[]),
+            QUICK_REACTIONS.to_vec()
+        );
         assert_eq!(
             own_reaction(&with_reactions(vec![reaction(false, "😂")])),
             None
@@ -19696,7 +19699,12 @@ mod reaction_tests {
             ("🔥".to_owned(), 5),
             ("👍".to_owned(), 2),
         ];
-        let pinned = vec![String::new(), "🔥".to_owned(), String::new(), "🎉".to_owned()];
+        let pinned = vec![
+            String::new(),
+            "🔥".to_owned(),
+            String::new(),
+            "🎉".to_owned(),
+        ];
         let quick = quick_reactions(&message, &preferred, &pinned);
         assert_eq!(quick.len(), 6);
         assert_eq!(quick[1], "🔥");
@@ -19780,7 +19788,10 @@ mod reaction_tests {
         assert_eq!(own_reaction(&message), None);
         assert_eq!(message.reactions[0].emoji, "🏆");
         assert!(!message.reactions[0].from_me);
-        assert_eq!(quick_reactions(&message, &[], &[]), QUICK_REACTIONS.to_vec());
+        assert_eq!(
+            quick_reactions(&message, &[], &[]),
+            QUICK_REACTIONS.to_vec()
+        );
     }
 
     /// A message as a list row draws its menu: starred or not, pinned or not.
