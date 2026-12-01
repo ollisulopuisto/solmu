@@ -6403,6 +6403,7 @@ fn bubble(
         WHATSAPP_WIDTH_SHARE
     };
     // The footer is below the group, so it no longer steals bubble width.
+    note_picture_pane(ui.ctx(), ui.available_width());
     let max_width = ((ui.available_width() * share).min(if carousel { 920.0 } else { 560.0 })
         - if with_avatar {
             SENDER_AVATAR + 8.0
@@ -8319,8 +8320,14 @@ const CAROUSEL_GAP: f32 = 8.0;
 
 /// Returns the shared card width, bounded by [`CARD_WIDTH`] and `cap`.
 fn settled_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) -> Option<f32> {
-    natural_call_width(ui, message, cap, view.locale, &view.palette)
-        .or_else(|| natural_content_width(message, cap, natural_text_width(ui, view, message, cap)))
+    natural_call_width(ui, message, cap, view.locale, &view.palette).or_else(|| {
+        natural_content_width_in(
+            message,
+            cap,
+            natural_text_width(ui, view, message, cap),
+            single_picture_box_now(ui.ctx()),
+        )
+    })
 }
 
 fn natural_call_width(
@@ -8360,7 +8367,19 @@ fn natural_call_width(
     None
 }
 
+#[cfg(test)]
 fn natural_content_width(message: &Message, cap: f32, text: Option<f32>) -> Option<f32> {
+    natural_content_width_in(message, cap, text, None)
+}
+
+/// `picture` is the box a lone image fits into; without it the older fixed
+/// card size applies.
+fn natural_content_width_in(
+    message: &Message,
+    cap: f32,
+    text: Option<f32>,
+    picture: Option<Vec2>,
+) -> Option<f32> {
     if matches!(&message.content,Content::Image {media,..} if media.album.is_some()) {
         return Some(CARD_WIDTH.min(cap));
     }
@@ -8392,7 +8411,12 @@ fn natural_content_width(message: &Message, cap: f32, text: Option<f32>) -> Opti
     if let Content::Image { media, .. } | Content::Video { media, .. } = &message.content
         && !matches!(message.content, Content::Video {note:false,..} if message.thumbnail.is_none())
     {
-        let frame = frame_size(media, None, cap.min(PICTURE_WIDTH), PICTURE_HEIGHT).x;
+        let frame = match (picture, &message.content) {
+            (Some(boxed), Content::Image { .. }) => {
+                frame_size(media, None, cap.min(boxed.x), boxed.y).x
+            }
+            _ => frame_size(media, None, cap.min(PICTURE_WIDTH), PICTURE_HEIGHT).x,
+        };
         // The caption draws wrapped to the picture's width, floored at
         // CAPTION_MIN_WRAP, so that is all the width it can need. Settling
         // to its full measure used to inflate the bubble past the picture
@@ -8597,6 +8621,7 @@ pub(crate) fn linked_run_widths(
     book: &mut crate::run_widths::WidthBook,
 ) -> HashMap<String, f32> {
     let palette = app.conversation_palette();
+    note_picture_pane(ui.ctx(), ui.available_width());
     let cap = text_cap_for_width(
         ui.available_width() - 20.0 - ui.spacing().item_spacing.x,
         &palette,
@@ -8634,7 +8659,9 @@ pub(crate) fn linked_run_widths(
                 natural_body_width(ui, text, &mentions, &style, cap, grow)
             });
             natural_call_width(ui, message, cap, app.locale, &palette)
-                .or_else(|| natural_content_width(message, cap, text))
+                .or_else(|| {
+                    natural_content_width_in(message, cap, text, single_picture_box_now(ui.ctx()))
+                })
                 .unwrap_or(cap)
         },
     )
@@ -13286,6 +13313,42 @@ pub(crate) fn thumbnail_uri(ctx: &egui::Context, chat: &str, id: &str, bytes: &[
 /// Default image bounds based on [`CARD_WIDTH`].
 const PICTURE_WIDTH: f32 = CARD_WIDTH;
 const PICTURE_HEIGHT: f32 = 440.0;
+/// A lone picture may use up to this share of the chat pane's width...
+const SINGLE_PICTURE_PANE_SHARE: f32 = 0.65;
+/// ...but never more than this many points.
+const SINGLE_PICTURE_MAX_WIDTH: f32 = 560.0;
+/// The whole message unit (picture plus bubble chrome) may use this share of
+/// the window height.
+const SINGLE_PICTURE_UNIT_SHARE: f32 = 0.6;
+/// Height the bubble chrome takes around a picture: caption, footer,
+/// reactions and padding.
+const SINGLE_PICTURE_CHROME: f32 = 64.0;
+
+/// The box a lone image is fitted into: `min(560, 0.65 * pane)` wide and
+/// `0.6 * window height - 64` tall. [`fit_picture`] keeps the aspect, never
+/// upscales and keeps its own 120 by 90 minimums.
+fn single_picture_box(pane_width: f32, window_height: f32) -> Vec2 {
+    vec2(
+        SINGLE_PICTURE_MAX_WIDTH.min(SINGLE_PICTURE_PANE_SHARE * pane_width),
+        (SINGLE_PICTURE_UNIT_SHARE * window_height - SINGLE_PICTURE_CHROME).max(120.0),
+    )
+}
+
+fn picture_pane_id() -> egui::Id {
+    egui::Id::new("single-picture-pane-width")
+}
+
+/// Remembers the chat pane's width for this frame, so picture sizing (which
+/// runs deep inside a bubble) knows the pane it sits in.
+fn note_picture_pane(ctx: &egui::Context, pane_width: f32) {
+    ctx.data_mut(|data| data.insert_temp(picture_pane_id(), pane_width));
+}
+
+/// The lone-image box for the current pane and window, once the pane is known.
+fn single_picture_box_now(ctx: &egui::Context) -> Option<Vec2> {
+    let pane = ctx.data(|data| data.get_temp::<f32>(picture_pane_id()))?;
+    Some(single_picture_box(pane, ctx.content_rect().height()))
+}
 /// A caption never wraps narrower than this under a slim portrait picture:
 /// a tall screenshot must not squeeze its caption into a one-word column.
 const CAPTION_MIN_WRAP: f32 = 200.0;
@@ -13357,7 +13420,13 @@ fn picture(
     let radius = picture_radius(&palette, message);
     let (max_width, max_height) = match sticker {
         Some(_) => (STICKER_SIDE, STICKER_SIDE),
-        None => (width.min(PICTURE_WIDTH), PICTURE_HEIGHT),
+        None => match single_picture_box_now(ui.ctx()) {
+            // Only a message's own image grows; card pictures keep their size.
+            Some(boxed) if matches!(message.content, Content::Image { .. }) => {
+                (width.min(boxed.x), boxed.y)
+            }
+            _ => (width.min(PICTURE_WIDTH), PICTURE_HEIGHT),
+        },
     };
     if let Some(path) = &media.path {
         // Phones often leave a sticker's animated flag out, so a downloaded
@@ -15755,6 +15824,66 @@ mod tests {
                 assert!(!piece.shrink(0.5).intersects(*other));
             }
         }
+    }
+
+    #[test]
+    fn a_lone_image_fits_the_pane_and_window_box() {
+        let fit = |pane: f32, height: f32, w: f32, h: f32| {
+            let boxed = single_picture_box(pane, height);
+            fit_picture(w, h, boxed.x.min(560.0), boxed.y)
+        };
+        let close = |size: Vec2, w: f32, h: f32| {
+            assert!(
+                (size.x - w).abs() < 1.0 && (size.y - h).abs() < 1.0,
+                "{size:?} vs {w}x{h}"
+            );
+        };
+        // Wide window 1000x800: box 560 x 416.
+        close(fit(1000.0, 800.0, 4800.0, 3200.0), 560.0, 373.0);
+        close(fit(1000.0, 800.0, 3000.0, 3000.0), 416.0, 416.0);
+        close(fit(1000.0, 800.0, 3000.0, 4000.0), 312.0, 416.0);
+        close(fit(1000.0, 800.0, 2700.0, 4800.0), 234.0, 416.0);
+        // Laptop 900x650: box 489 x 326 (no portrait floor).
+        close(fit(900.0, 650.0, 4800.0, 3200.0), 489.0, 326.0);
+        close(fit(900.0, 650.0, 3000.0, 4000.0), 244.0, 326.0);
+        // Narrow 500x700: box 325 x 356.
+        close(fit(500.0, 700.0, 4800.0, 3200.0), 325.0, 217.0);
+        close(fit(500.0, 700.0, 2700.0, 4800.0), 200.0, 356.0);
+    }
+
+    #[test]
+    fn a_lone_image_never_upscales_and_keeps_the_picture_minimums() {
+        let boxed = single_picture_box(1000.0, 800.0);
+        let small = fit_picture(200.0, 150.0, boxed.x, boxed.y);
+        assert_eq!(small, vec2(200.0, 150.0));
+        let tiny = fit_picture(40.0, 40.0, boxed.x, boxed.y);
+        assert!(tiny.x >= 40.0 && tiny.y >= 90.0);
+        // A very short window still leaves a usable box.
+        assert!(single_picture_box(1000.0, 100.0).y >= 120.0);
+    }
+
+    #[test]
+    fn a_lone_image_bubble_and_caption_wrap_follow_the_new_width() {
+        let mut source = media(Some(4800), Some(3200));
+        source.album = None;
+        let row = message(Content::Image {
+            caption: None,
+            media: source,
+            motion: None,
+        });
+        let boxed = single_picture_box(1000.0, 800.0);
+        assert_eq!(
+            natural_content_width_in(&row, 540.0, None, Some(boxed)),
+            Some(540.0)
+        );
+        // The fixed 320 card width still applies without a pane box.
+        let card = natural_content_width(&row, 540.0, None).unwrap();
+        assert!((card - 320.0).abs() < 0.01, "{card}");
+        // A long caption wraps to the picture, not past it.
+        assert_eq!(
+            natural_content_width_in(&row, 540.0, Some(900.0), Some(boxed)),
+            Some(540.0)
+        );
     }
 
     #[test]

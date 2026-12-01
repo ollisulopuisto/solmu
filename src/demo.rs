@@ -9544,7 +9544,25 @@ mod tests {
             "the failure says what happened: {texts:?}"
         );
         let retry = retry.expect("a failed transcription offers a retry");
-        frame_with(&mut app, &ctx, click(retry));
+        // Click in the 1180 by 2400 window the button was measured in. A
+        // smaller frame lays the page out differently, so the point can land
+        // on something else (a picture's height follows the window height).
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 2400.0),
+                )),
+                events: click(retry),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
         // Same as above: the applied action's effect lands on the stub's
         // recorded queue, not in app.actions.
         let recorded = until_recorded(app.transcriber.as_ref().unwrap(), "transcribe ada-voice");
@@ -27004,7 +27022,7 @@ mod bubble_detail_tests {
     /// The `bubbles` page in both Messages palettes: every message of the
     /// sample is drawn, with one top-corner tail per run as the other skins. Free emoji and bare pictures keep their own geometry.
     /// All of it fits a 1280
-    /// by 1000 window.
+    /// by 1100 window (the lone photo grows with the window height).
     #[test]
     fn messages_balloons_tail_only_the_run_head() {
         // These runs belong to one day. Near midnight a real clock puts a
@@ -27015,7 +27033,7 @@ mod bubble_detail_tests {
             zone: jiff::tz::TimeZone::UTC,
             twelve_hour: false,
         });
-        const SIZE: egui::Vec2 = egui::vec2(1280.0, 1000.0);
+        const SIZE: egui::Vec2 = egui::vec2(1280.0, 1100.0);
         let reach = crate::ui::widgets::TAIL_WIDTH;
         for page in ["bubbles,messages", "bubbles,messages-light"] {
             let mut app = app();
@@ -27107,7 +27125,7 @@ mod bubble_detail_tests {
                 .unwrap_or_else(|| panic!("{page}: {id} is drawn"));
                 assert!(
                     shown.top() >= 0.0 && shown.bottom() <= SIZE.y,
-                    "{page}: {id} is off the 1280 by 1000 window at {shown:?}"
+                    "{page}: {id} is off the 1280 by 1100 window at {shown:?}"
                 );
             }
         }
