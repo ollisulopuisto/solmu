@@ -8366,6 +8366,102 @@ mod tests {
         );
     }
 
+    /// The same click in the layouts a real conversation has: own and
+    /// incoming messages, long history scrolled to the bottom, and other
+    /// window sizes. Every case is tried so one run lists all that fail.
+    #[test]
+    fn the_copy_icon_copies_in_every_conversation_layout() {
+        let code = "print('Hello from Solmu')\nfor item in messages:\n    print(item.text)";
+        let body = format!("A code block with its Copy icon:\n```python\n{code}\n```");
+        let mut failures = Vec::new();
+        for from_me in [false, true] {
+            for history in [0_usize, 40] {
+                for (width, height) in [(1180.0_f32, 780.0_f32), (760.0, 600.0)] {
+                    let case = format!("from_me={from_me} history={history} size={width}x{height}");
+                    let mut app = app();
+                    apply_flags(&mut app, Some("code-copy-preview"));
+                    let chat = SAMPLES[0].id;
+                    let now = crate::util::now();
+                    let mut rows = Vec::new();
+                    for index in 0..history {
+                        rows.push(message(
+                            chat,
+                            &format!("history-{index}"),
+                            index % 2 == 0,
+                            now - 3600 + index as i64,
+                            Content::text("An earlier message that fills the conversation."),
+                        ));
+                    }
+                    rows.push(message(
+                        chat,
+                        "code-copy-preview",
+                        from_me,
+                        now,
+                        Content::Text {
+                            text: body.clone(),
+                            preview: None,
+                        },
+                    ));
+                    app.conversations.entry(chat.into()).or_default().messages = rows;
+                    let ctx = egui::Context::default();
+                    app.attach(&ctx);
+                    let run = |app: &mut App, events: Vec<egui::Event>| {
+                        let mut out = ctx.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(width, height),
+                                )),
+                                events,
+                                ..Default::default()
+                            },
+                            |ui| {
+                                let ctx = ui.ctx().clone();
+                                app.background_frame(&ctx);
+                                app.frame_ui(ui);
+                            },
+                        );
+                        out.textures_delta.clear();
+                        out.platform_output.commands
+                    };
+                    for _ in 0..12 {
+                        run(&mut app, Vec::new());
+                    }
+                    let Some(button) = ctx.data(|data| {
+                        data.get_temp::<egui::Rect>(egui::Id::new("code-copy-button-rect"))
+                    }) else {
+                        failures.push(format!("{case}: no Copy icon drawn"));
+                        continue;
+                    };
+                    if button.min.y < 0.0 || button.max.y > height {
+                        failures.push(format!("{case}: icon off screen {button:?}"));
+                        continue;
+                    }
+                    let press = |pressed| egui::Event::PointerButton {
+                        pos: button.center(),
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    };
+                    run(&mut app, vec![egui::Event::PointerMoved(button.center())]);
+                    run(&mut app, vec![press(true)]);
+                    let commands = run(&mut app, vec![press(false)]);
+                    let copied: Vec<&str> = commands
+                        .iter()
+                        .filter_map(|command| match command {
+                            egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect();
+                    if copied != [code] {
+                        failures.push(format!("{case}: copied {copied:?}"));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "copy icon failures:\n{}", failures.join("\n"));
+    }
+
     #[test]
     fn interactive_lists_copy_codes_and_unavailable_actions_use_the_correct_paths() {
         let mut app = app();
