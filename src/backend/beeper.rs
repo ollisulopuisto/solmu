@@ -1105,6 +1105,58 @@ fn upload_stopped(cancel: Option<&std::sync::atomic::AtomicBool>) -> bool {
     cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))
 }
 
+/// A multipart/form-data body for `POST /v1/assets/upload`: the optional
+/// `fileName` and `mimeType` fields, then the file's raw bytes. Returns the
+/// boundary with the body. The boundary is chosen so it does not occur in the
+/// file.
+fn multipart_upload_body(bytes: &[u8], filename: &str, mime: Option<&str>) -> (String, Vec<u8>) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    let mut boundary;
+    loop {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        boundary = format!("solmu-{seed:016x}-{n:08x}-{}", std::process::id());
+        if !bytes
+            .windows(boundary.len())
+            .any(|window| window == boundary.as_bytes())
+        {
+            break;
+        }
+    }
+    // The file name sits in a quoted header value: no quotes, backslashes or
+    // line breaks. The server reads the exact name from the `fileName` field.
+    let header_name: String = filename
+        .chars()
+        .map(|c| if matches!(c, '"' | '\\' | '\r' | '\n') { '_' } else { c })
+        .collect();
+    let mut body = Vec::with_capacity(bytes.len() + 512);
+    let mut field = |name: &str, value: &str| {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
+        );
+    };
+    field("fileName", &filename.replace(['\r', '\n'], " "));
+    if let Some(mime) = mime {
+        field("mimeType", mime);
+    }
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{header_name}\"\r\nContent-Type: {}\r\n\r\n",
+            mime.unwrap_or("application/octet-stream")
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    (boundary, body)
+}
+
 fn read_attachment_bounded(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, String> {
     let file = std::fs::File::open(path).map_err(|_| "Attachment could not be opened")?;
     let metadata = file
@@ -2074,7 +2126,6 @@ impl Api {
                     dirs,
                     true,
                 )?;
-                use base64::Engine;
                 let bytes = read_attachment_bounded(&path, 32 * 1024 * 1024)?;
                 let filename = message
                     .attachments
@@ -2082,10 +2133,9 @@ impl Api {
                     .and_then(|a| a.file_name.as_deref())
                     .filter(|name| !name.is_empty())
                     .unwrap_or("attachment");
-                let response = self.http.post(format!("{}/v1/assets/upload/base64", self.base_url))
-                    .header(reqwest::header::CONTENT_TYPE, "application/json")
-                    .body(serde_json::json!({"content": base64::engine::general_purpose::STANDARD.encode(bytes), "fileName": filename}).to_string())
-                    .send().map_err(|_| "Asset upload failed; message was not submitted")?;
+                let response = self
+                    .upload_asset(bytes, filename, None)
+                    .map_err(|_| "Asset upload failed; message was not submitted")?;
                 if !response.status().is_success() {
                     return Err(format!(
                         "Asset upload returned {}; message was not submitted",
@@ -2229,6 +2279,47 @@ impl Api {
         self.send_attachment_tracked(chat, path, kind, caption, reply, cancel, None, None)
     }
 
+    /// Uploads a file and returns the server's response.
+    ///
+    /// The file goes up as multipart form data with its raw bytes. The base64
+    /// JSON endpoint inflates a file by a third and Beeper Server answers 413
+    /// above roughly 10 MB of JSON, while multipart takes files up to 500 MB.
+    /// A server too old to have the multipart endpoint answers 404 or 405;
+    /// only then is the base64 JSON endpoint tried.
+    fn upload_asset(
+        &self,
+        bytes: Vec<u8>,
+        filename: &str,
+        mime: Option<&str>,
+    ) -> Result<reqwest::blocking::Response, reqwest::Error> {
+        let (boundary, body) = multipart_upload_body(&bytes, filename, mime);
+        let response = self
+            .http
+            .post(format!("{}/v1/assets/upload", self.base_url))
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(body)
+            .send()?;
+        if !matches!(response.status().as_u16(), 404 | 405) {
+            return Ok(response);
+        }
+        use base64::Engine;
+        let mut json = serde_json::json!({
+            "content": base64::engine::general_purpose::STANDARD.encode(bytes),
+            "fileName": filename,
+        });
+        if let Some(mime) = mime {
+            json["mimeType"] = mime.into();
+        }
+        self.http
+            .post(format!("{}/v1/assets/upload/base64", self.base_url))
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(json.to_string())
+            .send()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn send_attachment_tracked(
         &self,
@@ -2247,7 +2338,6 @@ impl Api {
         if self.read_only {
             return Err("Beeper read-only mode: no changes were sent".into());
         }
-        use base64::Engine;
         // Read the opened file through a bound, including if it grows during
         // reading. Checking its earlier path metadata does not bound allocation.
         let bytes = read_attachment_bounded(path, 32 * 1024 * 1024)?;
@@ -2255,21 +2345,14 @@ impl Api {
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("attachment");
-        let mut body = serde_json::json!({ "content": base64::engine::general_purpose::STANDARD.encode(bytes), "fileName": filename });
         // Our recorded clips are known Ogg/Opus, not arbitrary Ogg audio.
         // WhatsApp voice capabilities distinguish this from generic audio/ogg.
-        if matches!(kind, Attachment::Voice(_)) {
-            body["mimeType"] = "audio/ogg; codecs=opus".into();
-        }
+        let mime = matches!(kind, Attachment::Voice(_)).then_some("audio/ogg; codecs=opus");
         if upload_stopped(cancel) {
             return Err("Upload worker stopped; message was not submitted".into());
         }
         let response = self
-            .http
-            .post(format!("{}/v1/assets/upload/base64", self.base_url))
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(body.to_string())
-            .send()
+            .upload_asset(bytes, filename, mime)
             .map_err(|_| "Attachment upload failed; message was not submitted")?;
         if !response.status().is_success() {
             return Err(format!(
@@ -8001,7 +8084,7 @@ mod tests {
                     r#"{"id":"target","accountID":"signal"}"#.into(),
                 ),
                 (
-                    "POST /v1/assets/upload/base64 ",
+                    "POST /v1/assets/upload ",
                     upload_status,
                     r#"{"uploadID":"asset"}"#.into(),
                 ),
@@ -8054,7 +8137,7 @@ mod tests {
                     r#"{"id":"target","accountID":"signal"}"#.into(),
                 ),
                 (
-                    "POST /v1/assets/upload/base64 ",
+                    "POST /v1/assets/upload ",
                     200,
                     r#"{"uploadID":"asset"}"#.into(),
                 ),
@@ -8366,7 +8449,7 @@ mod tests {
                 "second attachment".into(),
             ),
             (
-                "POST /v1/assets/upload/base64 ",
+                "POST /v1/assets/upload ",
                 200,
                 r#"{"uploadID":"uploaded-second"}"#.into(),
             ),
@@ -8436,7 +8519,7 @@ mod tests {
                 "third attachment".into(),
             ),
             (
-                "POST /v1/assets/upload/base64 ",
+                "POST /v1/assets/upload ",
                 200,
                 r#"{"uploadID":"uploaded-third"}"#.into(),
             ),
@@ -13156,7 +13239,7 @@ mod tests {
                     let length = stream.read(&mut buffer).unwrap();
                     let request = String::from_utf8_lossy(&buffer[..length]);
                     let path = request.split_whitespace().nth(1).unwrap_or("");
-                    let body = if path.contains("/assets/upload/base64") {
+                    let body = if path.contains("/assets/upload") {
                         media2.store(true, Ordering::Relaxed);
                         std::thread::sleep(Duration::from_secs(2));
                         r#"{"uploadID":"slow-upload"}"#
@@ -13306,8 +13389,8 @@ mod tests {
                 let length = stream.read(&mut buffer).unwrap();
                 let request = String::from_utf8_lossy(&buffer[..length]);
                 let body = if index == 0 {
-                    assert!(request.starts_with("POST /v1/assets/upload/base64 "));
-                    assert!(request.contains("aGVsbG8="));
+                    assert!(request.starts_with("POST /v1/assets/upload "));
+                    assert!(request.contains("\r\n\r\nhello\r\n"));
                     r#"{"uploadID":"upload-one"}"#
                 } else {
                     assert!(request.starts_with("POST /v1/chats/work-account-chat/messages "));
@@ -13426,6 +13509,73 @@ mod tests {
         worker.join().unwrap();
     }
 
+    /// A server without the multipart endpoint (404 or 405) still gets the
+    /// file through the base64 JSON endpoint.
+    #[test]
+    fn a_server_without_the_multipart_endpoint_gets_the_base64_upload() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            for index in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buffer = [0u8; 8192];
+                let length = stream.read(&mut buffer).unwrap();
+                let request = String::from_utf8_lossy(&buffer[..length]);
+                let (status, body) = match index {
+                    0 => {
+                        assert!(request.starts_with("POST /v1/assets/upload "));
+                        ("404 Not Found", "{}")
+                    }
+                    1 => {
+                        assert!(request.starts_with("POST /v1/assets/upload/base64 "));
+                        assert!(request.contains("aGVsbG8="));
+                        ("200 OK", r#"{"uploadID":"upload-fallback"}"#)
+                    }
+                    _ => {
+                        assert!(request.starts_with("POST /v1/chats/chat/messages "));
+                        assert!(request.contains("upload-fallback"));
+                        (
+                            "200 OK",
+                            r#"{"pendingMessageID":"pending-fallback","chatID":"chat"}"#,
+                        )
+                    }
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+            }
+        });
+        let api = Api::new(&BeeperConfig {
+            base_url: base,
+            token: "test".into(),
+        })
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hello.txt");
+        std::fs::write(&path, b"hello").unwrap();
+        api.send_file("chat", &path, true, None).unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn the_multipart_body_keeps_the_name_safe_and_the_boundary_out_of_the_file() {
+        let (boundary, body) =
+            multipart_upload_body(b"data", "a\"b\r\nc.txt", Some("audio/ogg; codecs=opus"));
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.contains("filename=\"a_b__c.txt\""));
+        assert!(text.contains("name=\"fileName\"\r\n\r\na\"b  c.txt\r\n"));
+        assert!(text.contains("name=\"mimeType\"\r\n\r\naudio/ogg; codecs=opus\r\n"));
+        assert!(text.ends_with(&format!("\r\n--{boundary}--\r\n")));
+        // Each upload gets its own boundary.
+        let (first, _) = multipart_upload_body(b"", "x", None);
+        let (second, _) = multipart_upload_body(first.as_bytes(), "x", None);
+        assert_ne!(first, second);
+    }
+
     #[test]
     fn attachment_send_omits_the_text_field_without_a_caption() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -13437,7 +13587,7 @@ mod tests {
                 let length = stream.read(&mut buffer).unwrap();
                 let request = String::from_utf8_lossy(&buffer[..length]);
                 let body = if index == 0 {
-                    assert!(request.starts_with("POST /v1/assets/upload/base64 "));
+                    assert!(request.starts_with("POST /v1/assets/upload "));
                     r#"{"uploadID":"upload-no-caption"}"#
                 } else {
                     assert!(request.starts_with("POST /v1/chats/chat/messages "));
