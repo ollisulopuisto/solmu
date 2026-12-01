@@ -15713,7 +15713,9 @@ mod tests {
         let pieces = outline_clip_pieces(bounds, outline, &[chip]);
         let zone = chip.expand(HOVER_OUTLINE_CHIP_GAP);
         assert!(
-            pieces.iter().all(|piece| !piece.intersects(zone.shrink(0.5))),
+            pieces
+                .iter()
+                .all(|piece| !piece.intersects(zone.shrink(0.5))),
             "no stroke piece may reach into the chip's zone"
         );
         // The bottom edge ends 8px before the chip.
