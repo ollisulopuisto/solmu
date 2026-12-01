@@ -6694,6 +6694,14 @@ fn bubble(
                                 })
                             })
                         });
+                        eprintln!(
+                            "SEAMDBG beside check {}: pass={} left={} overlay_left={} width={} chip={chip:?}",
+                            last.id,
+                            ui.ctx().cumulative_pass_nr(),
+                            left,
+                            overlay.left(),
+                            width,
+                        );
                         if let Some(chip) = chip
                             && overlay.left() - left >= width + REACTION_FOOTER_GAP
                         {
