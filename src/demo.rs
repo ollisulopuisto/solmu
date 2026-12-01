@@ -9544,7 +9544,25 @@ mod tests {
             "the failure says what happened: {texts:?}"
         );
         let retry = retry.expect("a failed transcription offers a retry");
-        frame_with(&mut app, &ctx, click(retry));
+        // Click in the 1180 by 2400 window the button was measured in. A
+        // smaller frame lays the page out differently, so the point can land
+        // on something else (a picture's height follows the window height).
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 2400.0),
+                )),
+                events: click(retry),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
         // Same as above: the applied action's effect lands on the stub's
         // recorded queue, not in app.actions.
         let recorded = until_recorded(app.transcriber.as_ref().unwrap(), "transcribe ada-voice");
