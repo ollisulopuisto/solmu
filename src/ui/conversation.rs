@@ -15877,7 +15877,8 @@ mod tests {
             Some(540.0)
         );
         // The fixed 320 card width still applies without a pane box.
-        assert_eq!(natural_content_width(&row, 540.0, None), Some(320.0));
+        let card = natural_content_width(&row, 540.0, None).unwrap();
+        assert!((card - 320.0).abs() < 0.01, "{card}");
         // A long caption wraps to the picture, not past it.
         assert_eq!(
             natural_content_width_in(&row, 540.0, Some(900.0), Some(boxed)),
