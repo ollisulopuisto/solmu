@@ -3286,6 +3286,23 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     }]);
                 }
             }
+            "scheduled-sent" => {
+                app.composer.clear();
+                if let Some(chat) = app.open_chat.clone() {
+                    let own = app.conversations.get(&chat)
+                        .and_then(|conversation| conversation.messages.iter().find(|message| message.from_me));
+                    if let Some(own) = own {
+                        let mut item = crate::scheduler::ScheduledMessage::new(
+                            "demo-scheduled-sent".into(), app.account().id.0.clone(),
+                            chat, "Synthetic scheduled preview".into(), None, own.timestamp, 0,
+                        );
+                        item.state = crate::scheduler::State::Sent;
+                        item.sent_message_id = Some(own.id.clone());
+                        app.scheduled_messages = Some(vec![item]);
+                        app.scheduled_requested = true;
+                    }
+                }
+            }
             "short-chat" => short_chat_sample(app),
             "chat-menu" => app.open_chat_menu = Some(app.chats[0].id.clone()),
             // Reply later / Read later: flagged rows carry the clock and

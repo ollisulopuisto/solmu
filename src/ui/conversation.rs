@@ -3285,6 +3285,7 @@ pub(crate) fn reply_strip_id() -> egui::Id {
 
 /// App data needed while drawing a checked-out conversation.
 struct View<'a> {
+    scheduled: Option<&'a [crate::scheduler::ScheduledMessage]>,
     pending_media: Option<&'a HashMap<String, crate::pending_media::Record>>,
     /// Bubble owning link context menus, including album/carousel children.
     link_menu_owner: Option<egui::Id>,
@@ -3775,6 +3776,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             .map(str::to_owned)
             .collect();
     let view = View {
+        scheduled: app.scheduled_messages.as_deref(),
         pending_media: Some(&app.pending_media),
         link_menu_owner: None,
         sender_hue: None,
@@ -6683,7 +6685,7 @@ fn bubble(
                         body.rect.left()
                     };
                     let mut metadata_width =
-                        footer_width(ui, view.locale, last, starred, pinned, saved);
+                        footer_width(ui, view.locale, last, starred, pinned, saved) + scheduled_mark_width(view, last);
                     if !view.show_timestamp {
                         metadata_width -= clock_width(ui, view.locale, last);
                     }
@@ -6702,7 +6704,7 @@ fn bubble(
                             ui.spacing_mut().item_spacing.x = 5.0;
                             if metadata {
                                 let mut width =
-                                    footer_width(ui, view.locale, last, starred, pinned, saved);
+                                    footer_width(ui, view.locale, last, starred, pinned, saved) + scheduled_mark_width(view, last);
                                 if !view.show_timestamp {
                                     width -= clock_width(ui, view.locale, last);
                                 }
@@ -9094,6 +9096,28 @@ fn clock_width(ui: &egui::Ui, _locale: crate::i18n::Locale, message: &Message) -
         .x
 }
 
+/// Match only the scheduler's acknowledged identity in this account/chat.
+fn scheduled_sent(
+    items: &[crate::scheduler::ScheduledMessage],
+    account: &str,
+    message: &Message,
+) -> bool {
+    message.from_me && items.iter().any(|item| {
+        item.state == crate::scheduler::State::Sent
+            && item.account_id == account
+            && item.chat_id == message.chat
+            && item.sent_message_id.as_deref() == Some(message.id.as_str())
+    })
+}
+
+fn scheduled_mark_width(view: &View<'_>, message: &Message) -> f32 {
+    if view.scheduled.is_some_and(|items| scheduled_sent(items, view.transcription_account, message)) {
+        FOOTER_MARK_SLOT
+    } else {
+        0.0
+    }
+}
+
 /// Width of the message footer, including the room its marks take.
 fn footer_width(
     ui: &egui::Ui,
@@ -9306,7 +9330,8 @@ fn footer(
         && !matches!(status, Delivery::None | Delivery::Unknown)
         && (!view.hide_grouped_status || not_sent(message));
     let tick_width = if has_tick { 19.0 } else { 0.0 };
-    let width = time.size().x
+    let scheduled_width = scheduled_mark_width(view, message);
+    let width = scheduled_width + time.size().x
         + edited.as_ref().map_or(0.0, |galley| galley.size().x + 4.0)
         + failed.as_ref().map_or(0.0, |galley| galley.size().x + 6.0)
         + tick_width;
@@ -9347,6 +9372,16 @@ fn footer(
         rect.center().y - 7.5..=rect.center().y + 7.5,
     );
     status_opens_info(ui, view, message, status, actions);
+    if scheduled_width > 0.0 {
+        x -= scheduled_width;
+        let mark = Rect::from_center_size(
+            pos2(x + FOOTER_MARK / 2.0, rect.center().y),
+            Vec2::splat(FOOTER_MARK),
+        );
+        theme::paint_icon(ui, Icon::Clock, mark, FOOTER_MARK, palette.secondary);
+        ui.interact(mark, ui.id().with(("scheduled-sent", &message.id)), Sense::hover())
+            .on_hover_text(crate::i18n::gettext(view.locale, "Sent on a schedule"));
+    }
     if pinned {
         // Left of the clock, in the room `footer_width` counted for it.
         x -= FOOTER_MARK_SLOT;
@@ -9684,6 +9719,7 @@ pub(crate) fn list_menu(
             .map(str::to_owned)
             .collect();
     let view = View {
+        scheduled: app.scheduled_messages.as_deref(),
         pending_media: None,
         link_menu_owner: None,
         editing: None,
@@ -9788,6 +9824,7 @@ pub(crate) fn linked_bubble(
             .map(str::to_owned)
             .collect();
     let view = View {
+        scheduled: app.scheduled_messages.as_deref(),
         pending_media: Some(&app.pending_media),
         link_menu_owner: None,
         editing: app
@@ -14947,6 +14984,29 @@ fn chat_of(chat: &ChatId) -> &str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scheduled_mark_requires_sent_identity_account_chat_and_outgoing() {
+        let mut msg = message(Content::text("Synthetic scheduled message"));
+        msg.from_me = true;
+        let mut item = crate::scheduler::ScheduledMessage::new(
+            "schedule".into(), "account".into(), msg.chat.clone(),
+            "Different text does not matter".into(), None, 1, 0,
+        );
+        item.sent_message_id = Some(msg.id.clone());
+        assert!(!super::scheduled_sent(&[item.clone()], "account", &msg));
+        item.state = crate::scheduler::State::Sent;
+        assert!(super::scheduled_sent(&[item.clone()], "account", &msg));
+        assert!(!super::scheduled_sent(&[item.clone()], "other", &msg));
+        let mut other = msg.clone();
+        other.chat.push_str("-other");
+        assert!(!super::scheduled_sent(&[item.clone()], "account", &other));
+        other = msg.clone();
+        other.id.push_str("-other");
+        assert!(!super::scheduled_sent(&[item.clone()], "account", &other));
+        msg.from_me = false;
+        assert!(!super::scheduled_sent(&[item], "account", &msg));
+    }
+
     use super::*;
     #[test]
     fn command_control_grid_digit_works_while_composer_has_focus() {
@@ -19035,6 +19095,7 @@ mod tests {
         let avatars = HashMap::new();
         let keyboard_navigation = std::cell::Cell::new(false);
         let view = View {
+            scheduled: None,
             pending_media: None,
             link_menu_owner: None,
             editing: None,
