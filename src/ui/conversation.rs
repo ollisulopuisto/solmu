@@ -15069,6 +15069,78 @@ mod tests {
         });
     }
     #[test]
+    fn pressing_the_grid_modifiers_before_the_digit_keeps_the_grid_open() {
+        with_still_view(|view| {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut app, _events) =
+                App::headless(crate::paths::AppDirs::under(dir.path()), Default::default());
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let id = egui::Id::new("modifier-grid");
+            let message = crate::archive::tests::message(&view.chat.id, "modifier-grid", 0, false);
+            let chord = egui::Modifiers {
+                ctrl: true,
+                mac_cmd: true,
+                command: true,
+                ..egui::Modifiers::NONE
+            };
+            for step in 0..6 {
+                let events = match step {
+                    5 => vec![egui::Event::Key {
+                        key: Key::Num1,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: chord,
+                    }],
+                    // Ctrl and Cmd go down first, with no other key yet.
+                    3 => vec![egui::Event::ModifiersChanged(chord)],
+                    4 => Vec::new(),
+                    _ => vec![egui::Event::PointerMoved(pos2(120., 110.))],
+                };
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        time: Some(ctx.input(|input| input.time) + 0.2),
+                        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(640., 640.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        if step >= 3 {
+                            assert!(
+                                hover_grid_open(&ctx),
+                                "the grid is still open at step {step}"
+                            );
+                            hover_grid_keyboard(&mut app, &ctx);
+                        } else {
+                            let bubble = ui.interact(
+                                Rect::from_min_size(pos2(80., 80.), vec2(160., 70.)),
+                                id,
+                                Sense::click(),
+                            );
+                            grouped_hover_actions(ui, view, &message, &bubble, &mut Vec::new());
+                            finish_hover_grid(&ctx, &mut Vec::new());
+                            ctx.data_mut(|d| {
+                                if let Some(mut snap) =
+                                    d.get_temp::<HoverSnapshot>(hover_snapshot_id())
+                                {
+                                    snap.open_chat = app.open_chat.clone();
+                                    snap.account = app.account().id.0.clone();
+                                    d.insert_temp(hover_snapshot_id(), snap);
+                                }
+                            });
+                        }
+                    },
+                );
+                out.textures_delta.clear();
+            }
+            assert!(
+                matches!(app.actions.as_slice(), [Action::React { message, .. }] if message == "modifier-grid"),
+                "the chord reacts after the modifiers were held first"
+            );
+        });
+    }
+    #[test]
     fn pointer_grid_yields_composer_text_and_digit_events() {
         with_still_view(|view| {
             let dir = tempfile::tempdir().unwrap();
