@@ -2354,3 +2354,6 @@ Owner picked sketch C (WhatsApp 23:55, relayed by the coordinator): a dotted ste
 ## 2026-12-01: scheduler control responsiveness (#548)
 
 Regression-first CI on b80de73 reproduced an idle scheduler HTTP timeout on macOS after its first delivery tick (run 46589644117, test scheduler_http). Keep the delivery deadline separate from a 50ms listener poll. Authentication, serialization, queue durability and send cadence remain unchanged. Blocking upstream API calls and slow clients still serialize; no live service or queue changed. Fresh CI required after this fix.
+## 2026-12-01: delivered scheduled mark (#552)
+
+Owner approved a clock beside the timestamp for sent scheduled messages. Match queue Sent state, acknowledged message ID, chat and local account; never infer from text/time. Thread/ordinary views share the marker. Reserve a metadata slot and preserve ticks. Identity-negative regression and demo fixture added. No DB/schema change, no queue writes. Missing queue history or pending/final ID mismatch means no mark; no heuristic backfill. Own adversarial source review before push; native/format/compile pending CI.
