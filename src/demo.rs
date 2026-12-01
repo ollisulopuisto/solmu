@@ -15201,9 +15201,35 @@ mod tests {
             })
             .expect("the tile was drawn")
         };
-        assert!(tile("album-0").left() < tile("album-1").left());
-        assert!(tile("album-2").left() < tile("album-3").left());
-        assert!(tile("album-1").bottom() <= tile("album-2").top());
+        // Rows are masonry rows now, so the split between rows depends on the
+        // pictures. Reading order holds either way: the next member is to the
+        // right in the same row, or starts below the previous one.
+        let ids = ["album-0", "album-1", "album-2", "album-3"];
+        let mut wrapped = false;
+        for pair in ids.windows(2) {
+            let (before, after) = (tile(pair[0]), tile(pair[1]));
+            let same_row = (before.top() - after.top()).abs() < 1.0;
+            if same_row {
+                assert!(
+                    before.right() <= after.left(),
+                    "{} then {} in one row",
+                    pair[0],
+                    pair[1]
+                );
+            } else {
+                wrapped = true;
+                assert!(
+                    before.bottom() <= after.top(),
+                    "{} then {} on the next row",
+                    pair[0],
+                    pair[1]
+                );
+            }
+        }
+        assert!(
+            tile("album-0").left() < tile("album-1").left() || wrapped,
+            "an own album still reads left to right"
+        );
     }
 
     /// A reaction to a later member shows under the album row, which

@@ -11854,6 +11854,9 @@ fn album_aspect(message: &Message) -> f32 {
     }
 }
 
+/// One candidate split: overflow in whole points, picture area, rows.
+type AlbumChoice = (i32, f32, Vec<(usize, f32)>);
+
 /// Rows of a masonry album as `(photos in the row, row height)`, in reading
 /// order. Each row is scaled so its photos and gaps fill `width`, capped at
 /// [`ALBUM_ROW_MAX`]. A tile is never under [`ALBUM_MIN_SIDE`] on its short
@@ -11914,9 +11917,9 @@ fn album_layout(aspects: &[f32], width: f32, budget: f32) -> Vec<(usize, f32)> {
             }
         }
     }
-    let mut chosen: Option<(i32, f32, Vec<(usize, f32)>)> = None;
-    for k in 1..=kmax {
-        if !best[k][n].is_finite() {
+    let mut chosen: Option<AlbumChoice> = None;
+    for (k, costs) in best.iter().enumerate().take(kmax + 1).skip(1) {
+        if !costs[n].is_finite() {
             continue;
         }
         let mut bounds = vec![n];
