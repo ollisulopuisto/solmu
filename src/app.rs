@@ -11499,6 +11499,9 @@ impl App {
                     });
                     self.dialog = Some(Dialog::JoinGroup);
                     self.backend.send(Command::PreviewInvite(code));
+                } else if let Some(request) = crate::target::parse(&url) {
+                    // A WhatsApp send link in a message opens that chat here.
+                    self.apply(Action::OpenWhatsApp(request), ctx);
                 } else if let Some(url) = crate::safety::external_url(&url) {
                     ctx.open_url(egui::OpenUrl::new_tab(url));
                 } else {
