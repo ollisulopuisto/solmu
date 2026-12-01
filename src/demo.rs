@@ -8459,7 +8459,11 @@ mod tests {
                 }
             }
         }
-        assert!(failures.is_empty(), "copy icon failures:\n{}", failures.join("\n"));
+        assert!(
+            failures.is_empty(),
+            "copy icon failures:\n{}",
+            failures.join("\n")
+        );
     }
 
     #[test]
