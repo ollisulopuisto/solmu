@@ -5732,7 +5732,21 @@ pub(crate) fn hover_grid_keyboard(app: &mut App, ctx: &egui::Context) -> bool {
                 .iter()
                 .any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut))
     });
-    if native_command && !grid_chord {
+    // Holding Ctrl or Cmd alone is the start of a grid chord, so only a
+    // command that actually acts ends the grid.
+    let command_acts = ctx.input(|i| {
+        i.pointer.primary_pressed()
+            || i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Copy
+                        | egui::Event::Cut
+                        | egui::Event::Paste(_)
+                        | egui::Event::Key { pressed: true, .. }
+                )
+            })
+    });
+    if native_command && !grid_chord && command_acts {
         if ctx.input(|i| i.pointer.primary_pressed())
             && let Some(pos) = ctx.input(|i| i.pointer.interact_pos())
         {
