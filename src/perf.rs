@@ -149,8 +149,14 @@ mod tests {
             Shutdown,
         }
         assert_eq!(kind_of(&Sample::Shutdown), "Shutdown");
-        let secret = "private message text".repeat(50_000);
-        let kind = kind_of(&Sample::SendText { text: secret });
+        let sample = Sample::SendText {
+            text: "private message text".repeat(50_000),
+        };
+        let Sample::SendText { text } = &sample else {
+            unreachable!("built as SendText above")
+        };
+        assert!(text.len() > 1_000_000, "the payload must be large");
+        let kind = kind_of(&sample);
         assert_eq!(kind, "SendText");
         assert!(!kind.contains("private"));
     }
