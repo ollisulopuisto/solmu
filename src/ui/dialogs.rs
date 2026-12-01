@@ -42,8 +42,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::Palette => 480.0,
                 Dialog::JumpToChat => 480.0,
                 Dialog::WhatsNew => 480.0,
-                Dialog::SendLater => 460.0,
-                Dialog::ScheduledList => 480.0,
+                Dialog::SendLater => 520.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(240.0)),
+                Dialog::ScheduledList => 620.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(240.0)),
                 Dialog::TranscriptionLanguage { .. } => 380.0,
                 Dialog::UnlockLockedChats | Dialog::ConfirmLockChat(_) => 380.0,
                 Dialog::ConfirmDeleteChat(_) | Dialog::JoinGroup | Dialog::ConfirmStartOver => {
@@ -2607,24 +2607,53 @@ mod deletion_count_tests {
 /// while Solmu is closed.
 fn send_later(app: &mut App, ui: &mut egui::Ui) {
     title(ui, app, &crate::i18n::gettext(app.locale, "Send Later"));
-    ui.label(
-        "The scheduler service sends the message at the chosen time, even while Solmu is closed. Times are this device's local time.",
-    );
-    ui.add_space(6.0);
-
+    let recipient = app.send_later_chat.as_deref().and_then(|id| app.chat(id));
+    if let Some(chat) = recipient {
+        ui.label(egui::RichText::new(schedule_recipient(chat)).size(18.0).strong());
+    }
+    ui.add(egui::Label::new(preview_text(&app.composer)).truncate());
+    ui.add_space(12.0);
+    ui.label(egui::RichText::new(crate::i18n::gettext(app.locale, "When")).size(20.0).strong());
     let now = jiff::Zoned::now();
     let mut chosen: Option<i64> = None;
-    super::send_later::calendar(app, ui);
-
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.label("Date (YYYY-MM-DD):");
-        ui.add(egui::TextEdit::singleline(&mut app.send_later_date).desired_width(110.0));
-        ui.label("Time (HH:MM):");
-        ui.add(egui::TextEdit::singleline(&mut app.send_later_time).desired_width(70.0));
-    });
+    egui::Grid::new("send-later-fields")
+        .num_columns(2)
+        .spacing([20.0, 6.0])
+        .show(ui, |ui| {
+            let date_width = (ui.available_width() - 130.0).clamp(100.0, 300.0);
+            ui.label(crate::i18n::gettext(app.locale, "Date"));
+            ui.label(crate::i18n::gettext(app.locale, "Time"));
+            ui.end_row();
+            ui.add(egui::TextEdit::singleline(&mut app.send_later_date).desired_width(date_width));
+            ui.add(egui::TextEdit::singleline(&mut app.send_later_time).desired_width(100.0));
+            ui.end_row();
+        });
+    egui::CollapsingHeader::new(crate::i18n::gettext(app.locale, "Choose date"))
+        .id_salt("send-later-choose-date")
+        .show(ui, |ui| super::send_later::calendar(app, ui));
+    ui.add_space(8.0);
     repeat_controls(app, ui);
-    if ui.button("Schedule at this time").clicked() {
+    ui.add_space(8.0);
+    ui.label(crate::i18n::gettext(app.locale, "Your device's local time"));
+    ui.label(egui::RichText::new(format!("{} · {}", app.send_later_date, app.send_later_time)).strong());
+    ui.separator();
+    let schedule_clicked = ui.horizontal(|ui| {
+        if ui.button(crate::i18n::gettext(app.locale, "Cancel")).clicked() {
+            if let Some(backup) = app.send_later_draft_backup.take() {
+                app.composer = backup;
+                app.reply_to = None;
+            }
+            app.send_later_replaces = None;
+            app.actions.push(Action::CloseDialog);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add_sized(
+                [ui.available_width().min(240.0), 38.0],
+                egui::Button::new(egui::RichText::new(crate::i18n::gettext(app.locale, "Schedule at this time")).color(app.palette.on_accent)).fill(app.palette.accent),
+            ).clicked()
+        }).inner
+    }).inner;
+    if schedule_clicked {
         let date = app.send_later_date.trim().parse::<jiff::civil::Date>();
         let time = app.send_later_time.trim().parse::<jiff::civil::Time>();
         enum Due {
@@ -2689,23 +2718,12 @@ fn send_later(app: &mut App, ui: &mut egui::Ui) {
         ui.colored_label(app.palette.danger, error);
     }
     ui.add_space(6.0);
-    ui.label(format!("Message: {}", preview_text(&app.composer)));
-    ui.add_space(4.0);
     if app.send_later_replaces.is_some() {
         ui.label(egui::RichText::new(
             "Editing a queued message: the original stays queued until this replacement is scheduled.",
         ));
     }
-    ui.horizontal(|ui| {
-        if ui.button("Cancel").clicked() {
-            if let Some(backup) = app.send_later_draft_backup.take() {
-                app.composer = backup;
-                app.reply_to = None;
-            }
-            app.send_later_replaces = None;
-            app.actions.push(crate::model::Action::CloseDialog);
-        }
-    });
+
 
     if let Some(due_at) = chosen {
         match build_repeat(app, due_at) {
@@ -2896,8 +2914,16 @@ fn repeat_controls(app: &mut App, ui: &mut egui::Ui) {
     );
 }
 
+fn schedule_recipient(chat: &crate::model::Chat) -> String {
+    let network = chat.backend_network.as_deref().or(chat.network.as_deref());
+    match network {
+        Some(network) => format!("{} · {network}", chat.name),
+        None => chat.name.clone(),
+    }
+}
+
 fn preview_text(text: &str) -> String {
-    let one_line = text.replace('\n', " ");
+    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let trimmed = one_line.trim();
     let preview: String = trimmed.chars().take(80).collect();
     if trimmed.chars().count() > 80 {
@@ -2920,7 +2946,7 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
         &crate::i18n::gettext(app.locale, "Send Later queue"),
     );
     let palette = app.palette;
-    ui.label("The scheduler service sends these at their times, even while Solmu is closed.");
+    ui.label(crate::i18n::gettext(app.locale, "Your device's local time"));
     ui.add_space(6.0);
     let Some(items) = &app.scheduled_messages else {
         ui.label(egui::RichText::new(crate::i18n::gettext(
@@ -2974,29 +3000,46 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
         ui.label(if repeating_tab {
             crate::i18n::gettext(app.locale, "No repeating messages. Choose Repeat in Send Later to start one.")
         } else {
-            crate::i18n::gettext(app.locale, "Nothing scheduled. Right-click or long-press the Send button to schedule a message.")
+            crate::i18n::gettext(app.locale, "Nothing scheduled. Use Send later beside the composer to schedule a message.")
         });
         return;
     }
+    let mut previous_date = String::new();
     egui::ScrollArea::vertical()
-        .max_height(360.0)
+        .max_height((ui.ctx().content_rect().height() - 240.0).max(160.0))
         .show(ui, |ui| {
             for m in &items {
+                let date = jiff::Timestamp::from_second(m.due_at)
+                    .map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%a %d %b %Y").to_string())
+                    .unwrap_or_else(|_| "invalid time".into());
+                if date != previous_date {
+                    ui.add_space(12.0);
+                    ui.label(egui::RichText::new(&date).size(18.0).strong());
+                    previous_date = date;
+                }
                 let frame = Frame::new()
                     .stroke(Stroke::new(1.0, palette.outline))
                     .corner_radius(CornerRadius::same(theme::RADIUS))
-                    .inner_margin(Margin::same(8));
+                    .inner_margin(Margin::same(14));
                 frame.show(ui, |ui| {
                     ui.set_max_width(ui.available_width());
-                    ui.horizontal(|ui| {
+                    egui::Grid::new(("scheduled-item-summary", &m.id))
+                        .num_columns(2)
+                        .spacing([24.0, 8.0])
+                        .show(ui, |ui| {
                         let due = jiff::Timestamp::from_second(m.due_at)
                             .map(|t| {
                                 t.to_zoned(jiff::tz::TimeZone::system())
-                                    .strftime("%a %d %b %H:%M")
+                                    .strftime("%H:%M")
                                     .to_string()
                             })
                             .unwrap_or_else(|_| "invalid time".to_string());
-                        ui.label(egui::RichText::new(due).strong());
+                        ui.label(egui::RichText::new(due).size(24.0).strong());
+                        let recipient = app.chat(&m.chat_id)
+                            .map(schedule_recipient)
+                            .unwrap_or_else(|| m.chat_id.clone());
+                        ui.add(egui::Label::new(egui::RichText::new(recipient).size(18.0).strong()).truncate());
+                        ui.end_row();
                         let (state, color) = match m.state {
                             State::Scheduled => ("scheduled", palette.secondary),
                             State::Sending => ("sending…", palette.secondary),
@@ -3012,10 +3055,11 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
                             State::Sent => ("sent", egui::Color32::from_rgb(120, 200, 120)),
                             State::Cancelled => ("cancelled", palette.secondary),
                         };
-                        ui.label(egui::RichText::new(state).small().color(color));
+                        ui.label(egui::RichText::new(state).color(color));
+                        ui.add(egui::Label::new(preview_text(&m.text)).truncate());
+                        ui.end_row();
                     });
-                    let preview: String = m.text.chars().take(120).collect();
-                    ui.label(preview);
+                    ui.add_space(6.0);
                     if let Some(repeat) = &m.repeat {
                         let paused = if repeat.paused { ", paused" } else { "" };
                         ui.label(
@@ -3043,14 +3087,15 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
                                 .color(egui::Color32::from_rgb(228, 90, 80)),
                         );
                     }
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().button_padding = vec2(12.0, 8.0);
                         let is_series = m.repeat.is_some();
                         let paused = m.repeat.as_ref().is_some_and(|r| r.paused);
                         if is_series
                             && matches!(m.state, State::Scheduled | State::Failed | State::Missed)
                         {
                             if ui
-                                .small_button(crate::i18n::gettext(app.locale, "Skip next"))
+                                .button(crate::i18n::gettext(app.locale, "Skip next"))
                                 .clicked()
                             {
                                 app.actions.push(Action::ScheduledItemAction {
@@ -3064,7 +3109,7 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
                             } else {
                                 crate::i18n::gettext(app.locale, "Pause")
                             };
-                            if ui.small_button(label).clicked() {
+                            if ui.button(label).clicked() {
                                 app.actions.push(Action::ScheduledItemAction {
                                     id: m.id.clone(),
                                     action: if paused { "resume" } else { "pause" }.into(),
@@ -3079,7 +3124,7 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
                                     State::Failed | State::Missed | State::Uncertain
                                 )))
                             && ui
-                                .small_button(if is_series {
+                                .button(if is_series {
                                     crate::i18n::gettext(app.locale, "Stop series")
                                 } else {
                                     crate::i18n::gettext(app.locale, "Cancel")
@@ -3094,7 +3139,7 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
                         }
                         if matches!(m.state, State::Failed | State::Missed | State::Uncertain)
                             && ui
-                                .small_button(crate::i18n::gettext(app.locale, "Retry"))
+                                .button(crate::i18n::gettext(app.locale, "Retry"))
                                 .clicked()
                         {
                             app.actions.push(Action::ScheduledItemAction {
@@ -3109,7 +3154,7 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
                         ) {
                             if !paused
                                 && ui
-                                    .small_button(crate::i18n::gettext(app.locale, "Send now"))
+                                    .button(crate::i18n::gettext(app.locale, "Send now"))
                                     .clicked()
                             {
                                 app.actions.push(Action::ScheduledItemAction {
@@ -3119,7 +3164,7 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
                                 app.actions.push(Action::ShowDialog(Dialog::ScheduledList));
                             }
                             if ui
-                                .small_button(crate::i18n::gettext(app.locale, "Edit"))
+                                .button(crate::i18n::gettext(app.locale, "Edit"))
                                 .clicked()
                             {
                                 // Edit in the Send Later dialog. The queued
@@ -3177,4 +3222,39 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
                 ui.add_space(6.0);
             }
         });
+}
+
+#[cfg(test)]
+mod scheduling_layout_tests {
+    use super::*;
+
+    #[test]
+    fn snippets_are_single_line_unicode_safe_and_bounded() {
+        assert_eq!(preview_text("  hello\n\tworld  "), "hello world");
+        assert_eq!(preview_text(&"ä".repeat(81)), format!("{}…", "ä".repeat(80)));
+        assert_eq!(preview_text(""), "");
+    }
+
+    #[test]
+    fn scheduling_dialog_render_does_not_schedule_or_change_draft() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        app.composer = "Synthetic draft\nwith a second line".into();
+        app.send_later_date = "2030-12-01".into();
+        app.send_later_time = "09:30".into();
+        let original = app.composer.clone();
+        let ctx = egui::Context::default();
+        for repeat in [0, 2] {
+            app.send_later_repeat = repeat;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                send_later(&mut app, ui);
+            });
+            output.textures_delta.clear();
+            assert_eq!(app.composer, original);
+            assert!(!app.actions.iter().any(|action| matches!(action, Action::ScheduleSend { .. })));
+        }
+    }
 }
