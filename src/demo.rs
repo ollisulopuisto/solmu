@@ -23186,7 +23186,9 @@ mod tests {
             "the deleted text waits as an unseen auto-draft"
         );
         assert!(
-            app.draft_states[&chat].auto_draft().is_some_and(|d| !d.seen),
+            app.draft_states[&chat]
+                .auto_draft()
+                .is_some_and(|d| !d.seen),
             "the auto-draft is unseen, so the button would show its marker"
         );
         let mut output = ctx.run_ui(
