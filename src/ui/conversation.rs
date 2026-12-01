@@ -6670,8 +6670,8 @@ fn bubble(
                         reactions(&mut reaction_ui, view, member, actions);
                     }
                     // A received message's footer joins the reaction row when
-                    // the row leaves it room left of the first chip (#527,
-                    // approved sketch): it keeps the clock off a line of its
+                    // the row leaves it room left of the first chip (#527):
+                    // it keeps the clock off a line of its
                     // own. Sent messages keep their right-aligned footer below.
                     if metadata && !own && !time_over_picture(last) {
                         let left = if with_avatar {
@@ -6694,14 +6694,6 @@ fn bubble(
                                 })
                             })
                         });
-                        eprintln!(
-                            "SEAMDBG beside check {}: pass={} left={} overlay_left={} width={} chip={chip:?}",
-                            last.id,
-                            ui.ctx().cumulative_pass_nr(),
-                            left,
-                            overlay.left(),
-                            width,
-                        );
                         if let Some(chip) = chip
                             && overlay.left() - left >= width + REACTION_FOOTER_GAP
                         {
@@ -9523,7 +9515,7 @@ const GIVEN_REACTION_RADIUS: f32 = 8.0;
 /// silhouette out of the bubble it rides on (sketch R3).
 const GIVEN_REACTION_RING: f32 = 3.0;
 /// Least clearance between a footer sharing the reaction row and the
-/// first chip (approved sketch: the clock joins the row only with room).
+/// first chip (the clock joins the row only with room).
 const REACTION_FOOTER_GAP: f32 = 8.0;
 
 fn reaction_row_width(ui: &egui::Ui, view: &View<'_>, message: &Message) -> f32 {
