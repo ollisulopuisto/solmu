@@ -36793,6 +36793,30 @@ mod whatsapp_handoff_tests {
         );
     }
     #[test]
+    fn clicking_a_wa_me_link_opens_the_solmu_chat_and_prefills() {
+        for url in [
+            "https://wa.me/16508702892?text=hello%20there",
+            "whatsapp://send?phone=16508702892&text=hello%20there",
+        ] {
+            let mut app = fixture();
+            let ctx = egui::Context::default();
+            let mut output = ctx.run_ui(Default::default(), |_| {
+                app.apply(Action::OpenUrl(url.into()), &ctx);
+            });
+            output.textures_delta.clear();
+            assert!(
+                output
+                    .platform_output
+                    .commands
+                    .iter()
+                    .all(|command| !matches!(command, egui::OutputCommand::OpenUrl(_))),
+                "{url} must not go to the system"
+            );
+            assert_eq!(app.open_chat.as_deref(), Some("!real-chat"), "{url}");
+            assert_eq!(app.composer, "hello there", "{url}");
+        }
+    }
+    #[test]
     fn the_app_lock_holds_the_whole_request_for_resolution_after_unlock() {
         let mut app = fixture();
         let ctx = egui::Context::default();
