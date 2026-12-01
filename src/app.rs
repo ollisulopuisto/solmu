@@ -13960,6 +13960,14 @@ impl App {
                 self.locale = crate::i18n::resolve(choice);
                 self.mark_settings_dirty();
             }
+            Action::SetQuickReaction { slot, emoji } => {
+                self.settings.pin_quick_reaction(slot, &emoji);
+                self.mark_settings_dirty();
+            }
+            Action::MoveQuickReaction { slot, down } => {
+                self.settings.move_quick_reaction(slot, down);
+                self.mark_settings_dirty();
+            }
             Action::SetCustomTheme(filename) => {
                 if let Some(theme) = self.custom_themes.find(&filename) {
                     self.settings.custom_theme_cache = Some(theme.clone());
@@ -31016,6 +31024,39 @@ mod tests {
         app.apply(Action::MessageYourself, &ctx);
         assert!(app.open_chat.is_none());
         assert_eq!(app.dialog, Some(Dialog::UnlockLockedChats));
+    }
+
+    #[test]
+    fn pinned_quick_reactions_persist_and_do_not_change_the_learned_counts() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.apply(
+            Action::SetQuickReaction {
+                slot: 1,
+                emoji: "🦀".into(),
+            },
+            &ctx,
+        );
+        app.apply(
+            Action::MoveQuickReaction {
+                slot: 1,
+                down: true,
+            },
+            &ctx,
+        );
+        assert_eq!(app.settings.pinned_reactions, ["", "", "🦀"]);
+        assert!(app.settings.reaction_emoji.is_empty());
+        let saved = serde_json::to_string(&app.settings).unwrap();
+        let loaded: Settings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.pinned_reactions, app.settings.pinned_reactions);
+        app.apply(
+            Action::SetQuickReaction {
+                slot: 2,
+                emoji: String::new(),
+            },
+            &ctx,
+        );
+        assert!(app.settings.pinned_reactions.is_empty());
     }
 
     #[test]

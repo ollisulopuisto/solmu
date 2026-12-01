@@ -3337,6 +3337,7 @@ struct View<'a> {
     /// The reaction picker was opened from the message's context menu.
     reaction_menu: bool,
     reaction_emoji: &'a [(String, u32)],
+    pinned_reactions: &'a [String],
     keyboard_navigation: &'a std::cell::Cell<bool>,
     /// Local voice-note transcription status, when the service is set,
     /// and the account those statuses are keyed by.
@@ -3829,6 +3830,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         // it; the other view renders the same bubble without claiming it.
         reaction_menu: app.reaction_beside_menu && claims_reaction(app.reaction_from_thread, false),
         reaction_emoji: &app.settings.reaction_emoji,
+        pinned_reactions: &app.settings.pinned_reactions,
         keyboard_navigation: &keyboard_navigation,
         names_or: &names_or,
         mention_names: &mention_names,
@@ -6144,7 +6146,7 @@ fn grouped_hover_actions(
         }
         return true;
     }
-    let quick = quick_reactions(message, view.reaction_emoji);
+    let quick = quick_reactions(message, view.reaction_emoji, view.pinned_reactions);
     // The approved bar has six quick choices plus the full picker. A custom
     // current reaction stays available in the full picker/context menu.
     let quick = &quick[..quick.len().min(QUICK_REACTIONS.len())];
@@ -8145,7 +8147,13 @@ fn bubble_frame(
     let width = if link_target.is_some() {
         240.0
     } else {
-        menu_width(ui, view.locale, view.reaction_emoji, menu_target)
+        menu_width(
+            ui,
+            view.locale,
+            view.reaction_emoji,
+            view.pinned_reactions,
+            menu_target,
+        )
     };
     let open = if right_clicked || force_menu || reacting || keyboard_clicked {
         Some(egui::SetOpenCommand::Bool(true))
@@ -9582,9 +9590,10 @@ pub(crate) fn menu_width(
     ui: &egui::Ui,
     locale: crate::i18n::Locale,
     reaction_emoji: &[(String, u32)],
+    pinned: &[String],
     message: &Message,
 ) -> f32 {
-    let quick = quick_reactions(message, reaction_emoji).len() as f32 + 1.0;
+    let quick = quick_reactions(message, reaction_emoji, pinned).len() as f32 + 1.0;
     let labels = message_menu_labels(locale);
     let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
     widgets::menu_width(ui, &refs, true).max(quick * 36.0 + 12.0)
@@ -9715,6 +9724,7 @@ pub(crate) fn list_menu(
         reaction: None,
         reaction_menu: false,
         reaction_emoji: &app.settings.reaction_emoji,
+        pinned_reactions: &app.settings.pinned_reactions,
         keyboard_navigation: &keyboard_navigation,
         names_or: &names_or,
         mention_names: &mention_names,
@@ -9829,6 +9839,7 @@ pub(crate) fn linked_bubble(
             .map(|(_, message)| message.as_str()),
         reaction_menu: app.reaction_beside_menu && claims_reaction(app.reaction_from_thread, true),
         reaction_emoji: &app.settings.reaction_emoji,
+        pinned_reactions: &app.settings.pinned_reactions,
         keyboard_navigation: &keyboard_navigation,
         names_or: &names_or,
         mention_names: &mention_names,
@@ -9876,24 +9887,58 @@ pub(crate) fn linked_bubble(
     })
 }
 
+/// The six quick-reaction slots in order: pinned emoji keep their slot, and
+/// the other slots take the most-used reactions, then the defaults, never
+/// repeating a pinned or earlier emoji.
+pub(crate) fn quick_slots<'a>(
+    preferred: &'a [(String, u32)],
+    pinned: &'a [String],
+) -> Vec<&'a str> {
+    let mut seen: Vec<&str> = Vec::new();
+    let pins: Vec<Option<&str>> = (0..QUICK_REACTIONS.len())
+        .map(|slot| {
+            let pin = pinned
+                .get(slot)
+                .map(String::as_str)
+                .filter(|emoji| emojis::get(emoji).is_some());
+            match pin {
+                Some(emoji) if !seen.contains(&emoji) => {
+                    seen.push(emoji);
+                    Some(emoji)
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    let mut taken = seen;
+    let mut candidates = preferred
+        .iter()
+        .map(|(emoji, _)| emoji.as_str())
+        .chain(QUICK_REACTIONS.iter().copied());
+    let mut list = Vec::with_capacity(QUICK_REACTIONS.len());
+    for pin in pins {
+        match pin {
+            Some(emoji) => list.push(emoji),
+            None => {
+                if let Some(emoji) = candidates
+                    .find(|emoji| emojis::get(emoji).is_some() && !taken.contains(emoji))
+                {
+                    taken.push(emoji);
+                    list.push(emoji);
+                }
+            }
+        }
+    }
+    list
+}
+
 /// Quick reactions plus our current reaction when needed.
 pub(crate) fn quick_reactions<'a>(
     message: &'a Message,
     preferred: &'a [(String, u32)],
+    pinned: &'a [String],
 ) -> Vec<&'a str> {
-    let mut list = Vec::new();
-    for emoji in preferred
-        .iter()
-        .map(|(emoji, _)| emoji.as_str())
-        .chain(QUICK_REACTIONS.iter().copied())
-    {
-        if emojis::get(emoji).is_some() && !list.contains(&emoji) {
-            list.push(emoji);
-        }
-        if list.len() == QUICK_REACTIONS.len() {
-            break;
-        }
-    }
+    let mut list = quick_slots(preferred, pinned);
     if let Some(mine) = own_reaction(message)
         && !list.contains(&mine)
     {
@@ -10069,7 +10114,7 @@ fn context_menu(
         Layout::left_to_right(Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            for emoji in quick_reactions(message, view.reaction_emoji) {
+            for emoji in quick_reactions(message, view.reaction_emoji, view.pinned_reactions) {
                 let chosen = mine == Some(emoji);
                 let line = widgets::line(ui, emoji, theme::regular(20.0), palette.text, 40.0, 1);
                 let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
@@ -19067,6 +19112,7 @@ mod tests {
             reaction: None,
             reaction_menu: false,
             reaction_emoji: &app.settings.reaction_emoji,
+            pinned_reactions: &app.settings.pinned_reactions,
             keyboard_navigation: &keyboard_navigation,
             names_or: &names_or,
             mention_names: &mention_names,
@@ -19625,7 +19671,7 @@ mod reaction_tests {
     fn only_our_own_reaction_counts_as_chosen() {
         let message = with_reactions(vec![reaction(false, "😂"), reaction(true, "❤️")]);
         assert_eq!(own_reaction(&message), Some("❤️"));
-        assert_eq!(quick_reactions(&message, &[]), QUICK_REACTIONS.to_vec());
+        assert_eq!(quick_reactions(&message, &[], &[]), QUICK_REACTIONS.to_vec());
         assert_eq!(
             own_reaction(&with_reactions(vec![reaction(false, "😂")])),
             None
@@ -19636,16 +19682,57 @@ mod reaction_tests {
     fn quick_reactions_start_with_preferences_and_fill_with_unique_defaults() {
         let message = with_reactions(Vec::new());
         let preferred = vec![("🦀".into(), 5), ("👍".into(), 2), ("invalid".into(), 1)];
-        let quick = quick_reactions(&message, &preferred);
+        let quick = quick_reactions(&message, &preferred, &[]);
         assert_eq!(&quick[..2], &["🦀", "👍"]);
         assert_eq!(quick.len(), 6);
         assert_eq!(quick.iter().filter(|&&emoji| emoji == "👍").count(), 1);
     }
 
     #[test]
+    fn pinned_quick_reactions_keep_their_slots_and_learned_ones_fill_the_rest() {
+        let message = with_reactions(Vec::new());
+        let preferred = vec![
+            ("🦀".to_owned(), 9),
+            ("🔥".to_owned(), 5),
+            ("👍".to_owned(), 2),
+        ];
+        let pinned = vec![String::new(), "🔥".to_owned(), String::new(), "🎉".to_owned()];
+        let quick = quick_reactions(&message, &preferred, &pinned);
+        assert_eq!(quick.len(), 6);
+        assert_eq!(quick[1], "🔥");
+        assert_eq!(quick[3], "🎉");
+        // Automatic slots fill left to right from the learned list, skipping
+        // what is pinned, then from the defaults.
+        assert_eq!(quick[0], "🦀");
+        assert_eq!(quick[2], "👍");
+        assert_eq!(quick[4], "❤️");
+        assert_eq!(quick[5], "😂");
+        for emoji in &quick {
+            assert_eq!(quick.iter().filter(|other| *other == emoji).count(), 1);
+        }
+    }
+
+    #[test]
+    fn a_repeated_or_invalid_pin_leaves_its_slot_automatic() {
+        let pinned = vec![
+            "🦀".to_owned(),
+            "🦀".to_owned(),
+            "invalid".to_owned(),
+            "👍".to_owned(),
+        ];
+        let slots = quick_slots(&[], &pinned);
+        assert_eq!(slots.len(), 6);
+        assert_eq!(slots[0], "🦀");
+        assert_eq!(slots[3], "👍");
+        for emoji in &slots {
+            assert_eq!(slots.iter().filter(|other| *other == emoji).count(), 1);
+        }
+    }
+
+    #[test]
     fn an_unusual_reaction_of_ours_joins_the_quick_row() {
         let message = with_reactions(vec![reaction(true, "🦀")]);
-        let quick = quick_reactions(&message, &[]);
+        let quick = quick_reactions(&message, &[], &[]);
         assert_eq!(quick.len(), QUICK_REACTIONS.len() + 1);
         assert_eq!(quick.last(), Some(&"🦀"));
     }
@@ -19693,7 +19780,7 @@ mod reaction_tests {
         assert_eq!(own_reaction(&message), None);
         assert_eq!(message.reactions[0].emoji, "🏆");
         assert!(!message.reactions[0].from_me);
-        assert_eq!(quick_reactions(&message, &[]), QUICK_REACTIONS.to_vec());
+        assert_eq!(quick_reactions(&message, &[], &[]), QUICK_REACTIONS.to_vec());
     }
 
     /// A message as a list row draws its menu: starred or not, pinned or not.
