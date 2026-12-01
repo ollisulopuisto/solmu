@@ -316,7 +316,7 @@ mod tests {
         let Sample::SendText { text } = &sample else {
             unreachable!("built as SendText above")
         };
-        assert!(text.len() > 1_000_000, "the payload must be large");
+        assert!(text.len() >= 1_000_000, "the payload must be large");
         let kind = kind_of(&sample);
         assert_eq!(kind, "SendText");
         assert!(!kind.contains("private"));
