@@ -2147,3 +2147,46 @@ mod local_file_routing_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod worker_wake_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// A command sent by the UI must wake an idle worker at once, not at the
+    /// worker's next 200 ms tick. The stand-in worker parks the way the real
+    /// loop idles; its long timeout means only a wake-up from `send` can make
+    /// it see the command within the test's deadline.
+    #[test]
+    fn sending_a_command_wakes_an_idle_worker() {
+        let (command_tx, mut command_rx) = mpsc::unbounded_channel();
+        let (_event_tx, event_rx) = std::sync::mpsc::channel();
+        let (seen_tx, seen_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let give_up = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < give_up {
+                if command_rx.try_recv().is_ok() {
+                    let _ = seen_tx.send(());
+                    return;
+                }
+                std::thread::park_timeout(Duration::from_secs(10));
+            }
+        });
+        let backend = Backend {
+            startup: None,
+            commands: command_tx,
+            events: event_rx,
+            thread: Some(worker),
+            offline: false,
+            local_events: None,
+            local_picture_dir: None,
+            gif_search: None,
+            demo_commands: None,
+        };
+        backend.send(Command::Shutdown);
+        assert!(
+            seen_rx.recv_timeout(Duration::from_secs(3)).is_ok(),
+            "an idle worker should start a command as soon as it is sent"
+        );
+    }
+}
