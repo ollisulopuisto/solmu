@@ -3523,6 +3523,16 @@ pub enum Action {
     /// made, so the window is replaced.
     SetCustomTitlebar(bool),
     SetInterfaceLanguage(Option<crate::i18n::Locale>),
+    /// Pins an emoji to a quick-reaction slot; an empty emoji frees the slot.
+    SetQuickReaction {
+        slot: usize,
+        emoji: String,
+    },
+    /// Swaps a quick-reaction slot with its neighbour above or below.
+    MoveQuickReaction {
+        slot: usize,
+        down: bool,
+    },
     SetCustomTheme(String),
     SetWallpaperColor(crate::settings::WallpaperColor),
     SetWallpaperDoodles(bool),

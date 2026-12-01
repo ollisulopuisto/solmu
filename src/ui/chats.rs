@@ -1332,6 +1332,7 @@ fn starred_row(
             ui,
             app.locale,
             &app.settings.reaction_emoji,
+            &app.settings.pinned_reactions,
             message,
         ))
         .frame(widgets::menu_frame(palette));

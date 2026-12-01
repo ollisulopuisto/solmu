@@ -570,6 +570,24 @@ fn sections(app: &App) -> Vec<Section> {
         );
     }
 
+    let mut quick_reactions = Section::new(translated(locale, "Quick reactions"));
+    for slot in 0..Settings::QUICK_REACTION_SLOTS {
+        let pinned = app
+            .settings
+            .pinned_reactions
+            .get(slot)
+            .is_some_and(|emoji| emojis::get(emoji).is_some());
+        quick_reactions.row(
+            format!("Quick reaction {}", slot + 1),
+            if pinned {
+                translated(locale, "Pinned")
+            } else {
+                translated(locale, "Automatic, from your most-used reactions")
+            },
+            move |ui, app| quick_reaction_slot(ui, app, slot),
+        );
+    }
+
     let mut chats = Section::new(translated(locale, "Chats"));
     chats.toggle(
         "Show queue counts",
@@ -1080,6 +1098,7 @@ fn sections(app: &App) -> Vec<Section> {
     let mut sections = vec![
         appearance,
         chats,
+        quick_reactions,
         media_tools,
         transcription,
         notifications,
@@ -1909,6 +1928,124 @@ fn font_picker(ui: &mut egui::Ui, app: &mut App) {
             }
         });
     theme::reveal_focus(&response.response);
+}
+
+/// One quick-reaction slot: choose or change its emoji, free it, move it.
+fn quick_reaction_slot(ui: &mut egui::Ui, app: &mut App, slot: usize) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let pinned = app
+        .settings
+        .pinned_reactions
+        .get(slot)
+        .filter(|emoji| emojis::get(emoji).is_some())
+        .cloned();
+    ui.horizontal(|ui| {
+        let choose_label = crate::i18n::gettext(locale, "Choose emoji").into_owned();
+        let choose = match &pinned {
+            Some(emoji) => {
+                let response = ui.add(egui::Button::new(" ").min_size(vec2(116.0, 32.0)));
+                let line = widgets::line(ui, emoji, theme::regular(20.0), palette.text, 40.0, 1);
+                if ui.is_rect_visible(response.rect) {
+                    line.paint(
+                        ui,
+                        pos2(
+                            response.rect.center().x - line.size().x / 2.0,
+                            response.rect.center().y - line.size().y / 2.0,
+                        ),
+                        palette.text,
+                    );
+                }
+                response
+            }
+            None => ui.add(egui::Button::new(choose_label.as_str()).min_size(vec2(116.0, 32.0))),
+        };
+        choose.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, choose_label.as_str())
+        });
+        theme::reveal_focus(&choose);
+        egui::Popup::menu(&choose)
+            .width(320.0)
+            .frame(widgets::menu_frame(&palette))
+            .show(|ui| quick_reaction_choices(ui, app, &palette, slot));
+        let unpin = pinned.is_some() && ui.button(crate::i18n::gettext(locale, "Unpin")).clicked();
+        if unpin {
+            app.actions.push(Action::SetQuickReaction {
+                slot,
+                emoji: String::new(),
+            });
+        }
+        for (down, arrow) in [(false, "\u{2191}"), (true, "\u{2193}")] {
+            let enabled = if down {
+                slot + 1 < Settings::QUICK_REACTION_SLOTS
+            } else {
+                slot > 0
+            };
+            let response =
+                ui.add_enabled(enabled, egui::Button::new(arrow).min_size(vec2(32.0, 32.0)));
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Button,
+                    enabled,
+                    if down { "Move down" } else { "Move up" },
+                )
+            });
+            if response.clicked() {
+                app.actions.push(Action::MoveQuickReaction { slot, down });
+            }
+        }
+    });
+}
+
+/// The emoji a slot can be pinned to, as a scrolling grid.
+fn quick_reaction_choices(ui: &mut egui::Ui, app: &mut App, palette: &Palette, slot: usize) {
+    const COLUMNS: usize = 8;
+    const CELL: f32 = 36.0;
+    let all: Vec<&'static str> = emojis::iter()
+        .filter(|emoji| matches!(emoji.skin_tone(), None | Some(emojis::SkinTone::Default)))
+        .map(|emoji| emoji.as_str())
+        .collect();
+    let rows = all.len().div_ceil(COLUMNS);
+    egui::ScrollArea::vertical()
+        .max_height(CELL * 7.0)
+        .show_rows(ui, CELL, rows, |ui, range| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            for row in range {
+                ui.horizontal(|ui| {
+                    let start = row * COLUMNS;
+                    for emoji in &all[start..(start + COLUMNS).min(all.len())] {
+                        let (rect, response) =
+                            ui.allocate_exact_size(vec2(CELL, CELL), Sense::click());
+                        if response.hovered() {
+                            ui.painter().rect_filled(
+                                rect.shrink(1.0),
+                                CornerRadius::same(6),
+                                ui.visuals().widgets.hovered.bg_fill,
+                            );
+                        }
+                        let line =
+                            widgets::line(ui, emoji, theme::regular(20.0), palette.text, 40.0, 1);
+                        line.paint(
+                            ui,
+                            pos2(
+                                rect.center().x - line.size().x / 2.0,
+                                rect.center().y - line.size().y / 2.0,
+                            ),
+                            palette.text,
+                        );
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, *emoji)
+                        });
+                        if response.clicked() {
+                            app.actions.push(Action::SetQuickReaction {
+                                slot,
+                                emoji: (*emoji).to_owned(),
+                            });
+                        }
+                    }
+                });
+            }
+        });
 }
 
 fn language_picker(ui: &mut egui::Ui, app: &mut App) {
@@ -3117,6 +3254,21 @@ mod tests {
             .insert("http://127.0.0.1:23373".into(), vec![]);
         assert!(!beeper_account_rows(&app).contains_key(&first));
         assert!(app.settings.beeper.accounts.contains_key(&first));
+    }
+
+    #[test]
+    fn quick_reaction_slots_are_searchable_offline() {
+        let directory = tempfile::tempdir().unwrap();
+        let (app, _) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            Settings::default(),
+        );
+        let section = sections(&app)
+            .into_iter()
+            .find(|section| section.title.source == "Quick reactions")
+            .unwrap();
+        let (_, rows) = section.visible(&Filter::new("quick reaction 6"));
+        assert_eq!(rows.len(), 1);
     }
 
     #[test]

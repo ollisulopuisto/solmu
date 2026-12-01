@@ -4042,6 +4042,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.local_whisper_presence = crate::model_presence::Presence::known(true);
                 app.page = Page::Settings;
             }
+            "quick-pins" => {
+                // Two pinned quick reactions, the other four slots automatic.
+                app.settings.pinned_reactions = vec!["❤️".to_owned(), "👍".to_owned()];
+            }
             "settings" => app.page = Page::Settings,
             choice if choice.starts_with("settings-search=") => {
                 app.page = Page::Settings;
@@ -11292,6 +11296,7 @@ mod tests {
             "settings-search=Notifications",
             "settings-search=System",
             "settings-search=Storage",
+            "quick-pins,settings-search=Quick reactions",
             "clear-media",
             "wallpaper",
             "wallpaper,light",
