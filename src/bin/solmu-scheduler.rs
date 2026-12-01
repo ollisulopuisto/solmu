@@ -328,8 +328,8 @@ fn main() {
     );
 
     let tick = Duration::from_secs(tick_secs);
+    let mut next_tick = Instant::now();
     loop {
-        let started = Instant::now();
         // Drain control requests first so user actions land before sends.
         loop {
             match listener.accept() {
@@ -345,11 +345,20 @@ fn main() {
                 Err(_) => break,
             }
         }
-        let outcomes = scheduler.tick(now(), &mut |queue| persist(queue, &path));
-        for outcome in outcomes {
-            eprintln!("solmu-scheduler: {outcome:?}");
+        if Instant::now() >= next_tick {
+            let started = Instant::now();
+            let outcomes = scheduler.tick(now(), &mut |queue| persist(queue, &path));
+            for outcome in outcomes {
+                eprintln!("solmu-scheduler: {outcome:?}");
+            }
+            next_tick = started + tick;
         }
-        std::thread::sleep(tick.saturating_sub(started.elapsed()));
+        // The delivery interval must not also be the HTTP accept interval.
+        // Poll the nonblocking listener between ticks without running sends
+        // more frequently. Slow clients and upstream calls still serialize.
+        std::thread::sleep(
+            Duration::from_millis(50).min(next_tick.saturating_duration_since(Instant::now())),
+        );
     }
 }
 

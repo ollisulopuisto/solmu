@@ -2350,3 +2350,7 @@ The owner's 15:50 reaction approved one launch capturing several scenes; this PR
 ## Source reply handle, option C (#534)
 
 Owner picked sketch C (WhatsApp 23:55, relayed by the coordinator): a dotted stem into a round accent badge holding the chain, with a small chevron pointing at the next message. Checked main d97c426 and open PRs (only draft #521, a version bump) first: nothing else touches the source handle. Fixes the light-theme stem, which was pale green on cream and almost invisible. Paint only, in reply_tail::paint_source: the 30 px hit target, loaded-reply semantics, tooltip, accessibility label and the 48 px slot are unchanged. Badge colour is the palette accent kept at 3:1 on the window; chain in on_accent. New geometry test keeps badge and chevron inside the target and slot. No cargo locally, so compile, tests and native captures come from CI. No version bump.
+
+## 2026-12-01: scheduler control responsiveness (#548)
+
+Regression-first CI on b80de73 reproduced an idle scheduler HTTP timeout on macOS after its first delivery tick (run 46589644117, test scheduler_http). Keep the delivery deadline separate from a 50ms listener poll. Authentication, serialization, queue durability and send cadence remain unchanged. Blocking upstream API calls and slow clients still serialize; no live service or queue changed. Fresh CI required after this fix.
