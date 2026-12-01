@@ -8189,19 +8189,6 @@ fn bubble_frame(
         ui.ctx()
             .data_mut(|data| data.remove::<String>(link_target_id));
     }
-    if ui.input(|i| i.pointer.secondary_clicked()) {
-        eprintln!(
-            "SEAMDBG rc msg={} right_clicked={} shown={:?} bubble={:?} clip={:?} covered={:?} layer={:?}/{:?}",
-            message.id,
-            right_clicked,
-            shown,
-            bubble.rect,
-            viewport,
-            view.covered_top,
-            ui.input(|i| i.pointer.interact_pos()).and_then(|p| ui.ctx().layer_id_at(p)),
-            bubble.layer_id,
-        );
-    }
     let keyboard_clicked =
         bubble.clicked() && bubble.has_focus() && !ui.input(|input| input.pointer.any_click());
     if keyboard_clicked
