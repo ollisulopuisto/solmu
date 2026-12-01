@@ -1964,7 +1964,7 @@ pub(crate) fn composer_with_capabilities(
                 app.pending_view_once,
             );
             let view_once_width = if view_once { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
-            let schedule_kind = schedule_indicator(app, chat);
+            let schedule_kind = schedule_indicator(app, chat).filter(|_| super::send_later::queue_mode(app));
             let schedule_width = if schedule_kind.is_some() { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
             // Send options sit against Send and exist only for a message that
             // could be sent: an empty field has nothing to delay. The first

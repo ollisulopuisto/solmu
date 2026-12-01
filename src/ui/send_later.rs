@@ -98,6 +98,10 @@ const SEND_OPTIONS_EDGE: f32 = 16.0 + theme::ICON_BUTTON_PAD;
 
 /// Whether the composer holds something to send, so Send options are offered.
 /// An empty field has nothing to delay, and the arrow is not drawn.
+pub(super) fn queue_mode(app: &App) -> bool {
+    app.composer.trim().is_empty() && app.editing.is_none() && !app.has_unsent_media_here()
+}
+
 pub fn enabled(app: &App) -> bool {
     app.scheduling_draft.is_none()
         && app.editing.is_none()
@@ -155,7 +159,7 @@ pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool) {
             } else {
                 theme::icon_button(
                     ui,
-                    Icon::ChevronUp,
+                    Icon::Clock,
                     16.0,
                     palette.secondary,
                     palette.text,
@@ -583,6 +587,22 @@ pub fn calendar(app: &mut App, ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_composer_uses_queue_but_drafts_keep_scheduling() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        assert!(queue_mode(&app));
+        assert!(!enabled(&app));
+        app.composer = "Synthetic draft".into();
+        assert!(!queue_mode(&app));
+        assert!(enabled(&app));
+        app.composer = "  ".into();
+        assert!(queue_mode(&app));
+    }
 
     #[test]
     fn morning_is_next_eight_and_never_less_than_thirty_seconds_away() {
