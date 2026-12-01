@@ -5487,22 +5487,39 @@ fn finish_hover_grid(ctx: &egui::Context, actions: &mut Vec<Action>) {
         ctx.request_repaint_after(Duration::from_secs_f64(hover_actions::CLOSE_DELAY));
     }
     if rendered {
-        ctx.layer_painter(hover_actions::target_outline_layer(snapshot.bubble_id))
-            .with_clip_rect(snapshot.bounds)
-            .rect_stroke(
-                snapshot.bubble_rect.expand(2.0),
+        let outline = snapshot.bubble_rect.expand(2.0);
+        let stroke = Stroke::new(
+            2.0,
+            theme::readable_on(
+                snapshot.palette.bubble_in,
+                snapshot.palette.accent,
+                snapshot.palette.text,
+                3.0,
+            ),
+        );
+        // A reaction chip rides the bubble's edge. The outline stops short of
+        // it instead of running through it, so the stroke is drawn through
+        // clip pieces that leave the chip's zone open.
+        let bubble_key = bubble_id(&snapshot.message.chat, &snapshot.message.id);
+        let chips: Vec<Rect> = snapshot
+            .message
+            .reactions
+            .iter()
+            .filter_map(|reaction| {
+                ctx.data(|data| {
+                    data.get_temp::<Rect>(bubble_key.with(("reaction", &reaction.emoji)))
+                })
+            })
+            .collect();
+        let painter = ctx.layer_painter(hover_actions::target_outline_layer(snapshot.bubble_id));
+        for piece in outline_clip_pieces(snapshot.bounds, outline, &chips) {
+            painter.with_clip_rect(piece).rect_stroke(
+                outline,
                 10.0,
-                Stroke::new(
-                    2.0,
-                    theme::readable_on(
-                        snapshot.palette.bubble_in,
-                        snapshot.palette.accent,
-                        snapshot.palette.text,
-                        3.0,
-                    ),
-                ),
+                stroke,
                 egui::StrokeKind::Inside,
             );
+        }
     }
     let before = actions.len();
     paint_hover_grid(ctx, &snapshot, actions);
@@ -9546,6 +9563,55 @@ fn footer(
             FOOTER_STAR,
         );
     }
+}
+
+/// How far the hover outline stops short of a reaction chip on the bubble edge.
+const HOVER_OUTLINE_CHIP_GAP: f32 = 8.0;
+
+/// What is left of `rect` after cutting `cut` out of it: up to four disjoint
+/// pieces, so a stroke drawn through each never blends twice.
+fn subtract_rect(rect: Rect, cut: Rect) -> Vec<Rect> {
+    if !rect.intersects(cut) {
+        return vec![rect];
+    }
+    let cut = cut.intersect(rect);
+    let mut pieces = Vec::with_capacity(4);
+    if cut.min.x > rect.min.x {
+        pieces.push(Rect::from_min_max(rect.min, pos2(cut.min.x, rect.max.y)));
+    }
+    if cut.max.x < rect.max.x {
+        pieces.push(Rect::from_min_max(pos2(cut.max.x, rect.min.y), rect.max));
+    }
+    if cut.min.y > rect.min.y {
+        pieces.push(Rect::from_min_max(
+            pos2(cut.min.x, rect.min.y),
+            pos2(cut.max.x, cut.min.y),
+        ));
+    }
+    if cut.max.y < rect.max.y {
+        pieces.push(Rect::from_min_max(
+            pos2(cut.min.x, cut.max.y),
+            pos2(cut.max.x, rect.max.y),
+        ));
+    }
+    pieces
+}
+
+/// The clip pieces to draw the hover outline through: the whole visible area
+/// minus a gap around every chip that touches the outline.
+fn outline_clip_pieces(bounds: Rect, outline: Rect, chips: &[Rect]) -> Vec<Rect> {
+    let mut pieces = vec![bounds];
+    for chip in chips {
+        let zone = chip.expand(HOVER_OUTLINE_CHIP_GAP);
+        if !zone.intersects(outline) {
+            continue;
+        }
+        pieces = pieces
+            .into_iter()
+            .flat_map(|piece| subtract_rect(piece, zone))
+            .collect();
+    }
+    pieces
 }
 
 const GIVEN_REACTION_PADDING_X: f32 = 12.0;
@@ -15636,6 +15702,57 @@ mod tests {
         // Quotes keep spanning the settled width.
         assert_eq!(caption_wrap(140., 320., true), 320.);
         assert_eq!(caption_wrap(320., 140., true), 320.);
+    }
+
+    #[test]
+    fn the_hover_outline_stops_short_of_a_chip_on_the_bubble_edge() {
+        let bounds = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 300.0));
+        let outline = Rect::from_min_max(pos2(50.0, 100.0), pos2(250.0, 160.0));
+        // A chip across the bottom-right corner, 12px below the edge.
+        let chip = Rect::from_min_max(pos2(215.0, 150.0), pos2(255.0, 172.0));
+        let pieces = outline_clip_pieces(bounds, outline, &[chip]);
+        let zone = chip.expand(HOVER_OUTLINE_CHIP_GAP);
+        assert!(
+            pieces.iter().all(|piece| !piece.intersects(zone.shrink(0.5))),
+            "no stroke piece may reach into the chip's zone"
+        );
+        // The bottom edge ends 8px before the chip.
+        assert!(
+            pieces
+                .iter()
+                .any(|piece| piece.contains(pos2(zone.min.x - 1.0, 160.0)))
+        );
+        assert!(
+            !pieces
+                .iter()
+                .any(|piece| piece.contains(pos2(zone.min.x + 1.0, 160.0)))
+        );
+        // Away from the chip the outline is unchanged.
+        assert!(pieces.iter().any(|piece| piece.contains(pos2(60.0, 100.0))));
+    }
+
+    #[test]
+    fn the_hover_outline_ignores_a_chip_away_from_it_and_keeps_one_piece() {
+        let bounds = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 300.0));
+        let outline = Rect::from_min_max(pos2(50.0, 100.0), pos2(250.0, 160.0));
+        let far = Rect::from_min_max(pos2(300.0, 250.0), pos2(340.0, 272.0));
+        assert_eq!(outline_clip_pieces(bounds, outline, &[far]), vec![bounds]);
+        assert_eq!(outline_clip_pieces(bounds, outline, &[]), vec![bounds]);
+    }
+
+    #[test]
+    fn cutting_a_rect_leaves_disjoint_pieces_that_cover_the_rest() {
+        let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 100.0));
+        let cut = Rect::from_min_max(pos2(40.0, 40.0), pos2(60.0, 60.0));
+        let pieces = subtract_rect(rect, cut);
+        let area: f32 = pieces.iter().map(|piece| piece.area()).sum();
+        assert_eq!(area, 100.0 * 100.0 - 20.0 * 20.0);
+        for (index, piece) in pieces.iter().enumerate() {
+            assert!(!piece.intersects(cut.shrink(0.5)));
+            for other in &pieces[index + 1..] {
+                assert!(!piece.shrink(0.5).intersects(*other));
+            }
+        }
     }
 
     #[test]
