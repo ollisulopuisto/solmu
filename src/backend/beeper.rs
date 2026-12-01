@@ -13342,6 +13342,90 @@ mod tests {
         worker.join().unwrap();
     }
 
+    /// A file goes up as multipart form data, not as base64 JSON. Beeper
+    /// Server rejects the base64 JSON body above roughly 10 MB (an 8 MB file
+    /// came back 413) while the multipart endpoint takes the same file.
+    #[test]
+    fn attachment_upload_is_multipart_with_the_raw_bytes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let file: Vec<u8> = (0..1_000_000u32).map(|n| (n % 251) as u8).collect();
+        let expected = file.clone();
+        let worker = std::thread::spawn(move || {
+            for index in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut data = Vec::new();
+                let mut chunk = [0u8; 65536];
+                let (head_end, length) = loop {
+                    let read = stream.read(&mut chunk).unwrap();
+                    assert!(read > 0, "request ended early");
+                    data.extend_from_slice(&chunk[..read]);
+                    if let Some(at) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&data[..at]).to_ascii_lowercase();
+                        let length = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length: "))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        break (at + 4, length);
+                    }
+                };
+                while data.len() < head_end + length {
+                    let read = stream.read(&mut chunk).unwrap();
+                    assert!(read > 0, "body ended early");
+                    data.extend_from_slice(&chunk[..read]);
+                }
+                let head = String::from_utf8_lossy(&data[..head_end]).to_string();
+                let body = if index == 0 {
+                    assert!(
+                        head.starts_with("POST /v1/assets/upload "),
+                        "multipart endpoint, got: {}",
+                        head.lines().next().unwrap_or("")
+                    );
+                    assert!(
+                        head.to_ascii_lowercase()
+                            .contains("content-type: multipart/form-data; boundary="),
+                        "multipart content type"
+                    );
+                    let payload = &data[head_end..];
+                    assert!(
+                        payload.windows(expected.len()).any(|w| w == expected.as_slice()),
+                        "the file's raw bytes are in the body"
+                    );
+                    assert!(
+                        payload.len() < expected.len() + 2048,
+                        "no base64 growth: {} bytes for {}",
+                        payload.len(),
+                        expected.len()
+                    );
+                    assert!(String::from_utf8_lossy(payload).contains("name=\"file\""));
+                    r#"{"uploadID":"upload-multipart"}"#
+                } else {
+                    assert!(head.starts_with("POST /v1/chats/chat/messages "));
+                    assert!(String::from_utf8_lossy(&data[head_end..]).contains("upload-multipart"));
+                    r#"{"pendingMessageID":"pending-multipart","chatID":"chat"}"#
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+            }
+        });
+        let api = Api::new(&BeeperConfig {
+            base_url: base,
+            token: "test".into(),
+        })
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        std::fs::write(&path, &file).unwrap();
+        api.send_file("chat", &path, false, None).unwrap();
+        worker.join().unwrap();
+    }
+
     #[test]
     fn attachment_send_omits_the_text_field_without_a_caption() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
