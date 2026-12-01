@@ -3293,6 +3293,7 @@ mod scheduling_layout_tests {
         app.send_later_time = "09:30".into();
         let original = app.composer.clone();
         let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
         for repeat in [0, 2] {
             app.send_later_repeat = repeat;
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
