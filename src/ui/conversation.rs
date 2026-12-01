@@ -7760,7 +7760,7 @@ fn bubble_frame(
         let reserve = 0.0;
         let settled = album
             .filter(|_| !own)
-            .map(|_| CARD_WIDTH.min(cap))
+            .map(|_| album_width(cap))
             .or_else(|| {
                 view.neighbour_width
                     .map(|width| {
@@ -7770,7 +7770,7 @@ fn bubble_frame(
                             width.min(cap)
                         }
                     })
-                    .or_else(|| album.map(|_| CARD_WIDTH.min(cap)))
+                    .or_else(|| album.map(|_| album_width(cap)))
                     .or_else(|| {
                         settled_width(ui, view, displayed, cap).map(|width| {
                             if own {
@@ -8316,7 +8316,7 @@ fn natural_call_width(
 
 fn natural_content_width(message: &Message, cap: f32, text: Option<f32>) -> Option<f32> {
     if matches!(&message.content,Content::Image {media,..} if media.album.is_some()) {
-        return Some(CARD_WIDTH.min(cap));
+        return Some(album_width(cap));
     }
     if matches!(
         message.content,
@@ -11696,6 +11696,39 @@ fn carousel_arrow(
         .on_hover_text(label)
 }
 
+/// Gap between album tiles.
+const ALBUM_GAP: f32 = 3.0;
+/// The widest an album grid grows with the pane. The bubble cap still applies.
+const ALBUM_MAX_WIDTH: f32 = 480.0;
+/// Below this a tile is too small to read, so the grid uses fewer columns.
+const ALBUM_MIN_TILE: f32 = 150.0;
+/// A tile never shrinks below this, even in a very narrow bubble.
+const ALBUM_FLOOR_TILE: f32 = 80.0;
+
+/// The album's width: it grows with the pane up to [`ALBUM_MAX_WIDTH`] and
+/// never passes the bubble cap.
+fn album_width(cap: f32) -> f32 {
+    ALBUM_MAX_WIDTH.min(cap)
+}
+
+/// Columns and tile side for `count` album members in `width`.
+///
+/// Two and four members make a pair or a square, so no row is left with one
+/// orphan. Other counts take as many columns as keep a tile at least
+/// [`ALBUM_MIN_TILE`], between two and four.
+fn album_grid(count: usize, width: f32) -> (usize, f32) {
+    let width = width.max(0.0);
+    let fits =
+        (((width + ALBUM_GAP) / (ALBUM_MIN_TILE + ALBUM_GAP)).floor() as usize).clamp(2, 4);
+    let columns = match count {
+        0..=2 => 2,
+        4 => 2,
+        _ => fits,
+    };
+    let tile = ((width - ALBUM_GAP * (columns - 1) as f32) / columns as f32).max(ALBUM_FLOOR_TILE);
+    (columns, tile)
+}
+
 /// Draws protocol albums and consecutive image bursts as one grid with one batch
 /// action, and returns where each member's tile was drawn.
 fn album_content(
@@ -11705,9 +11738,8 @@ fn album_content(
     width: f32,
     actions: &mut Vec<Action>,
 ) -> Vec<(Rect, String)> {
-    let gap = 3.0;
-    let columns = 2;
-    let tile = ((width - gap * (columns - 1) as f32) / columns as f32).max(80.0);
+    let gap = ALBUM_GAP;
+    let (columns, tile) = album_grid(messages.len(), width);
     let tile_height = if messages
         .iter()
         .any(|m| m.quoted.is_some() || super::reply_threads::has_replies(ui.ctx(), m))
@@ -11725,7 +11757,7 @@ fn album_content(
         }
         // An own bubble lays out right to left; the grid keeps reading order.
         ui.allocate_ui_with_layout(
-            vec2(tile * columns as f32 + gap, tile_height),
+            vec2(tile * columns as f32 + gap * (columns - 1) as f32, tile_height),
             Layout::left_to_right(Align::Min),
             |ui| {
                 ui.spacing_mut().item_spacing.x = gap;
@@ -15607,7 +15639,30 @@ mod tests {
     }
 
     #[test]
-    fn received_album_uses_its_natural_card_width_not_the_viewport() {
+    fn album_grid_picks_columns_from_width_and_count() {
+        // Pairs and fours stay 2 across and get big tiles in a wide bubble.
+        assert_eq!(album_grid(2, 480.0), (2, 238.5));
+        assert_eq!(album_grid(4, 480.0), (2, 238.5));
+        // Other counts take as many columns as keep a tile readable.
+        assert_eq!(album_grid(3, 480.0).0, 3);
+        assert_eq!(album_grid(5, 480.0).0, 3);
+        assert_eq!(album_grid(9, 480.0).0, 3);
+        assert_eq!(album_grid(9, 700.0).0, 4);
+        // A narrow bubble falls back to two columns, never fewer.
+        assert_eq!(album_grid(5, 300.0).0, 2);
+        assert_eq!(album_grid(3, 200.0).0, 2);
+        // Tiles keep a floor in a tiny bubble.
+        assert_eq!(album_grid(5, 120.0).1, 80.0);
+    }
+
+    #[test]
+    fn album_width_grows_with_the_pane_up_to_a_limit() {
+        assert_eq!(album_width(900.0), 480.0);
+        assert_eq!(album_width(360.0), 360.0);
+    }
+
+    #[test]
+    fn received_album_widens_with_the_pane_up_to_its_limit() {
         let mut source = media(None, None);
         source.album = Some("album".into());
         let row = message(Content::Image {
@@ -15615,7 +15670,8 @@ mod tests {
             media: source,
             motion: None,
         });
-        assert_eq!(natural_content_width(&row, 520., None), Some(320.));
+        assert_eq!(natural_content_width(&row, 520., None), Some(480.));
+        assert_eq!(natural_content_width(&row, 400., None), Some(400.));
         assert_eq!(natural_content_width(&row, 200., None), Some(200.));
     }
 
