@@ -1130,7 +1130,13 @@ fn multipart_upload_body(bytes: &[u8], filename: &str, mime: Option<&str>) -> (S
     // line breaks. The server reads the exact name from the `fileName` field.
     let header_name: String = filename
         .chars()
-        .map(|c| if matches!(c, '"' | '\\' | '\r' | '\n') { '_' } else { c })
+        .map(|c| {
+            if matches!(c, '"' | '\\' | '\r' | '\n') {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     let mut body = Vec::with_capacity(bytes.len() + 512);
     let mut field = |name: &str, value: &str| {
@@ -13484,7 +13490,9 @@ mod tests {
                     );
                     let payload = &data[head_end..];
                     assert!(
-                        payload.windows(expected.len()).any(|w| w == expected.as_slice()),
+                        payload
+                            .windows(expected.len())
+                            .any(|w| w == expected.as_slice()),
                         "the file's raw bytes are in the body"
                     );
                     assert!(
@@ -13497,7 +13505,9 @@ mod tests {
                     r#"{"uploadID":"upload-multipart"}"#
                 } else {
                     assert!(head.starts_with("POST /v1/chats/chat/messages "));
-                    assert!(String::from_utf8_lossy(&data[head_end..]).contains("upload-multipart"));
+                    assert!(
+                        String::from_utf8_lossy(&data[head_end..]).contains("upload-multipart")
+                    );
                     r#"{"pendingMessageID":"pending-multipart","chatID":"chat"}"#
                 };
                 write!(
