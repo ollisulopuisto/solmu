@@ -1,4 +1,4 @@
-//! Shared Preferences geometry. Values are the approved P1–P4 design grid.
+//! Shared Preferences geometry. Values are the P1–P4 design grid.
 use crate::theme::{self, Palette};
 use egui::{Align, Layout, Ui, vec2};
 

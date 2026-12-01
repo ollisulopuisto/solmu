@@ -3304,7 +3304,7 @@ struct View<'a> {
     palette: Palette,
     /// The conversation's painted background colour. An attached reaction
     /// chip rings itself with it, so the ring cuts the chip's silhouette out
-    /// of the bubble where they overlap (approved sketch R3).
+    /// of the bubble where they overlap (sketch R3).
     chat_background: Color32,
     locale: crate::i18n::Locale,
     chat: &'a Chat,
@@ -6149,7 +6149,7 @@ fn grouped_hover_actions(
         return true;
     }
     let quick = quick_reactions(message, view.reaction_emoji, view.pinned_reactions);
-    // The approved bar has six quick choices plus the full picker. A custom
+    // The bar has six quick choices plus the full picker. A custom
     // current reaction stays available in the full picker/context menu.
     let quick = &quick[..quick.len().min(QUICK_REACTIONS.len())];
     let bounds = ui
@@ -9511,7 +9511,7 @@ const GIVEN_REACTION_PADDING_X: f32 = 12.0;
 const GIVEN_REACTION_GAP: f32 = 6.0;
 /// An attached reaction chip crosses the bubble's bottom edge by this much;
 /// a padded bubble grows the same extra bottom margin, so the chip covers
-/// only empty margin, never content (approved sketch R3).
+/// only empty margin, never content (sketch R3).
 pub(crate) const GIVEN_REACTION_TUCK: f32 = 12.0;
 /// Attached reaction chips share the bubble's soft corner rounding.
 const GIVEN_REACTION_RADIUS: f32 = 8.0;
