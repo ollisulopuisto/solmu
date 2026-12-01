@@ -23193,8 +23193,7 @@ mod tests {
         assert!(app.draft_states[&chat].recovery_left.is_none());
     }
 
-    /// An unseen auto-draft accents the Drafts button but never spins a
-    /// ring around it: the icon keeps its accent color and count without
+    /// An unseen auto-draft never spins a ring around the Drafts button,
     /// the rotating arc an earlier build repainted every 33 ms.
     #[test]
     fn a_waiting_auto_draft_never_spins_a_ring_on_the_drafts_button() {
