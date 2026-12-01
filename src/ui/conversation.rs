@@ -2843,7 +2843,7 @@ fn draft_button(app: &mut App, ui: &mut egui::Ui, chat: &str) {
         .is_some_and(|d| !d.seen);
     let response = ui
         .push_id(draft_button_id(chat), |ui| {
-            let color = if open || unseen {
+            let color = if open {
                 palette.accent
             } else if count == 0 {
                 palette.dim
