@@ -2872,27 +2872,6 @@ fn draft_button(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                     format!("{} ({count})", crate::i18n::gettext(app.locale, "Drafts")),
                 )
             });
-            if unseen {
-                let center = rect.left_center() + vec2(13.0, 0.0);
-                let reduced = app.settings.reduce_motion;
-                let angle = if reduced {
-                    0.0
-                } else {
-                    ui.input(|i| i.time) as f32 * 2.0
-                };
-                let points: Vec<_> = (0..=28)
-                    .map(|n| {
-                        let a = angle
-                            + n as f32 / 28.0 * if reduced { std::f32::consts::TAU } else { 4.7 };
-                        center + vec2(a.cos(), a.sin()) * 14.0
-                    })
-                    .collect();
-                ui.painter()
-                    .add(egui::Shape::line(points, Stroke::new(1.5, palette.accent)));
-                if !reduced {
-                    ui.ctx().request_repaint_after(Duration::from_millis(33));
-                }
-            }
             response.on_hover_text(crate::i18n::gettext(
                 app.locale,
                 if unseen {

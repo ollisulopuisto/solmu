@@ -23190,6 +23190,88 @@ mod tests {
         assert!(app.draft_states[&chat].recovery_left.is_none());
     }
 
+    /// An unseen auto-draft accents the Drafts button but never spins a
+    /// ring around it: the icon keeps its accent color and count without
+    /// the rotating arc an earlier build repainted every 33 ms.
+    #[test]
+    fn a_waiting_auto_draft_never_spins_a_ring_on_the_drafts_button() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.focus_composer = true;
+        render(&mut app, &ctx);
+        let chat = app.open_chat.clone().unwrap();
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Text("A deleted message".into())],
+        );
+        // Let egui commit the typed text as a distinct undo checkpoint.
+        for _ in 0..90 {
+            frame_with(&mut app, &ctx, Vec::new());
+        }
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::A, egui::Modifiers::COMMAND)],
+        );
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Backspace, egui::Modifiers::NONE)],
+        );
+        assert!(
+            app.draft_states[&chat].auto_draft().is_some(),
+            "the deleted text waits as an unseen auto-draft"
+        );
+        assert!(
+            app.draft_states[&chat]
+                .auto_draft()
+                .is_some_and(|d| !d.seen),
+            "the auto-draft is unseen, so the button would show its marker"
+        );
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        let button = ctx
+            .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::draft_button_id(&chat)))
+            .expect("a waiting auto-draft draws the Drafts button");
+        // The ring is drawn around the icon, 13 points in from the left edge.
+        let ring_center = button.left_center() + egui::vec2(13.0, 0.0);
+        let mut rings = 0;
+        let mut stack: Vec<_> = output.shapes.iter().map(|shape| &shape.shape).collect();
+        while let Some(shape) = stack.pop() {
+            match shape {
+                egui::Shape::Path(path) => {
+                    if !path.closed
+                        && path.points.len() >= 20
+                        && path
+                            .points
+                            .iter()
+                            .all(|point| (point.distance(ring_center) - 14.0).abs() < 2.0)
+                    {
+                        rings += 1;
+                    }
+                }
+                egui::Shape::Vec(shapes) => stack.extend(shapes),
+                _ => {}
+            }
+        }
+        assert_eq!(rings, 0, "no rotating arc around the Drafts icon");
+    }
+
     #[test]
     fn arrow_up_leaves_a_non_empty_composer_alone() {
         let mut app = app();
