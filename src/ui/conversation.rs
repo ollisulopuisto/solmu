@@ -8320,15 +8320,14 @@ const CAROUSEL_GAP: f32 = 8.0;
 
 /// Returns the shared card width, bounded by [`CARD_WIDTH`] and `cap`.
 fn settled_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) -> Option<f32> {
-    natural_call_width(ui, message, cap, view.locale, &view.palette)
-        .or_else(|| {
-            natural_content_width_in(
-                message,
-                cap,
-                natural_text_width(ui, view, message, cap),
-                single_picture_box_now(ui.ctx()),
-            )
-        })
+    natural_call_width(ui, message, cap, view.locale, &view.palette).or_else(|| {
+        natural_content_width_in(
+            message,
+            cap,
+            natural_text_width(ui, view, message, cap),
+            single_picture_box_now(ui.ctx()),
+        )
+    })
 }
 
 fn natural_call_width(
