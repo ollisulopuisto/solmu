@@ -6685,7 +6685,8 @@ fn bubble(
                         body.rect.left()
                     };
                     let mut metadata_width =
-                        footer_width(ui, view.locale, last, starred, pinned, saved) + scheduled_mark_width(view, last);
+                        footer_width(ui, view.locale, last, starred, pinned, saved)
+                            + scheduled_mark_width(view, last);
                     if !view.show_timestamp {
                         metadata_width -= clock_width(ui, view.locale, last);
                     }
@@ -6704,7 +6705,8 @@ fn bubble(
                             ui.spacing_mut().item_spacing.x = 5.0;
                             if metadata {
                                 let mut width =
-                                    footer_width(ui, view.locale, last, starred, pinned, saved) + scheduled_mark_width(view, last);
+                                    footer_width(ui, view.locale, last, starred, pinned, saved)
+                                        + scheduled_mark_width(view, last);
                                 if !view.show_timestamp {
                                     width -= clock_width(ui, view.locale, last);
                                 }
@@ -9102,16 +9104,20 @@ fn scheduled_sent(
     account: &str,
     message: &Message,
 ) -> bool {
-    message.from_me && items.iter().any(|item| {
-        item.state == crate::scheduler::State::Sent
-            && item.account_id == account
-            && item.chat_id == message.chat
-            && item.sent_message_id.as_deref() == Some(message.id.as_str())
-    })
+    message.from_me
+        && items.iter().any(|item| {
+            item.state == crate::scheduler::State::Sent
+                && item.account_id == account
+                && item.chat_id == message.chat
+                && item.sent_message_id.as_deref() == Some(message.id.as_str())
+        })
 }
 
 fn scheduled_mark_width(view: &View<'_>, message: &Message) -> f32 {
-    if view.scheduled.is_some_and(|items| scheduled_sent(items, view.transcription_account, message)) {
+    if view
+        .scheduled
+        .is_some_and(|items| scheduled_sent(items, view.transcription_account, message))
+    {
         FOOTER_MARK_SLOT
     } else {
         0.0
@@ -9331,7 +9337,8 @@ fn footer(
         && (!view.hide_grouped_status || not_sent(message));
     let tick_width = if has_tick { 19.0 } else { 0.0 };
     let scheduled_width = scheduled_mark_width(view, message);
-    let width = scheduled_width + time.size().x
+    let width = scheduled_width
+        + time.size().x
         + edited.as_ref().map_or(0.0, |galley| galley.size().x + 4.0)
         + failed.as_ref().map_or(0.0, |galley| galley.size().x + 6.0)
         + tick_width;
@@ -9379,8 +9386,12 @@ fn footer(
             Vec2::splat(FOOTER_MARK),
         );
         theme::paint_icon(ui, Icon::Clock, mark, FOOTER_MARK, palette.secondary);
-        ui.interact(mark, ui.id().with(("scheduled-sent", &message.id)), Sense::hover())
-            .on_hover_text(crate::i18n::gettext(view.locale, "Sent on a schedule"));
+        ui.interact(
+            mark,
+            ui.id().with(("scheduled-sent", &message.id)),
+            Sense::hover(),
+        )
+        .on_hover_text(crate::i18n::gettext(view.locale, "Sent on a schedule"));
     }
     if pinned {
         // Left of the clock, in the room `footer_width` counted for it.
@@ -14989,8 +15000,13 @@ mod tests {
         let mut msg = message(Content::text("Synthetic scheduled message"));
         msg.from_me = true;
         let mut item = crate::scheduler::ScheduledMessage::new(
-            "schedule".into(), "account".into(), msg.chat.clone(),
-            "Different text does not matter".into(), None, 1, 0,
+            "schedule".into(),
+            "account".into(),
+            msg.chat.clone(),
+            "Different text does not matter".into(),
+            None,
+            1,
+            0,
         );
         item.sent_message_id = Some(msg.id.clone());
         assert!(!super::scheduled_sent(&[item.clone()], "account", &msg));
