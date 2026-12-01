@@ -6626,6 +6626,10 @@ fn bubble(
                     || saved
                     || last.edited;
                 let reacted = members.iter().any(|row| !row.reactions.is_empty());
+                // Set when the footer shares the reaction row instead of
+                // taking a line below it (#527): incoming messages only, and
+                // only when the row leaves the footer room beside the chips.
+                let mut footer_beside: Option<Rect> = None;
                 if reacted {
                     let total = members
                         .iter()
@@ -6662,6 +6666,40 @@ fn bubble(
                     for member in members.iter().filter(|row| !row.reactions.is_empty()) {
                         reactions(&mut reaction_ui, view, member, actions);
                     }
+                    // A received message's footer joins the reaction row when
+                    // the row leaves it room left of the first chip (#527):
+                    // it keeps the clock off a line of its
+                    // own. Sent messages keep their right-aligned footer below.
+                    if metadata && !own && !time_over_picture(last) {
+                        let left = if with_avatar {
+                            area.left() + SENDER_AVATAR + 8.0
+                        } else {
+                            body.rect.left()
+                        };
+                        let mut width = footer_width(ui, view.locale, last, starred, pinned, saved);
+                        if !view.show_timestamp {
+                            width -= clock_width(ui, view.locale, last);
+                        }
+                        let width = width.max(1.0);
+                        let chip = members.iter().find_map(|row| {
+                            row.reactions.first().and_then(|reaction| {
+                                ui.ctx().data(|d| {
+                                    d.get_temp::<Rect>(
+                                        bubble_id(&row.chat, &row.id)
+                                            .with(("reaction", &reaction.emoji)),
+                                    )
+                                })
+                            })
+                        });
+                        if let Some(chip) = chip
+                            && overlay.left() - left >= width + REACTION_FOOTER_GAP
+                        {
+                            footer_beside = Some(Rect::from_center_size(
+                                pos2(left + width / 2.0, chip.center().y),
+                                vec2(width, 15.0),
+                            ));
+                        }
+                    }
                     // Wrapped rows still occupy space below the body. Both the
                     // footer and next bubble must follow the whole reaction block,
                     // including the bottom row's outside-stroked ring.
@@ -6672,7 +6710,19 @@ fn bubble(
                         ui.add_space(overhang);
                     }
                 }
-                if metadata {
+                if let Some(slot) = footer_beside.filter(|_| metadata) {
+                    let mut slot_ui = ui.new_child(egui::UiBuilder::new().max_rect(slot));
+                    footer(
+                        &mut slot_ui,
+                        view,
+                        last,
+                        Some(slot),
+                        starred,
+                        pinned,
+                        saved,
+                        actions,
+                    );
+                } else if metadata {
                     ui.add_space(3.0);
                     let left = if with_avatar {
                         area.left() + SENDER_AVATAR + 8.0
@@ -9511,6 +9561,9 @@ const GIVEN_REACTION_RADIUS: f32 = 8.0;
 /// Width of the chat-background ring that cuts an attached chip's
 /// silhouette out of the bubble it rides on (sketch R3).
 const GIVEN_REACTION_RING: f32 = 3.0;
+/// Least clearance between a footer sharing the reaction row and the
+/// first chip (the clock joins the row only with room).
+const REACTION_FOOTER_GAP: f32 = 8.0;
 
 fn reaction_row_width(ui: &egui::Ui, view: &View<'_>, message: &Message) -> f32 {
     let mut counts = std::collections::BTreeMap::new();
@@ -18984,6 +19037,99 @@ mod tests {
                     "right edge, independent of direction: {chip:?} {reacted:?}"
                 );
             }
+        });
+    }
+
+    /// #527: a received message's footer shares the reaction row when the
+    /// row leaves it room left of the chips, and wraps below when it does not.
+    #[test]
+    fn footer_shares_the_reaction_row_only_with_room() {
+        with_still_view(|view| {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let place = RunPlace {
+                sender_hue: None,
+                show_timestamp: true,
+                show_sender: false,
+                show_avatar: false,
+                tailed: true,
+                overlap_previous: None,
+            };
+            let mut message = crate::archive::tests::message(&view.chat.id, "beside", 0, false);
+            message.content = Content::text(
+                "Mutta jääkiekkoässä Late Lauri Latukka on veteraani, katsokaa vain.",
+            );
+            message.reactions.push(crate::model::Reaction {
+                sender: "someone".into(),
+                from_me: false,
+                emoji: "❤️".into(),
+            });
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    bubble(ui, view, &message, None, place, &mut Vec::new()).unwrap();
+                },
+            );
+            output.textures_delta.clear();
+            let footer = ctx
+                .data(|d| d.get_temp::<Rect>(footer_id(&message.chat, &message.id)))
+                .unwrap();
+            let chip = ctx
+                .data(|d| {
+                    d.get_temp::<Rect>(
+                        bubble_id(&message.chat, &message.id).with(("reaction", "❤️")),
+                    )
+                })
+                .unwrap();
+            assert!(
+                footer.right() + REACTION_FOOTER_GAP <= chip.left() + 0.5,
+                "room: the footer shares the row left of the chips: {footer:?} vs {chip:?}"
+            );
+            assert!(
+                (footer.center().y - chip.center().y).abs() < 2.0,
+                "room: same row: {footer:?} vs {chip:?}"
+            );
+
+            let mut crowded = crate::archive::tests::message(&view.chat.id, "crowded", 0, false);
+            crowded.content = Content::text("On it.");
+            for emoji in ["👍", "❤️", "😂", "😮", "🙏", "👀"] {
+                crowded.reactions.push(crate::model::Reaction {
+                    sender: "someone".into(),
+                    from_me: false,
+                    emoji: emoji.into(),
+                });
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 400.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    bubble(ui, view, &crowded, None, place, &mut Vec::new()).unwrap();
+                },
+            );
+            output.textures_delta.clear();
+            let footer = ctx
+                .data(|d| d.get_temp::<Rect>(footer_id(&crowded.chat, &crowded.id)))
+                .unwrap();
+            let bottom = ["👍", "❤️", "😂", "😮", "🙏", "👀"]
+                .iter()
+                .filter_map(|emoji| {
+                    ctx.data(|d| {
+                        d.get_temp::<Rect>(
+                            bubble_id(&crowded.chat, &crowded.id).with(("reaction", emoji)),
+                        )
+                    })
+                })
+                .map(|rect| rect.bottom())
+                .fold(f32::MIN, f32::max);
+            assert!(
+                footer.top() >= bottom - 1.0,
+                "crowded: the footer wraps below the whole chip block: {footer:?} vs chips bottom {bottom}"
+            );
         });
     }
 

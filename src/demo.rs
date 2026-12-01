@@ -6285,7 +6285,9 @@ mod tests {
         group_stacks_sample(&mut app);
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        for _ in 0..4 {
+        // The footer-beside decision reads last frame's chip rects, so the
+        // transcript needs a few more frames to stop moving before the click.
+        for _ in 0..30 {
             streak_test_frame(&mut app, &ctx, 1180.0, 2000.0, vec![]);
         }
         let id = |index| {
@@ -7292,8 +7294,9 @@ mod tests {
                             "reaction crosses the bubble's bottom edge: {reaction:?}"
                         );
                         assert!(
-                            footer.top() >= reaction.bottom() - 1.0,
-                            "metadata stays below reaction overhang"
+                            footer.top() >= reaction.bottom() - 1.0
+                                || footer.right() <= reaction.left() + 1.0,
+                            "metadata stays below the overhang or shares its row: {reaction:?}/{footer:?}"
                         );
                     }
                 }
