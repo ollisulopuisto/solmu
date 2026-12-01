@@ -3243,14 +3243,18 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // The compose bar: idle (only the frequent controls), with a
             // message, saved drafts and a scheduled message waiting, and
             // with the More actions menu open.
-            "compose-idle" | "compose-context" | "compose-more" | "compose-scheduled" | "scheduled-queue" => {
+            "compose-idle" | "compose-context" | "compose-more" | "compose-scheduled"
+            | "scheduled-queue" => {
                 let chat = SAMPLES[0].id.to_owned();
                 app.open_chat = Some(chat.clone());
                 app.composer.clear();
                 if part == "compose-more" {
                     SHOT_COMPOSE_MORE.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
-                if matches!(part, "compose-context" | "compose-scheduled" | "scheduled-queue") {
+                if matches!(
+                    part,
+                    "compose-context" | "compose-scheduled" | "scheduled-queue"
+                ) {
                     app.composer = "Thanks, that works for me.".into();
                     app.draft_shelves_loaded = true;
                     let state = app.draft_states.entry(chat.clone()).or_default();

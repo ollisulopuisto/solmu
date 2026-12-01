@@ -42,8 +42,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::Palette => 480.0,
                 Dialog::JumpToChat => 480.0,
                 Dialog::WhatsNew => 480.0,
-                Dialog::SendLater => 520.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(240.0)),
-                Dialog::ScheduledList => 620.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(240.0)),
+                Dialog::SendLater => {
+                    520.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(240.0))
+                }
+                Dialog::ScheduledList => {
+                    620.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(240.0))
+                }
                 Dialog::TranscriptionLanguage { .. } => 380.0,
                 Dialog::UnlockLockedChats | Dialog::ConfirmLockChat(_) => 380.0,
                 Dialog::ConfirmDeleteChat(_) | Dialog::JoinGroup | Dialog::ConfirmStartOver => {
@@ -2609,11 +2613,19 @@ fn send_later(app: &mut App, ui: &mut egui::Ui) {
     title(ui, app, &crate::i18n::gettext(app.locale, "Send Later"));
     let recipient = app.send_later_chat.as_deref().and_then(|id| app.chat(id));
     if let Some(chat) = recipient {
-        ui.label(egui::RichText::new(schedule_recipient(chat)).size(18.0).strong());
+        ui.label(
+            egui::RichText::new(schedule_recipient(chat))
+                .size(18.0)
+                .strong(),
+        );
     }
     ui.add(egui::Label::new(preview_text(&app.composer)).truncate());
     ui.add_space(12.0);
-    ui.label(egui::RichText::new(crate::i18n::gettext(app.locale, "When")).size(20.0).strong());
+    ui.label(
+        egui::RichText::new(crate::i18n::gettext(app.locale, "When"))
+            .size(20.0)
+            .strong(),
+    );
     let now = jiff::Zoned::now();
     let mut chosen: Option<i64> = None;
     egui::Grid::new("send-later-fields")
@@ -2635,24 +2647,40 @@ fn send_later(app: &mut App, ui: &mut egui::Ui) {
     repeat_controls(app, ui);
     ui.add_space(8.0);
     ui.label(crate::i18n::gettext(app.locale, "Your device's local time"));
-    ui.label(egui::RichText::new(format!("{} · {}", app.send_later_date, app.send_later_time)).strong());
+    ui.label(
+        egui::RichText::new(format!("{} · {}", app.send_later_date, app.send_later_time)).strong(),
+    );
     ui.separator();
-    let schedule_clicked = ui.horizontal(|ui| {
-        if ui.button(crate::i18n::gettext(app.locale, "Cancel")).clicked() {
-            if let Some(backup) = app.send_later_draft_backup.take() {
-                app.composer = backup;
-                app.reply_to = None;
+    let schedule_clicked = ui
+        .horizontal(|ui| {
+            if ui
+                .button(crate::i18n::gettext(app.locale, "Cancel"))
+                .clicked()
+            {
+                if let Some(backup) = app.send_later_draft_backup.take() {
+                    app.composer = backup;
+                    app.reply_to = None;
+                }
+                app.send_later_replaces = None;
+                app.actions.push(Action::CloseDialog);
             }
-            app.send_later_replaces = None;
-            app.actions.push(Action::CloseDialog);
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_sized(
-                [ui.available_width().min(240.0), 38.0],
-                egui::Button::new(egui::RichText::new(crate::i18n::gettext(app.locale, "Schedule at this time")).color(app.palette.on_accent)).fill(app.palette.accent),
-            ).clicked()
-        }).inner
-    }).inner;
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_sized(
+                    [ui.available_width().min(240.0), 38.0],
+                    egui::Button::new(
+                        egui::RichText::new(crate::i18n::gettext(
+                            app.locale,
+                            "Schedule at this time",
+                        ))
+                        .color(app.palette.on_accent),
+                    )
+                    .fill(app.palette.accent),
+                )
+                .clicked()
+            })
+            .inner
+        })
+        .inner;
     if schedule_clicked {
         let date = app.send_later_date.trim().parse::<jiff::civil::Date>();
         let time = app.send_later_time.trim().parse::<jiff::civil::Time>();
@@ -2723,7 +2751,6 @@ fn send_later(app: &mut App, ui: &mut egui::Ui) {
             "Editing a queued message: the original stays queued until this replacement is scheduled.",
         ));
     }
-
 
     if let Some(due_at) = chosen {
         match build_repeat(app, due_at) {
@@ -2998,9 +3025,15 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
     });
     if items.is_empty() {
         ui.label(if repeating_tab {
-            crate::i18n::gettext(app.locale, "No repeating messages. Choose Repeat in Send Later to start one.")
+            crate::i18n::gettext(
+                app.locale,
+                "No repeating messages. Choose Repeat in Send Later to start one.",
+            )
         } else {
-            crate::i18n::gettext(app.locale, "Nothing scheduled. Use Send later beside the composer to schedule a message.")
+            crate::i18n::gettext(
+                app.locale,
+                "Nothing scheduled. Use Send later beside the composer to schedule a message.",
+            )
         });
         return;
     }
@@ -3010,7 +3043,11 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             for m in &items {
                 let date = jiff::Timestamp::from_second(m.due_at)
-                    .map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%a %d %b %Y").to_string())
+                    .map(|t| {
+                        t.to_zoned(jiff::tz::TimeZone::system())
+                            .strftime("%a %d %b %Y")
+                            .to_string()
+                    })
                     .unwrap_or_else(|_| "invalid time".into());
                 if date != previous_date {
                     ui.add_space(12.0);
@@ -3027,38 +3064,44 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
                         .num_columns(2)
                         .spacing([24.0, 8.0])
                         .show(ui, |ui| {
-                        let due = jiff::Timestamp::from_second(m.due_at)
-                            .map(|t| {
-                                t.to_zoned(jiff::tz::TimeZone::system())
-                                    .strftime("%H:%M")
-                                    .to_string()
-                            })
-                            .unwrap_or_else(|_| "invalid time".to_string());
-                        ui.label(egui::RichText::new(due).size(24.0).strong());
-                        let recipient = app.chat(&m.chat_id)
-                            .map(schedule_recipient)
-                            .unwrap_or_else(|| m.chat_id.clone());
-                        ui.add(egui::Label::new(egui::RichText::new(recipient).size(18.0).strong()).truncate());
-                        ui.end_row();
-                        let (state, color) = match m.state {
-                            State::Scheduled => ("scheduled", palette.secondary),
-                            State::Sending => ("sending…", palette.secondary),
-                            State::Failed => ("failed", egui::Color32::from_rgb(228, 90, 80)),
-                            State::Missed => (
-                                "missed - needs a decision",
-                                egui::Color32::from_rgb(236, 170, 60),
-                            ),
-                            State::Uncertain => (
-                                "unknown - check the chat",
-                                egui::Color32::from_rgb(236, 170, 60),
-                            ),
-                            State::Sent => ("sent", egui::Color32::from_rgb(120, 200, 120)),
-                            State::Cancelled => ("cancelled", palette.secondary),
-                        };
-                        ui.label(egui::RichText::new(state).color(color));
-                        ui.add(egui::Label::new(preview_text(&m.text)).truncate());
-                        ui.end_row();
-                    });
+                            let due = jiff::Timestamp::from_second(m.due_at)
+                                .map(|t| {
+                                    t.to_zoned(jiff::tz::TimeZone::system())
+                                        .strftime("%H:%M")
+                                        .to_string()
+                                })
+                                .unwrap_or_else(|_| "invalid time".to_string());
+                            ui.label(egui::RichText::new(due).size(24.0).strong());
+                            let recipient = app
+                                .chat(&m.chat_id)
+                                .map(schedule_recipient)
+                                .unwrap_or_else(|| m.chat_id.clone());
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(recipient).size(18.0).strong(),
+                                )
+                                .truncate(),
+                            );
+                            ui.end_row();
+                            let (state, color) = match m.state {
+                                State::Scheduled => ("scheduled", palette.secondary),
+                                State::Sending => ("sending…", palette.secondary),
+                                State::Failed => ("failed", egui::Color32::from_rgb(228, 90, 80)),
+                                State::Missed => (
+                                    "missed - needs a decision",
+                                    egui::Color32::from_rgb(236, 170, 60),
+                                ),
+                                State::Uncertain => (
+                                    "unknown - check the chat",
+                                    egui::Color32::from_rgb(236, 170, 60),
+                                ),
+                                State::Sent => ("sent", egui::Color32::from_rgb(120, 200, 120)),
+                                State::Cancelled => ("cancelled", palette.secondary),
+                            };
+                            ui.label(egui::RichText::new(state).color(color));
+                            ui.add(egui::Label::new(preview_text(&m.text)).truncate());
+                            ui.end_row();
+                        });
                     ui.add_space(6.0);
                     if let Some(repeat) = &m.repeat {
                         let paused = if repeat.paused { ", paused" } else { "" };
@@ -3231,7 +3274,10 @@ mod scheduling_layout_tests {
     #[test]
     fn snippets_are_single_line_unicode_safe_and_bounded() {
         assert_eq!(preview_text("  hello\n\tworld  "), "hello world");
-        assert_eq!(preview_text(&"ä".repeat(81)), format!("{}…", "ä".repeat(80)));
+        assert_eq!(
+            preview_text(&"ä".repeat(81)),
+            format!("{}…", "ä".repeat(80))
+        );
         assert_eq!(preview_text(""), "");
     }
 
@@ -3254,7 +3300,11 @@ mod scheduling_layout_tests {
             });
             output.textures_delta.clear();
             assert_eq!(app.composer, original);
-            assert!(!app.actions.iter().any(|action| matches!(action, Action::ScheduleSend { .. })));
+            assert!(
+                !app.actions
+                    .iter()
+                    .any(|action| matches!(action, Action::ScheduleSend { .. }))
+            );
         }
     }
 }
