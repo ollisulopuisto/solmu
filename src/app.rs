@@ -17479,6 +17479,39 @@ mod tests {
         );
         app.pending_media.keys().next().unwrap().clone()
     }
+    /// The pending bubble shows the staged file's real size and type, not
+    /// "0 B" and a generic binary type.
+    #[test]
+    fn a_staged_file_shows_its_real_size_and_type_while_pending() {
+        let mut app = app();
+        let (backend, _commands) = Backend::recording();
+        app.backend = backend;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        std::fs::write(&path, vec![7u8; 2048]).unwrap();
+        let mut chat = Chat::new("pending-target".into(), "Synthetic target".into());
+        chat.backend_origin = Some("https://synthetic.invalid".into());
+        chat.backend_account = Some("signal".into());
+        let member = crate::merged::Member::of(&chat).unwrap();
+        app.chats.push(chat);
+        let id = app.next_attachment_id();
+        app.dispatch_pending_media(
+            member,
+            Staged {
+                id,
+                item: Pending::File(path),
+            },
+            None,
+            None,
+        );
+        let Content::Document { media, .. } = &app.conversations["pending-target"].messages[0].content
+        else {
+            panic!("a video file is staged as a document row");
+        };
+        assert_eq!(media.size, 2048);
+        assert_eq!(media.mime, "video/mp4");
+    }
+
     #[test]
     fn pending_media_staged_send_drains_into_a_visible_row_without_optimistic_delivery() {
         let mut app = app();
