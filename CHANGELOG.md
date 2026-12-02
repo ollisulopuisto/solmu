@@ -15,6 +15,8 @@ this is the whole scheme. Older releases (`v0.24.21` and before) keep their numb
 
 ## Unreleased
 
+- Drafts icon: when the only draft is the autosaved last one, draw no count (the icon stays).
+
 ## 26.11.18
 
 - Attach given reactions to the bubble's lower-right edge as quiet same-tone chips ringed with the chat background; your own reaction keeps a tinted chip, and long rows wrap without covering the next message.

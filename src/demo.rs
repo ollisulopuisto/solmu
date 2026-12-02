@@ -23381,7 +23381,6 @@ mod tests {
                 .is_some_and(|draft| !draft.seen),
             "the deleted text waits as an unseen auto-draft"
         );
-        let accent = app.conversation_palette().accent;
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -23400,25 +23399,22 @@ mod tests {
         let button = ctx
             .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::draft_button_id(&chat)))
             .expect("a waiting auto-draft draws the Drafts button");
-        let number = output
+        let numbers = output
             .shapes
             .iter()
-            .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text)
-                    if text.galley.text() == "1" && button.expand(2.0).contains(text.pos) =>
-                {
-                    Some(
-                        text.galley
-                            .job
-                            .sections
-                            .first()
-                            .map_or(text.fallback_color, |section| section.format.color),
-                    )
+            .filter(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => {
+                    text.galley.text().chars().all(|c| c.is_ascii_digit())
+                        && !text.galley.text().is_empty()
+                        && button.expand(2.0).contains(text.pos)
                 }
-                _ => None,
+                _ => false,
             })
-            .expect("the Drafts button shows its number");
-        assert_ne!(number, accent, "an unseen auto-draft adds no accent colour");
+            .count();
+        assert_eq!(
+            numbers, 0,
+            "an auto-draft alone draws no number on the Drafts button"
+        );
     }
 
     #[test]
