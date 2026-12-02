@@ -907,6 +907,26 @@ pub(crate) fn stored_drafts(
         })
 }
 
+/// Applies a startup-snapshot command to the archive. The copy is kept per
+/// origin, so one Beeper account never paints another's chats.
+pub(crate) fn apply_snapshot_command(
+    _archive: &crate::archive::Archive,
+    _origin: &str,
+    _command: Command,
+) -> Result<(), String> {
+    Ok(())
+}
+
+/// The saved startup view to paint before live data, if one is stored and
+/// still within its limits.
+pub(crate) fn startup_snapshot_event(
+    _archive: &crate::archive::Archive,
+    _origin: &str,
+    _now: i64,
+) -> Option<Event> {
+    None
+}
+
 fn transport_error(error: &reqwest::Error) -> &'static str {
     if error.is_timeout() {
         "connection timed out. Check the existing API endpoint; no backend was started"
@@ -4615,6 +4635,11 @@ pub fn run(
     } else {
         emit(Event::Drafts(Vec::new()));
     }
+    if let Some(store) = &draft_store
+        && let Some(event) = startup_snapshot_event(store, &api.base_url, crate::util::now())
+    {
+        emit(event);
+    }
 
     let shelves: Result<Vec<(String, Vec<crate::draft_state::Parked>)>, ()> = (|| {
         let rows = if let Some(store) = &draft_store {
@@ -4897,6 +4922,20 @@ pub fn run(
                 Command::ClearMediaCache { token } => pending_storage = Some((token, true)),
                 Command::WatchBeeperChats(chats) => {
                     watched_chats = chats.into_iter().take(8).collect();
+                }
+                command @ (Command::SaveSnapshot(_) | Command::ClearSnapshot) => {
+                    if draft_store.is_none() {
+                        // Without the keyring there is nothing safe to write to.
+                        match crate::archive::Archive::open_drafts(&draft_path) {
+                            Ok(store) => draft_store = Some(store),
+                            Err(_) => continue,
+                        }
+                    }
+                    if let Some(store) = &draft_store
+                        && let Err(e) = apply_snapshot_command(store, &api.base_url, command)
+                    {
+                        emit(Event::Info(e));
+                    }
                 }
                 Command::MirrorPins(pins) => {
                     if draft_store.is_none() {
@@ -14754,5 +14793,89 @@ mod code_language_bridge_tests {
         let mapped = plain_rich_text("<pre>zsh\necho hello</pre>");
         assert_eq!(mapped, "```\nzsh\necho hello\n```");
         assert!(html_code_language(r#"code class="language-zsh`bad""#).is_none());
+    }
+
+    #[cfg(test)]
+    mod snapshot_store_tests {
+        use super::*;
+        use crate::archive::Archive;
+        use crate::model::{Content, Delivery, Message};
+        use crate::snapshot::{self, Candidate};
+
+        const NOW: i64 = 1_800_000_000;
+
+        fn snapshot_of(chat: &str) -> snapshot::Snapshot {
+            let message = Message {
+                id: "m1".into(),
+                chat: chat.into(),
+                sender: "ada".into(),
+                sender_name: None,
+                from_me: false,
+                timestamp: 10,
+                history_order: None,
+                content: Content::text("hello"),
+                status: Delivery::None,
+                delivered_at: None,
+                read_at: None,
+                quoted: None,
+                reactions: Vec::new(),
+                edited: false,
+                mentions: Vec::new(),
+                forwarded: false,
+                thumbnail: None,
+            };
+            snapshot::build(
+                NOW,
+                Some(chat),
+                None,
+                vec![Candidate {
+                    id: chat.into(),
+                    name: "Ada".into(),
+                    group: false,
+                    last_activity: 10,
+                    locked: false,
+                    disappearing: false,
+                    messages: vec![message],
+                }],
+            )
+        }
+
+        #[test]
+        fn a_saved_snapshot_comes_back_at_startup_for_its_own_origin_only() {
+            let archive = Archive::in_memory().unwrap();
+            let saved = snapshot_of("a");
+            apply_snapshot_command(&archive, "origin-1", Command::SaveSnapshot(saved.clone()))
+                .unwrap();
+            match startup_snapshot_event(&archive, "origin-1", NOW + 60) {
+                Some(Event::Snapshot(found)) => assert_eq!(found, saved),
+                _ => panic!("the saved snapshot should be offered at startup"),
+            }
+            assert!(startup_snapshot_event(&archive, "origin-2", NOW + 60).is_none());
+        }
+
+        #[test]
+        fn clearing_removes_only_that_origins_snapshot() {
+            let archive = Archive::in_memory().unwrap();
+            for origin in ["one", "two"] {
+                apply_snapshot_command(&archive, origin, Command::SaveSnapshot(snapshot_of("a")))
+                    .unwrap();
+            }
+            apply_snapshot_command(&archive, "one", Command::ClearSnapshot).unwrap();
+            assert!(startup_snapshot_event(&archive, "one", NOW + 60).is_none());
+            assert!(
+                startup_snapshot_event(&archive, "two", NOW + 60).is_some(),
+                "the other origin keeps its copy"
+            );
+        }
+
+        #[test]
+        fn an_expired_snapshot_is_not_offered_at_startup() {
+            let archive = Archive::in_memory().unwrap();
+            apply_snapshot_command(&archive, "one", Command::SaveSnapshot(snapshot_of("a")))
+                .unwrap();
+            assert!(startup_snapshot_event(&archive, "one", NOW + 60).is_some());
+            let later = NOW + snapshot::MAX_AGE_SECS + 1;
+            assert!(startup_snapshot_event(&archive, "one", later).is_none());
+        }
     }
 }

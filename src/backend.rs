@@ -860,6 +860,10 @@ pub enum Command {
     /// Mirror Beeper pins into favorites: each chat's current pin flag, from
     /// the latest list the bridge sent.
     MirrorPins(Vec<(ChatId, bool)>),
+    /// Stores the bounded startup view of the open chats for the next launch.
+    SaveSnapshot(crate::snapshot::Snapshot),
+    /// Removes the stored startup view: logout, removal or cleared data.
+    ClearSnapshot,
     /// Resolve the authors and previews of quoted messages that were not
     /// in the loaded page: (message holding the quote, quoted message id).
     ResolveQuotes {

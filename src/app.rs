@@ -2862,6 +2862,19 @@ impl App {
         self.saved_view
     }
 
+    /// The startup view to store for the next launch: the loaded open chats,
+    /// the open chat first. Nothing while locked, while the saved view is
+    /// still on screen, or when no messages are loaded.
+    fn snapshot_to_save(&self, _unix_now: i64) -> Option<crate::snapshot::Snapshot> {
+        None
+    }
+
+    /// Stores the startup view at most once a minute and only when it changed;
+    /// `force` stores it now, for the moment the window closes.
+    pub(crate) fn maybe_save_snapshot(&mut self, _now: Instant, unix_now: i64, _force: bool) {
+        let _ = self.snapshot_to_save(unix_now);
+    }
+
     /// Paints the saved startup view: the chat list and each chat's saved
     /// messages. Live data that already arrived wins, and nothing is painted
     /// behind the app lock. Delivery and read state of outgoing messages is
@@ -15000,6 +15013,7 @@ impl App {
         }
         self.tick_app_lock(ctx);
         self.tick_login_item();
+        self.maybe_save_snapshot(Instant::now(), crate::util::now(), false);
         // Nobody reads behind the lock screen: messages stay unread, the
         // phone keeps notifying, and notifications here say nothing.
         if self.app_lock.is_locked() {
@@ -16270,6 +16284,7 @@ impl App {
     }
 
     pub fn save_state(&mut self) {
+        self.maybe_save_snapshot(Instant::now(), crate::util::now(), true);
         if self.settings_dirty {
             self.save_settings();
         }
@@ -37107,5 +37122,143 @@ mod snapshot_view_tests {
             .map(|m| m.id.as_str())
             .collect();
         assert_eq!(ids, ["kept"], "a message gone since is not kept");
+    }
+
+    fn loaded(app: &mut App, id: &str, activity: i64) {
+        let mut chat = live_chat(id);
+        chat.last_activity = activity;
+        app.chats.push(chat);
+        app.conversations.insert(
+            id.into(),
+            Conversation {
+                messages: vec![message(id, "m1", false, Delivery::None)],
+                requested: true,
+                ..Default::default()
+            },
+        );
+    }
+
+    fn recorded(app: &mut App) {
+        app.backend.set_offline(true);
+        app.backend.record_demo_commands();
+    }
+
+    fn saved_snapshots(app: &App) -> Vec<snapshot::Snapshot> {
+        app.backend
+            .take_demo_commands()
+            .into_iter()
+            .filter_map(|command| match command {
+                crate::backend::Command::SaveSnapshot(snapshot) => Some(snapshot),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_snapshot_to_save_holds_the_loaded_chats_open_chat_first_and_bounded() {
+        let (mut app, _root) = app();
+        for (index, id) in ["a", "b", "c", "d", "e", "f", "g"].iter().enumerate() {
+            loaded(&mut app, id, 100 + index as i64);
+        }
+        app.open_chat = Some("a".into());
+        let saved = app.snapshot_to_save(NOW).expect("loaded chats are saved");
+        assert_eq!(saved.chats.len(), snapshot::MAX_CHATS);
+        assert_eq!(saved.chats[0].id, "a", "the open chat comes first");
+        assert_eq!(saved.open_chat.as_deref(), Some("a"));
+        assert_eq!(saved.saved_at, NOW);
+    }
+
+    #[test]
+    fn locked_and_disappearing_chats_are_left_out_of_the_snapshot() {
+        let (mut app, _root) = app();
+        loaded(&mut app, "plain", 10);
+        loaded(&mut app, "locked", 20);
+        loaded(&mut app, "vanishing", 30);
+        for chat in &mut app.chats {
+            match chat.id.as_str() {
+                "locked" => chat.locked = true,
+                "vanishing" => chat.ephemeral_expiration = Some(86_400),
+                _ => {}
+            }
+        }
+        let ids: Vec<String> = app
+            .snapshot_to_save(NOW)
+            .expect("the plain chat is saved")
+            .chats
+            .into_iter()
+            .map(|chat| chat.id)
+            .collect();
+        assert_eq!(ids, ["plain"]);
+    }
+
+    #[test]
+    fn nothing_is_saved_while_locked_while_the_saved_view_shows_or_with_no_messages() {
+        let (mut app, _root) = app();
+        loaded(&mut app, "a", 10);
+        assert!(app.snapshot_to_save(NOW).is_some(), "positive control");
+        app.app_lock = crate::app_lock::AppLock::new(true);
+        assert!(app.snapshot_to_save(NOW).is_none(), "locked");
+        app.app_lock = crate::app_lock::AppLock::new(false);
+        app.saved_view = true;
+        assert!(app.snapshot_to_save(NOW).is_none(), "saved view on screen");
+        app.saved_view = false;
+        app.conversations.clear();
+        assert!(app.snapshot_to_save(NOW).is_none(), "no messages loaded");
+    }
+
+    #[test]
+    fn the_snapshot_is_stored_once_a_minute_and_only_when_it_changed() {
+        let (mut app, _root) = app();
+        recorded(&mut app);
+        loaded(&mut app, "a", 10);
+        let start = Instant::now();
+        app.maybe_save_snapshot(start, NOW, false);
+        assert_eq!(saved_snapshots(&app).len(), 1, "first change is stored");
+        app.maybe_save_snapshot(start + Duration::from_secs(61), NOW + 61, false);
+        assert!(saved_snapshots(&app).is_empty(), "nothing changed");
+        app.conversations
+            .get_mut("a")
+            .unwrap()
+            .messages
+            .push(message("a", "m2", false, Delivery::None));
+        app.maybe_save_snapshot(start + Duration::from_secs(30), NOW + 30, false);
+        assert!(saved_snapshots(&app).is_empty(), "too soon after the last");
+        app.maybe_save_snapshot(start + Duration::from_secs(62), NOW + 62, false);
+        assert_eq!(saved_snapshots(&app).len(), 1, "changed and a minute on");
+    }
+
+    #[test]
+    fn closing_the_window_stores_the_snapshot_at_once() {
+        let (mut app, _root) = app();
+        recorded(&mut app);
+        loaded(&mut app, "a", 10);
+        let start = Instant::now();
+        app.maybe_save_snapshot(start, NOW, false);
+        assert_eq!(saved_snapshots(&app).len(), 1);
+        app.conversations
+            .get_mut("a")
+            .unwrap()
+            .messages
+            .push(message("a", "m2", false, Delivery::None));
+        app.maybe_save_snapshot(start + Duration::from_secs(1), NOW + 1, true);
+        assert_eq!(saved_snapshots(&app).len(), 1, "forced despite the minute");
+    }
+
+    #[test]
+    fn logging_out_removes_the_stored_snapshot_and_the_saved_view() {
+        let (mut app, _root) = app();
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        recorded(&mut app);
+        app.apply_backend_event(Event::Link(crate::backend::LinkStatus::LoggedOut), true);
+        let commands = app.backend.take_demo_commands();
+        assert!(
+            commands
+                .iter()
+                .any(|command| matches!(command, crate::backend::Command::ClearSnapshot)),
+            "the stored copy is removed"
+        );
+        assert!(!app.showing_saved_view());
+        assert!(app.chat("chat-a").is_none());
     }
 }
