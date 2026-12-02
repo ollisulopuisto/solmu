@@ -488,6 +488,10 @@
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
+    "src/perf.rs": {
+      "coverage": "full",
+      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
+    },
     "src/preview_worker.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
@@ -968,6 +972,7 @@
     "src/opener.rs": "dbe4caa44f667b204b605652604bd549804fc6a1f3115d4b4bd1a431eb2729d8",
     "src/paths.rs": "2b28179f7a4a697d45ad5d8446b31f6c07850e04d0e9c1122e1983fc9f3d9ac2",
     "src/pending_media.rs": "c554255a4a093215e590176b28b15cc0f01b01a0af66c805eb95f13901e6e64c",
+    "src/perf.rs": "73a9a438350ff36876611f54d4b8d028c90c45a3f9db85ca1a611b64691cb05a",
     "src/preview_worker.rs": "0f4862b33204e985e927b64f2258bd2c371b230541e9811c66f2d14f48aebf12",
     "src/privacy.rs": "bceb6c27a2084283589fed19f014ff969fb73a47a0e3288f691ed7873963a67b",
     "src/proxy.rs": "ba87d5b8bea5916f62fe59b640f66c05303ac37326e8ee4ca7c7e73b8bc24207",

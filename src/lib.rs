@@ -54,6 +54,7 @@ pub mod notify;
 pub mod opener;
 pub mod paths;
 pub mod pending_media;
+pub mod perf;
 pub mod preview_worker;
 pub mod privacy;
 pub mod proxy;

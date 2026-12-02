@@ -7697,7 +7697,12 @@ mod tests {
             if reader {
                 ctx.enable_accesskit();
             }
-            let mut delay = std::time::Duration::MAX;
+            // The repaint delay of the last few frames. A frame can ask for an
+            // immediate repaint for reasons that have nothing to do with the
+            // typing dots, such as a row that was just measured at another
+            // height after a picture loaded; the dots' own pace is what the
+            // longest of these shows.
+            let mut recent: std::collections::VecDeque<std::time::Duration> = Default::default();
             // Avatars and media load on threads that ask for a frame when
             // they finish; measure once ten frames in a row (about 100 ms) had none
             // pending.
@@ -7729,8 +7734,12 @@ mod tests {
                     app.frame_ui(ui);
                 });
                 output.textures_delta.clear();
-                delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+                recent.push_back(output.viewport_output[&egui::ViewportId::ROOT].repaint_delay);
+                if recent.len() > 5 {
+                    recent.pop_front();
+                }
             }
+            let delay = recent.into_iter().max().unwrap_or(std::time::Duration::MAX);
             (delay, ctx.repaint_causes())
         };
         let from_the_dots = |causes: &[egui::RepaintCause]| {
@@ -10106,13 +10115,26 @@ mod tests {
         let limit = "This attachment is larger than the 64 MiB download limit";
         // Auto-download is off in the demo, so the document waits for a
         // click and reads as not downloaded.
+        // Pictures and avatars load on threads, and a row can sit outside the
+        // laid-out window for a frame while their sizes settle. Poll a few
+        // frames, with a deadline, instead of reading a single one.
         let label_of = |app: &mut App, start: &str| -> String {
-            let nodes = accessible_nodes(app, &ctx, Vec::new());
-            nodes
-                .into_iter()
-                .map(|(text, _, _)| text)
-                .find(|text| text.starts_with(start))
-                .unwrap_or_else(|| panic!("no message label starting {start}"))
+            let mut seen = Vec::new();
+            for _ in 0..50 {
+                seen = accessible_nodes(app, &ctx, Vec::new())
+                    .into_iter()
+                    .map(|(text, _, _)| text)
+                    .collect();
+                if let Some(found) = seen.iter().find(|text| text.starts_with(start)) {
+                    return found.clone();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let messages: Vec<_> = seen
+                .iter()
+                .filter(|text| text.starts_with("You, ") || text.contains(", Document, "))
+                .collect();
+            panic!("no message label starting {start}; message labels seen: {messages:?}")
         };
         let document = "You, Document, Notes on the Engine.pdf, ";
         assert!(
