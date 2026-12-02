@@ -2962,6 +2962,14 @@ impl App {
         }
     }
 
+    /// The line the banner shows while the chat list and messages are the
+    /// saved copy: when it was saved, and whether live data is on its way.
+    /// `None` once live data has replaced it, and while the link has failed
+    /// or logged out, which have their own banners.
+    pub(crate) fn saved_view_banner(&self) -> Option<String> {
+        None
+    }
+
     /// Paints the saved startup view: the chat list and each chat's saved
     /// messages. Live data that already arrived wins, and nothing is painted
     /// behind the app lock. Delivery and read state of outgoing messages is
@@ -37352,5 +37360,95 @@ mod snapshot_view_tests {
         );
         assert!(!app.showing_saved_view());
         assert!(app.chat("chat-a").is_none());
+    }
+
+    #[test]
+    fn the_banner_names_the_saved_time_and_says_live_data_is_coming() {
+        let (mut app, _root) = app();
+        assert!(app.saved_view_banner().is_none(), "nothing saved yet");
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        let when = crate::util::clock(snapshot.saved_at);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        let text = app.saved_view_banner().expect("the saved view is marked");
+        assert!(text.contains(&when), "names when it was saved: {text}");
+        assert!(
+            text.contains("Updating"),
+            "says live data is coming: {text}"
+        );
+    }
+
+    #[test]
+    fn the_banner_goes_with_live_data_and_yields_to_failures() {
+        let (mut app, _root) = app();
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        assert!(app.saved_view_banner().is_some(), "positive control");
+        app.apply_backend_event(
+            Event::Link(crate::backend::LinkStatus::Disconnected {
+                reason: "no network".into(),
+            }),
+            true,
+        );
+        let text = app.saved_view_banner().expect("still the saved view");
+        assert!(
+            text.contains("Offline"),
+            "reports the offline state: {text}"
+        );
+        app.apply_backend_event(
+            Event::Link(crate::backend::LinkStatus::Failed("no token".into())),
+            true,
+        );
+        assert!(
+            app.saved_view_banner().is_none(),
+            "failure has its own banner"
+        );
+        app.apply_backend_event(Event::Link(crate::backend::LinkStatus::Connecting), true);
+        assert!(app.saved_view_banner().is_some());
+        app.apply_backend_event(Event::Chats(vec![live_chat("chat-b")]), true);
+        assert!(app.saved_view_banner().is_none(), "live data ends it");
+    }
+
+    #[test]
+    fn opening_a_saved_chat_sends_no_read_receipt_until_live_data_arrives() {
+        let (mut app, _root) = app();
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        recorded(&mut app);
+        app.mark_source_read("chat-a");
+        assert!(
+            !app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|c| matches!(c, crate::backend::Command::MarkRead { .. })),
+            "the saved copy cannot tell what was read"
+        );
+        // Positive control: once live data has replaced the saved view the
+        // same call sends it.
+        app.apply_backend_event(Event::Chats(vec![live_chat("chat-a")]), true);
+        recorded(&mut app);
+        app.mark_source_read("chat-a");
+        assert!(
+            app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|c| matches!(c, crate::backend::Command::MarkRead { .. }))
+        );
+    }
+
+    #[test]
+    fn unlinking_and_starting_over_remove_the_stored_snapshot() {
+        for action in [Action::Unlink, Action::StartOverArchive] {
+            let (mut app, _root) = app();
+            recorded(&mut app);
+            let ctx = egui::Context::default();
+            app.apply(action, &ctx);
+            assert!(
+                app.backend
+                    .take_demo_commands()
+                    .iter()
+                    .any(|c| matches!(c, crate::backend::Command::ClearSnapshot)),
+                "the stored view goes with the account's link"
+            );
+        }
     }
 }
