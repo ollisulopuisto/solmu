@@ -16,6 +16,7 @@ On Linux:
 | Account list | `~/.config/zapfast/accounts.json` | Which numbers are linked here and which one is showing |
 | Session keys | `~/.local/state/solmu/accounts/<id>/session.db` | Deleting it unlinks that number |
 | Message archive | `~/.local/state/solmu/accounts/<id>/archive.db` | Encrypted; the only copy of history WhatsApp will not send again |
+| Beeper drafts and startup view | `~/.local/state/solmu/beeper-drafts/drafts.db` | Encrypted; unsent drafts, favorites, and a short saved view of your last open chats (see [Startup view](../startup-view.md)). Not a message archive |
 | Per-number settings | `~/.local/state/solmu/accounts/<id>/settings.json` | Notifications, receipts, typing, automatic downloads, background history, the last open chat, the chat-list chip or label, and the wallpaper |
 | Stickers and packs | `~/.local/state/solmu/accounts/<id>/stickers/` | Plain WebP files; each pack is a folder |
 | Wallpaper image | `~/.local/state/solmu/accounts/<id>/wallpaper.jpg` | Copy of the chosen picture (or `.png`, `.webp`, `.gif`) |

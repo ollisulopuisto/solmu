@@ -989,6 +989,8 @@ pub struct App {
     saved_conversations: std::collections::HashSet<ChatId>,
     /// A live chat list has arrived, so a late saved view must not paint.
     live_list_seen: bool,
+    /// When the saved startup view being shown was stored (Unix seconds).
+    saved_at: i64,
     /// When the startup view was last stored and what it looked like.
     snapshot_stored: Option<(Instant, u64)>,
     /// Spoken announcements for screen readers, emitted every frame.
@@ -1900,6 +1902,7 @@ impl App {
             saved_conversations: std::collections::HashSet::new(),
             live_list_seen: false,
             snapshot_stored: None,
+            saved_at: 0,
             announcer: Default::default(),
             announced_offline: false,
             announced_connecting: false,
@@ -2246,6 +2249,7 @@ impl App {
         // stays linked loses text the user never asked to delete. A confirmed
         // logout purges (handle_link), a completed removal drops the account's
         // whole encrypted archive folder (finish_removed).
+        self.accounts[index].backend.send(Command::ClearSnapshot);
         if self.accounts.len() <= 1 {
             self.accounts[index].backend.send(Command::Unlink);
             return;
@@ -2967,7 +2971,22 @@ impl App {
     /// `None` once live data has replaced it, and while the link has failed
     /// or logged out, which have their own banners.
     pub(crate) fn saved_view_banner(&self) -> Option<String> {
-        None
+        if !self.saved_view {
+            return None;
+        }
+        let when = crate::util::clock(self.saved_at);
+        match &self.link {
+            LinkStatus::Failed(_) | LinkStatus::LoggedOut => None,
+            // One literal per branch, so both reach the catalogs.
+            LinkStatus::Disconnected { .. } => Some(
+                crate::i18n::gettext(self.locale, "Offline. Showing the saved view from {time}.")
+                    .replace("{time}", &when),
+            ),
+            _ => Some(
+                crate::i18n::gettext(self.locale, "Saved view from {time}. Updating…")
+                    .replace("{time}", &when),
+            ),
+        }
     }
 
     /// Paints the saved startup view: the chat list and each chat's saved
@@ -2978,6 +2997,7 @@ impl App {
         if self.live_list_seen || self.app_lock.is_locked() || !self.chats.is_empty() {
             return;
         }
+        self.saved_at = snapshot.saved_at;
         for saved in snapshot.chats {
             let mut chat = Chat::new(saved.id.clone(), saved.name);
             if saved.group {
@@ -9094,6 +9114,11 @@ impl App {
     }
 
     fn mark_source_read(&mut self, chat: &str) {
+        // A saved copy cannot tell what was read: nothing is marked, locally or
+        // on the phone, until live data has replaced it.
+        if self.saved_view {
+            return;
+        }
         self.clear_chat_notifications(chat);
         self.reset_notification_throttle(chat);
         if let Some(known) = self.chat_mut(chat) {
@@ -14540,6 +14565,7 @@ impl App {
             }
             Action::Unlink => {
                 self.dialog = None;
+                self.backend.send(Command::ClearSnapshot);
                 self.backend.send(Command::Unlink);
             }
             Action::LockApp => self.lock_app(),
@@ -14625,6 +14651,7 @@ impl App {
             Action::Reconnect => self.backend.send(Command::Reconnect),
             Action::StartOverArchive => {
                 self.dialog = None;
+                self.backend.send(Command::ClearSnapshot);
                 self.backend.send(Command::StartOverArchive);
             }
             Action::Quit => {
@@ -37450,5 +37477,22 @@ mod snapshot_view_tests {
                 "the stored view goes with the account's link"
             );
         }
+    }
+
+    #[test]
+    fn text_sent_from_the_saved_view_is_handed_to_the_backend_queue() {
+        let (mut app, _root) = app();
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        assert!(app.showing_saved_view());
+        recorded(&mut app);
+        app.send_text("chat-a".into(), "on my way".into(), None);
+        let sent = app
+            .backend
+            .take_demo_commands()
+            .into_iter()
+            .filter(|command| matches!(command, crate::backend::Command::SendText { .. }))
+            .count();
+        assert_eq!(sent, 1, "the message is queued, not dropped");
     }
 }

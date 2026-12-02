@@ -4592,7 +4592,9 @@ pub fn run(
         })
         .expect("Beeper typed upload worker");
 
-    // Separate encrypted draft-only archive. Never store duplicate message history.
+    // Separate encrypted draft archive. It holds no message history, with one
+    // bounded exception: the startup view (see crate::snapshot), a few recent
+    // chats and their latest messages, which expires and is removed on logout.
     // OS keyring failure is explicit; never fall back to plaintext.
     let draft_path = dirs.state.join("beeper-drafts").join("drafts.db");
     let mut draft_warning_shown = false;
