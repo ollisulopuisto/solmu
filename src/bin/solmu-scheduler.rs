@@ -5,6 +5,8 @@
 //! whether or not the Solmu app is open. The app talks to it over a
 //! small local HTTP interface.
 //!
+//! `solmu-scheduler --version` prints the version and exits.
+//!
 //! Configuration (environment):
 //! - BEEPER_BASE_URL       Server API base, e.g. http://127.0.0.1:23374
 //! - BEEPER_ACCESS_TOKEN   Server API token (required)
@@ -238,6 +240,12 @@ fn persist(queue: &Queue, path: &std::path::Path) {
 }
 
 fn main() {
+    // An updater smoke-tests a downloaded binary with this before swapping it
+    // in, so it must not read the environment, bind a port or touch a file.
+    if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
+        println!("solmu-scheduler {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let base_url =
         std::env::var("BEEPER_BASE_URL").unwrap_or_else(|_| "http://127.0.0.1:23374".into());
     let token = std::env::var("BEEPER_ACCESS_TOKEN")
