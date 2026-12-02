@@ -168,6 +168,10 @@
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
     },
+    "src/archive/snapshot.rs": {
+      "coverage": "full",
+      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
+    },
     "src/archive/stars.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
@@ -574,6 +578,10 @@
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
+    "src/snapshot.rs": {
+      "coverage": "full",
+      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
+    },
     "src/sticker_meta.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
@@ -898,6 +906,7 @@
     "src/archive/polls.rs": "1341693698e4cacabe51dbb88eb355d1b8bb57ca067c8b4993162133d640951e",
     "src/archive/receipts.rs": "eece5fc443509bce4f8c5d44da0af7248d75d83e02b8e31fdd110d6050c69a96",
     "src/archive/reconcile.rs": "957ffd2f53531cc80678a02b33fa7e433a6da6dc89a924ca1ddd66f68b7018d9",
+    "src/archive/snapshot.rs": "35b57020537218c8d613d3fe625256911bfae64555d8d5827fd80e1d72e2eb0f",
     "src/archive/stars.rs": "01829a925c2dacd96b3ea4326a95459c3b5b6f731995f1d9736393516cbb61c6",
     "src/archive/stickers.rs": "ad1f66a7ac813be18af6a55dec877dd06e5928c4cf16c5061cf2f6d1e569f453",
     "src/archive.rs": "183905bfbd9a03140cd93fbacb317aaa8655af148da4f3197e498b7b547053d1",
@@ -990,6 +999,7 @@
     "src/scheduler_client.rs": "9fb1437fc5a9c6bf5b94f316d3c9f6b716ae601992fd8a52ec8a1d4860e63cdc",
     "src/settings.rs": "e56e78356b19a857d4a51e923ae6e08f80d2878878c1f238eaaa8afa3d6ef66e",
     "src/single_instance.rs": "3c5bad81db10e9e30c814f96ab5c1e65d07112e47e11658ac9c80bf64677b8bb",
+    "src/snapshot.rs": "0fc6e1cc501cd9a233a452b8f4b33ee37f1b342ee27bbcc4284c2d9300075ea0",
     "src/sticker_meta.rs": "4d099c0d7b10243c9f46e1e352a1fefb00b36501da16c17b351935a9ade7c6ae",
     "src/sticker_search.rs": "9931be661ea24d30de560cce068541dcdcb5a5ffb35cf504ca0414939b5b3e77",
     "src/suggest.rs": "afeff99b6c935061826f023473170982a44e1af65e331ebd3d9ab77849a65602",
