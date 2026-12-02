@@ -860,6 +860,10 @@ pub enum Command {
     /// Mirror Beeper pins into favorites: each chat's current pin flag, from
     /// the latest list the bridge sent.
     MirrorPins(Vec<(ChatId, bool)>),
+    /// Stores the bounded startup view of the open chats for the next launch.
+    SaveSnapshot(crate::snapshot::Snapshot),
+    /// Removes the stored startup view: logout, removal or cleared data.
+    ClearSnapshot,
     /// Resolve the authors and previews of quoted messages that were not
     /// in the loaded page: (message holding the quote, quoted message id).
     ResolveQuotes {
@@ -1248,6 +1252,9 @@ pub enum Event {
     Chats(Vec<Chat>),
     /// Every label in creation order. Chats carry the labels they wear.
     Labels(Vec<crate::model::Label>),
+    /// The saved startup view from the last session, sent before any live
+    /// data. The app paints it marked as saved until the live list arrives.
+    Snapshot(crate::snapshot::Snapshot),
     /// Unsent text stored for each chat, sent once at startup.
     Drafts(Vec<(ChatId, String)>),
     DraftShelf(Vec<(ChatId, Vec<crate::draft_state::Parked>)>),

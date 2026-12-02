@@ -4592,7 +4592,9 @@ pub fn run(
         })
         .expect("Beeper typed upload worker");
 
-    // Separate encrypted draft-only archive. Never store duplicate message history.
+    // Separate encrypted draft archive. It holds no message history, with one
+    // bounded exception: the startup view (see crate::snapshot), a few recent
+    // chats and their latest messages, which expires and is removed on logout.
     // OS keyring failure is explicit; never fall back to plaintext.
     let draft_path = dirs.state.join("beeper-drafts").join("drafts.db");
     let mut draft_warning_shown = false;
@@ -4614,6 +4616,11 @@ pub fn run(
         }
     } else {
         emit(Event::Drafts(Vec::new()));
+    }
+    if let Some(store) = &draft_store
+        && let Some(event) = store.startup_snapshot_event(&api.base_url, crate::util::now())
+    {
+        emit(event);
     }
 
     let shelves: Result<Vec<(String, Vec<crate::draft_state::Parked>)>, ()> = (|| {
@@ -4897,6 +4904,20 @@ pub fn run(
                 Command::ClearMediaCache { token } => pending_storage = Some((token, true)),
                 Command::WatchBeeperChats(chats) => {
                     watched_chats = chats.into_iter().take(8).collect();
+                }
+                command @ (Command::SaveSnapshot(_) | Command::ClearSnapshot) => {
+                    if draft_store.is_none() {
+                        // Without the keyring there is nothing safe to write to.
+                        match crate::archive::Archive::open_drafts(&draft_path) {
+                            Ok(store) => draft_store = Some(store),
+                            Err(_) => continue,
+                        }
+                    }
+                    if let Some(store) = &draft_store
+                        && let Err(e) = store.apply_snapshot_command(&api.base_url, command)
+                    {
+                        emit(Event::Info(e));
+                    }
                 }
                 Command::MirrorPins(pins) => {
                     if draft_store.is_none() {

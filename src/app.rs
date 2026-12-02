@@ -981,6 +981,18 @@ pub struct App {
     /// The app lock: whether the window shows only the lock screen, the
     /// inactivity count, and the Settings password form.
     pub app_lock: crate::app_lock::AppLock,
+    /// The chat list and messages are the saved startup view and no live data
+    /// has replaced them yet.
+    saved_view: bool,
+    /// Chats whose messages are still the saved copy, until their first live
+    /// page arrives and replaces it.
+    saved_conversations: std::collections::HashSet<ChatId>,
+    /// A live chat list has arrived, so a late saved view must not paint.
+    live_list_seen: bool,
+    /// When the saved startup view being shown was stored (Unix seconds).
+    saved_at: i64,
+    /// When the startup view was last stored and what it looked like.
+    snapshot_stored: Option<(Instant, u64)>,
     /// Spoken announcements for screen readers, emitted every frame.
     pub announcer: crate::announcer::Announcer,
     /// Whether "Connection lost" was announced, so the way back is announced
@@ -1886,6 +1898,11 @@ impl App {
             notifications: Default::default(),
             badge: None,
             app_lock,
+            saved_view: false,
+            saved_conversations: std::collections::HashSet::new(),
+            live_list_seen: false,
+            snapshot_stored: None,
+            saved_at: 0,
             announcer: Default::default(),
             announced_offline: false,
             announced_connecting: false,
@@ -2232,6 +2249,7 @@ impl App {
         // stays linked loses text the user never asked to delete. A confirmed
         // logout purges (handle_link), a completed removal drops the account's
         // whole encrypted archive folder (finish_removed).
+        self.accounts[index].backend.send(Command::ClearSnapshot);
         if self.accounts.len() <= 1 {
             self.accounts[index].backend.send(Command::Unlink);
             return;
@@ -2843,6 +2861,202 @@ impl App {
 
     pub fn is_connected(&self) -> bool {
         self.link.is_connected()
+    }
+
+    /// Whether the chat list and messages come from the saved startup view
+    /// and not yet from live data.
+    pub fn showing_saved_view(&self) -> bool {
+        self.saved_view
+    }
+
+    /// The startup view to store for the next launch: the loaded open chats,
+    /// the open chat first. Nothing while locked, while the saved view is
+    /// still on screen, or when no messages are loaded.
+    fn snapshot_to_save(&self, unix_now: i64) -> Option<crate::snapshot::Snapshot> {
+        if self.app_lock.is_locked() || self.saved_view {
+            return None;
+        }
+        let open = self.open_chat.as_deref();
+        let mut chats: Vec<&Chat> = self
+            .chats
+            .iter()
+            .filter(|chat| {
+                !chat.locked
+                    && chat.ephemeral_expiration.is_none()
+                    && !self.saved_conversations.contains(&chat.id)
+                    && self
+                        .conversations
+                        .get(&chat.id)
+                        .is_some_and(|history| !history.messages.is_empty())
+            })
+            .collect();
+        chats.sort_by_key(|chat| {
+            (
+                Some(chat.id.as_str()) != open,
+                std::cmp::Reverse(chat.last_activity),
+            )
+        });
+        let candidates: Vec<crate::snapshot::Candidate> = chats
+            .into_iter()
+            .take(crate::snapshot::MAX_CHATS)
+            .map(|chat| crate::snapshot::Candidate {
+                id: chat.id.clone(),
+                name: chat.name.clone(),
+                group: chat.kind == crate::model::ChatKind::Group,
+                last_activity: chat.last_activity,
+                locked: chat.locked,
+                disappearing: chat.ephemeral_expiration.is_some(),
+                messages: self.conversations[&chat.id].messages.clone(),
+            })
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        Some(crate::snapshot::build(
+            unix_now,
+            open,
+            self.scroll_anchor.as_deref(),
+            candidates,
+        ))
+    }
+
+    /// A cheap fingerprint of what the startup view would hold, so an idle
+    /// window is not re-saved: the open chat and each loaded chat's length
+    /// and newest message.
+    fn snapshot_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut loaded: Vec<(&String, usize, Option<&str>)> = self
+            .conversations
+            .iter()
+            .map(|(id, history)| {
+                (
+                    id,
+                    history.messages.len(),
+                    history.messages.last().map(|m| m.id.as_str()),
+                )
+            })
+            .collect();
+        loaded.sort();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.open_chat.hash(&mut hasher);
+        loaded.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Stores the startup view at most once a minute and only when it changed;
+    /// `force` stores it now, for the moment the window closes.
+    pub(crate) fn maybe_save_snapshot(&mut self, now: Instant, unix_now: i64, force: bool) {
+        if !force
+            && self
+                .snapshot_stored
+                .is_some_and(|(at, _)| now.saturating_duration_since(at) < Duration::from_secs(60))
+        {
+            return;
+        }
+        let fingerprint = self.snapshot_fingerprint();
+        if self
+            .snapshot_stored
+            .is_some_and(|(_, stored)| stored == fingerprint)
+        {
+            return;
+        }
+        if let Some(snapshot) = self.snapshot_to_save(unix_now) {
+            self.backend.send(Command::SaveSnapshot(snapshot));
+            self.snapshot_stored = Some((now, fingerprint));
+        }
+    }
+
+    /// The line the banner shows while the chat list and messages are the
+    /// saved copy: when it was saved, and whether live data is on its way.
+    /// `None` once live data has replaced it, and while the link has failed
+    /// or logged out, which have their own banners.
+    pub(crate) fn saved_view_banner(&self) -> Option<String> {
+        if !self.saved_view {
+            return None;
+        }
+        let when = crate::util::clock(self.saved_at);
+        match &self.link {
+            LinkStatus::Failed(_) | LinkStatus::LoggedOut => None,
+            // One literal per branch, so both reach the catalogs.
+            LinkStatus::Disconnected { .. } => Some(
+                crate::i18n::gettext(self.locale, "Offline. Showing the saved view from {time}.")
+                    .replace("{time}", &when),
+            ),
+            _ => Some(
+                crate::i18n::gettext(self.locale, "Saved view from {time}. Updating…")
+                    .replace("{time}", &when),
+            ),
+        }
+    }
+
+    /// Paints the saved startup view: the chat list and each chat's saved
+    /// messages. Live data that already arrived wins, and nothing is painted
+    /// behind the app lock. Delivery and read state of outgoing messages is
+    /// not known from a saved copy, so it is not claimed.
+    fn paint_saved_view(&mut self, snapshot: crate::snapshot::Snapshot) {
+        if self.live_list_seen || self.app_lock.is_locked() || !self.chats.is_empty() {
+            return;
+        }
+        self.saved_at = snapshot.saved_at;
+        for saved in snapshot.chats {
+            let mut chat = Chat::new(saved.id.clone(), saved.name);
+            if saved.group {
+                chat.kind = crate::model::ChatKind::Group;
+            }
+            chat.last_activity = saved.last_activity;
+            let mut messages = saved.messages;
+            for message in &mut messages {
+                if message.from_me {
+                    message.status = Delivery::Unknown;
+                    message.delivered_at = None;
+                    message.read_at = None;
+                }
+            }
+            if let Some(latest) = messages.iter().max_by_key(|m| m.timestamp) {
+                chat.last = Some(crate::model::LastMessage {
+                    reaction: None,
+                    from_me: latest.from_me,
+                    sender: latest.sender.clone(),
+                    sender_name: latest.sender_name.clone(),
+                    summary: latest.content.summary(),
+                    full: latest.content.full_summary(),
+                    labelled: latest.content.labelled(),
+                    status: latest.status,
+                });
+            }
+            self.conversations.insert(
+                saved.id.clone(),
+                Conversation {
+                    messages,
+                    ..Default::default()
+                },
+            );
+            self.saved_conversations.insert(saved.id);
+            self.chats.push(chat);
+        }
+        self.chats
+            .sort_by_key(|chat| std::cmp::Reverse(chat.last_activity));
+        self.saved_view = !self.chats.is_empty();
+    }
+
+    /// The live chat list arrived: the saved view is over. Saved messages of
+    /// chats that are no longer listed go with it.
+    fn end_saved_view(&mut self, live: &[Chat]) {
+        self.live_list_seen = true;
+        if !self.saved_view {
+            return;
+        }
+        self.saved_view = false;
+        let gone: Vec<ChatId> = self
+            .saved_conversations
+            .iter()
+            .filter(|id| !live.iter().any(|chat| chat.id == **id))
+            .cloned()
+            .collect();
+        for id in gone {
+            self.saved_conversations.remove(&id);
+            self.conversations.remove(&id);
+        }
     }
 
     /// How the chat list is drawn right now. Hiding it leaves a column of
@@ -5271,6 +5485,7 @@ impl App {
                     }
                 }
             }
+            Event::Snapshot(snapshot) => self.paint_saved_view(snapshot),
             Event::Drafts(drafts) => {
                 // Unsent text stored by an earlier session. Text typed in
                 // this session wins over the stored copy.
@@ -5363,6 +5578,7 @@ impl App {
                 }
             }
             Event::Chats(mut chats) => {
+                self.end_saved_view(&chats);
                 for chat in &mut chats {
                     self.apply_silence(chat);
                 }
@@ -5558,6 +5774,11 @@ impl App {
                 older,
                 complete,
             } => {
+                // The first live page replaces the saved copy of this chat,
+                // so a message deleted since is not kept around.
+                if !older && self.saved_conversations.remove(&chat) {
+                    self.conversations.remove(&chat);
+                }
                 let exact_member = self.chats.iter().filter(|c| c.id == chat).count() == 1;
                 let member = exact_member
                     .then(|| self.chat(&chat).and_then(crate::merged::Member::of))
@@ -7183,6 +7404,11 @@ impl App {
                 {
                     self.toast_error(crate::i18n::gettext(self.locale, "Could not remove this account's saved transcripts. Its encrypted archive may still contain them.").into_owned());
                 }
+                // The stored startup view belongs to the account that left.
+                self.backend.send(Command::ClearSnapshot);
+                self.saved_view = false;
+                self.saved_conversations.clear();
+                self.snapshot_stored = None;
                 self.poll_voting.clear();
                 self.interactive_sending.clear();
                 self.poll_creating = false;
@@ -8888,6 +9114,11 @@ impl App {
     }
 
     fn mark_source_read(&mut self, chat: &str) {
+        // A saved copy cannot tell what was read: nothing is marked, locally or
+        // on the phone, until live data has replaced it.
+        if self.saved_view {
+            return;
+        }
         self.clear_chat_notifications(chat);
         self.reset_notification_throttle(chat);
         if let Some(known) = self.chat_mut(chat) {
@@ -14334,6 +14565,7 @@ impl App {
             }
             Action::Unlink => {
                 self.dialog = None;
+                self.backend.send(Command::ClearSnapshot);
                 self.backend.send(Command::Unlink);
             }
             Action::LockApp => self.lock_app(),
@@ -14419,6 +14651,7 @@ impl App {
             Action::Reconnect => self.backend.send(Command::Reconnect),
             Action::StartOverArchive => {
                 self.dialog = None;
+                self.backend.send(Command::ClearSnapshot);
                 self.backend.send(Command::StartOverArchive);
             }
             Action::Quit => {
@@ -14907,6 +15140,7 @@ impl App {
         }
         self.tick_app_lock(ctx);
         self.tick_login_item();
+        self.maybe_save_snapshot(Instant::now(), crate::util::now(), false);
         // Nobody reads behind the lock screen: messages stay unread, the
         // phone keeps notifying, and notifications here say nothing.
         if self.app_lock.is_locked() {
@@ -16177,6 +16411,7 @@ impl App {
     }
 
     pub fn save_state(&mut self) {
+        self.maybe_save_snapshot(Instant::now(), crate::util::now(), true);
         if self.settings_dirty {
             self.save_settings();
         }
@@ -36857,5 +37092,407 @@ mod whatsapp_handoff_tests {
         assert!(app.open_chat.is_none());
         assert!(app.editing.is_some());
         assert_eq!(app.composer, "Edited words");
+    }
+}
+
+#[cfg(test)]
+mod snapshot_view_tests {
+    use super::*;
+    use crate::model::{Content, Delivery, Message};
+    use crate::snapshot::{self, Candidate};
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn message(chat: &str, id: &str, from_me: bool, status: Delivery) -> Message {
+        Message {
+            id: id.into(),
+            chat: chat.into(),
+            sender: chat.into(),
+            sender_name: None,
+            from_me,
+            timestamp: 10,
+            content: Content::text(id),
+            status,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            history_order: None,
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        }
+    }
+
+    fn saved(messages: Vec<Message>) -> snapshot::Snapshot {
+        snapshot::build(
+            NOW,
+            Some("chat-a"),
+            None,
+            vec![Candidate {
+                id: "chat-a".into(),
+                name: "Ada".into(),
+                group: false,
+                last_activity: 10,
+                locked: false,
+                disappearing: false,
+                messages,
+            }],
+        )
+    }
+
+    fn app() -> (App, tempfile::TempDir) {
+        let root = tempfile::tempdir().unwrap();
+        let (app, _events) = App::headless(AppDirs::under(root.path()), Settings::default());
+        (app, root)
+    }
+
+    fn live_chat(id: &str) -> Chat {
+        let mut chat = Chat::new(id.to_owned(), "Live".to_owned());
+        chat.backend_account = Some("account".to_owned());
+        chat
+    }
+
+    #[test]
+    fn a_snapshot_paints_its_chat_and_messages_and_marks_the_view_as_saved() {
+        let (mut app, _root) = app();
+        assert!(!app.showing_saved_view());
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        assert!(app.chat("chat-a").is_some(), "the saved chat is listed");
+        let held = app.conversations.get("chat-a").expect("saved messages");
+        assert_eq!(held.messages.len(), 1);
+        assert!(app.showing_saved_view());
+    }
+
+    #[test]
+    fn the_live_chat_list_replaces_the_saved_view_and_clears_the_marker() {
+        let (mut app, _root) = app();
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        assert!(app.showing_saved_view(), "positive control: marked first");
+        app.apply_backend_event(Event::Chats(vec![live_chat("chat-b")]), true);
+        assert!(!app.showing_saved_view());
+        assert!(app.chat("chat-a").is_none(), "the saved chat list is gone");
+        assert!(app.chat("chat-b").is_some());
+    }
+
+    #[test]
+    fn a_snapshot_never_overwrites_live_data_that_arrived_first() {
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        // Positive control: on a fresh app the same snapshot is painted.
+        let (mut control, _control_root) = app();
+        control.apply_backend_event(Event::Snapshot(snapshot.clone()), true);
+        assert!(control.chat("chat-a").is_some());
+        let (mut app, _root) = app();
+        app.apply_backend_event(Event::Chats(vec![live_chat("chat-b")]), true);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        assert!(app.chat("chat-b").is_some(), "live chat stays");
+        assert!(app.chat("chat-a").is_none(), "the late snapshot is dropped");
+        assert!(!app.showing_saved_view());
+    }
+
+    #[test]
+    fn the_saved_view_is_not_painted_while_the_app_lock_is_on() {
+        let (mut locked, _root_a) = app();
+        locked.app_lock = crate::app_lock::AppLock::new(true);
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        locked.apply_backend_event(Event::Snapshot(snapshot.clone()), true);
+        assert!(locked.chat("chat-a").is_none(), "nothing behind the lock");
+        assert!(!locked.showing_saved_view());
+        // The same snapshot, unlocked, is painted: the refusal is the lock.
+        let (mut open, _root_b) = app();
+        open.apply_backend_event(Event::Snapshot(snapshot), true);
+        assert!(open.chat("chat-a").is_some());
+    }
+
+    #[test]
+    fn saved_outgoing_messages_carry_no_delivery_or_read_claim() {
+        let (mut app, _root) = app();
+        let snapshot = saved(vec![
+            message("chat-a", "out", true, Delivery::Read),
+            message("chat-a", "in", false, Delivery::None),
+        ]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        let held = app.conversations.get("chat-a").expect("saved messages");
+        let outgoing = held.messages.iter().find(|m| m.id == "out").unwrap();
+        assert_eq!(outgoing.status, Delivery::Unknown);
+        assert!(outgoing.delivered_at.is_none() && outgoing.read_at.is_none());
+    }
+
+    #[test]
+    fn the_first_live_page_replaces_the_saved_messages_of_that_chat() {
+        let (mut app, _root) = app();
+        let snapshot = saved(vec![
+            message("chat-a", "kept", false, Delivery::None),
+            message("chat-a", "deleted-since", false, Delivery::None),
+        ]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        assert_eq!(app.conversations.get("chat-a").unwrap().messages.len(), 2);
+        app.apply_backend_event(Event::Chats(vec![live_chat("chat-a")]), true);
+        app.apply_backend_event(
+            Event::Messages {
+                chat: "chat-a".into(),
+                messages: vec![message("chat-a", "kept", false, Delivery::None)],
+                older: false,
+                complete: true,
+            },
+            true,
+        );
+        let ids: Vec<&str> = app
+            .conversations
+            .get("chat-a")
+            .unwrap()
+            .messages
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(ids, ["kept"], "a message gone since is not kept");
+    }
+
+    fn loaded(app: &mut App, id: &str, activity: i64) {
+        let mut chat = live_chat(id);
+        chat.last_activity = activity;
+        app.chats.push(chat);
+        app.conversations.insert(
+            id.into(),
+            Conversation {
+                messages: vec![message(id, "m1", false, Delivery::None)],
+                requested: true,
+                ..Default::default()
+            },
+        );
+    }
+
+    fn recorded(app: &mut App) {
+        app.backend.set_offline(true);
+        app.backend.record_demo_commands();
+    }
+
+    fn saved_snapshots(app: &App) -> Vec<snapshot::Snapshot> {
+        app.backend
+            .take_demo_commands()
+            .into_iter()
+            .filter_map(|command| match command {
+                crate::backend::Command::SaveSnapshot(snapshot) => Some(snapshot),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_snapshot_to_save_holds_the_loaded_chats_open_chat_first_and_bounded() {
+        let (mut app, _root) = app();
+        for (index, id) in ["a", "b", "c", "d", "e", "f", "g"].iter().enumerate() {
+            loaded(&mut app, id, 100 + index as i64);
+        }
+        app.open_chat = Some("a".into());
+        let saved = app.snapshot_to_save(NOW).expect("loaded chats are saved");
+        assert_eq!(saved.chats.len(), snapshot::MAX_CHATS);
+        assert_eq!(saved.chats[0].id, "a", "the open chat comes first");
+        assert_eq!(saved.open_chat.as_deref(), Some("a"));
+        assert_eq!(saved.saved_at, NOW);
+    }
+
+    #[test]
+    fn locked_and_disappearing_chats_are_left_out_of_the_snapshot() {
+        let (mut app, _root) = app();
+        loaded(&mut app, "plain", 10);
+        loaded(&mut app, "locked", 20);
+        loaded(&mut app, "vanishing", 30);
+        for chat in &mut app.chats {
+            match chat.id.as_str() {
+                "locked" => chat.locked = true,
+                "vanishing" => chat.ephemeral_expiration = Some(86_400),
+                _ => {}
+            }
+        }
+        let ids: Vec<String> = app
+            .snapshot_to_save(NOW)
+            .expect("the plain chat is saved")
+            .chats
+            .into_iter()
+            .map(|chat| chat.id)
+            .collect();
+        assert_eq!(ids, ["plain"]);
+    }
+
+    #[test]
+    fn nothing_is_saved_while_locked_while_the_saved_view_shows_or_with_no_messages() {
+        let (mut app, _root) = app();
+        loaded(&mut app, "a", 10);
+        assert!(app.snapshot_to_save(NOW).is_some(), "positive control");
+        app.app_lock = crate::app_lock::AppLock::new(true);
+        assert!(app.snapshot_to_save(NOW).is_none(), "locked");
+        app.app_lock = crate::app_lock::AppLock::new(false);
+        app.saved_view = true;
+        assert!(app.snapshot_to_save(NOW).is_none(), "saved view on screen");
+        app.saved_view = false;
+        app.conversations.clear();
+        assert!(app.snapshot_to_save(NOW).is_none(), "no messages loaded");
+    }
+
+    #[test]
+    fn the_snapshot_is_stored_once_a_minute_and_only_when_it_changed() {
+        let (mut app, _root) = app();
+        recorded(&mut app);
+        loaded(&mut app, "a", 10);
+        let start = Instant::now();
+        app.maybe_save_snapshot(start, NOW, false);
+        assert_eq!(saved_snapshots(&app).len(), 1, "first change is stored");
+        app.maybe_save_snapshot(start + Duration::from_secs(61), NOW + 61, false);
+        assert!(saved_snapshots(&app).is_empty(), "nothing changed");
+        app.conversations
+            .get_mut("a")
+            .unwrap()
+            .messages
+            .push(message("a", "m2", false, Delivery::None));
+        app.maybe_save_snapshot(start + Duration::from_secs(30), NOW + 30, false);
+        assert!(saved_snapshots(&app).is_empty(), "too soon after the last");
+        app.maybe_save_snapshot(start + Duration::from_secs(62), NOW + 62, false);
+        assert_eq!(saved_snapshots(&app).len(), 1, "changed and a minute on");
+    }
+
+    #[test]
+    fn closing_the_window_stores_the_snapshot_at_once() {
+        let (mut app, _root) = app();
+        recorded(&mut app);
+        loaded(&mut app, "a", 10);
+        let start = Instant::now();
+        app.maybe_save_snapshot(start, NOW, false);
+        assert_eq!(saved_snapshots(&app).len(), 1);
+        app.conversations
+            .get_mut("a")
+            .unwrap()
+            .messages
+            .push(message("a", "m2", false, Delivery::None));
+        app.maybe_save_snapshot(start + Duration::from_secs(1), NOW + 1, true);
+        assert_eq!(saved_snapshots(&app).len(), 1, "forced despite the minute");
+    }
+
+    #[test]
+    fn logging_out_removes_the_stored_snapshot_and_the_saved_view() {
+        let (mut app, _root) = app();
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        recorded(&mut app);
+        app.apply_backend_event(Event::Link(crate::backend::LinkStatus::LoggedOut), true);
+        let commands = app.backend.take_demo_commands();
+        assert!(
+            commands
+                .iter()
+                .any(|command| matches!(command, crate::backend::Command::ClearSnapshot)),
+            "the stored copy is removed"
+        );
+        assert!(!app.showing_saved_view());
+        assert!(app.chat("chat-a").is_none());
+    }
+
+    #[test]
+    fn the_banner_names_the_saved_time_and_says_live_data_is_coming() {
+        let (mut app, _root) = app();
+        assert!(app.saved_view_banner().is_none(), "nothing saved yet");
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        let when = crate::util::clock(snapshot.saved_at);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        let text = app.saved_view_banner().expect("the saved view is marked");
+        assert!(text.contains(&when), "names when it was saved: {text}");
+        assert!(
+            text.contains("Updating"),
+            "says live data is coming: {text}"
+        );
+    }
+
+    #[test]
+    fn the_banner_goes_with_live_data_and_yields_to_failures() {
+        let (mut app, _root) = app();
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        assert!(app.saved_view_banner().is_some(), "positive control");
+        app.apply_backend_event(
+            Event::Link(crate::backend::LinkStatus::Disconnected {
+                reason: "no network".into(),
+            }),
+            true,
+        );
+        let text = app.saved_view_banner().expect("still the saved view");
+        assert!(
+            text.contains("Offline"),
+            "reports the offline state: {text}"
+        );
+        app.apply_backend_event(
+            Event::Link(crate::backend::LinkStatus::Failed("no token".into())),
+            true,
+        );
+        assert!(
+            app.saved_view_banner().is_none(),
+            "failure has its own banner"
+        );
+        app.apply_backend_event(Event::Link(crate::backend::LinkStatus::Connecting), true);
+        assert!(app.saved_view_banner().is_some());
+        app.apply_backend_event(Event::Chats(vec![live_chat("chat-b")]), true);
+        assert!(app.saved_view_banner().is_none(), "live data ends it");
+    }
+
+    #[test]
+    fn opening_a_saved_chat_sends_no_read_receipt_until_live_data_arrives() {
+        let (mut app, _root) = app();
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        recorded(&mut app);
+        app.mark_source_read("chat-a");
+        assert!(
+            !app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|c| matches!(c, crate::backend::Command::MarkRead { .. })),
+            "the saved copy cannot tell what was read"
+        );
+        // Positive control: once live data has replaced the saved view the
+        // same call sends it.
+        app.apply_backend_event(Event::Chats(vec![live_chat("chat-a")]), true);
+        recorded(&mut app);
+        app.mark_source_read("chat-a");
+        assert!(
+            app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|c| matches!(c, crate::backend::Command::MarkRead { .. }))
+        );
+    }
+
+    #[test]
+    fn unlinking_and_starting_over_remove_the_stored_snapshot() {
+        for action in [Action::Unlink, Action::StartOverArchive] {
+            let (mut app, _root) = app();
+            recorded(&mut app);
+            let ctx = egui::Context::default();
+            app.apply(action, &ctx);
+            assert!(
+                app.backend
+                    .take_demo_commands()
+                    .iter()
+                    .any(|c| matches!(c, crate::backend::Command::ClearSnapshot)),
+                "the stored view goes with the account's link"
+            );
+        }
+    }
+
+    #[test]
+    fn text_sent_from_the_saved_view_is_handed_to_the_backend_queue() {
+        let (mut app, _root) = app();
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        assert!(app.showing_saved_view());
+        recorded(&mut app);
+        app.send_text("chat-a".into(), "on my way".into(), None);
+        let sent = app
+            .backend
+            .take_demo_commands()
+            .into_iter()
+            .filter(|command| matches!(command, crate::backend::Command::SendText { .. }))
+            .count();
+        assert_eq!(sent, 1, "the message is queued, not dropped");
     }
 }
