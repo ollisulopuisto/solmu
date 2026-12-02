@@ -2832,10 +2832,7 @@ pub(crate) fn draft_row_id(chat: &str, draft: u64) -> egui::Id {
 fn draft_button(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     let palette = app.conversation_palette();
     let open = app.draft_states.get(chat).is_some_and(|s| s.shelf_open);
-    let count = app
-        .draft_states
-        .get(chat)
-        .map_or(0, |s| s.visible_shelf().len());
+    let count = app.draft_states.get(chat).map_or(0, |s| s.badge_count());
     let unseen = app
         .draft_states
         .get(chat)
@@ -2858,13 +2855,15 @@ fn draft_button(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                 22.0,
                 color,
             );
-            ui.painter().text(
-                rect.right_center() - vec2(3.0, 0.0),
-                Align2::RIGHT_CENTER,
-                count.to_string(),
-                theme::regular(11.0),
-                color,
-            );
+            if count > 0 {
+                ui.painter().text(
+                    rect.right_center() - vec2(3.0, 0.0),
+                    Align2::RIGHT_CENTER,
+                    count.to_string(),
+                    theme::regular(11.0),
+                    color,
+                );
+            }
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(
                     egui::WidgetType::Button,
