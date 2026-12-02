@@ -23411,7 +23411,10 @@ mod tests {
                 _ => false,
             })
             .count();
-        assert_eq!(numbers, 0, "an auto-draft alone draws no number on the Drafts button");
+        assert_eq!(
+            numbers, 0,
+            "an auto-draft alone draws no number on the Drafts button"
+        );
     }
 
     #[test]
