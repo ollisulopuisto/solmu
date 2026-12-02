@@ -60,8 +60,16 @@ impl Archive {
     /// is older than the expiry, in which case it is removed and `None` comes
     /// back. The app lock is the caller's to check, because the lock is known
     /// only to the app.
-    pub fn startup_snapshot(&self, _account: &str, _now: i64) -> Result<Option<Snapshot>> {
-        Ok(None)
+    pub fn startup_snapshot(&self, account: &str, now: i64) -> Result<Option<Snapshot>> {
+        let Some(snapshot) = self.load_snapshot(account)? else {
+            return Ok(None);
+        };
+        if crate::snapshot::usable(&snapshot, now, false) {
+            Ok(Some(snapshot))
+        } else {
+            self.clear_snapshot(account)?;
+            Ok(None)
+        }
     }
 
     /// Removes the account's snapshot.
