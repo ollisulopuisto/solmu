@@ -2012,6 +2012,11 @@ impl Backend {
             return;
         }
         let _ = self.commands.send(command);
+        // The worker idles between its timer checks. Wake it so the command
+        // starts now, not at the next tick.
+        if let Some(thread) = &self.thread {
+            thread.thread().unpark();
+        }
     }
 
     /// Captures real UI commands for an offline demo's local responder.
@@ -2145,5 +2150,55 @@ mod local_file_routing_tests {
                 .unwrap();
             assert!(matches!(event, Event::ClipboardImage(Err(_))));
         }
+    }
+}
+
+#[cfg(test)]
+mod worker_wake_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// A command sent by the UI must wake an idle worker at once, not at the
+    /// worker's next 200 ms tick. The stand-in worker parks the way the real
+    /// loop idles, and the test sends only after the worker has found its
+    /// queue empty, so a command that was already waiting cannot hide a
+    /// missing wake-up. The park timeout is long: only `send` can wake it
+    /// within the test's deadline.
+    #[test]
+    fn sending_a_command_wakes_an_idle_worker() {
+        let (command_tx, mut command_rx) = mpsc::unbounded_channel();
+        let (_event_tx, event_rx) = std::sync::mpsc::channel();
+        let (idle_tx, idle_rx) = std::sync::mpsc::channel();
+        let (seen_tx, seen_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let give_up = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < give_up {
+                if command_rx.try_recv().is_ok() {
+                    let _ = seen_tx.send(());
+                    return;
+                }
+                let _ = idle_tx.send(());
+                std::thread::park_timeout(Duration::from_secs(10));
+            }
+        });
+        let backend = Backend {
+            startup: None,
+            commands: command_tx,
+            events: event_rx,
+            thread: Some(worker),
+            offline: false,
+            local_events: None,
+            local_picture_dir: None,
+            gif_search: None,
+            demo_commands: None,
+        };
+        idle_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("the worker finds its queue empty");
+        backend.send(Command::Shutdown);
+        assert!(
+            seen_rx.recv_timeout(Duration::from_secs(3)).is_ok(),
+            "an idle worker should start a command as soon as it is sent"
+        );
     }
 }
