@@ -1248,6 +1248,9 @@ pub enum Event {
     Chats(Vec<Chat>),
     /// Every label in creation order. Chats carry the labels they wear.
     Labels(Vec<crate::model::Label>),
+    /// The saved startup view from the last session, sent before any live
+    /// data. The app paints it marked as saved until the live list arrives.
+    Snapshot(crate::snapshot::Snapshot),
     /// Unsent text stored for each chat, sent once at startup.
     Drafts(Vec<(ChatId, String)>),
     DraftShelf(Vec<(ChatId, Vec<crate::draft_state::Parked>)>),
