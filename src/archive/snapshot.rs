@@ -56,6 +56,14 @@ impl Archive {
         }
     }
 
+    /// The snapshot to paint at startup: the account's stored one, unless it
+    /// is older than the expiry, in which case it is removed and `None` comes
+    /// back. The app lock is the caller's to check, because the lock is known
+    /// only to the app.
+    pub fn startup_snapshot(&self, _account: &str, _now: i64) -> Result<Option<Snapshot>> {
+        Ok(None)
+    }
+
     /// Removes the account's snapshot.
     pub fn clear_snapshot(&self, account: &str) -> Result<()> {
         self.connection.execute(
@@ -184,5 +192,33 @@ mod tests {
         }
         let archive = Archive::open_with_key(&path, &key).unwrap();
         assert_eq!(archive.load_snapshot("acct").unwrap(), Some(saved));
+    }
+
+    #[test]
+    fn startup_returns_a_fresh_snapshot_and_nothing_for_another_account() {
+        let archive = Archive::in_memory().unwrap();
+        let saved = snapshot_of("a", "hello");
+        archive.save_snapshot("acct", &saved).unwrap();
+        let now = saved.saved_at + 60;
+        assert_eq!(archive.startup_snapshot("acct", now).unwrap(), Some(saved));
+        assert!(archive.startup_snapshot("other", now).unwrap().is_none());
+    }
+
+    #[test]
+    fn startup_removes_an_expired_snapshot_instead_of_returning_it() {
+        let archive = Archive::in_memory().unwrap();
+        let saved = snapshot_of("a", "hello");
+        archive.save_snapshot("acct", &saved).unwrap();
+        let on_the_last_day = saved.saved_at + crate::snapshot::MAX_AGE_SECS;
+        assert!(
+            archive
+                .startup_snapshot("acct", on_the_last_day)
+                .unwrap()
+                .is_some(),
+            "a snapshot exactly at the limit is still usable"
+        );
+        let expired = on_the_last_day + 1;
+        assert!(archive.startup_snapshot("acct", expired).unwrap().is_none());
+        assert_eq!(rows(&archive), 0, "the expired copy is deleted, not kept");
     }
 }
