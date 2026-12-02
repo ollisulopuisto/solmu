@@ -72,6 +72,26 @@ impl Archive {
         }
     }
 
+    /// Applies a startup-snapshot command for one origin, so one Beeper
+    /// account never paints another's chats.
+    pub(crate) fn apply_snapshot_command(
+        &self,
+        _origin: &str,
+        _command: crate::backend::Command,
+    ) -> std::result::Result<(), String> {
+        Ok(())
+    }
+
+    /// The saved startup view to paint before live data, if one is stored
+    /// and still within its limits.
+    pub(crate) fn startup_snapshot_event(
+        &self,
+        _origin: &str,
+        _now: i64,
+    ) -> Option<crate::backend::Event> {
+        None
+    }
+
     /// Removes the account's snapshot.
     pub fn clear_snapshot(&self, account: &str) -> Result<()> {
         self.connection.execute(
@@ -228,5 +248,63 @@ mod tests {
         let expired = on_the_last_day + 1;
         assert!(archive.startup_snapshot("acct", expired).unwrap().is_none());
         assert_eq!(rows(&archive), 0, "the expired copy is deleted, not kept");
+    }
+
+    fn at_startup(archive: &Archive, origin: &str, now: i64) -> Option<Snapshot> {
+        match archive.startup_snapshot_event(origin, now) {
+            Some(crate::backend::Event::Snapshot(found)) => Some(found),
+            Some(_) => panic!("only a snapshot event is offered at startup"),
+            None => None,
+        }
+    }
+
+    #[test]
+    fn a_saved_snapshot_comes_back_at_startup_for_its_own_origin_only() {
+        let archive = Archive::in_memory().unwrap();
+        let saved = snapshot_of("a", "hello");
+        archive
+            .apply_snapshot_command(
+                "origin-1",
+                crate::backend::Command::SaveSnapshot(saved.clone()),
+            )
+            .unwrap();
+        let now = saved.saved_at + 60;
+        assert_eq!(at_startup(&archive, "origin-1", now), Some(saved));
+        assert!(at_startup(&archive, "origin-2", now).is_none());
+    }
+
+    #[test]
+    fn clearing_removes_only_that_origins_snapshot() {
+        let archive = Archive::in_memory().unwrap();
+        let saved = snapshot_of("a", "hello");
+        let now = saved.saved_at + 60;
+        for origin in ["one", "two"] {
+            archive
+                .apply_snapshot_command(
+                    origin,
+                    crate::backend::Command::SaveSnapshot(saved.clone()),
+                )
+                .unwrap();
+        }
+        archive
+            .apply_snapshot_command("one", crate::backend::Command::ClearSnapshot)
+            .unwrap();
+        assert!(at_startup(&archive, "one", now).is_none());
+        assert!(
+            at_startup(&archive, "two", now).is_some(),
+            "the other origin keeps its copy"
+        );
+    }
+
+    #[test]
+    fn an_expired_snapshot_is_not_offered_at_startup() {
+        let archive = Archive::in_memory().unwrap();
+        let saved = snapshot_of("a", "hello");
+        archive
+            .apply_snapshot_command("one", crate::backend::Command::SaveSnapshot(saved.clone()))
+            .unwrap();
+        assert!(at_startup(&archive, "one", saved.saved_at + 60).is_some());
+        let later = saved.saved_at + crate::snapshot::MAX_AGE_SECS + 1;
+        assert!(at_startup(&archive, "one", later).is_none());
     }
 }
