@@ -4685,7 +4685,9 @@ pub fn run(
                     Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return,
                     Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {},
                 }
-                    std::thread::sleep(LOOP_TICK);
+                    // A command sent by the UI wakes this thread at once (see
+                    // `Backend::send`); the timeout only paces the timer checks.
+                    std::thread::park_timeout(LOOP_TICK);
                 }
             }
         }
@@ -6251,7 +6253,9 @@ pub fn run(
             }
         }
 
-        std::thread::sleep(LOOP_TICK);
+        // A command sent by the UI wakes this thread at once (see
+        // `Backend::send`); the timeout only paces the timer checks.
+        std::thread::park_timeout(LOOP_TICK);
     }
 }
 
