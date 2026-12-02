@@ -989,6 +989,8 @@ pub struct App {
     saved_conversations: std::collections::HashSet<ChatId>,
     /// A live chat list has arrived, so a late saved view must not paint.
     live_list_seen: bool,
+    /// When the startup view was last stored and what it looked like.
+    snapshot_stored: Option<(Instant, u64)>,
     /// Spoken announcements for screen readers, emitted every frame.
     pub announcer: crate::announcer::Announcer,
     /// Whether "Connection lost" was announced, so the way back is announced
@@ -1897,6 +1899,7 @@ impl App {
             saved_view: false,
             saved_conversations: std::collections::HashSet::new(),
             live_list_seen: false,
+            snapshot_stored: None,
             announcer: Default::default(),
             announced_offline: false,
             announced_connecting: false,
@@ -2865,14 +2868,98 @@ impl App {
     /// The startup view to store for the next launch: the loaded open chats,
     /// the open chat first. Nothing while locked, while the saved view is
     /// still on screen, or when no messages are loaded.
-    fn snapshot_to_save(&self, _unix_now: i64) -> Option<crate::snapshot::Snapshot> {
-        None
+    fn snapshot_to_save(&self, unix_now: i64) -> Option<crate::snapshot::Snapshot> {
+        if self.app_lock.is_locked() || self.saved_view {
+            return None;
+        }
+        let open = self.open_chat.as_deref();
+        let mut chats: Vec<&Chat> = self
+            .chats
+            .iter()
+            .filter(|chat| {
+                !chat.locked
+                    && chat.ephemeral_expiration.is_none()
+                    && !self.saved_conversations.contains(&chat.id)
+                    && self
+                        .conversations
+                        .get(&chat.id)
+                        .is_some_and(|history| !history.messages.is_empty())
+            })
+            .collect();
+        chats.sort_by_key(|chat| {
+            (
+                Some(chat.id.as_str()) != open,
+                std::cmp::Reverse(chat.last_activity),
+            )
+        });
+        let candidates: Vec<crate::snapshot::Candidate> = chats
+            .into_iter()
+            .take(crate::snapshot::MAX_CHATS)
+            .map(|chat| crate::snapshot::Candidate {
+                id: chat.id.clone(),
+                name: chat.name.clone(),
+                group: chat.kind == crate::model::ChatKind::Group,
+                last_activity: chat.last_activity,
+                locked: chat.locked,
+                disappearing: chat.ephemeral_expiration.is_some(),
+                messages: self.conversations[&chat.id].messages.clone(),
+            })
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        Some(crate::snapshot::build(
+            unix_now,
+            open,
+            self.scroll_anchor.as_deref(),
+            candidates,
+        ))
+    }
+
+    /// A cheap fingerprint of what the startup view would hold, so an idle
+    /// window is not re-saved: the open chat and each loaded chat's length
+    /// and newest message.
+    fn snapshot_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut loaded: Vec<(&String, usize, Option<&str>)> = self
+            .conversations
+            .iter()
+            .map(|(id, history)| {
+                (
+                    id,
+                    history.messages.len(),
+                    history.messages.last().map(|m| m.id.as_str()),
+                )
+            })
+            .collect();
+        loaded.sort();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.open_chat.hash(&mut hasher);
+        loaded.hash(&mut hasher);
+        hasher.finish()
     }
 
     /// Stores the startup view at most once a minute and only when it changed;
     /// `force` stores it now, for the moment the window closes.
-    pub(crate) fn maybe_save_snapshot(&mut self, _now: Instant, unix_now: i64, _force: bool) {
-        let _ = self.snapshot_to_save(unix_now);
+    pub(crate) fn maybe_save_snapshot(&mut self, now: Instant, unix_now: i64, force: bool) {
+        if !force
+            && self
+                .snapshot_stored
+                .is_some_and(|(at, _)| now.saturating_duration_since(at) < Duration::from_secs(60))
+        {
+            return;
+        }
+        let fingerprint = self.snapshot_fingerprint();
+        if self
+            .snapshot_stored
+            .is_some_and(|(_, stored)| stored == fingerprint)
+        {
+            return;
+        }
+        if let Some(snapshot) = self.snapshot_to_save(unix_now) {
+            self.backend.send(Command::SaveSnapshot(snapshot));
+            self.snapshot_stored = Some((now, fingerprint));
+        }
     }
 
     /// Paints the saved startup view: the chat list and each chat's saved
@@ -7289,6 +7376,11 @@ impl App {
                 {
                     self.toast_error(crate::i18n::gettext(self.locale, "Could not remove this account's saved transcripts. Its encrypted archive may still contain them.").into_owned());
                 }
+                // The stored startup view belongs to the account that left.
+                self.backend.send(Command::ClearSnapshot);
+                self.saved_view = false;
+                self.saved_conversations.clear();
+                self.snapshot_stored = None;
                 self.poll_voting.clear();
                 self.interactive_sending.clear();
                 self.poll_creating = false;

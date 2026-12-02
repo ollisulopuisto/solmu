@@ -76,20 +76,31 @@ impl Archive {
     /// account never paints another's chats.
     pub(crate) fn apply_snapshot_command(
         &self,
-        _origin: &str,
-        _command: crate::backend::Command,
+        origin: &str,
+        command: crate::backend::Command,
     ) -> std::result::Result<(), String> {
-        Ok(())
+        match command {
+            crate::backend::Command::SaveSnapshot(snapshot) => self
+                .save_snapshot(origin, &snapshot)
+                .map_err(|_| "The startup view could not be saved".to_owned()),
+            crate::backend::Command::ClearSnapshot => self
+                .clear_snapshot(origin)
+                .map_err(|_| "The saved startup view could not be removed".to_owned()),
+            _ => Ok(()),
+        }
     }
 
     /// The saved startup view to paint before live data, if one is stored
     /// and still within its limits.
     pub(crate) fn startup_snapshot_event(
         &self,
-        _origin: &str,
-        _now: i64,
+        origin: &str,
+        now: i64,
     ) -> Option<crate::backend::Event> {
-        None
+        self.startup_snapshot(origin, now)
+            .ok()
+            .flatten()
+            .map(crate::backend::Event::Snapshot)
     }
 
     /// Removes the account's snapshot.
