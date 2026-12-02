@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{ChatId, Message};
+use crate::model::{ChatId, Content, Message};
 
 /// The layout of the stored payload. A snapshot of another version is dropped.
 pub const VERSION: u32 = 1;
@@ -56,29 +56,66 @@ pub struct Candidate {
 }
 
 /// Whether a message may be copied into the snapshot.
-pub fn keeps(_message: &Message) -> bool {
-    true
+pub fn keeps(message: &Message) -> bool {
+    !matches!(
+        message.content,
+        Content::Revoked
+            | Content::PhoneOnly {
+                view_once: true,
+                ..
+            }
+    )
 }
 
 /// Builds the snapshot from the chats the session had open, most recent first.
 pub fn build(
-    _now: i64,
-    _open_chat: Option<&str>,
-    _scroll_anchor: Option<&str>,
-    _candidates: Vec<Candidate>,
+    now: i64,
+    open_chat: Option<&str>,
+    scroll_anchor: Option<&str>,
+    candidates: Vec<Candidate>,
 ) -> Snapshot {
+    let chats: Vec<ChatSnapshot> = candidates
+        .into_iter()
+        .filter(|chat| !chat.locked && !chat.disappearing)
+        .take(MAX_CHATS)
+        .map(|chat| {
+            let mut messages: Vec<Message> = chat
+                .messages
+                .into_iter()
+                .filter(keeps)
+                .map(|mut message| {
+                    message.thumbnail = None;
+                    message
+                })
+                .collect();
+            messages.sort_by_key(|message| (message.timestamp, message.history_order));
+            let surplus = messages.len().saturating_sub(MAX_MESSAGES);
+            messages.drain(..surplus);
+            ChatSnapshot {
+                id: chat.id,
+                name: chat.name,
+                group: chat.group,
+                last_activity: chat.last_activity,
+                messages,
+            }
+        })
+        .collect();
+    let open_chat = open_chat.filter(|id| chats.iter().any(|chat| chat.id == *id));
     Snapshot {
-        version: 0,
-        saved_at: 0,
-        open_chat: None,
-        scroll_anchor: None,
-        chats: Vec::new(),
+        version: VERSION,
+        saved_at: now,
+        open_chat: open_chat.map(str::to_owned),
+        scroll_anchor: open_chat.and(scroll_anchor).map(str::to_owned),
+        chats,
     }
 }
 
 /// Whether a stored snapshot may be painted now.
-pub fn usable(_snapshot: &Snapshot, _now: i64, _app_locked: bool) -> bool {
-    false
+pub fn usable(snapshot: &Snapshot, now: i64, app_locked: bool) -> bool {
+    !app_locked
+        && snapshot.version == VERSION
+        && snapshot.saved_at <= now
+        && now - snapshot.saved_at <= MAX_AGE_SECS
 }
 
 #[cfg(test)]

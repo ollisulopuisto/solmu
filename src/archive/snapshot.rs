@@ -3,8 +3,8 @@
 //! One row per account, replaced whole in one transaction. It holds a bounded
 //! copy of the last session's open chats (see `crate::snapshot`), never more.
 
-use super::{Archive, Result};
-use crate::snapshot::Snapshot;
+use super::{Archive, OptionalExtension, Result, params};
+use crate::snapshot::{Snapshot, VERSION};
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS startup_snapshot (
@@ -17,18 +17,51 @@ CREATE TABLE IF NOT EXISTS startup_snapshot (
 
 impl Archive {
     /// Replaces the account's snapshot.
-    pub fn save_snapshot(&self, _account: &str, _snapshot: &Snapshot) -> Result<()> {
-        Ok(())
+    pub fn save_snapshot(&self, account: &str, snapshot: &Snapshot) -> Result<()> {
+        let payload = serde_json::to_string(snapshot)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO startup_snapshot (account, saved_at, version, payload)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(account) DO UPDATE SET
+                 saved_at = excluded.saved_at,
+                 version = excluded.version,
+                 payload = excluded.payload",
+            params![account, snapshot.saved_at, snapshot.version, payload],
+        )?;
+        tx.commit()
     }
 
     /// The account's snapshot, or `None` when there is none, it cannot be read,
     /// or it is of another version. An unreadable row is removed.
-    pub fn load_snapshot(&self, _account: &str) -> Result<Option<Snapshot>> {
-        Ok(None)
+    pub fn load_snapshot(&self, account: &str) -> Result<Option<Snapshot>> {
+        let row: Option<(u32, String)> = self
+            .connection
+            .query_row(
+                "SELECT version, payload FROM startup_snapshot WHERE account = ?1",
+                params![account],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((version, payload)) = row else {
+            return Ok(None);
+        };
+        match serde_json::from_str::<Snapshot>(&payload) {
+            Ok(snapshot) if version == VERSION && snapshot.version == VERSION => Ok(Some(snapshot)),
+            _ => {
+                self.clear_snapshot(account)?;
+                Ok(None)
+            }
+        }
     }
 
     /// Removes the account's snapshot.
-    pub fn clear_snapshot(&self, _account: &str) -> Result<()> {
+    pub fn clear_snapshot(&self, account: &str) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM startup_snapshot WHERE account = ?1",
+            params![account],
+        )?;
         Ok(())
     }
 }
