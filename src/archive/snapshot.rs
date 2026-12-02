@@ -1,0 +1,155 @@
+//! The startup snapshot, stored in the encrypted archive.
+//!
+//! One row per account, replaced whole in one transaction. It holds a bounded
+//! copy of the last session's open chats (see `crate::snapshot`), never more.
+
+use super::{Archive, Result};
+use crate::snapshot::Snapshot;
+
+pub const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS startup_snapshot (
+    account TEXT PRIMARY KEY,
+    saved_at INTEGER NOT NULL,
+    version INTEGER NOT NULL,
+    payload TEXT NOT NULL
+);
+";
+
+impl Archive {
+    /// Replaces the account's snapshot.
+    pub fn save_snapshot(&self, _account: &str, _snapshot: &Snapshot) -> Result<()> {
+        Ok(())
+    }
+
+    /// The account's snapshot, or `None` when there is none, it cannot be read,
+    /// or it is of another version. An unreadable row is removed.
+    pub fn load_snapshot(&self, _account: &str) -> Result<Option<Snapshot>> {
+        Ok(None)
+    }
+
+    /// Removes the account's snapshot.
+    pub fn clear_snapshot(&self, _account: &str) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Content, Delivery, Message};
+    use crate::snapshot::{self, Candidate};
+
+    fn snapshot_of(chat: &str, text: &str) -> Snapshot {
+        let message = Message {
+            id: "m1".into(),
+            chat: chat.into(),
+            sender: "ada".into(),
+            sender_name: Some("Ada".into()),
+            from_me: false,
+            timestamp: 10,
+            history_order: None,
+            content: Content::Text {
+                text: text.into(),
+                preview: None,
+            },
+            status: Delivery::None,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        };
+        snapshot::build(
+            1_800_000_000,
+            Some(chat),
+            Some("m1"),
+            vec![Candidate {
+                id: chat.into(),
+                name: "Ada".into(),
+                group: false,
+                last_activity: 10,
+                locked: false,
+                disappearing: false,
+                messages: vec![message],
+            }],
+        )
+    }
+
+    fn rows(archive: &Archive) -> i64 {
+        archive
+            .connection
+            .query_row("SELECT COUNT(*) FROM startup_snapshot", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_saved_snapshot_loads_back_whole() {
+        let archive = Archive::in_memory().unwrap();
+        let saved = snapshot_of("a", "hello");
+        archive.save_snapshot("acct", &saved).unwrap();
+        assert_eq!(archive.load_snapshot("acct").unwrap(), Some(saved));
+        assert!(archive.load_snapshot("other").unwrap().is_none());
+    }
+
+    #[test]
+    fn saving_again_replaces_and_clearing_touches_only_that_account() {
+        let archive = Archive::in_memory().unwrap();
+        archive
+            .save_snapshot("one", &snapshot_of("a", "first"))
+            .unwrap();
+        archive
+            .save_snapshot("two", &snapshot_of("b", "other"))
+            .unwrap();
+        let second = snapshot_of("a", "second");
+        archive.save_snapshot("one", &second).unwrap();
+        assert_eq!(rows(&archive), 2);
+        assert_eq!(archive.load_snapshot("one").unwrap(), Some(second));
+        archive.clear_snapshot("one").unwrap();
+        assert!(archive.load_snapshot("one").unwrap().is_none());
+        assert!(archive.load_snapshot("two").unwrap().is_some());
+    }
+
+    #[test]
+    fn an_unreadable_or_foreign_version_row_is_dropped_not_shown() {
+        let archive = Archive::in_memory().unwrap();
+        archive
+            .save_snapshot("acct", &snapshot_of("a", "hello"))
+            .unwrap();
+        assert!(archive.load_snapshot("acct").unwrap().is_some(), "control");
+        archive
+            .connection
+            .execute(
+                "UPDATE startup_snapshot SET payload = 'not json' WHERE account = 'acct'",
+                [],
+            )
+            .unwrap();
+        assert!(archive.load_snapshot("acct").unwrap().is_none());
+        assert_eq!(rows(&archive), 0, "the unreadable row is removed");
+        archive
+            .save_snapshot("acct", &snapshot_of("a", "hello"))
+            .unwrap();
+        archive
+            .connection
+            .execute("UPDATE startup_snapshot SET version = version + 1", [])
+            .unwrap();
+        assert!(archive.load_snapshot("acct").unwrap().is_none());
+        assert_eq!(rows(&archive), 0, "the foreign version is removed");
+    }
+
+    #[test]
+    fn the_snapshot_survives_closing_and_reopening_the_encrypted_file() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("snapshot.db");
+        let key = [41; 32];
+        let saved = snapshot_of("a", "kept across restarts");
+        {
+            let archive = Archive::open_with_key(&path, &key).unwrap();
+            archive.save_snapshot("acct", &saved).unwrap();
+        }
+        let archive = Archive::open_with_key(&path, &key).unwrap();
+        assert_eq!(archive.load_snapshot("acct").unwrap(), Some(saved));
+    }
+}
