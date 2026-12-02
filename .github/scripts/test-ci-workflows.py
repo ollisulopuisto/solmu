@@ -261,5 +261,25 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("upload-artifact: ${{ vars.FAST_BEEPER_UPLOAD_ARTIFACTS == 'true' }}", workflow('flatpak.yml'))
 
 
+    def test_linux_tag_releases_publish_an_attested_scheduler_binary(self):
+        text = workflow('release.yml')
+        package = text.split('      - name: Package\n', 1)[1].split('name: Windows Installer package', 1)[0]
+        attest = text.split('name: Attest release packages', 1)[1].split('uses: actions/upload-artifact', 1)[0]
+        upload = text.split('          name: ${{ matrix.target }}\n', 1)[1].split('if-no-files-found', 1)[0]
+        # Existing packages keep their attestation and upload.
+        self.assertIn('dist/*.tar.gz', attest)
+        self.assertIn('dist/*.tar.gz', upload)
+        # The scheduler is a separate, versioned, per-target Linux asset...
+        self.assertIn('solmu-scheduler-${GITHUB_REF_NAME}-${{ matrix.target }}', package)
+        self.assertIn('release/solmu-scheduler', package)
+        # ...attested like the packages, and uploaded with them.
+        self.assertIn('dist/solmu-scheduler-*', attest)
+        self.assertIn('dist/solmu-scheduler-*', upload)
+        # A broken or mislabelled binary stops the release: it must answer
+        # --version with the tag's version before it is attested.
+        self.assertIn('--version', package)
+        self.assertIn('${GITHUB_REF_NAME#v}', package)
+
+
 if __name__ == '__main__':
     unittest.main()
