@@ -981,6 +981,14 @@ pub struct App {
     /// The app lock: whether the window shows only the lock screen, the
     /// inactivity count, and the Settings password form.
     pub app_lock: crate::app_lock::AppLock,
+    /// The chat list and messages are the saved startup view and no live data
+    /// has replaced them yet.
+    saved_view: bool,
+    /// Chats whose messages are still the saved copy, until their first live
+    /// page arrives and replaces it.
+    saved_conversations: std::collections::HashSet<ChatId>,
+    /// A live chat list has arrived, so a late saved view must not paint.
+    live_list_seen: bool,
     /// Spoken announcements for screen readers, emitted every frame.
     pub announcer: crate::announcer::Announcer,
     /// Whether "Connection lost" was announced, so the way back is announced
@@ -1886,6 +1894,9 @@ impl App {
             notifications: Default::default(),
             badge: None,
             app_lock,
+            saved_view: false,
+            saved_conversations: std::collections::HashSet::new(),
+            live_list_seen: false,
             announcer: Default::default(),
             announced_offline: false,
             announced_connecting: false,
@@ -2848,7 +2859,76 @@ impl App {
     /// Whether the chat list and messages come from the saved startup view
     /// and not yet from live data.
     pub fn showing_saved_view(&self) -> bool {
-        false
+        self.saved_view
+    }
+
+    /// Paints the saved startup view: the chat list and each chat's saved
+    /// messages. Live data that already arrived wins, and nothing is painted
+    /// behind the app lock. Delivery and read state of outgoing messages is
+    /// not known from a saved copy, so it is not claimed.
+    fn paint_saved_view(&mut self, snapshot: crate::snapshot::Snapshot) {
+        if self.live_list_seen || self.app_lock.is_locked() || !self.chats.is_empty() {
+            return;
+        }
+        for saved in snapshot.chats {
+            let mut chat = Chat::new(saved.id.clone(), saved.name);
+            if saved.group {
+                chat.kind = crate::model::ChatKind::Group;
+            }
+            chat.last_activity = saved.last_activity;
+            let mut messages = saved.messages;
+            for message in &mut messages {
+                if message.from_me {
+                    message.status = Delivery::Unknown;
+                    message.delivered_at = None;
+                    message.read_at = None;
+                }
+            }
+            if let Some(latest) = messages.iter().max_by_key(|m| m.timestamp) {
+                chat.last = Some(crate::model::LastMessage {
+                    reaction: None,
+                    from_me: latest.from_me,
+                    sender: latest.sender.clone(),
+                    sender_name: latest.sender_name.clone(),
+                    summary: latest.content.summary(),
+                    full: latest.content.full_summary(),
+                    labelled: latest.content.labelled(),
+                    status: latest.status,
+                });
+            }
+            self.conversations.insert(
+                saved.id.clone(),
+                Conversation {
+                    messages,
+                    ..Default::default()
+                },
+            );
+            self.saved_conversations.insert(saved.id);
+            self.chats.push(chat);
+        }
+        self.chats
+            .sort_by_key(|chat| std::cmp::Reverse(chat.last_activity));
+        self.saved_view = !self.chats.is_empty();
+    }
+
+    /// The live chat list arrived: the saved view is over. Saved messages of
+    /// chats that are no longer listed go with it.
+    fn end_saved_view(&mut self, live: &[Chat]) {
+        self.live_list_seen = true;
+        if !self.saved_view {
+            return;
+        }
+        self.saved_view = false;
+        let gone: Vec<ChatId> = self
+            .saved_conversations
+            .iter()
+            .filter(|id| !live.iter().any(|chat| chat.id == **id))
+            .cloned()
+            .collect();
+        for id in gone {
+            self.saved_conversations.remove(&id);
+            self.conversations.remove(&id);
+        }
     }
 
     /// How the chat list is drawn right now. Hiding it leaves a column of
@@ -5277,7 +5357,7 @@ impl App {
                     }
                 }
             }
-            Event::Snapshot(_) => {}
+            Event::Snapshot(snapshot) => self.paint_saved_view(snapshot),
             Event::Drafts(drafts) => {
                 // Unsent text stored by an earlier session. Text typed in
                 // this session wins over the stored copy.
@@ -5370,6 +5450,7 @@ impl App {
                 }
             }
             Event::Chats(mut chats) => {
+                self.end_saved_view(&chats);
                 for chat in &mut chats {
                     self.apply_silence(chat);
                 }
@@ -5565,6 +5646,11 @@ impl App {
                 older,
                 complete,
             } => {
+                // The first live page replaces the saved copy of this chat,
+                // so a message deleted since is not kept around.
+                if !older && self.saved_conversations.remove(&chat) {
+                    self.conversations.remove(&chat);
+                }
                 let exact_member = self.chats.iter().filter(|c| c.id == chat).count() == 1;
                 let member = exact_member
                     .then(|| self.chat(&chat).and_then(crate::merged::Member::of))
@@ -36991,5 +37077,35 @@ mod snapshot_view_tests {
         let outgoing = held.messages.iter().find(|m| m.id == "out").unwrap();
         assert_eq!(outgoing.status, Delivery::Unknown);
         assert!(outgoing.delivered_at.is_none() && outgoing.read_at.is_none());
+    }
+
+    #[test]
+    fn the_first_live_page_replaces_the_saved_messages_of_that_chat() {
+        let (mut app, _root) = app();
+        let snapshot = saved(vec![
+            message("chat-a", "kept", false, Delivery::None),
+            message("chat-a", "deleted-since", false, Delivery::None),
+        ]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        assert_eq!(app.conversations.get("chat-a").unwrap().messages.len(), 2);
+        app.apply_backend_event(Event::Chats(vec![live_chat("chat-a")]), true);
+        app.apply_backend_event(
+            Event::Messages {
+                chat: "chat-a".into(),
+                messages: vec![message("chat-a", "kept", false, Delivery::None)],
+                older: false,
+                complete: true,
+            },
+            true,
+        );
+        let ids: Vec<&str> = app
+            .conversations
+            .get("chat-a")
+            .unwrap()
+            .messages
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(ids, ["kept"], "a message gone since is not kept");
     }
 }
