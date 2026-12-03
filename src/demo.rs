@@ -9489,15 +9489,23 @@ mod tests {
             }
             (found, texts)
         };
-        let click = |pos: egui::Pos2| {
-            let mut events = vec![egui::Event::PointerMoved(pos)];
-            events.extend([true, false].map(|pressed| egui::Event::PointerButton {
+        // A click the way a hand makes it: the pointer arrives on the button
+        // in one frame, then the button goes down, then up, each in its own
+        // frame. egui hit-tests against the previous frame's widgets, so a
+        // move, press and release squeezed into one frame can miss a button
+        // whose rect only settled a frame earlier.
+        let click = |pos: egui::Pos2| -> Vec<Vec<egui::Event>> {
+            let button = |pressed| egui::Event::PointerButton {
                 pos,
                 pressed,
                 button: egui::PointerButton::Primary,
                 modifiers: egui::Modifiers::NONE,
-            }));
-            events
+            };
+            vec![
+                vec![egui::Event::PointerMoved(pos)],
+                vec![button(true)],
+                vec![button(false)],
+            ]
         };
 
         let mut app = app();
@@ -9556,22 +9564,24 @@ mod tests {
         // Click in the 1180 by 2400 window the button was measured in. A
         // smaller frame lays the page out differently, so the point can land
         // on something else (a picture's height follows the window height).
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1180.0, 2400.0),
-                )),
-                events: click(retry),
-                ..Default::default()
-            },
-            |ui| {
-                let ctx = ui.ctx().clone();
-                app.background_frame(&ctx);
-                app.frame_ui(ui);
-            },
-        );
-        output.textures_delta.clear();
+        for events in click(retry) {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, 2400.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+        }
         // Same as above: the applied action's effect lands on the stub's
         // recorded queue, not in app.actions.
         let recorded = until_recorded(app.transcriber.as_ref().unwrap(), "transcribe ada-voice");

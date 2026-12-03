@@ -2426,3 +2426,16 @@ until each call's title centre lies inside that call's bubble rect for two frame
 running, and fails naming the bubble rect and where titles were painted. No
 assertion was removed. Not verified: no build here; the failure was never
 reproduced, so this is a better-aimed wait, not a proven cause.
+
+## 2026-12-03: Flaky transcript retry test clicks like a hand
+
+demo::tests::the_transcript_states_render_and_retry_requeues failed on macOS
+twice (PR #589 all-features run, PR #597) with "the stub was told about
+transcribe ada-voice: []" after the 5 s poll. The stub worker's recorder is a
+plain channel thread, and an empty list after 5 s means no Transcribe command
+ever arrived, i.e. the Retry click did not land, not that the thread was slow.
+The test sent pointer move, press and release in one frame; egui hit-tests
+against the previous frame's widgets. The click now takes three frames (move,
+press, release). This is a hypothesis from reading the code: the failure was not
+reproduced, no red-first test is possible, and nothing was run locally. The 5 s
+poll is unchanged.
