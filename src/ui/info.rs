@@ -726,6 +726,15 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
         });
         start = end;
     }
+    // The Section control: the same quick list as the header chip and the menu.
+    if shown.has_chat
+        && let Some(chat) = app.chat(id).cloned()
+    {
+        let label = super::flat_groups::section_chip_label(app, &chat);
+        ui.horizontal(|ui| {
+            super::flat_groups::assign_menu_labeled(app, ui, &chat, &label);
+        });
+    }
     if let Some(actions) = fired {
         app.actions.extend(actions);
     }
@@ -2372,5 +2381,71 @@ mod avatar_focus_regression {
             .unwrap()
             .1;
         assert_ne!(refresh, search);
+    }
+}
+
+#[cfg(test)]
+mod section_control_tests {
+    use super::*;
+
+    fn painted(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        fn walk(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::epaint::Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, &mut found);
+        }
+        found
+    }
+
+    /// Every text a full frame paints, with the Info panel open or closed.
+    fn frame_texts(flag: Option<&str>) -> Vec<String> {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        crate::demo::populate(&mut app);
+        crate::demo::apply_flags(&mut app, flag);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut texts = Vec::new();
+        for _ in 0..4 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1180.0, 900.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    app.background_frame(ui.ctx());
+                    app.frame_ui(ui);
+                },
+            );
+            texts = painted(&output.shapes);
+            output.textures_delta.clear();
+        }
+        texts
+    }
+
+    #[test]
+    fn the_info_panel_and_the_chat_header_both_show_the_section_control() {
+        let open = frame_texts(Some("info"));
+        let count = |texts: &[String]| {
+            texts
+                .iter()
+                .filter(|text| text.starts_with("Section: "))
+                .count()
+        };
+        // Header chip plus the Info panel button.
+        assert_eq!(
+            count(&open),
+            2,
+            "Section control on both surfaces: {open:?}"
+        );
     }
 }

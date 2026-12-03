@@ -134,7 +134,9 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
         |ui| {
             ui.set_min_height(height);
             ui.set_max_height(height);
+            let pane = ui.available_rect_before_wrap();
             list(app, ui);
+            pinned_open_chat(app, ui, pane);
         },
     );
     let palette = app.palette;
@@ -1921,6 +1923,53 @@ fn section_header(app: &App, ui: &mut egui::Ui, pinned: bool, height: f32) {
 
 /// The chat list in whichever layout is active. Hover is judged here, over the
 /// whole pane, so every layout holds row order the same way.
+fn open_row_pass_id() -> egui::Id {
+    egui::Id::new("open_chat_row_painted_in_pass")
+}
+
+/// The open chat's row is not on screen: archived, in a folded section, or
+/// scrolled away. Pin a compact row over the top of the list so the chat and
+/// its section stay one click away. It is drawn on top of the list, so the
+/// rows below do not move and nothing flickers when it appears.
+fn pinned_open_chat(app: &mut App, ui: &mut egui::Ui, pane: Rect) {
+    if app.locked_folder_open()
+        || app.secret_code_matched()
+        || app.show_starred
+        || app.show_saved
+        || !app.search.trim().is_empty()
+    {
+        return;
+    }
+    let Some(open) = app.open_chat.clone() else {
+        return;
+    };
+    let ctx = ui.ctx().clone();
+    let painted = ctx.data(|d| d.get_temp::<u64>(open_row_pass_id()));
+    if painted == Some(ctx.cumulative_pass_nr()) {
+        return;
+    }
+    let Some(chat) = app.chats.iter().find(|chat| chat.id == open).cloned() else {
+        return;
+    };
+    let palette = app.palette;
+    let rect = Rect::from_min_size(pane.min, vec2(pane.width(), 44.0));
+    let section = super::flat_groups::home_name(app, &chat)
+        .unwrap_or_else(|| crate::i18n::gettext(app.locale, "Other").into_owned());
+    let title = app.chat_title(&chat);
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(vec2(12.0, 4.0)))
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    child
+        .painter()
+        .rect_filled(rect, 0.0, palette.surface_active);
+    child.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
+    child.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        super::flat_groups::assign_menu_labeled(app, ui, &chat, &section);
+    });
+}
+
 fn list(app: &mut App, ui: &mut egui::Ui) {
     let pane = ui.available_rect_before_wrap();
     list_for_layout(app, ui);
@@ -2695,6 +2744,11 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
         )
     });
     if ui.is_rect_visible(rect) {
+        if app.open_chat.as_ref() == Some(&chat.id) {
+            let pass = ui.ctx().cumulative_pass_nr();
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(open_row_pass_id(), pass));
+        }
         if selected || batch_selected {
             widgets::row_highlight(ui, &palette, rect, palette.surface_active);
         } else if response.hovered() {
@@ -3323,15 +3377,11 @@ fn compact_badge_center(avatar: Rect) -> egui::Pos2 {
 }
 
 fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette) {
-    if ui
-        .button(crate::i18n::gettext(app.locale, "Select for archive"))
-        .clicked()
-    {
-        super::batch_actions::toggle_chat(app, &chat.id);
-        ui.close();
-    }
-    super::flat_groups::assign_menu(app, ui, chat);
     let locale = app.locale;
+    // Three groups: what is done often, what is done less often, and what
+    // destroys something, last. The section list comes first because it
+    // is the one change that also lives in the header and the info panel.
+    super::flat_groups::assign_menu(app, ui, chat);
     if chat.looks_unread()
         && widgets::menu_item(
             ui,
@@ -3360,32 +3410,6 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     };
     if widgets::menu_item_bound(ui, palette, Some(Icon::Clock), &label, "reply-later") {
         app.actions.push(Action::ToggleDealLater(chat.id.clone()));
-    }
-    // Move a one-to-one chat out of its automatic category for good. The
-    // move is local, and the rules never re-sort a chat placed this way.
-    if !chat.is_group() {
-        let current = app.chat_category(chat);
-        ui.menu_button(crate::i18n::gettext(locale, "Move to…"), |ui| {
-            for category in crate::categories::AutoCategory::EVERY {
-                if ui
-                    .selectable_label(current == Some(category), category.label(locale))
-                    .clicked()
-                {
-                    app.actions
-                        .push(Action::SetChatCategory(chat.id.clone(), Some(category)));
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if ui
-                .button(crate::i18n::gettext(locale, "Sort automatically"))
-                .clicked()
-            {
-                app.actions
-                    .push(Action::SetChatCategory(chat.id.clone(), None));
-                ui.close();
-            }
-        });
     }
     // Channels cannot be favorites, as on the phone. A Beeper chat's mark
     // lives here only: no phone knows its network's chats to sync it to.
@@ -3416,6 +3440,47 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
         app.actions
             .push(Action::SetArchived(chat.id.clone(), !chat.archived));
     }
+    // Move a one-to-one chat out of its automatic category for good. The
+    // move is local, and the rules never re-sort a chat placed this way.
+    if !chat.is_group() {
+        let current = app.chat_category(chat);
+        ui.menu_button(crate::i18n::gettext(locale, "Move to…"), |ui| {
+            for category in crate::categories::AutoCategory::EVERY {
+                if ui
+                    .selectable_label(current == Some(category), category.label(locale))
+                    .clicked()
+                {
+                    app.actions
+                        .push(Action::SetChatCategory(chat.id.clone(), Some(category)));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui
+                .button(crate::i18n::gettext(locale, "Sort automatically"))
+                .clicked()
+            {
+                app.actions
+                    .push(Action::SetChatCategory(chat.id.clone(), None));
+                ui.close();
+            }
+        });
+    }
+    // Second group: settings and rarer actions.
+    widgets::menu_separator(ui, palette);
+    let now = crate::util::now();
+    if chat.muted(now) {
+        if widgets::menu_item(
+            ui,
+            palette,
+            Some(Icon::Bell),
+            &crate::i18n::gettext(locale, "Unmute"),
+        ) {
+            app.actions.push(Action::SetMuted(chat.id.clone(), None));
+        }
+    } else {
+        mute_menu(app, ui, palette, chat, now);
+    }
     // One shot at total quiet, for high-volume chats: mute indefinitely and
     // archive, so the chat leaves the list, stops counting and never
     // notifies or resurfaces on its own. Undo with Unarchive and Unmute.
@@ -3430,7 +3495,8 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
         app.actions.push(Action::SetMuted(chat.id.clone(), Some(0)));
         app.actions.push(Action::SetArchived(chat.id.clone(), true));
     }
-    if chat.backend_account.is_some() {
+    let beeper = chat.backend_account.is_some();
+    if beeper {
         widgets::submenu(
             ui,
             palette,
@@ -3458,86 +3524,51 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
                 }
             },
         );
-    }
-    // Bound before the call so the translated text outlives the borrow.
-    let leave_label = if chat.is_channel() {
-        crate::i18n::gettext(locale, "Leave channel")
     } else {
-        crate::i18n::gettext(locale, "Leave group")
-    };
-    if chat.can_leave(&app.our_ids())
-        && widgets::menu_item(ui, palette, Some(Icon::LogOut), leave_label.as_ref())
-    {
-        app.actions
-            .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(
-                chat.id.clone(),
-            )));
-    }
-    let now = crate::util::now();
-    if chat.muted(now) {
+        sound_menu(app, ui, palette, chat);
+        voice_speed_menu(app, ui, palette, chat);
+        labels::chat_menu(app, ui, chat, palette);
+        let lock_label = if chat.locked {
+            crate::i18n::gettext(locale, "Unlock chat")
+        } else {
+            crate::i18n::gettext(locale, "Lock chat")
+        };
         if widgets::menu_item(
             ui,
             palette,
-            Some(Icon::Bell),
-            &crate::i18n::gettext(locale, "Unmute"),
+            Some(if chat.locked {
+                Icon::LockOpen
+            } else {
+                Icon::Lock
+            }),
+            lock_label.as_ref(),
         ) {
-            app.actions.push(Action::SetMuted(chat.id.clone(), None));
+            app.actions.push(if chat.locked {
+                Action::SetLocked(chat.id.clone(), false)
+            } else {
+                Action::ShowDialog(Dialog::ConfirmLockChat(chat.id.clone()))
+            });
         }
-    } else {
-        mute_menu(app, ui, palette, chat, now);
-    }
-    if chat.backend_account.is_some() {
-        widgets::menu_separator(ui, palette);
-        if chat.kind == crate::model::ChatKind::Direct
-            && widgets::menu_item(ui, palette, Some(Icon::Pencil), "Rename…")
+        if let Some(phone) = chat.phone()
+            && widgets::menu_item(
+                ui,
+                palette,
+                Some(Icon::Copy),
+                &crate::i18n::gettext(locale, "Copy number"),
+            )
         {
-            // A local name, edited in Contact info, which opens focused on it.
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(egui::Id::new("rename-focus"), chat.id.clone()));
-            app.actions.push(Action::OpenChat(chat.id.clone()));
-            app.actions.push(Action::OpenInfo(chat.id.clone()));
+            app.actions.push(Action::CopyText(format!("+{phone}")));
         }
-        if widgets::menu_item_bound(ui, palette, Some(Icon::Info), "Info", "info-sidebar") {
-            app.actions.push(Action::OpenChat(chat.id.clone()));
-            app.actions.push(Action::OpenInfo(chat.id.clone()));
-        }
-        // Unsupported WhatsApp-only actions are not offered as working Beeper controls.
-        return;
     }
-    sound_menu(app, ui, palette, chat);
-    voice_speed_menu(app, ui, palette, chat);
-    labels::chat_menu(app, ui, chat, palette);
-    let lock_label = if chat.locked {
-        crate::i18n::gettext(locale, "Unlock chat")
-    } else {
-        crate::i18n::gettext(locale, "Lock chat")
-    };
-    if widgets::menu_item(
-        ui,
-        palette,
-        Some(if chat.locked {
-            Icon::LockOpen
-        } else {
-            Icon::Lock
-        }),
-        lock_label.as_ref(),
-    ) {
-        app.actions.push(if chat.locked {
-            Action::SetLocked(chat.id.clone(), false)
-        } else {
-            Action::ShowDialog(Dialog::ConfirmLockChat(chat.id.clone()))
-        });
-    }
-    widgets::menu_separator(ui, palette);
-    if let Some(phone) = chat.phone()
-        && widgets::menu_item(
-            ui,
-            palette,
-            Some(Icon::Copy),
-            &crate::i18n::gettext(locale, "Copy number"),
-        )
+    if beeper
+        && chat.kind == crate::model::ChatKind::Direct
+        && widgets::menu_item(ui, palette, Some(Icon::Pencil), "Rename…")
     {
-        app.actions.push(Action::CopyText(format!("+{phone}")));
+        // A local name, edited in Contact info, which opens focused on it.
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new("rename-focus"), chat.id.clone()));
+        app.actions.push(Action::OpenChat(chat.id.clone()));
+        app.actions.push(Action::OpenInfo(chat.id.clone()));
     }
     if widgets::menu_item_bound(
         ui,
@@ -3549,6 +3580,34 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
         // The panel sits beside the conversation, so the chat opens first.
         app.actions.push(Action::OpenChat(chat.id.clone()));
         app.actions.push(Action::OpenInfo(chat.id.clone()));
+    }
+    if ui
+        .button(crate::i18n::gettext(locale, "Select for archive"))
+        .clicked()
+    {
+        super::batch_actions::toggle_chat(app, &chat.id);
+        ui.close();
+    }
+    // Third group: what leaves or empties a chat. Unsupported WhatsApp-only
+    // actions are not offered as working Beeper controls.
+    let can_leave = chat.can_leave(&app.our_ids());
+    if can_leave || !beeper {
+        widgets::menu_separator(ui, palette);
+    }
+    // Bound before the call so the translated text outlives the borrow.
+    let leave_label = if chat.is_channel() {
+        crate::i18n::gettext(locale, "Leave channel")
+    } else {
+        crate::i18n::gettext(locale, "Leave group")
+    };
+    if can_leave && widgets::menu_item(ui, palette, Some(Icon::LogOut), leave_label.as_ref()) {
+        app.actions
+            .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(
+                chat.id.clone(),
+            )));
+    }
+    if beeper {
+        return;
     }
     // Clearing and deleting reach the phone, so both wait for a connection.
     let connected = app.is_connected();
@@ -3642,7 +3701,13 @@ fn sound_menu(app: &mut App, ui: &mut egui::Ui, palette: &Palette, chat: &Chat) 
 }
 
 /// Exactly two mute durations. Beeper timed mutes are local to this app.
-fn mute_menu(app: &mut App, ui: &mut egui::Ui, palette: &Palette, chat: &Chat, now: i64) {
+pub(crate) fn mute_menu(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    chat: &Chat,
+    now: i64,
+) {
     let morning = crate::util::next_mute_morning(now);
     let until = crate::i18n::gettext(app.locale, "Until 08:00");
     let forever = crate::i18n::gettext(app.locale, "Mute forever");
@@ -5229,5 +5294,173 @@ mod context_menu_key_tests {
                 "menu does not retarget until its queued action runs"
             );
         }
+    }
+
+    /// Every text the menu paints, top to bottom.
+    fn painted_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        fn walk(shape: &egui::epaint::Shape, out: &mut Vec<(f32, String)>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => {
+                    out.push((text.pos.y, text.galley.text().to_owned()));
+                }
+                egui::epaint::Shape::Vec(inner) => inner.iter().for_each(|shape| walk(shape, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, &mut found);
+        }
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.into_iter().map(|(_, text)| text).collect()
+    }
+
+    /// The texts the list pane paints for `app`, in a window tall enough to
+    /// hold every row.
+    fn pane_texts(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(420.0, 9000.0))),
+                ..Default::default()
+            },
+            |ui| body(app, ui),
+        );
+        output.textures_delta.clear();
+        painted_texts(&output.shapes)
+    }
+
+    #[test]
+    fn the_open_chat_is_pinned_when_its_own_row_is_not_in_the_list() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        crate::demo::populate(&mut app);
+        let open = app.open_chat.clone().unwrap();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let title = app.chat_title(app.chats.iter().find(|chat| chat.id == open).unwrap());
+        let shown = |texts: &[String]| texts.iter().filter(|text| text.contains(&title)).count();
+        // Positive control: while its row is listed, the chat appears once.
+        let listed = pane_texts(&mut app, &ctx);
+        assert_eq!(
+            shown(&listed),
+            1,
+            "a listed open chat is not pinned too: {listed:?}"
+        );
+        // Archived chats leave the list, but the open chat stays reachable.
+        app.chats
+            .iter_mut()
+            .find(|chat| chat.id == open)
+            .unwrap()
+            .archived = true;
+        let pinned = pane_texts(&mut app, &ctx);
+        assert_eq!(
+            shown(&pinned),
+            1,
+            "the open chat is pinned when its row is not listed: {pinned:?}"
+        );
+    }
+
+    #[test]
+    fn context_menu_orders_sections_first_and_destructive_actions_last() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        let chat = Chat::new("fixture@g.us".into(), "Fixture group".into());
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let palette = app.palette;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 1400.0))),
+                ..Default::default()
+            },
+            |ui| context_menu(&mut app, ui, &chat, &palette),
+        );
+        output.textures_delta.clear();
+        let texts = painted_texts(&output.shapes);
+        let at = |label: &str| {
+            texts
+                .iter()
+                .position(|text| text.contains(label))
+                .unwrap_or_else(|| panic!("{label} missing from {texts:?}"))
+        };
+        assert!(
+            at("Assign groups") < at("Mark as unread"),
+            "the section list opens the first group: {texts:?}"
+        );
+        assert!(
+            at("Archive") < at("Hide and mute indefinitely"),
+            "frequent actions come before settings: {texts:?}"
+        );
+        assert!(
+            at("Hide and mute indefinitely") < at("Select for archive"),
+            "Select for archive sits in the second group: {texts:?}"
+        );
+        assert!(
+            at("Select for archive") < at("Clear chat") && at("Clear chat") < at("Delete chat"),
+            "destructive actions come last: {texts:?}"
+        );
+        assert_eq!(
+            at("Delete chat"),
+            texts.len() - 1,
+            "Delete chat is the last item: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn header_menu_merges_with_the_context_menu_groups() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        let chat = Chat::new("fixture@g.us".into(), "Fixture group".into());
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let palette = app.palette;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 1400.0))),
+                ..Default::default()
+            },
+            |ui| crate::ui::conversation::header_menu_items(&mut app, ui, &chat, &palette),
+        );
+        // Free the textures the run allocated; egui panics if they drop live.
+        output.textures_delta.clear();
+        let texts = painted_texts(&output.shapes);
+        let at = |label: &str| {
+            texts
+                .iter()
+                .position(|text| text.contains(label))
+                .unwrap_or_else(|| panic!("{label} missing from {texts:?}"))
+        };
+        // Positive control: the chat-view items the row menu lacks stay first.
+        assert!(
+            at("Info") < at("Select messages"),
+            "Info opens the header menu: {texts:?}"
+        );
+        assert!(
+            at("Select messages") < at("Assign groups")
+                && at("Assign groups") < at("Add to favorites"),
+            "the section list follows the chat-view items: {texts:?}"
+        );
+        assert!(
+            at("Archive") < at("Mute") && at("Mute") < at("Labels"),
+            "the second group carries Mute and Labels as in the row menu: {texts:?}"
+        );
+        assert!(
+            at("Labels") < at("Close chat") && at("Close chat") < at("Clear chat"),
+            "Close chat sits before the destructive group: {texts:?}"
+        );
+        assert_eq!(
+            at("Clear chat"),
+            texts.len() - 1,
+            "Clear chat is the last item: {texts:?}"
+        );
     }
 }

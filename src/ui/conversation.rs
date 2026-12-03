@@ -904,8 +904,11 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         &[
                             info_row.as_str(),
                             select_messages_label.as_ref(),
+                            "Assign groups",
                             favorite_label.as_ref(),
                             archive_row.as_str(),
+                            "Mute",
+                            "Labels",
                             clear_label.as_ref(),
                             leave_label.as_ref(),
                             copy_number_label.as_ref(),
@@ -921,94 +924,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     egui::Popup::menu(&more)
                         .width(width)
                         .frame(widgets::menu_frame(&palette))
-                        .show(|ui| {
-                            if widgets::menu_item_hinted(
-                                ui,
-                                &palette,
-                                Some(Icon::Info),
-                                info_label.as_ref(),
-                                true,
-                                info_hint.as_deref(),
-                            ) {
-                                app.actions.push(Action::OpenInfo(chat.id.clone()));
-                            }
-                            if widgets::menu_item(
-                                ui,
-                                &palette,
-                                Some(Icon::Check),
-                                select_messages_label.as_ref(),
-                            ) {
-                                app.actions.push(Action::StartSelection);
-                            }
-                            if widgets::menu_item(
-                                ui,
-                                &palette,
-                                Some(Icon::Heart),
-                                favorite_label.as_ref(),
-                            ) {
-                                app.actions
-                                    .push(Action::SetFavorite(chat.id.clone(), !chat.favorite));
-                            }
-                            if widgets::menu_item_hinted(
-                                ui,
-                                &palette,
-                                Some(Icon::Archive),
-                                archive_label.as_ref(),
-                                true,
-                                archive_hint.as_deref(),
-                            ) {
-                                app.actions
-                                    .push(Action::SetArchived(chat.id.clone(), !chat.archived));
-                            }
-                            // Clearing reaches the phone, so it waits for a
-                            // connection, as deleting does in the chat list.
-                            if widgets::menu_item_enabled(
-                                ui,
-                                &palette,
-                                Some(Icon::Eraser),
-                                clear_label.as_ref(),
-                                app.is_connected(),
-                            ) {
-                                app.actions
-                                    .push(Action::ShowDialog(Dialog::ConfirmClearChat(
-                                        chat.id.clone(),
-                                    )));
-                            }
-                            widgets::menu_separator(ui, &palette);
-                            if chat.can_leave(&app.our_ids())
-                                && widgets::menu_item(
-                                    ui,
-                                    &palette,
-                                    Some(Icon::LogOut),
-                                    leave_label.as_ref(),
-                                )
-                            {
-                                app.actions
-                                    .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(
-                                        chat.id.clone(),
-                                    )));
-                            }
-                            if let Some(phone) = chat.phone()
-                                && widgets::menu_item(
-                                    ui,
-                                    &palette,
-                                    Some(Icon::Copy),
-                                    copy_number_label.as_ref(),
-                                )
-                            {
-                                app.actions.push(Action::CopyText(format!("+{phone}")));
-                            }
-                            if widgets::menu_item_hinted(
-                                ui,
-                                &palette,
-                                Some(Icon::X),
-                                close_label.as_ref(),
-                                true,
-                                close_hint.as_deref(),
-                            ) {
-                                app.actions.push(Action::CloseChat);
-                            }
-                        });
+                        .show(|ui| header_menu_items(app, ui, chat, &palette));
                     let searching = app.chat_search_open;
                     let tip = format!(
                         "{} ({})",
@@ -1065,6 +981,13 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
             });
             ui.ctx()
                 .data_mut(|data| data.insert_temp(header_row_id(), row.response.rect));
+            // Slim sub-row under the title: the chat's section, one click to
+            // move it (S2). The same quick list as the menu and the Info panel.
+            let label = super::flat_groups::section_chip_label(app, chat);
+            ui.horizontal(|ui| {
+                ui.add_space(room.left);
+                super::flat_groups::assign_menu_labeled(app, ui, chat, &label);
+            });
         })
         .response
         .rect
@@ -7395,6 +7318,124 @@ fn last_of_run(messages: &[Message], index: usize) -> bool {
 /// Whether `messages[index]` is the last bubble of its run, which Messages
 /// tails: messages drawn without one after it, a lone photo or a sticker,
 /// leave the tail to it.
+/// The items of the open chat's header More menu. Its own function so a test
+/// can paint it without the header around it.
+pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette) {
+    let info_label = crate::i18n::gettext(app.locale, "Info");
+    let info_hint = super::keys::hint("info-sidebar");
+    let select_messages_label = crate::i18n::gettext(app.locale, "Select messages");
+    let favorite_label = if chat.favorite {
+        crate::i18n::gettext(app.locale, "Remove from favorites")
+    } else {
+        crate::i18n::gettext(app.locale, "Add to favorites")
+    };
+    let archive_label = if chat.archived {
+        crate::i18n::gettext(app.locale, "Unarchive")
+    } else {
+        crate::i18n::gettext(app.locale, "Archive")
+    };
+    let clear_label = crate::i18n::gettext(app.locale, "Clear chat");
+    let leave_label = if chat.is_channel() {
+        crate::i18n::gettext(app.locale, "Leave channel")
+    } else {
+        crate::i18n::gettext(app.locale, "Leave group")
+    };
+    let copy_number_label = crate::i18n::gettext(app.locale, "Copy number");
+    let close_label = crate::i18n::gettext(app.locale, "Close chat");
+    let archive_hint = super::keys::hint("archive");
+    let close_hint = cfg!(target_os = "macos").then(|| super::keys::label("Control+W"));
+    if widgets::menu_item_hinted(
+        ui,
+        palette,
+        Some(Icon::Info),
+        info_label.as_ref(),
+        true,
+        info_hint.as_deref(),
+    ) {
+        app.actions.push(Action::OpenInfo(chat.id.clone()));
+    }
+    if widgets::menu_item(
+        ui,
+        palette,
+        Some(Icon::Check),
+        select_messages_label.as_ref(),
+    ) {
+        app.actions.push(Action::StartSelection);
+    }
+    widgets::menu_separator(ui, palette);
+    super::flat_groups::assign_menu(app, ui, chat);
+    if widgets::menu_item(ui, palette, Some(Icon::Heart), favorite_label.as_ref()) {
+        app.actions
+            .push(Action::SetFavorite(chat.id.clone(), !chat.favorite));
+    }
+    if widgets::menu_item_hinted(
+        ui,
+        palette,
+        Some(Icon::Archive),
+        archive_label.as_ref(),
+        true,
+        archive_hint.as_deref(),
+    ) {
+        app.actions
+            .push(Action::SetArchived(chat.id.clone(), !chat.archived));
+    }
+    widgets::menu_separator(ui, palette);
+    let now = crate::util::now();
+    if chat.muted(now) {
+        if widgets::menu_item(
+            ui,
+            palette,
+            Some(Icon::Bell),
+            &crate::i18n::gettext(app.locale, "Unmute"),
+        ) {
+            app.actions.push(Action::SetMuted(chat.id.clone(), None));
+        }
+    } else {
+        super::chats::mute_menu(app, ui, palette, chat, now);
+    }
+    if chat.backend_account.is_none() {
+        super::labels::chat_menu(app, ui, chat, palette);
+    }
+    if let Some(phone) = chat.phone()
+        && widgets::menu_item(ui, palette, Some(Icon::Copy), copy_number_label.as_ref())
+    {
+        app.actions.push(Action::CopyText(format!("+{phone}")));
+    }
+    if widgets::menu_item_hinted(
+        ui,
+        palette,
+        Some(Icon::X),
+        close_label.as_ref(),
+        true,
+        close_hint.as_deref(),
+    ) {
+        app.actions.push(Action::CloseChat);
+    }
+    widgets::menu_separator(ui, palette);
+    if chat.can_leave(&app.our_ids())
+        && widgets::menu_item(ui, palette, Some(Icon::LogOut), leave_label.as_ref())
+    {
+        app.actions
+            .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(
+                chat.id.clone(),
+            )));
+    }
+    // Clearing reaches the phone, so it waits for a
+    // connection, as deleting does in the chat list.
+    if widgets::menu_item_enabled(
+        ui,
+        palette,
+        Some(Icon::Eraser),
+        clear_label.as_ref(),
+        app.is_connected(),
+    ) {
+        app.actions
+            .push(Action::ShowDialog(Dialog::ConfirmClearChat(
+                chat.id.clone(),
+            )));
+    }
+}
+
 #[cfg(test)]
 fn last_bubble_of_run(palette: &Palette, messages: &[Message], index: usize) -> bool {
     let message = &messages[index];
