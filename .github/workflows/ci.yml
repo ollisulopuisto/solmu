@@ -55,6 +55,7 @@ jobs:
           python3 .github/scripts/test-ci-workflows.py
           python3 contrib/test-triage-auth-preflight.py
           python3 .github/scripts/test-install-ubuntu-build-deps.py
+          python3 .github/scripts/test-safe-to-swap.py
       - name: Select changed inputs
         id: scope
         env:

@@ -2458,3 +2458,11 @@ time fails closed. State names and the unit of due_at (Unix seconds, i64) were
 read from src/scheduler.rs. Tests: .github/scripts/test-safe-to-swap.py, red on
 the skeleton first. NOT wired into CI: that needs an edit to .github/workflows/ci.yml
 (owner's word). Not verified: on a real host or with a real queue file.
+
+## 2026-12-03: safe_to_swap tests run in CI (T3, owner's yes for this PR)
+
+Adds one line, `python3 .github/scripts/test-safe-to-swap.py`, to the existing
+"Selection regression tests" step in .github/workflows/ci.yml. Nothing else in
+the workflow changes. No red-first run: this wires an existing passing test, and
+a red run would only prove the line is missing. Verified locally: the test, and
+the existing workflow and scope tests, pass. Not verified: the step on CI.
