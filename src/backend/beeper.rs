@@ -1151,10 +1151,17 @@ fn multipart_upload_body(bytes: &[u8], filename: &str, mime: Option<&str>) -> (S
     if let Some(mime) = mime {
         field("mimeType", mime);
     }
+    // With no explicit type the extension names it, so the server does not
+    // treat an image as an opaque document.
+    let part_type = mime.unwrap_or_else(|| {
+        mime_guess2::from_path(filename)
+            .first_raw()
+            .unwrap_or("application/octet-stream")
+    });
     body.extend_from_slice(
         format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{header_name}\"\r\nContent-Type: {}\r\n\r\n",
-            mime.unwrap_or("application/octet-stream")
+            part_type
         )
         .as_bytes(),
     );
