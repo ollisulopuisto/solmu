@@ -99,7 +99,12 @@ jobs:
         shell: bash
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          test "$GITHUB_REF_NAME" = "v$version"
+          # A trial tag `v<version>-rc.N` is allowed so the release job can be
+          # exercised before the real tag; any other suffix is refused.
+          case "$GITHUB_REF_NAME" in
+            "v$version" | "v$version"-rc.[0-9]*) ;;
+            *) exit 1 ;;
+          esac
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -153,7 +158,10 @@ jobs:
             # is attested, so a wrong or broken binary stops the release.
             scheduler="dist/solmu-scheduler-${GITHUB_REF_NAME}-${{ matrix.target }}"
             cp "target/${{ matrix.target }}/release/solmu-scheduler" "$scheduler"
-            test "$("$scheduler" --version)" = "solmu-scheduler ${GITHUB_REF_NAME#v}"
+            # The binary reports the Cargo version, which a trial tag extends.
+            expected="${GITHUB_REF_NAME#v}"
+            expected="${expected%%-rc.*}"
+            test "$("$scheduler" --version)" = "solmu-scheduler $expected"
           fi
           cd dist
           if [ "${{ runner.os }}" = "Windows" ]; then

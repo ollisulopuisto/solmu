@@ -283,10 +283,10 @@ class WorkflowTests(unittest.TestCase):
     def test_release_candidate_tags_pass_the_version_checks(self):
         text = workflow('release.yml')
         check = run_block(text, '      - name: Check release version\n        shell: bash\n        run: |\n')
-        expect = next(
-            line.strip() for line in text.splitlines()
-            if line.strip().startswith('test "$("$scheduler" --version)"')
-        )
+        lines = [line.strip() for line in text.splitlines()]
+        start = lines.index('expected="${GITHUB_REF_NAME#v}"')
+        end = next(i for i in range(start, len(lines)) if lines[i].startswith('test "$("$scheduler" --version)"'))
+        expect = '\n'.join(lines[start:end + 1])
         # The scheduler's --version always prints the Cargo version; a
         # candidate tag must still be accepted against it.
         with tempfile.TemporaryDirectory() as work:
