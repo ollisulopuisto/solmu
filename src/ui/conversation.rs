@@ -141,12 +141,24 @@ pub(crate) fn connection_status(app: &App, ui: &mut egui::Ui, chats: &[&str]) {
     });
 }
 
+/// Does a held modifier end the hover grid? Currently any held modifier does.
+fn modifier_gesture_dismisses_grid(modifier_held: bool, primary_pressed: bool) -> bool {
+    let _ = primary_pressed;
+    modifier_held
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // Modifier gestures belong to message selection/navigation, before any
     // retained foreground area can participate in this frame's hit testing.
-    if ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift) {
+    let (held, pressed) = ui.input(|i| {
+        (
+            i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift,
+            i.pointer.primary_pressed(),
+        )
+    });
+    if modifier_gesture_dismisses_grid(held, pressed) {
         if hover_grid_open(ui.ctx())
-            && ui.input(|i| i.pointer.primary_pressed())
+            && pressed
             && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
         {
             ui.ctx()
@@ -15445,6 +15457,16 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn holding_the_grid_modifiers_alone_does_not_dismiss_the_grid() {
+        // Ctrl and Cmd are held for a moment before the digit arrives.
+        assert!(!modifier_gesture_dismisses_grid(true, false));
+        // A modified click is still a selection gesture and ends the grid.
+        assert!(modifier_gesture_dismisses_grid(true, true));
+        assert!(!modifier_gesture_dismisses_grid(false, true));
+        assert!(!modifier_gesture_dismisses_grid(false, false));
+    }
+
     #[test]
     fn command_control_grid_digit_works_while_composer_has_focus() {
         with_still_view(|view| {
