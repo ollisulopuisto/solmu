@@ -2379,3 +2379,13 @@ opens the thread, Cmd/Ctrl-click jumps to the original (conversation.rs
 `open_for_message` vs the source_jump branch), and the tail has a resting stub
 (`paint_resting_stub`). Left as questions: see the PR. Not verified: no build or
 run; read from code only.
+
+## 2026-12-03: Flaky call-entry test waits for its titles (T4a)
+
+demo::tests::a_call_entry_centres_its_glyph_with_an_external_clock painted a
+fixed four frames and then asserted every call's title. It failed once on ubuntu
+CI ("solmu-call-bubble-5's title is painted"). It now paints up to 60 frames
+with 10 ms sleeps until every call's title is painted, then runs the same
+assertions, and fails with the ids that were still unpainted. No assertion was
+removed or loosened. Not verified: a build, and the 20-run loop (no build possible
+here), and the failure itself was never reproduced.
