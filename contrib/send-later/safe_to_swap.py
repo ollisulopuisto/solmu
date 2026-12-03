@@ -16,7 +16,7 @@ import time
 
 DEFAULT_WITHIN_MINUTES = 10
 # States that cannot be in flight and are never sent on their own.
-INERT = {"Sent", "Failed", "Missed", "Uncertain"}
+INERT = {"Sent", "Failed", "Missed", "Uncertain", "Cancelled"}
 
 
 def safe_id(value):

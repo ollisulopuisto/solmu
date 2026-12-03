@@ -53,6 +53,10 @@ class SafeToSwap(unittest.TestCase):
     def test_empty_queue_is_safe(self):
         self.assertEqual(self.run_queue(self.queue()), (0, ""))
 
+    def test_cancelled_is_safe(self):
+        # The scheduler keeps cancelled items for history; they never send.
+        self.assertEqual(self.run_queue(self.queue(item("c-1", "Cancelled"))), (0, ""))
+
     def test_inert_states_are_safe(self):
         items = [item(s.lower(), s) for s in ("Sent", "Failed", "Missed", "Uncertain")]
         self.assertEqual(self.run_queue(self.queue(*items)), (0, ""))
