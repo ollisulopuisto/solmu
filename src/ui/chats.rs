@@ -5405,4 +5405,54 @@ mod context_menu_key_tests {
             "Delete chat is the last item: {texts:?}"
         );
     }
+
+    #[test]
+    fn header_menu_merges_with_the_context_menu_groups() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        let chat = Chat::new("fixture@g.us".into(), "Fixture group".into());
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let palette = app.palette;
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 1400.0))),
+                ..Default::default()
+            },
+            |ui| crate::ui::conversation::header_menu_items(&mut app, ui, &chat, &palette),
+        );
+        let texts = painted_texts(&output.shapes);
+        let at = |label: &str| {
+            texts
+                .iter()
+                .position(|text| text.contains(label))
+                .unwrap_or_else(|| panic!("{label} missing from {texts:?}"))
+        };
+        // Positive control: the chat-view items the row menu lacks stay first.
+        assert!(
+            at("Info") < at("Select messages"),
+            "Info opens the header menu: {texts:?}"
+        );
+        assert!(
+            at("Select messages") < at("Assign groups")
+                && at("Assign groups") < at("Add to favorites"),
+            "the section list follows the chat-view items: {texts:?}"
+        );
+        assert!(
+            at("Archive") < at("Mute") && at("Mute") < at("Labels"),
+            "the second group carries Mute and Labels as in the row menu: {texts:?}"
+        );
+        assert!(
+            at("Labels") < at("Close chat") && at("Close chat") < at("Clear chat"),
+            "Close chat sits before the destructive group: {texts:?}"
+        );
+        assert_eq!(
+            at("Clear chat"),
+            texts.len() - 1,
+            "Clear chat is the last item: {texts:?}"
+        );
+    }
 }
