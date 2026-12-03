@@ -1153,11 +1153,7 @@ fn multipart_upload_body(bytes: &[u8], filename: &str, mime: Option<&str>) -> (S
     }
     // With no explicit type the extension names it, so the server does not
     // treat an image as an opaque document.
-    let part_type = mime.unwrap_or_else(|| {
-        mime_guess2::from_path(filename)
-            .first_raw()
-            .unwrap_or("application/octet-stream")
-    });
+    let part_type = mime.unwrap_or_else(|| upload_type_of_extension(filename));
     body.extend_from_slice(
         format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{header_name}\"\r\nContent-Type: {part_type}\r\n\r\n"
@@ -1167,6 +1163,34 @@ fn multipart_upload_body(bytes: &[u8], filename: &str, mime: Option<&str>) -> (S
     body.extend_from_slice(bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     (boundary, body)
+}
+
+/// The media type an upload's file part declares when the caller names none,
+/// from the file name's extension. A small local table: the adapter harness
+/// builds this file without the app's dependencies.
+fn upload_type_of_extension(filename: &str) -> &'static str {
+    let extension = std::path::Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        Some("heic") => "image/heic",
+        Some("tif" | "tiff") => "image/tiff",
+        Some("mp4") => "video/mp4",
+        Some("mov") => "video/quicktime",
+        Some("webm") => "video/webm",
+        Some("mp3") => "audio/mpeg",
+        Some("m4a") => "audio/mp4",
+        Some("ogg") => "audio/ogg",
+        Some("pdf") => "application/pdf",
+        Some("txt") => "text/plain",
+        _ => "application/octet-stream",
+    }
 }
 
 fn read_attachment_bounded(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, String> {
