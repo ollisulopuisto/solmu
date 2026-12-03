@@ -2396,3 +2396,14 @@ Two committed .pyc files under scripts/__pycache__ were removed from the index
 and `__pycache__/` and `*.pyc` added to .gitignore. No script reads them
 (grep found no references). Housekeeping, no test. Not verified: CI beyond
 the policy checks.
+
+## 2026-12-03: Scheduler unit sets only variables the binary reads
+
+contrib/send-later/zapfast-scheduler.service set ZAPFAST_CONTROL_TOKEN_FILE and
+ZAPFAST_QUEUE_PATH, which solmu-scheduler ignores (it reads SOLMU_*). They now
+use the SOLMU_ names with the binary's default paths. New tests/send_later_unit.rs
+checks every app variable in the unit appears as a string in the binary's source.
+Not verified: the unit on a real host, and the test locally (no build possible
+here), so CI is the check. Installers and README were searched; they do not
+use the old names.
+
