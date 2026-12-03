@@ -12717,26 +12717,45 @@ fn interactive_buttons(
 }
 
 /// Bodies longer than this are laid out as a bounded prefix while collapsed.
-#[cfg_attr(not(test), allow(dead_code))]
-const LONG_BODY_BYTES: usize = 20_000;
+const LONG_BODY_BYTES: usize = 16_000;
 /// Lines of a long body that are laid out while it is collapsed.
-#[cfg_attr(not(test), allow(dead_code))]
 const LONG_BODY_PREFIX_LINES: usize = 60;
 /// Bytes of a long body that are laid out while it is collapsed.
-#[cfg_attr(not(test), allow(dead_code))]
 const LONG_BODY_PREFIX_BYTES: usize = 8_000;
 
 /// The part of a very long body worth laying out while it is collapsed, and
-/// how many lines it leaves out. `None` for a body that is not long.
-#[cfg_attr(not(test), allow(dead_code))]
+/// how many lines it leaves out. `None` for a body that is not long. The cut
+/// falls on a line boundary when the first lines fit the byte budget, else on
+/// a character boundary.
 fn long_body_prefix(text: &str) -> Option<(&str, usize)> {
-    let _ = (
-        text,
-        LONG_BODY_BYTES,
-        LONG_BODY_PREFIX_LINES,
-        LONG_BODY_PREFIX_BYTES,
-    );
-    None
+    if text.len() <= LONG_BODY_BYTES {
+        return None;
+    }
+    let mut cut = text.len();
+    let mut seen = 0;
+    for (index, _) in text.match_indices('\n') {
+        seen += 1;
+        if seen == LONG_BODY_PREFIX_LINES {
+            cut = index;
+            break;
+        }
+    }
+    if cut > LONG_BODY_PREFIX_BYTES {
+        cut = LONG_BODY_PREFIX_BYTES;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        // Prefer the last whole line inside the budget.
+        if let Some(newline) = text[..cut].rfind('\n') {
+            cut = newline;
+        }
+    }
+    let rest = &text[cut..];
+    let hidden = rest
+        .lines()
+        .count()
+        .saturating_sub(usize::from(rest.starts_with('\n')));
+    Some((&text[..cut], hidden))
 }
 
 /// Draws formatted message text. `reserve` leaves footer space on the last
@@ -12760,25 +12779,45 @@ fn rich_body(
         link: view.palette.link,
         mention: view.palette.accent,
     };
-    let laid = markup::layout_balanced(
-        ui,
-        text,
-        &mentions_of(view, message),
-        &style,
-        width,
-        grow_emoji,
-    );
-    let total = laid.galley.rows.len();
-    if total <= 25 {
-        return rich_body_full(
-            ui, view, message, text, width, reserve, span, actions, laid, None,
+    // A very long body lays out only a bounded prefix while collapsed, so a
+    // pasted wall of text costs a few dozen lines per frame, not the lot. The
+    // revision key of such a body samples it instead of hashing every byte.
+    let long = long_body_prefix(text);
+    // An ordinary body that fits needs neither the revision key nor a second
+    // layout: lay it out once and return.
+    let mut whole = None;
+    if long.is_none() {
+        let laid = markup::layout_balanced(
+            ui,
+            text,
+            &mentions_of(view, message),
+            &style,
+            width,
+            grow_emoji,
         );
+        if laid.galley.rows.len() <= 25 {
+            return rich_body_full(
+                ui, view, message, text, width, reserve, span, actions, laid, None,
+            );
+        }
+        whole = Some(laid);
     }
-    // Scoped to this local account, exact source and message revision. An edit
-    // starts collapsed; no expansion preference or shortened text is persisted.
     use std::hash::{Hash, Hasher};
     let mut revision = std::collections::hash_map::DefaultHasher::new();
-    text.hash(&mut revision);
+    if long.is_some() {
+        text.len().hash(&mut revision);
+        let bytes = text.as_bytes();
+        let middle = bytes.len() / 2;
+        for range in [
+            0..4096,
+            middle - 2048..middle + 2048,
+            bytes.len() - 4096..bytes.len(),
+        ] {
+            bytes[range].hash(&mut revision);
+        }
+    } else {
+        text.hash(&mut revision);
+    }
     let id = egui::Id::new((
         "long-body",
         view.transcription_account,
@@ -12800,7 +12839,25 @@ fn rich_body(
         .ctx()
         .data(|data| data.get_temp::<bool>(id))
         .unwrap_or(false);
-    let shown = if expanded { total } else { 25 };
+    let (layout_text, left_out) = match long {
+        Some((prefix, hidden)) if !expanded => (prefix, hidden),
+        _ => (text, 0),
+    };
+    let laid = match whole {
+        Some(laid) => laid,
+        None => markup::layout_balanced(
+            ui,
+            layout_text,
+            &mentions_of(view, message),
+            &style,
+            width,
+            grow_emoji,
+        ),
+    };
+    let total = laid.galley.rows.len();
+    let shown = if expanded { total } else { total.min(25) };
+    // Lines the prefix left out count towards the label and the test hook.
+    let total = total + left_out;
     let height = if expanded {
         laid.galley.size().y
     } else {
