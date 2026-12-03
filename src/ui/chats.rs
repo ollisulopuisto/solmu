@@ -134,7 +134,9 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
         |ui| {
             ui.set_min_height(height);
             ui.set_max_height(height);
+            let pane = ui.available_rect_before_wrap();
             list(app, ui);
+            pinned_open_chat(app, ui, pane);
         },
     );
     let palette = app.palette;
@@ -1921,6 +1923,53 @@ fn section_header(app: &App, ui: &mut egui::Ui, pinned: bool, height: f32) {
 
 /// The chat list in whichever layout is active. Hover is judged here, over the
 /// whole pane, so every layout holds row order the same way.
+fn open_row_pass_id() -> egui::Id {
+    egui::Id::new("open_chat_row_painted_in_pass")
+}
+
+/// The open chat's row is not on screen: archived, in a folded section, or
+/// scrolled away. Pin a compact row over the top of the list so the chat and
+/// its section stay one click away. It is drawn on top of the list, so the
+/// rows below do not move and nothing flickers when it appears.
+fn pinned_open_chat(app: &mut App, ui: &mut egui::Ui, pane: Rect) {
+    if app.locked_folder_open()
+        || app.secret_code_matched()
+        || app.show_starred
+        || app.show_saved
+        || !app.search.trim().is_empty()
+    {
+        return;
+    }
+    let Some(open) = app.open_chat.clone() else {
+        return;
+    };
+    let ctx = ui.ctx().clone();
+    let painted = ctx.data(|d| d.get_temp::<u64>(open_row_pass_id()));
+    if painted == Some(ctx.cumulative_pass_nr()) {
+        return;
+    }
+    let Some(chat) = app.chats.iter().find(|chat| chat.id == open).cloned() else {
+        return;
+    };
+    let palette = app.palette;
+    let rect = Rect::from_min_size(pane.min, vec2(pane.width(), 44.0));
+    let section = super::flat_groups::home_name(app, &chat)
+        .unwrap_or_else(|| crate::i18n::gettext(app.locale, "Other").into_owned());
+    let title = app.chat_title(&chat);
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(vec2(12.0, 4.0)))
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    child
+        .painter()
+        .rect_filled(rect, 0.0, palette.surface_active);
+    child.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
+    child.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        super::flat_groups::assign_menu_labeled(app, ui, &chat, &section);
+    });
+}
+
 fn list(app: &mut App, ui: &mut egui::Ui) {
     let pane = ui.available_rect_before_wrap();
     list_for_layout(app, ui);
@@ -2695,6 +2744,10 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
         )
     });
     if ui.is_rect_visible(rect) {
+        if app.open_chat.as_ref() == Some(&chat.id) {
+            let pass = ui.ctx().cumulative_pass_nr();
+            ui.ctx().data_mut(|d| d.insert_temp(open_row_pass_id(), pass));
+        }
         if selected || batch_selected {
             widgets::row_highlight(ui, &palette, rect, palette.surface_active);
         } else if response.hovered() {

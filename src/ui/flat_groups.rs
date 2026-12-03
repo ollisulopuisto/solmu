@@ -317,6 +317,13 @@ fn drop_on_other(groups: &mut crate::flat_groups::Groups, target: &Member, sourc
 /// pick (it opens on hover). A chat has one home group, so this replaces the
 /// current one; "Other" removes it. Same effect as the assign window.
 pub fn assign_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
+    let label = crate::i18n::gettext(app.locale, "Assign groups");
+    assign_menu_labeled(app, ui, chat, &label);
+}
+
+/// The section picker with a caller-chosen button label, so the context menu
+/// and the pinned open-chat row share one menu builder.
+pub fn assign_menu_labeled(app: &mut App, ui: &mut egui::Ui, chat: &Chat, label: &str) {
     let locale = app.locale;
     let targets = identities(app, chat);
     let current = app
@@ -333,7 +340,7 @@ pub fn assign_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
         .iter()
         .map(|group| (group.id, group.name.clone()))
         .collect();
-    ui.menu_button(crate::i18n::gettext(locale, "Assign groups"), |ui| {
+    ui.menu_button(label, |ui| {
         let mut choice: Option<Option<u64>> = None;
         for (id, name) in &groups {
             if ui.selectable_label(current == Some(*id), name).clicked() {
