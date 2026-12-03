@@ -5230,4 +5230,71 @@ mod context_menu_key_tests {
             );
         }
     }
+
+    /// Every text the menu paints, top to bottom.
+    fn painted_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        fn walk(shape: &egui::epaint::Shape, out: &mut Vec<(f32, String)>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => {
+                    out.push((text.pos.y, text.galley.text().to_owned()));
+                }
+                egui::epaint::Shape::Vec(inner) => inner.iter().for_each(|shape| walk(shape, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, &mut found);
+        }
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.into_iter().map(|(_, text)| text).collect()
+    }
+
+    #[test]
+    fn context_menu_orders_sections_first_and_destructive_actions_last() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        let chat = Chat::new("fixture@g.us".into(), "Fixture group".into());
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let palette = app.palette;
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 1400.0))),
+                ..Default::default()
+            },
+            |ui| context_menu(&mut app, ui, &chat, &palette),
+        );
+        let texts = painted_texts(&output.shapes);
+        let at = |label: &str| {
+            texts
+                .iter()
+                .position(|text| text.contains(label))
+                .unwrap_or_else(|| panic!("{label} missing from {texts:?}"))
+        };
+        assert!(
+            at("Assign groups") < at("Mark as unread"),
+            "the section list opens the first group: {texts:?}"
+        );
+        assert!(
+            at("Archive") < at("Hide and mute indefinitely"),
+            "frequent actions come before settings: {texts:?}"
+        );
+        assert!(
+            at("Hide and mute indefinitely") < at("Select for archive"),
+            "Select for archive sits in the second group: {texts:?}"
+        );
+        assert!(
+            at("Select for archive") < at("Clear chat") && at("Clear chat") < at("Delete chat"),
+            "destructive actions come last: {texts:?}"
+        );
+        assert_eq!(
+            at("Delete chat"),
+            texts.len() - 1,
+            "Delete chat is the last item: {texts:?}"
+        );
+    }
 }
