@@ -2416,3 +2416,13 @@ a process-wide counter that every theme::install bumps, and tests run in
 parallel. First commit adds a theme test that fails today: a reinstall on
 another thread must not change this thread's generation. Not verified: local
 runs (no build possible here); the failure was never reproduced.
+
+## 2026-12-03: Call-entry test waits until each title is inside its bubble
+
+#595 waited until every call's title was painted somewhere. The test still failed
+on ubuntu (PR #599, "solmu-call-bubble-5's title is painted", the later find
+inside the bubble rect), so the wait checked the wrong condition. It now waits
+until each call's title centre lies inside that call's bubble rect for two frames
+running, and fails naming the bubble rect and where titles were painted. No
+assertion was removed. Not verified: no build here; the failure was never
+reproduced, so this is a better-aimed wait, not a proven cause.
