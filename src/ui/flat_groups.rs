@@ -315,8 +315,17 @@ fn drop_on_other(groups: &mut crate::flat_groups::Groups, target: &Member, sourc
 
 /// "Section: Work" for the chat's home group, "Section: Other" when it has none.
 /// One label for the header chip and the Info panel button (S2, S5).
-pub fn section_chip_label(_app: &App, _chat: &Chat) -> String {
-    String::new()
+pub fn section_chip_label(app: &App, chat: &Chat) -> String {
+    let targets = identities(app, chat);
+    let name = app
+        .settings
+        .flat_groups
+        .items
+        .iter()
+        .find(|group| belongs(group, &targets))
+        .map(|group| group.name.clone())
+        .unwrap_or_else(|| crate::i18n::gettext(app.locale, "Other").into_owned());
+    crate::i18n::gettext(app.locale, "Section: {name}").replace("{name}", &name)
 }
 
 /// The chat menu's "Assign groups" submenu: every group at once, one click to

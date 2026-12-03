@@ -726,6 +726,15 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
         });
         start = end;
     }
+    // The Section control: the same quick list as the header chip and the menu.
+    if shown.has_chat
+        && let Some(chat) = app.chat(id).cloned()
+    {
+        let label = super::flat_groups::section_chip_label(app, &chat);
+        ui.horizontal(|ui| {
+            super::flat_groups::assign_menu_labeled(app, ui, &chat, &label);
+        });
+    }
     if let Some(actions) = fired {
         app.actions.extend(actions);
     }
