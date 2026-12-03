@@ -2434,6 +2434,7 @@ application/octet-stream, which a friend's WhatsApp showed as an unopenable
 image. First commit adds tests for the part header of .png, .jpg and unknown
 names. Not verified: a real send through Beeper to WhatsApp (the server's use of
 the part type is unconfirmed), and local runs (no build possible here).
+
 ## 2026-12-03: Flaky transcript retry test clicks like a hand
 
 demo::tests::the_transcript_states_render_and_retry_requeues failed on macOS
