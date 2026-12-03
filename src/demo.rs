@@ -24797,10 +24797,32 @@ mod tests {
         let chat = SAMPLES[1].id;
         let ctx = egui::Context::default();
         app.attach(&ctx);
+        // Paint until every call's title is on screen, instead of a fixed four
+        // frames: one CI run painted fewer titles after four frames than the
+        // sample files calls. The wait is bounded and says what was missing.
         let mut shapes = Vec::new();
-        for _ in 0..4 {
+        let mut unpainted: Vec<String> = Vec::new();
+        for frame in 0..60 {
             shapes = frame_sized(&mut app, &ctx, 1400.0, Vec::new());
+            unpainted = app.conversations[chat]
+                .messages
+                .iter()
+                .filter(|message| matches!(message.content, Content::Call { .. }))
+                .filter(|message| {
+                    let entry = crate::ui::call_log::Entry::of(message).unwrap();
+                    painted_ink(&shapes, &entry.title(app.locale)).is_empty()
+                })
+                .map(|message| message.id.clone())
+                .collect();
+            if frame >= 3 && unpainted.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        assert!(
+            unpainted.is_empty(),
+            "after 60 frames these calls' titles were still not painted: {unpainted:?}"
+        );
         let calls: Vec<Message> = app.conversations[chat]
             .messages
             .iter()
