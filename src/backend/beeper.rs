@@ -10799,6 +10799,33 @@ mod tests {
         assert!(request.contains(r#""text":"a caption""#), "{request}");
     }
 
+    fn upload_part_type(name: &str, mime: Option<&str>) -> String {
+        let (_, body) = multipart_upload_body(b"bytes", name, mime);
+        let text = String::from_utf8_lossy(&body).into_owned();
+        let marker = format!("name=\"file\"; filename=\"{name}\"\r\nContent-Type: ");
+        let start = text.find(&marker).expect("the file part") + marker.len();
+        text[start..].split("\r\n").next().unwrap().to_string()
+    }
+
+    #[test]
+    fn an_image_upload_part_carries_the_type_of_its_extension() {
+        assert_eq!(upload_part_type("shot.png", None), "image/png");
+        assert_eq!(upload_part_type("photo.jpg", None), "image/jpeg");
+        assert_eq!(upload_part_type("photo.JPEG", None), "image/jpeg");
+    }
+
+    #[test]
+    fn an_upload_part_keeps_an_explicit_type_and_falls_back_for_unknown_names() {
+        assert_eq!(
+            upload_part_type("note.ogg", Some("audio/ogg; codecs=opus")),
+            "audio/ogg; codecs=opus"
+        );
+        assert_eq!(
+            upload_part_type("noextension", None),
+            "application/octet-stream"
+        );
+    }
+
     #[test]
     fn voice_send_declares_a_voice_note_with_its_duration() {
         let (result, request) = capture_voice_send(None);

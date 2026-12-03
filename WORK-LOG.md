@@ -2426,3 +2426,11 @@ until each call's title centre lies inside that call's bubble rect for two frame
 running, and fails naming the bubble rect and where titles were painted. No
 assertion was removed. Not verified: no build here; the failure was never
 reproduced, so this is a better-aimed wait, not a proven cause.
+
+## 2026-12-03: Upload file part carries the type of its extension (#604)
+
+Since #574 every upload without an explicit mime sent its file part as
+application/octet-stream, which a friend's WhatsApp showed as an unopenable
+image. First commit adds tests for the part header of .png, .jpg and unknown
+names. Not verified: a real send through Beeper to WhatsApp (the server's use of
+the part type is unconfirmed), and local runs (no build possible here).
