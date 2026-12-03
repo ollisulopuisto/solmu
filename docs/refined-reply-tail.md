@@ -1,8 +1,10 @@
 # Reply tails
 
 A message replying to another has one attached chain-tail. Click it, or focus
-it and press Enter, to jump to that exact original. The existing connecting
-pipe appears on pointer hover or keyboard focus. Every real reply keeps its
+it and press Enter, to open the thread containing that message. Cmd-click (Ctrl-click
+off macOS), or Cmd/Ctrl-Enter on the focused tail, jumps to that exact original.
+At rest a short stub shows; the connecting pipe appears on pointer hover or
+keyboard focus. Every real reply keeps its
 own target, including multiple replies to one original and album members.
 
 The former internal enter-sign chip and separate Original button are gone.

@@ -2368,3 +2368,14 @@ Owner approved the snapshot design (#583), option A banner, an active message bo
 ## 2026-12-02: solmu-scheduler --version (#586)
 
 Small piece of the scheduler-update plan (host-side updater, attested releases; the workflow change is a separate PR that needs the owner's explicit yes). `solmu-scheduler --version` / `-V` prints `solmu-scheduler <crate version>` and exits 0 before reading the environment, binding the port or touching the queue, so an updater can smoke-test a downloaded binary. Test fails in CI on ubuntu before the fix (tests/scheduler_version.rs:22). Finding while checking the Cube's deployment: the repo's contrib/send-later/zapfast-scheduler.service still sets ZAPFAST_QUEUE_PATH and ZAPFAST_CONTROL_TOKEN_FILE, which the current binary ignores (it reads SOLMU_*); it works there only because the defaults point at the same files. Not fixed here.
+
+## 2026-12-03: Reconcile stale thread docs (docs only)
+
+docs/reply-threads.md: a thread draws no routes, chain button, connector or slot
+(src/ui/conversation.rs in_thread early return; test
+thread_has_no_routes_even_for_non_root_replies_and_hover in src/ui/reply_threads.rs);
+fixed the run-together "reserve48points". docs/refined-reply-tail.md: plain click
+opens the thread, Cmd/Ctrl-click jumps to the original (conversation.rs
+`open_for_message` vs the source_jump branch), and the tail has a resting stub
+(`paint_resting_stub`). Left as questions: see the PR. Not verified: no build or
+run; read from code only.

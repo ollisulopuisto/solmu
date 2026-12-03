@@ -6,10 +6,9 @@ quoted message. Modified Enter on the focused button does the same. On macOS
 Ctrl-click remains a secondary click, not the source-jump gesture. The accessible
 button name includes the quoted sender.
 
-Timeline replies reserve48points above their bubble: room for the chain and a
-short fading continuation at rest. Inside a thread the repeated chain buttons
-are absent; exact visible parent-child routes remain drawn. Missing/offscreen
-endpoints do not invent a route.
+Timeline replies reserve 48 points above their bubble: room for the chain and a
+short fading continuation at rest. Inside a thread there is no chain button, connector, reserved slot or drawn
+route. Outside a thread, missing/offscreen endpoints do not invent a route.
 
 The synthetic refined-thread demo page intentionally opens the modal for CI
 evidence, as does reply-thread. chain-above-outgoing retains timeline evidence.
