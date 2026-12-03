@@ -2439,3 +2439,14 @@ against the previous frame's widgets. The click now takes three frames (move,
 press, release). This is a hypothesis from reading the code: the failure was not
 reproduced, no red-first test is possible, and nothing was run locally. The 5 s
 poll is unchanged.
+
+## 2026-12-03: safe_to_swap.py, a read-only check before swapping the scheduler (T3)
+
+contrib/send-later/safe_to_swap.py QUEUE.json [--within-minutes N]: exit 0 only
+when no item is Sending and no Scheduled item is due within N minutes (default
+10) or overdue; exit 1 with one line naming the reason and item id; exit 2 for a
+missing or unreadable queue. Never prints message text; an unknown state or due
+time fails closed. State names and the unit of due_at (Unix seconds, i64) were
+read from src/scheduler.rs. Tests: .github/scripts/test-safe-to-swap.py, red on
+the skeleton first. NOT wired into CI: that needs an edit to .github/workflows/ci.yml
+(owner's word). Not verified: on a real host or with a real queue file.
