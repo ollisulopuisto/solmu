@@ -15,6 +15,7 @@ this is the whole scheme. Older releases (`v0.24.21` and before) keep their numb
 
 ## Unreleased
 
+- Message action grid: holding Ctrl or Cmd no longer closes it, so the Ctrl+Cmd+digit shortcuts work.
 - Drafts icon: when the only draft is the autosaved last one, draw no count (the icon stays).
 
 ## 26.11.18

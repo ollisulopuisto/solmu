@@ -141,10 +141,10 @@ pub(crate) fn connection_status(app: &App, ui: &mut egui::Ui, chats: &[&str]) {
     });
 }
 
-/// Does a held modifier end the hover grid? Currently any held modifier does.
+/// Does a modifier gesture end the hover grid? Holding Ctrl or Cmd alone is the
+/// start of a grid shortcut, so only a modified click ends it.
 fn modifier_gesture_dismisses_grid(modifier_held: bool, primary_pressed: bool) -> bool {
-    let _ = primary_pressed;
-    modifier_held
+    modifier_held && primary_pressed
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
