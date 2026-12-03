@@ -12717,14 +12717,18 @@ fn interactive_buttons(
 }
 
 /// Bodies longer than this are laid out as a bounded prefix while collapsed.
+#[cfg_attr(not(test), allow(dead_code))]
 const LONG_BODY_BYTES: usize = 20_000;
 /// Lines of a long body that are laid out while it is collapsed.
+#[cfg_attr(not(test), allow(dead_code))]
 const LONG_BODY_PREFIX_LINES: usize = 60;
 /// Bytes of a long body that are laid out while it is collapsed.
+#[cfg_attr(not(test), allow(dead_code))]
 const LONG_BODY_PREFIX_BYTES: usize = 8_000;
 
 /// The part of a very long body worth laying out while it is collapsed, and
 /// how many lines it leaves out. `None` for a body that is not long.
+#[cfg_attr(not(test), allow(dead_code))]
 fn long_body_prefix(text: &str) -> Option<(&str, usize)> {
     let _ = (
         text,
