@@ -857,7 +857,7 @@ fn primary_font() -> fastframe_fonts::Primary {
 /// for the scripts it lacks, hinted as the desktop asks. Inter also draws
 /// the [`tabular`] timers.
 fn install_fonts(ctx: &egui::Context) {
-    FONT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    bump_font_generation();
     let primary = primary_font();
     let mut fonts = fastframe_fonts::FontSetup::default()
         .primary(primary)
@@ -932,11 +932,34 @@ pub fn follow_text_rendering(wake: impl Fn() + Send + 'static) {
 
 /// Counts every font reinstall: width caches keyed on font metrics include
 /// the generation in their epoch, so new metrics never reuse old decisions.
+#[cfg(not(test))]
 static FONT_GENERATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Tests run in parallel and each reinstalls fonts, so in test builds the
+/// generation belongs to the test's own thread: another test's reinstall
+/// cannot move it under a layout cache assertion.
+#[cfg(test)]
+thread_local! {
+    static FONT_GENERATION: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 
 /// The current font generation; a font change is a new layout epoch.
 pub fn font_generation() -> u32 {
-    FONT_GENERATION.load(std::sync::atomic::Ordering::Acquire)
+    #[cfg(not(test))]
+    {
+        FONT_GENERATION.load(std::sync::atomic::Ordering::Acquire)
+    }
+    #[cfg(test)]
+    {
+        FONT_GENERATION.with(|generation| generation.get())
+    }
+}
+
+fn bump_font_generation() {
+    #[cfg(not(test))]
+    FONT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    #[cfg(test)]
+    FONT_GENERATION.with(|generation| generation.set(generation.get().wrapping_add(1)));
 }
 
 /// Reinstalls the fonts when the desktop's text rendering changed since the
