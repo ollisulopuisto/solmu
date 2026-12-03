@@ -5255,6 +5255,50 @@ mod context_menu_key_tests {
         found.into_iter().map(|(_, text)| text).collect()
     }
 
+    /// The texts the list pane paints for `app`, in a window tall enough to
+    /// hold every row.
+    fn pane_texts(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(420.0, 9000.0))),
+                ..Default::default()
+            },
+            |ui| body(app, ui),
+        );
+        output.textures_delta.clear();
+        painted_texts(&output.shapes)
+    }
+
+    #[test]
+    fn the_open_chat_is_pinned_when_its_own_row_is_not_in_the_list() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        crate::demo::populate(&mut app);
+        let open = app.open_chat.clone().unwrap();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let title = app.chat_title(app.chats.iter().find(|chat| chat.id == open).unwrap());
+        let shown = |texts: &[String]| texts.iter().filter(|text| text.contains(&title)).count();
+        // Positive control: while its row is listed, the chat appears once.
+        let listed = pane_texts(&mut app, &ctx);
+        assert_eq!(shown(&listed), 1, "a listed open chat is not pinned too: {listed:?}");
+        // Archived chats leave the list, but the open chat stays reachable.
+        app.chats
+            .iter_mut()
+            .find(|chat| chat.id == open)
+            .unwrap()
+            .archived = true;
+        let pinned = pane_texts(&mut app, &ctx);
+        assert_eq!(
+            shown(&pinned),
+            1,
+            "the open chat is pinned when its row is not listed: {pinned:?}"
+        );
+    }
+
     #[test]
     fn context_menu_orders_sections_first_and_destructive_actions_last() {
         let root = tempfile::tempdir().unwrap();
