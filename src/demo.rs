@@ -24797,31 +24797,56 @@ mod tests {
         let chat = SAMPLES[1].id;
         let ctx = egui::Context::default();
         app.attach(&ctx);
-        // Paint until every call's title is on screen, instead of a fixed four
-        // frames: one CI run painted fewer titles after four frames than the
-        // sample files calls. The wait is bounded and says what was missing.
+        // Paint until every call's title sits inside its bubble, and has done so
+        // for two frames running. The first wait only checked that a title was
+        // painted somewhere; CI then failed "solmu-call-bubble-5's title is
+        // painted" because the bubble rect and the title were from different
+        // layouts. The wait is bounded and names what was still missing.
         let mut shapes = Vec::new();
-        let mut unpainted: Vec<String> = Vec::new();
-        for frame in 0..60 {
+        let mut waiting: Vec<String> = Vec::new();
+        let mut steady = 0;
+        for _ in 0..60 {
             shapes = frame_sized(&mut app, &ctx, 1400.0, Vec::new());
-            unpainted = app.conversations[chat]
+            waiting = app.conversations[chat]
                 .messages
                 .iter()
                 .filter(|message| matches!(message.content, Content::Call { .. }))
-                .filter(|message| {
+                .filter_map(|message| {
                     let entry = crate::ui::call_log::Entry::of(message).unwrap();
-                    painted_ink(&shapes, &entry.title(app.locale)).is_empty()
+                    let bubble = ctx.data(|data| {
+                        data.get_temp::<egui::Rect>(
+                            crate::ui::conversation::bubble_id(chat, &message.id).with("rect"),
+                        )
+                    });
+                    let Some(bubble) = bubble else {
+                        return Some(format!("{}: no bubble rect", message.id));
+                    };
+                    let titles = painted_ink(&shapes, &entry.title(app.locale));
+                    let inside = titles
+                        .iter()
+                        .any(|(_, _, rect)| bubble.contains(rect.center()));
+                    (!inside).then(|| {
+                        format!(
+                            "{}: bubble {bubble:?}, {} title(s) painted at {:?}",
+                            message.id,
+                            titles.len(),
+                            titles
+                                .iter()
+                                .map(|(_, _, rect)| rect.center())
+                                .collect::<Vec<_>>()
+                        )
+                    })
                 })
-                .map(|message| message.id.clone())
                 .collect();
-            if frame >= 3 && unpainted.is_empty() {
+            steady = if waiting.is_empty() { steady + 1 } else { 0 };
+            if steady >= 2 {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(
-            unpainted.is_empty(),
-            "after 60 frames these calls' titles were still not painted: {unpainted:?}"
+            waiting.is_empty(),
+            "after 60 frames these calls' titles were still not inside their bubbles: {waiting:#?}"
         );
         let calls: Vec<Message> = app.conversations[chat]
             .messages
