@@ -1160,8 +1160,7 @@ fn multipart_upload_body(bytes: &[u8], filename: &str, mime: Option<&str>) -> (S
     });
     body.extend_from_slice(
         format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{header_name}\"\r\nContent-Type: {}\r\n\r\n",
-            part_type
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{header_name}\"\r\nContent-Type: {part_type}\r\n\r\n"
         )
         .as_bytes(),
     );
