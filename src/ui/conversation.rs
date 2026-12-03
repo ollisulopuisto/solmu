@@ -904,8 +904,11 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         &[
                             info_row.as_str(),
                             select_messages_label.as_ref(),
+                            "Assign groups",
                             favorite_label.as_ref(),
                             archive_row.as_str(),
+                            "Mute",
+                            "Labels",
                             clear_label.as_ref(),
                             leave_label.as_ref(),
                             copy_number_label.as_ref(),
@@ -7352,6 +7355,8 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
     ) {
         app.actions.push(Action::StartSelection);
     }
+    widgets::menu_separator(ui, palette);
+    super::flat_groups::assign_menu(app, ui, chat);
     if widgets::menu_item(ui, palette, Some(Icon::Heart), favorite_label.as_ref()) {
         app.actions
             .push(Action::SetFavorite(chat.id.clone(), !chat.favorite));
@@ -7367,28 +7372,22 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
         app.actions
             .push(Action::SetArchived(chat.id.clone(), !chat.archived));
     }
-    // Clearing reaches the phone, so it waits for a
-    // connection, as deleting does in the chat list.
-    if widgets::menu_item_enabled(
-        ui,
-        palette,
-        Some(Icon::Eraser),
-        clear_label.as_ref(),
-        app.is_connected(),
-    ) {
-        app.actions
-            .push(Action::ShowDialog(Dialog::ConfirmClearChat(
-                chat.id.clone(),
-            )));
-    }
     widgets::menu_separator(ui, palette);
-    if chat.can_leave(&app.our_ids())
-        && widgets::menu_item(ui, palette, Some(Icon::LogOut), leave_label.as_ref())
-    {
-        app.actions
-            .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(
-                chat.id.clone(),
-            )));
+    let now = crate::util::now();
+    if chat.muted(now) {
+        if widgets::menu_item(
+            ui,
+            palette,
+            Some(Icon::Bell),
+            &crate::i18n::gettext(app.locale, "Unmute"),
+        ) {
+            app.actions.push(Action::SetMuted(chat.id.clone(), None));
+        }
+    } else {
+        super::chats::mute_menu(app, ui, palette, chat, now);
+    }
+    if chat.backend_account.is_none() {
+        super::labels::chat_menu(app, ui, chat, palette);
     }
     if let Some(phone) = chat.phone()
         && widgets::menu_item(ui, palette, Some(Icon::Copy), copy_number_label.as_ref())
@@ -7404,6 +7403,29 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
         close_hint.as_deref(),
     ) {
         app.actions.push(Action::CloseChat);
+    }
+    widgets::menu_separator(ui, palette);
+    if chat.can_leave(&app.our_ids())
+        && widgets::menu_item(ui, palette, Some(Icon::LogOut), leave_label.as_ref())
+    {
+        app.actions
+            .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(
+                chat.id.clone(),
+            )));
+    }
+    // Clearing reaches the phone, so it waits for a
+    // connection, as deleting does in the chat list.
+    if widgets::menu_item_enabled(
+        ui,
+        palette,
+        Some(Icon::Eraser),
+        clear_label.as_ref(),
+        app.is_connected(),
+    ) {
+        app.actions
+            .push(Action::ShowDialog(Dialog::ConfirmClearChat(
+                chat.id.clone(),
+            )));
     }
 }
 

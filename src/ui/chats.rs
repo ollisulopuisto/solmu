@@ -3701,7 +3701,13 @@ fn sound_menu(app: &mut App, ui: &mut egui::Ui, palette: &Palette, chat: &Chat) 
 }
 
 /// Exactly two mute durations. Beeper timed mutes are local to this app.
-fn mute_menu(app: &mut App, ui: &mut egui::Ui, palette: &Palette, chat: &Chat, now: i64) {
+pub(crate) fn mute_menu(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    chat: &Chat,
+    now: i64,
+) {
     let morning = crate::util::next_mute_morning(now);
     let until = crate::i18n::gettext(app.locale, "Until 08:00");
     let forever = crate::i18n::gettext(app.locale, "Mute forever");
