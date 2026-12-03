@@ -2473,3 +2473,7 @@ Test commit first: removing the last stored chat, an empty live list replacing t
 saved view, and startup before the saved view or histories load (must not clear).
 Not verified: no build here, so CI is the check; the tests have not been seen red
 yet when this entry was written.
+
+## 2026-12-02: attested solmu-scheduler in tag releases (#587)
+
+Owner confirmed in chat: tagged releases (`v*`) publish an attested, versioned `solmu-scheduler` Linux binary (x86_64 and aarch64, built in the existing Debian 12 container); no rolling `edge` release on every push to main. The Package step copies the binary to `dist/solmu-scheduler-<tag>-<target>`, requires `--version` (from #586) to print the tag's version, and the existing attest and upload steps take the new path. Test in test-ci-workflows.py failed on ubuntu in CI before the change. Not verified: whether the shared attest action records a GitHub attestation for a bare binary (I could not read crmne/native-packages from this session), and the release job end to end, which only a real tag run exercises (suggest an -rc tag first). Depends on #586.

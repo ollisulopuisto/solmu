@@ -61,6 +61,26 @@ Actual Studio changes (installing the binary, creating the user unit,
 extending the tunnel config) are a separate deploy step with its own
 permission - this directory only prepares the artifacts.
 
+## Verified scheduler binaries (Linux)
+
+Each tagged release (`v*`) also publishes `solmu-scheduler-<tag>-x86_64-unknown-linux-gnu`
+and `-aarch64-unknown-linux-gnu`, built in the release workflow and attested
+like the Solmu packages. The workflow runs the binary with `--version` and
+requires `solmu-scheduler <tag without v>` before attesting it, and an updater
+can do the same before swapping it in. To check where a downloaded binary came
+from (needs the GitHub CLI):
+
+```sh
+gh attestation verify solmu-scheduler-vX.Y.Z-x86_64-unknown-linux-gnu \
+  --repo ollisulopuisto/solmu \
+  --signer-workflow ollisulopuisto/solmu/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z
+```
+
+Swap a running scheduler only when no queue item is `Sending` and none is due
+within the next few minutes: a restart mid-send leaves the item `Uncertain`,
+and it is never resent automatically.
+
 ## Queue durability and safety
 
 - The queue lives in `queue.json` next to the token file, saved
