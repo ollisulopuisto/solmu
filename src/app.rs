@@ -37371,6 +37371,63 @@ mod snapshot_view_tests {
         assert_eq!(saved_snapshots(&app).len(), 1, "forced despite the minute");
     }
 
+    fn clear_commands(app: &App) -> usize {
+        app.backend
+            .take_demo_commands()
+            .into_iter()
+            .filter(|command| matches!(command, crate::backend::Command::ClearSnapshot))
+            .count()
+    }
+
+    #[test]
+    fn removing_the_last_stored_chat_clears_the_stored_snapshot() {
+        let (mut app, _root) = app();
+        loaded(&mut app, "a", 10);
+        recorded(&mut app);
+        let start = Instant::now();
+        app.maybe_save_snapshot(start, NOW, false);
+        assert_eq!(saved_snapshots(&app).len(), 1, "positive control: stored");
+        app.chats.clear();
+        app.conversations.clear();
+        let later = start + Duration::from_secs(120);
+        app.maybe_save_snapshot(later, NOW + 120, false);
+        assert_eq!(clear_commands(&app), 1, "nothing left to show: removed");
+        app.maybe_save_snapshot(later + Duration::from_secs(120), NOW + 240, false);
+        assert_eq!(clear_commands(&app), 0, "removed once, not every minute");
+    }
+
+    #[test]
+    fn startup_before_the_saved_view_arrives_does_not_clear_the_stored_snapshot() {
+        let (mut app, _root) = app();
+        recorded(&mut app);
+        let start = Instant::now();
+        app.maybe_save_snapshot(start, NOW, true);
+        assert_eq!(clear_commands(&app), 0, "nothing loaded yet, nothing stored");
+        // The live chat list arrived but no messages have loaded yet.
+        app.apply_backend_event(Event::Chats(vec![live_chat("a")]), true);
+        app.maybe_save_snapshot(start + Duration::from_secs(120), NOW + 120, true);
+        assert_eq!(clear_commands(&app), 0, "chats listed, histories still loading");
+        // Positive control: once something was stored, removing it clears.
+        loaded(&mut app, "b", 10);
+        app.maybe_save_snapshot(start + Duration::from_secs(240), NOW + 240, true);
+        assert_eq!(saved_snapshots(&app).len(), 1);
+        app.chats.clear();
+        app.conversations.clear();
+        app.maybe_save_snapshot(start + Duration::from_secs(360), NOW + 360, true);
+        assert_eq!(clear_commands(&app), 1);
+    }
+
+    #[test]
+    fn an_empty_live_list_replacing_the_saved_view_clears_the_stored_snapshot() {
+        let (mut app, _root) = app();
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        recorded(&mut app);
+        app.apply_backend_event(Event::Chats(vec![]), true);
+        app.maybe_save_snapshot(Instant::now(), NOW, true);
+        assert_eq!(clear_commands(&app), 1, "no chats remain on the account");
+    }
+
     #[test]
     fn logging_out_removes_the_stored_snapshot_and_the_saved_view() {
         let (mut app, _root) = app();

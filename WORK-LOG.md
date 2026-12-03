@@ -2466,3 +2466,10 @@ Adds one line, `python3 .github/scripts/test-safe-to-swap.py`, to the existing
 the workflow changes. No red-first run: this wires an existing passing test, and
 a red run would only prove the line is missing. Verified locally: the test, and
 the existing workflow and scope tests, pass. Not verified: the step on CI.
+
+## 2026-12-03: Stored startup view is cleared when nothing is left to store (#602)
+
+Test commit first: removing the last stored chat, an empty live list replacing the
+saved view, and startup before the saved view or histories load (must not clear).
+Not verified: no build here, so CI is the check; the tests have not been seen red
+yet when this entry was written.
