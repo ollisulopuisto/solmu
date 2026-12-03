@@ -5423,13 +5423,15 @@ mod context_menu_key_tests {
         let ctx = egui::Context::default();
         app.attach(&ctx);
         let palette = app.palette;
-        let output = ctx.run_ui(
+        let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 1400.0))),
                 ..Default::default()
             },
             |ui| crate::ui::conversation::header_menu_items(&mut app, ui, &chat, &palette),
         );
+        // Free the textures the run allocated; egui panics if they drop live.
+        output.textures_delta.clear();
         let texts = painted_texts(&output.shapes);
         let at = |label: &str| {
             texts
