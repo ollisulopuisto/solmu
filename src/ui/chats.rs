@@ -3323,15 +3323,11 @@ fn compact_badge_center(avatar: Rect) -> egui::Pos2 {
 }
 
 fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette) {
-    if ui
-        .button(crate::i18n::gettext(app.locale, "Select for archive"))
-        .clicked()
-    {
-        super::batch_actions::toggle_chat(app, &chat.id);
-        ui.close();
-    }
-    super::flat_groups::assign_menu(app, ui, chat);
     let locale = app.locale;
+    // Three groups: what is done often, what is done less often, and what
+    // destroys something, last. The section list comes first because it
+    // is the one change that also lives in the header and the info panel.
+    super::flat_groups::assign_menu(app, ui, chat);
     if chat.looks_unread()
         && widgets::menu_item(
             ui,
@@ -3360,32 +3356,6 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     };
     if widgets::menu_item_bound(ui, palette, Some(Icon::Clock), &label, "reply-later") {
         app.actions.push(Action::ToggleDealLater(chat.id.clone()));
-    }
-    // Move a one-to-one chat out of its automatic category for good. The
-    // move is local, and the rules never re-sort a chat placed this way.
-    if !chat.is_group() {
-        let current = app.chat_category(chat);
-        ui.menu_button(crate::i18n::gettext(locale, "Move to…"), |ui| {
-            for category in crate::categories::AutoCategory::EVERY {
-                if ui
-                    .selectable_label(current == Some(category), category.label(locale))
-                    .clicked()
-                {
-                    app.actions
-                        .push(Action::SetChatCategory(chat.id.clone(), Some(category)));
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if ui
-                .button(crate::i18n::gettext(locale, "Sort automatically"))
-                .clicked()
-            {
-                app.actions
-                    .push(Action::SetChatCategory(chat.id.clone(), None));
-                ui.close();
-            }
-        });
     }
     // Channels cannot be favorites, as on the phone. A Beeper chat's mark
     // lives here only: no phone knows its network's chats to sync it to.
@@ -3416,6 +3386,47 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
         app.actions
             .push(Action::SetArchived(chat.id.clone(), !chat.archived));
     }
+    // Move a one-to-one chat out of its automatic category for good. The
+    // move is local, and the rules never re-sort a chat placed this way.
+    if !chat.is_group() {
+        let current = app.chat_category(chat);
+        ui.menu_button(crate::i18n::gettext(locale, "Move to…"), |ui| {
+            for category in crate::categories::AutoCategory::EVERY {
+                if ui
+                    .selectable_label(current == Some(category), category.label(locale))
+                    .clicked()
+                {
+                    app.actions
+                        .push(Action::SetChatCategory(chat.id.clone(), Some(category)));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui
+                .button(crate::i18n::gettext(locale, "Sort automatically"))
+                .clicked()
+            {
+                app.actions
+                    .push(Action::SetChatCategory(chat.id.clone(), None));
+                ui.close();
+            }
+        });
+    }
+    // Second group: settings and rarer actions.
+    widgets::menu_separator(ui, palette);
+    let now = crate::util::now();
+    if chat.muted(now) {
+        if widgets::menu_item(
+            ui,
+            palette,
+            Some(Icon::Bell),
+            &crate::i18n::gettext(locale, "Unmute"),
+        ) {
+            app.actions.push(Action::SetMuted(chat.id.clone(), None));
+        }
+    } else {
+        mute_menu(app, ui, palette, chat, now);
+    }
     // One shot at total quiet, for high-volume chats: mute indefinitely and
     // archive, so the chat leaves the list, stops counting and never
     // notifies or resurfaces on its own. Undo with Unarchive and Unmute.
@@ -3430,7 +3441,8 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
         app.actions.push(Action::SetMuted(chat.id.clone(), Some(0)));
         app.actions.push(Action::SetArchived(chat.id.clone(), true));
     }
-    if chat.backend_account.is_some() {
+    let beeper = chat.backend_account.is_some();
+    if beeper {
         widgets::submenu(
             ui,
             palette,
@@ -3458,86 +3470,51 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
                 }
             },
         );
-    }
-    // Bound before the call so the translated text outlives the borrow.
-    let leave_label = if chat.is_channel() {
-        crate::i18n::gettext(locale, "Leave channel")
     } else {
-        crate::i18n::gettext(locale, "Leave group")
-    };
-    if chat.can_leave(&app.our_ids())
-        && widgets::menu_item(ui, palette, Some(Icon::LogOut), leave_label.as_ref())
-    {
-        app.actions
-            .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(
-                chat.id.clone(),
-            )));
-    }
-    let now = crate::util::now();
-    if chat.muted(now) {
+        sound_menu(app, ui, palette, chat);
+        voice_speed_menu(app, ui, palette, chat);
+        labels::chat_menu(app, ui, chat, palette);
+        let lock_label = if chat.locked {
+            crate::i18n::gettext(locale, "Unlock chat")
+        } else {
+            crate::i18n::gettext(locale, "Lock chat")
+        };
         if widgets::menu_item(
             ui,
             palette,
-            Some(Icon::Bell),
-            &crate::i18n::gettext(locale, "Unmute"),
+            Some(if chat.locked {
+                Icon::LockOpen
+            } else {
+                Icon::Lock
+            }),
+            lock_label.as_ref(),
         ) {
-            app.actions.push(Action::SetMuted(chat.id.clone(), None));
+            app.actions.push(if chat.locked {
+                Action::SetLocked(chat.id.clone(), false)
+            } else {
+                Action::ShowDialog(Dialog::ConfirmLockChat(chat.id.clone()))
+            });
         }
-    } else {
-        mute_menu(app, ui, palette, chat, now);
-    }
-    if chat.backend_account.is_some() {
-        widgets::menu_separator(ui, palette);
-        if chat.kind == crate::model::ChatKind::Direct
-            && widgets::menu_item(ui, palette, Some(Icon::Pencil), "Rename…")
+        if let Some(phone) = chat.phone()
+            && widgets::menu_item(
+                ui,
+                palette,
+                Some(Icon::Copy),
+                &crate::i18n::gettext(locale, "Copy number"),
+            )
         {
-            // A local name, edited in Contact info, which opens focused on it.
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(egui::Id::new("rename-focus"), chat.id.clone()));
-            app.actions.push(Action::OpenChat(chat.id.clone()));
-            app.actions.push(Action::OpenInfo(chat.id.clone()));
+            app.actions.push(Action::CopyText(format!("+{phone}")));
         }
-        if widgets::menu_item_bound(ui, palette, Some(Icon::Info), "Info", "info-sidebar") {
-            app.actions.push(Action::OpenChat(chat.id.clone()));
-            app.actions.push(Action::OpenInfo(chat.id.clone()));
-        }
-        // Unsupported WhatsApp-only actions are not offered as working Beeper controls.
-        return;
     }
-    sound_menu(app, ui, palette, chat);
-    voice_speed_menu(app, ui, palette, chat);
-    labels::chat_menu(app, ui, chat, palette);
-    let lock_label = if chat.locked {
-        crate::i18n::gettext(locale, "Unlock chat")
-    } else {
-        crate::i18n::gettext(locale, "Lock chat")
-    };
-    if widgets::menu_item(
-        ui,
-        palette,
-        Some(if chat.locked {
-            Icon::LockOpen
-        } else {
-            Icon::Lock
-        }),
-        lock_label.as_ref(),
-    ) {
-        app.actions.push(if chat.locked {
-            Action::SetLocked(chat.id.clone(), false)
-        } else {
-            Action::ShowDialog(Dialog::ConfirmLockChat(chat.id.clone()))
-        });
-    }
-    widgets::menu_separator(ui, palette);
-    if let Some(phone) = chat.phone()
-        && widgets::menu_item(
-            ui,
-            palette,
-            Some(Icon::Copy),
-            &crate::i18n::gettext(locale, "Copy number"),
-        )
+    if beeper
+        && chat.kind == crate::model::ChatKind::Direct
+        && widgets::menu_item(ui, palette, Some(Icon::Pencil), "Rename…")
     {
-        app.actions.push(Action::CopyText(format!("+{phone}")));
+        // A local name, edited in Contact info, which opens focused on it.
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new("rename-focus"), chat.id.clone()));
+        app.actions.push(Action::OpenChat(chat.id.clone()));
+        app.actions.push(Action::OpenInfo(chat.id.clone()));
     }
     if widgets::menu_item_bound(
         ui,
@@ -3549,6 +3526,34 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
         // The panel sits beside the conversation, so the chat opens first.
         app.actions.push(Action::OpenChat(chat.id.clone()));
         app.actions.push(Action::OpenInfo(chat.id.clone()));
+    }
+    if ui
+        .button(crate::i18n::gettext(locale, "Select for archive"))
+        .clicked()
+    {
+        super::batch_actions::toggle_chat(app, &chat.id);
+        ui.close();
+    }
+    // Third group: what leaves or empties a chat. Unsupported WhatsApp-only
+    // actions are not offered as working Beeper controls.
+    let can_leave = chat.can_leave(&app.our_ids());
+    if can_leave || !beeper {
+        widgets::menu_separator(ui, palette);
+    }
+    // Bound before the call so the translated text outlives the borrow.
+    let leave_label = if chat.is_channel() {
+        crate::i18n::gettext(locale, "Leave channel")
+    } else {
+        crate::i18n::gettext(locale, "Leave group")
+    };
+    if can_leave && widgets::menu_item(ui, palette, Some(Icon::LogOut), leave_label.as_ref()) {
+        app.actions
+            .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(
+                chat.id.clone(),
+            )));
+    }
+    if beeper {
+        return;
     }
     // Clearing and deleting reach the phone, so both wait for a connection.
     let connected = app.is_connected();
@@ -5261,13 +5266,14 @@ mod context_menu_key_tests {
         let ctx = egui::Context::default();
         app.attach(&ctx);
         let palette = app.palette;
-        let output = ctx.run_ui(
+        let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 1400.0))),
                 ..Default::default()
             },
             |ui| context_menu(&mut app, ui, &chat, &palette),
         );
+        output.textures_delta.clear();
         let texts = painted_texts(&output.shapes);
         let at = |label: &str| {
             texts

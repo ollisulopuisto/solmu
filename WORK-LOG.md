@@ -2477,3 +2477,7 @@ yet when this entry was written.
 ## 2026-12-02: attested solmu-scheduler in tag releases (#587)
 
 Owner confirmed in chat: tagged releases (`v*`) publish an attested, versioned `solmu-scheduler` Linux binary (x86_64 and aarch64, built in the existing Debian 12 container); no rolling `edge` release on every push to main. The Package step copies the binary to `dist/solmu-scheduler-<tag>-<target>`, requires `--version` (from #586) to print the tag's version, and the existing attest and upload steps take the new path. Test in test-ci-workflows.py failed on ubuntu in CI before the change. Not verified: whether the shared attest action records a GitHub attestation for a bare binary (I could not read crmne/native-packages from this session), and the release job end to end, which only a real tag run exercises (suggest an -rc tag first). Depends on #586.
+
+## 2026-12-03: Chat context menu in three groups (#607, #608)
+
+Test commit first: the menu paints the section list first, Select for archive in the second group and Clear/Delete chat last; red on ubuntu and macOS (run 47172497060) on its own assertion. Fix: the menu is regrouped (section list, read/unread, Deal with later, Favorite, Archive, Move to / Mute, Hide and mute, sound, voice, labels, lock, Rename, Info, Select for archive / Leave, Clear, Delete); no item added or removed. Not verified: no local build, CI is the check; the real look in the app, Mac, and Beeper accounts.
