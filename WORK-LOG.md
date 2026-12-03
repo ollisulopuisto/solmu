@@ -2407,3 +2407,12 @@ Not verified: the unit on a real host, and the test locally (no build possible
 here), so CI is the check. Installers and README were searched; they do not
 use the old names.
 
+## 2026-12-03: Flaky markup layout test: font generation per test thread (T4b)
+
+markup::tests::a_balanced_layout_is_prepared_once_per_input_set failed once on
+macOS CI at src/markup.rs:3205 ("the font generation kept changing under the
+test"). The prepared-layout cache key includes crate::theme::font_generation(),
+a process-wide counter that every theme::install bumps, and tests run in
+parallel. First commit adds a theme test that fails today: a reinstall on
+another thread must not change this thread's generation. Not verified: local
+runs (no build possible here); the failure was never reproduced.

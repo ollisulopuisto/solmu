@@ -1718,6 +1718,26 @@ pub fn titlebar_inset(ctx: &egui::Context) -> f32 {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_font_reinstall_on_another_test_thread_leaves_this_generation_alone() {
+        let ctx = egui::Context::default();
+        super::install_fonts(&ctx);
+        let before = super::font_generation();
+        std::thread::spawn(|| {
+            super::install_fonts(&egui::Context::default());
+        })
+        .join()
+        .unwrap();
+        assert_eq!(
+            super::font_generation(),
+            before,
+            "tests run in parallel, so one test's reinstall must not change another's generation"
+        );
+        // Positive control: a reinstall on this thread does move it.
+        super::install_fonts(&ctx);
+        assert!(super::font_generation() > before);
+    }
+
+    #[test]
     fn reinstalling_fonts_bumps_the_generation() {
         let ctx = egui::Context::default();
         let before = super::font_generation();
