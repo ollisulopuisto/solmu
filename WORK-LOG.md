@@ -2389,3 +2389,10 @@ with 10 ms sleeps until every call's title is painted, then runs the same
 assertions, and fails with the ids that were still unpainted. No assertion was
 removed or loosened. Not verified: a build, and the 20-run loop (no build possible
 here), and the failure itself was never reproduced.
+
+## 2026-12-03: Untrack Python bytecode
+
+Two committed .pyc files under scripts/__pycache__ were removed from the index
+and `__pycache__/` and `*.pyc` added to .gitignore. No script reads them
+(grep found no references). Housekeeping, no test. Not verified: CI beyond
+the policy checks.
