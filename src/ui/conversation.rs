@@ -12716,6 +12716,25 @@ fn interactive_buttons(
     ui.spacing_mut().item_spacing.y = spacing;
 }
 
+/// Bodies longer than this are laid out as a bounded prefix while collapsed.
+const LONG_BODY_BYTES: usize = 20_000;
+/// Lines of a long body that are laid out while it is collapsed.
+const LONG_BODY_PREFIX_LINES: usize = 60;
+/// Bytes of a long body that are laid out while it is collapsed.
+const LONG_BODY_PREFIX_BYTES: usize = 8_000;
+
+/// The part of a very long body worth laying out while it is collapsed, and
+/// how many lines it leaves out. `None` for a body that is not long.
+fn long_body_prefix(text: &str) -> Option<(&str, usize)> {
+    let _ = (
+        text,
+        LONG_BODY_BYTES,
+        LONG_BODY_PREFIX_LINES,
+        LONG_BODY_PREFIX_BYTES,
+    );
+    None
+}
+
 /// Draws formatted message text. `reserve` leaves footer space on the last
 /// line. `span` sets a minimum left-aligned row width for text below cards.
 #[allow(clippy::too_many_arguments)]
@@ -21524,5 +21543,42 @@ mod card_width_tests {
                 "natural {natural}, cap {cap}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod long_body_prefix_tests {
+    use super::*;
+
+    #[test]
+    fn a_huge_many_line_body_is_cut_at_a_line_boundary_and_counts_the_rest() {
+        let text = (0..2000)
+            .map(|index| format!("line {index}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (prefix, hidden) = long_body_prefix(&text).expect("2000 lines is long");
+        assert_eq!(prefix.lines().count(), LONG_BODY_PREFIX_LINES);
+        assert!(
+            text.starts_with(prefix),
+            "the prefix is the start of the text"
+        );
+        assert_eq!(hidden, 2000 - LONG_BODY_PREFIX_LINES);
+    }
+
+    #[test]
+    fn a_short_body_is_laid_out_whole() {
+        // Positive control for the cases above: the cut is not unconditional.
+        let text = (0..200).map(|_| "x").collect::<Vec<_>>().join("\n");
+        assert!(long_body_prefix(&text).is_none());
+        assert!(long_body_prefix("hello").is_none());
+    }
+
+    #[test]
+    fn one_enormous_line_is_cut_on_a_character_boundary() {
+        let text = "äö€😀".repeat(30_000);
+        let (prefix, _) = long_body_prefix(&text).expect("a huge line is long");
+        assert!(prefix.len() <= LONG_BODY_PREFIX_BYTES);
+        assert!(!prefix.is_empty());
+        assert!(text.starts_with(prefix));
     }
 }
