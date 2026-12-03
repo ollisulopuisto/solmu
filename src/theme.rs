@@ -935,9 +935,9 @@ pub fn follow_text_rendering(wake: impl Fn() + Send + 'static) {
 #[cfg(not(test))]
 static FONT_GENERATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// Tests run in parallel and each reinstalls fonts, so in test builds the
-/// generation belongs to the test's own thread: another test's reinstall
-/// cannot move it under a layout cache assertion.
+// Tests run in parallel and each reinstalls fonts, so in test builds the
+// generation belongs to the test's own thread: another test's reinstall
+// cannot move it under a layout cache assertion.
 #[cfg(test)]
 thread_local! {
     static FONT_GENERATION: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
