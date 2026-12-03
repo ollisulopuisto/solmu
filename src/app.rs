@@ -993,6 +993,11 @@ pub struct App {
     saved_at: i64,
     /// When the startup view was last stored and what it looked like.
     snapshot_stored: Option<(Instant, u64)>,
+    /// The stored startup view is known to match what this session knows:
+    /// this session stored it, or a live list replaced a saved view with an
+    /// empty one. Only then may an empty state remove it; at startup the
+    /// stored copy is still unread or the histories are still loading.
+    snapshot_resolved: bool,
     /// Spoken announcements for screen readers, emitted every frame.
     pub announcer: crate::announcer::Announcer,
     /// Whether "Connection lost" was announced, so the way back is announced
@@ -1902,6 +1907,7 @@ impl App {
             saved_conversations: std::collections::HashSet::new(),
             live_list_seen: false,
             snapshot_stored: None,
+            snapshot_resolved: false,
             saved_at: 0,
             announcer: Default::default(),
             announced_offline: false,
@@ -2963,6 +2969,12 @@ impl App {
         if let Some(snapshot) = self.snapshot_to_save(unix_now) {
             self.backend.send(Command::SaveSnapshot(snapshot));
             self.snapshot_stored = Some((now, fingerprint));
+            self.snapshot_resolved = true;
+        } else if self.snapshot_resolved && !self.saved_view && !self.app_lock.is_locked() {
+            // Nothing is left to store: the old copy would paint chats that are gone.
+            self.backend.send(Command::ClearSnapshot);
+            self.snapshot_stored = None;
+            self.snapshot_resolved = false;
         }
     }
 
@@ -3047,6 +3059,9 @@ impl App {
             return;
         }
         self.saved_view = false;
+        if live.is_empty() {
+            self.snapshot_resolved = true;
+        }
         let gone: Vec<ChatId> = self
             .saved_conversations
             .iter()
@@ -7409,6 +7424,7 @@ impl App {
                 self.saved_view = false;
                 self.saved_conversations.clear();
                 self.snapshot_stored = None;
+                self.snapshot_resolved = false;
                 self.poll_voting.clear();
                 self.interactive_sending.clear();
                 self.poll_creating = false;
@@ -37369,6 +37385,71 @@ mod snapshot_view_tests {
             .push(message("a", "m2", false, Delivery::None));
         app.maybe_save_snapshot(start + Duration::from_secs(1), NOW + 1, true);
         assert_eq!(saved_snapshots(&app).len(), 1, "forced despite the minute");
+    }
+
+    fn clear_commands(app: &App) -> usize {
+        app.backend
+            .take_demo_commands()
+            .into_iter()
+            .filter(|command| matches!(command, crate::backend::Command::ClearSnapshot))
+            .count()
+    }
+
+    #[test]
+    fn removing_the_last_stored_chat_clears_the_stored_snapshot() {
+        let (mut app, _root) = app();
+        loaded(&mut app, "a", 10);
+        recorded(&mut app);
+        let start = Instant::now();
+        app.maybe_save_snapshot(start, NOW, false);
+        assert_eq!(saved_snapshots(&app).len(), 1, "positive control: stored");
+        app.chats.clear();
+        app.conversations.clear();
+        let later = start + Duration::from_secs(120);
+        app.maybe_save_snapshot(later, NOW + 120, false);
+        assert_eq!(clear_commands(&app), 1, "nothing left to show: removed");
+        app.maybe_save_snapshot(later + Duration::from_secs(120), NOW + 240, false);
+        assert_eq!(clear_commands(&app), 0, "removed once, not every minute");
+    }
+
+    #[test]
+    fn startup_before_the_saved_view_arrives_does_not_clear_the_stored_snapshot() {
+        let (mut app, _root) = app();
+        recorded(&mut app);
+        let start = Instant::now();
+        app.maybe_save_snapshot(start, NOW, true);
+        assert_eq!(
+            clear_commands(&app),
+            0,
+            "nothing loaded yet, nothing stored"
+        );
+        // The live chat list arrived but no messages have loaded yet.
+        app.apply_backend_event(Event::Chats(vec![live_chat("a")]), true);
+        app.maybe_save_snapshot(start + Duration::from_secs(120), NOW + 120, true);
+        assert_eq!(
+            clear_commands(&app),
+            0,
+            "chats listed, histories still loading"
+        );
+        // Positive control: once something was stored, removing it clears.
+        loaded(&mut app, "b", 10);
+        app.maybe_save_snapshot(start + Duration::from_secs(240), NOW + 240, true);
+        assert_eq!(saved_snapshots(&app).len(), 1);
+        app.chats.clear();
+        app.conversations.clear();
+        app.maybe_save_snapshot(start + Duration::from_secs(360), NOW + 360, true);
+        assert_eq!(clear_commands(&app), 1);
+    }
+
+    #[test]
+    fn an_empty_live_list_replacing_the_saved_view_clears_the_stored_snapshot() {
+        let (mut app, _root) = app();
+        let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        recorded(&mut app);
+        app.apply_backend_event(Event::Chats(vec![]), true);
+        app.maybe_save_snapshot(Instant::now(), NOW, true);
+        assert_eq!(clear_commands(&app), 1, "no chats remain on the account");
     }
 
     #[test]
