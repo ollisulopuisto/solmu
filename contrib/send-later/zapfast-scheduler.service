@@ -10,8 +10,8 @@ ExecStart=%h/.local/bin/solmu-scheduler
 Environment=SOLMU_LISTEN=127.0.0.1:23376
 Environment=BEEPER_BASE_URL=http://127.0.0.1:23374
 Environment=BEEPER_ACCESS_TOKEN_FILE=%h/.config/zapfast/beeper-token
-Environment=ZAPFAST_CONTROL_TOKEN_FILE=%h/.config/zapfast/scheduler-token
-Environment=ZAPFAST_QUEUE_PATH=%h/.config/zapfast/queue.json
+Environment=SOLMU_CONTROL_TOKEN_FILE=%h/.config/zapfast/scheduler-token
+Environment=SOLMU_QUEUE_PATH=%h/.local/share/solmu/scheduled.json
 Restart=always
 RestartSec=2
 
