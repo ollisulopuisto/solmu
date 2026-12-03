@@ -2434,7 +2434,7 @@ mod section_control_tests {
 
     #[test]
     fn the_info_panel_and_the_chat_header_both_show_the_section_control() {
-        let open = frame_texts(Some("info-voice"));
+        let open = frame_texts(Some("info"));
         let count = |texts: &[String]| {
             texts
                 .iter()
