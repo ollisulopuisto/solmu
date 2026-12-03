@@ -2746,7 +2746,8 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
     if ui.is_rect_visible(rect) {
         if app.open_chat.as_ref() == Some(&chat.id) {
             let pass = ui.ctx().cumulative_pass_nr();
-            ui.ctx().data_mut(|d| d.insert_temp(open_row_pass_id(), pass));
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(open_row_pass_id(), pass));
         }
         if selected || batch_selected {
             widgets::row_highlight(ui, &palette, rect, palette.surface_active);
@@ -5337,7 +5338,11 @@ mod context_menu_key_tests {
         let shown = |texts: &[String]| texts.iter().filter(|text| text.contains(&title)).count();
         // Positive control: while its row is listed, the chat appears once.
         let listed = pane_texts(&mut app, &ctx);
-        assert_eq!(shown(&listed), 1, "a listed open chat is not pinned too: {listed:?}");
+        assert_eq!(
+            shown(&listed),
+            1,
+            "a listed open chat is not pinned too: {listed:?}"
+        );
         // Archived chats leave the list, but the open chat stays reachable.
         app.chats
             .iter_mut()
