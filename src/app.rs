@@ -4100,12 +4100,24 @@ impl App {
         }
     }
 
-    /// One merged later mark; old read/reply marks remain readable.
+    /// One merged later mark. The mark belongs to a message (the saved
+    /// list); old chat-level read/reply marks remain readable.
     pub fn needs_me_at(&self, chat: &Chat, now: i64) -> bool {
         !chat.muted(now)
             && (chat.looks_unread()
                 || self.reply_later_contains(chat)
-                || self.read_later_contains(chat))
+                || self.read_later_contains(chat)
+                || self.has_saved_message(chat))
+    }
+
+    /// Whether any message of this chat carries the Needs me mark.
+    pub fn has_saved_message(&self, chat: &Chat) -> bool {
+        let member = self.later_key(chat);
+        self.settings
+            .beeper
+            .saved
+            .iter()
+            .any(|saved| saved.member == member)
     }
 
     /// Whether the chat list shows one flat list (with a group tag on each
