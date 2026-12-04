@@ -212,6 +212,27 @@ jobs:
             dist/solmu-scheduler-*
           if-no-files-found: error
 
+  # Manual builds only: the whole macOS window gallery and the About check run
+  # beside the DMG build and never delay it. A failure here is a regression to
+  # fix, not a reason to withhold the DMG. Tag releases get the same check from
+  # the CI test matrix on the exact release commit.
+  macos-gallery:
+    name: macOS gallery
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: mac-test-v1
+      - name: Build macOS demo
+        run: mbx build --locked --features demo
+      - name: macOS window gallery
+        timeout-minutes: 30
+        run: bash .github/scripts/macos-gallery.sh
+
   macos:
     name: macOS app
     needs: release-source
