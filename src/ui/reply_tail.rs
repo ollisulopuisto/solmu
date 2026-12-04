@@ -152,9 +152,12 @@ pub fn source_stub(body: Rect) -> Stub {
 
 /// The hover and click target of a source's stub: the stub plus a margin
 /// that stays inside the right margin of the pane.
-#[allow(dead_code)] // placeholder until the fix commit wires it in
-pub fn source_stub_target(_body: Rect) -> Rect {
-    Rect::NOTHING
+pub fn source_stub_target(body: Rect) -> Rect {
+    let y = source_stub(body).solid[0].y;
+    Rect::from_min_max(
+        pos2(body.right() + 0.5, y - 10.0),
+        pos2(body.right() + 24.0, y + 10.0),
+    )
 }
 
 /// Length of the solid piece before the dots start.

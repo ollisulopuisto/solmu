@@ -8871,13 +8871,31 @@ fn source_reply_chip(
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_ref())
     });
+    // The stub on the right edge is a target of its own: hovering it draws the
+    // lines to the replies, clicking it opens the thread.
+    let stub_rect = super::reply_tail::source_stub_target(body);
+    let stub = super::reply_tail::interact(ui, stub_rect, id.with("source-stub-open-thread"))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label.as_ref());
+    stub.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_ref())
+    });
+    let pass = ui.ctx().cumulative_pass_nr();
+    let stub_focused = stub.has_focus();
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(id.with("source-stub"), stub_rect);
+        d.insert_temp(id.with("source-stub-pass"), pass);
+        d.insert_temp(id.with("source-stub-focus"), stub_focused);
+    });
+    theme::reveal_focus(&stub);
+    theme::focus_outline(ui, stub.id, stub_rect, 6.0);
     if response.hovered() || response.has_focus() {
         // The chip, with its chain and chevron, appears only on hover or focus.
         super::reply_tail::paint_source(ui.painter(), anchor, badge, view.palette.on_accent);
     }
     theme::reveal_focus(&response);
     theme::focus_outline(ui, response.id, rect, 6.0);
-    if response.clicked() {
+    if response.clicked() || stub.clicked() {
         super::reply_threads::open_for_message(ui.ctx(), message);
     }
 }

@@ -20,6 +20,8 @@ struct Frame {
     parents: HashMap<Key, Key>,
     rects: HashMap<Key, egui::Rect>,
     hover: Option<Key>,
+    /// The hover came from a source's stub: draw its replies, not its parent.
+    hover_source: bool,
     chains: HashMap<Key, egui::Rect>,
     active: bool,
     included: HashSet<Key>,
@@ -34,6 +36,7 @@ impl Default for Frame {
             parents: HashMap::new(),
             rects: HashMap::new(),
             hover: None,
+            hover_source: false,
             chains: HashMap::new(),
             active: false,
             included: HashSet::new(),
@@ -655,13 +658,8 @@ pub fn bar(ui: &mut egui::Ui, locale: crate::i18n::Locale) -> bool {
 }
 /// Whether the pointer is over one of a message's stub targets, or one of
 /// them has keyboard focus.
-#[allow(dead_code)] // placeholder until the fix commit wires it in
-pub fn marker_hovered(
-    _pointer: Option<egui::Pos2>,
-    _focused: bool,
-    _targets: &[egui::Rect],
-) -> bool {
-    false
+pub fn marker_hovered(pointer: Option<egui::Pos2>, focused: bool, targets: &[egui::Rect]) -> bool {
+    focused || pointer.is_some_and(|p| targets.iter().any(|rect| rect.contains(p)))
 }
 pub fn row(
     ui: &mut egui::Ui,
@@ -684,12 +682,26 @@ pub fn row(
         .unwrap_or(response.rect);
     f.rects.insert(key.clone(), body);
     let pointer = ui.input(|i| i.pointer.hover_pos());
-    let marker_active = ui.ctx().data(|d| {
+    let (marker_active, source_active) = ui.ctx().data(|d| {
         let id = super::conversation::bubble_id(&m.chat, &m.id);
-        d.get_temp::<u64>(id.with("quote-pass")) == Some(pass)
-            && (d.get_temp::<bool>(id.with("quote-focus")).unwrap_or(false)
-                || d.get_temp::<egui::Rect>(id.with("quote"))
-                    .is_some_and(|rect| pointer.is_some_and(|p| rect.contains(p))))
+        let reply = d.get_temp::<u64>(id.with("quote-pass")) == Some(pass)
+            && marker_hovered(
+                pointer,
+                d.get_temp::<bool>(id.with("quote-focus")).unwrap_or(false),
+                &d.get_temp::<egui::Rect>(id.with("quote"))
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+            );
+        let source = d.get_temp::<u64>(id.with("source-stub-pass")) == Some(pass)
+            && marker_hovered(
+                pointer,
+                d.get_temp::<bool>(id.with("source-stub-focus"))
+                    .unwrap_or(false),
+                &d.get_temp::<egui::Rect>(id.with("source-stub"))
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+            );
+        (reply, source)
     });
     if let Some(chain) = ui.ctx().data(|d| {
         let id = super::conversation::bubble_id(&m.chat, &m.id);
@@ -699,8 +711,9 @@ pub fn row(
     }) {
         f.chains.insert(key.clone(), chain);
     }
-    if marker_active {
+    if marker_active || source_active {
         f.hover = Some(key.clone());
+        f.hover_source = source_active && !marker_active;
     }
 }
 /// Loaded history determines whether thread navigation is available, never a count label.
@@ -744,14 +757,25 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         return;
     };
     let f = shared.lock().unwrap_or_else(|e| e.into_inner());
+    // A reply's hover draws its own line up to its parent. A source's hover
+    // (on its stub, or on a message that only has replies) draws a line to
+    // every loaded reply.
     let pairs: Vec<_> = if let Some(hover) = f.hover.as_ref() {
-        if let Some(parent) = f.parents.get(hover) {
-            vec![(parent, hover)]
-        } else if let Some(child) = f.replies.get(hover).and_then(|r| r.first()) {
-            vec![(hover, child)]
+        let to_parent = f.parents.get(hover).map(|parent| vec![(parent, hover)]);
+        let to_replies = || {
+            f.replies.get(hover).map(|replies| {
+                replies
+                    .iter()
+                    .map(|child| (hover, child))
+                    .collect::<Vec<_>>()
+            })
+        };
+        if f.hover_source {
+            to_replies().or(to_parent)
         } else {
-            Vec::new()
+            to_parent.or_else(to_replies)
         }
+        .unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -1593,7 +1617,7 @@ mod tests {
                 egui::Rect::from_min_size(egui::pos2(50., 40.), egui::vec2(150., 50.)),
             );
             for (i, id) in replies.iter().enumerate() {
-                let top = 160. + 90. * i as f32;
+                let top = 160. + 160. * i as f32;
                 f.rects.insert(
                     key(id),
                     egui::Rect::from_min_size(egui::pos2(250., top), egui::vec2(150., 50.)),
