@@ -2491,10 +2491,7 @@ mod tests {
                 "Ctrl+D",
                 "Switch the chat list between Recent, Unread and Needs me",
             ),
-            (
-                "Ctrl+G",
-                "Show the chat list as group sections or as one flat list",
-            ),
+            ("Ctrl+G", "Show the chat list as groups or as one flat list"),
             ("Ctrl+Shift+B", "Open or close Bookmarks"),
             ("Ctrl+Alt+I", "Show or hide the info sidebar"),
             (

@@ -18032,7 +18032,7 @@ mod tests {
             .iter()
             .filter(|(_, node)| {
                 node.role() == egui::accesskit::Role::CheckBox
-                    && node.label() != Some("Group by section")
+                    && node.label() != Some("Show groups")
             })
             .map(|(_, node)| node)
             .collect();
@@ -28239,7 +28239,7 @@ mod rail_tests {
                 .flat_list
                 .insert("recent".into(), flat);
             let painted = frame_at(&mut app, &ctx, egui::vec2(1180.0, 780.0), Vec::new());
-            for label in ["Recent", "Unread", "Needs me", "Group by section"] {
+            for label in ["Recent", "Unread", "Needs me", "Show groups"] {
                 assert!(
                     painted.iter().any(|text| text == label),
                     "missing {label}: {painted:?}"
@@ -28370,7 +28370,7 @@ mod rail_tests {
             // The first pass creates the tooltip area; the next lays it out.
             let painted = frame_at(&mut app, &ctx, egui::vec2(1180.0, 780.0), Vec::new());
             let expected = format!(
-                "Group by section ({})",
+                "Show groups ({})",
                 crate::ui::keys::hint("list-layout").unwrap()
             );
             assert!(

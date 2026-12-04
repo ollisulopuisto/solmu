@@ -1481,14 +1481,14 @@ mod tests {
     fn section_chip_label_names_the_home_group_or_other() {
         let (mut app, _root, a, b) = linked_pair();
         // Ungrouped chats read "Other".
-        assert_eq!(section_chip_label(&app, &a), "Section: Other");
+        assert_eq!(section_chip_label(&app, &a), "Group: Other");
         let work = app.settings.flat_groups.create("Work").unwrap();
         set_home(&mut app, &a, Some(work));
-        assert_eq!(section_chip_label(&app, &a), "Section: Work");
+        assert_eq!(section_chip_label(&app, &a), "Group: Work");
         // The linked alias shares the home, as the menu does.
-        assert_eq!(section_chip_label(&app, &b), "Section: Work");
+        assert_eq!(section_chip_label(&app, &b), "Group: Work");
         set_home(&mut app, &a, None);
-        assert_eq!(section_chip_label(&app, &b), "Section: Other");
+        assert_eq!(section_chip_label(&app, &b), "Group: Other");
     }
 
     #[test]
