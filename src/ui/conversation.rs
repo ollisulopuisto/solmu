@@ -18611,6 +18611,69 @@ mod tests {
         });
     }
 
+    /// A collapsed long message lays out only a prefix, but copying it (alone
+    /// or across messages) must return the whole message (#609 review finding).
+    #[test]
+    fn copying_a_collapsed_long_message_returns_the_full_text() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        with_still_view(|view| {
+            let long = (0..2000)
+                .map(|index| format!("line {index}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let mut first = crate::archive::tests::message("1@s.whatsapp.net", "huge", 0, false);
+            first.content = Content::text(&long);
+            let mut second = crate::archive::tests::message("1@s.whatsapp.net", "after", 1, false);
+            second.content = Content::text("the next message");
+            if let Some(rows) = view.copy_rows {
+                rows.lock().unwrap().clear();
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 2400.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    let mut actions = Vec::new();
+                    for (message, text) in [(&first, long.as_str()), (&second, "the next message")]
+                    {
+                        rich_body(
+                            ui,
+                            view,
+                            message,
+                            text,
+                            600.0,
+                            Some(40.0),
+                            Some(600.0),
+                            &mut actions,
+                            true,
+                        );
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            let rows = view.copy_rows.unwrap().lock().unwrap().clone();
+            assert_eq!(rows.len(), 2);
+            let shown = |row: &crate::transcript::Row| {
+                row.broken.clone().unwrap_or_else(|| row.body.clone())
+            };
+            // Selecting the whole shown part of the long message alone.
+            let copied = shown(&rows[0]);
+            let refined = crate::transcript::refine(&copied, &rows[..1]).unwrap_or(copied);
+            assert_eq!(refined, markup::plain(&long, &[]), "single message copy");
+            // A drag from the long message into the next one.
+            let spanning = format!("{}\n{}", shown(&rows[0]), shown(&rows[1]));
+            let annotated = crate::transcript::annotate(&spanning, &rows).expect("two messages");
+            assert!(
+                annotated.contains("line 1999"),
+                "the left-out lines are copied: {}",
+                &annotated[annotated.len().saturating_sub(200)..]
+            );
+            assert!(annotated.ends_with("the next message"));
+        });
+    }
+
     #[test]
     fn context_menu_ctrl_e_edits_the_menu_message() {
         let ctx = egui::Context::default();
