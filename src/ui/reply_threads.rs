@@ -653,6 +653,16 @@ pub fn bar(ui: &mut egui::Ui, locale: crate::i18n::Locale) -> bool {
     }
     active(ui.ctx())
 }
+/// Whether the pointer is over one of a message's stub targets, or one of
+/// them has keyboard focus.
+#[allow(dead_code)] // placeholder until the fix commit wires it in
+pub fn marker_hovered(
+    _pointer: Option<egui::Pos2>,
+    _focused: bool,
+    _targets: &[egui::Rect],
+) -> bool {
+    false
+}
 pub fn row(
     ui: &mut egui::Ui,
     m: &Message,
@@ -1568,6 +1578,79 @@ mod tests {
                 .any(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. })),
             "normal chat hover route remains"
         );
+    }
+    #[test]
+    fn a_source_hover_draws_a_line_to_every_loaded_reply_and_a_reply_hover_only_its_own() {
+        let key = |id: &str| Key {
+            chat: "chat".into(),
+            id: id.into(),
+        };
+        let draw = |replies: &[&str], hover: &str| {
+            let ctx = egui::Context::default();
+            let mut f = Frame::default();
+            f.rects.insert(
+                key("parent"),
+                egui::Rect::from_min_size(egui::pos2(50., 40.), egui::vec2(150., 50.)),
+            );
+            for (i, id) in replies.iter().enumerate() {
+                let top = 160. + 90. * i as f32;
+                f.rects.insert(
+                    key(id),
+                    egui::Rect::from_min_size(egui::pos2(250., top), egui::vec2(150., 50.)),
+                );
+                f.chains.insert(
+                    key(id),
+                    egui::Rect::from_min_size(egui::pos2(370., top - 36.), egui::vec2(30., 30.)),
+                );
+                f.parents.insert(key(id), key("parent"));
+            }
+            f.replies
+                .insert(key("parent"), replies.iter().map(|id| key(id)).collect());
+            f.hover = Some(key(hover));
+            ctx.data_mut(|d| {
+                d.insert_temp(frame_id(), std::sync::Arc::new(std::sync::Mutex::new(f)))
+            });
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(500., 600.),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| finish(ui, egui::Color32::WHITE));
+            out.textures_delta.clear();
+            out.shapes
+                .iter()
+                .filter(|s| {
+                    matches!(
+                        s.shape,
+                        egui::Shape::LineSegment { .. } | egui::Shape::CubicBezier(_)
+                    )
+                })
+                .count()
+        };
+        let one = draw(&["a"], "parent");
+        let two_from_parent = draw(&["a", "b"], "parent");
+        let two_from_reply = draw(&["a", "b"], "a");
+        assert!(one > 0, "a source with one reply draws its line");
+        assert!(
+            two_from_parent > one,
+            "two replies draw more than one: {two_from_parent} vs {one}"
+        );
+        assert_eq!(two_from_reply, one, "a reply draws only its own line");
+    }
+
+    #[test]
+    fn the_pointer_or_focus_on_any_stub_target_counts_as_a_hover() {
+        let target = egui::Rect::from_min_size(egui::pos2(100., 100.), egui::vec2(24., 16.));
+        let other = egui::Rect::from_min_size(egui::pos2(300., 300.), egui::vec2(24., 16.));
+        let inside = Some(egui::pos2(110., 108.));
+        let outside = Some(egui::pos2(200., 200.));
+        assert!(marker_hovered(inside, false, &[other, target]));
+        assert!(!marker_hovered(outside, false, &[other, target]));
+        assert!(!marker_hovered(None, false, &[target]));
+        assert!(marker_hovered(None, true, &[target]), "keyboard focus");
+        assert!(!marker_hovered(inside, false, &[]));
     }
     #[test]
     fn explicit_quote_search_and_selection_actions_leave_thread_without_scroll_restore() {
