@@ -23,6 +23,8 @@ impl Box2 {
     }
 }
 const PAD: f32 = 7.0;
+/// How far below a source's top its stub (and so its line) sits.
+const STUB_DROP: f32 = 22.0;
 fn blocked(a: Point, b: Point, obstacles: &[Box2]) -> bool {
     obstacles.iter().any(|r| {
         if (a.x - b.x).abs() < 0.01 {
@@ -79,13 +81,14 @@ pub fn route_to_chain(
         x: (chain.l + chain.r) / 2.0,
         y: chain.t,
     };
-    let right = end.x >= (source.l + source.r) / 2.0;
+    // Always the right edge, level with the source's stub: the stub says
+    // "there are replies" there, and the line grows out of it.
     let start = Point {
-        x: if right { source.r } else { source.l },
-        y: (source.t + source.b) / 2.0,
+        x: source.r,
+        y: (source.t + STUB_DROP).min((source.t + source.b) / 2.0),
     };
     let a = Point {
-        x: start.x + if right { PAD + 1.0 } else { -PAD - 1.0 },
+        x: start.x + PAD + 1.0,
         y: start.y,
     };
     let b = Point {
