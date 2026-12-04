@@ -10807,6 +10807,23 @@ fn context_menu(
     {
         speed_menu_row(ui, view, message, actions);
     }
+    // The Reactions entry is gone, but its chord still opens the reaction
+    // keys on this menu's message, not on the latest one.
+    if !message.from_me
+        && !matches!(message.content, Content::Revoked | Content::Call { .. })
+        && matches!(origin, MenuOrigin::Chat)
+        && super::keys::shortcut("message-react-menu")
+            .keys
+            .iter()
+            .any(|(modifiers, key)| super::keys::take_exact(ui.ctx(), *modifiers, *key))
+    {
+        actions.push(Action::OpenMessageKeyMenu {
+            chat: chat.clone(),
+            message: message.id.clone(),
+            templates: false,
+        });
+        ui.close();
+    }
     // The rare entries wait in More.
     widgets::menu_separator(ui, &palette);
     let info_label = crate::i18n::gettext(view.locale, "Message info");
@@ -19363,7 +19380,9 @@ mod tests {
         with_still_view(|view| {
             let message =
                 crate::archive::tests::message("1@s.whatsapp.net", "older-menu-target", 0, false);
-            for (label, templates) in [("Reactions", false), ("Quick Replies", true)] {
+            // The Reactions entry is gone (the quick six react from the hover bar and
+            // the grid); its chord still acts on this menu's message, below.
+            for (label, templates) in [("Quick Replies", true)] {
                 let ctx = egui::Context::default();
                 crate::theme::install(&ctx);
                 let mut actions = Vec::new();
