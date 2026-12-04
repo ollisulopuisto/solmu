@@ -129,6 +129,30 @@ Owner asked Nov25 15:40 for cursor placement,15:45 for target highlight,15:48 fo
 
 Approved Lokikirja sketch (item solmu-quick-replies-sketch-20261123: sketch seq272, owner "Looks good, build" seq287). The message menu gains a Quick Replies submenu (Yes / No / Later) between Reply privately and Star. A choice reuses the existing Action::PrefillComposer path: the text lands in the composer marked as an untouched prefill with the composer focused, an already written draft is never overwritten (the reader gets the existing keep-or-clear toast), and nothing is sent. From the starred list the chat opens at the message first, the same as Reply. The composer text follows the interface language, so the new gettext keys ("Quick Replies", "Yes", "No", "Later") await the maintainer's catalog extraction; the two menu-language tests exempt "Quick Replies" meanwhile (the submenu rows are not drawn closed, so they are outside those fixtures). Demo tests: hovering the row opens the submenu with Yes/No/Later (found as one column, so a Yes elsewhere on screen is never clicked); clicking Yes fills and focuses the composer, closes the menu and records no SendText; a written draft is never overwritten (keep-or-clear toast); a second choice while the first sits untouched is refused the same way, matching the share-link prefill rule; from the starred list the choice opens the message's chat first and lands in its composer. No version bump: Unreleased collects the bullet until the next release. Not compiled locally (no Rust toolchain in this checkout), CI is the check. A deterministic capture scene ships with it: the quick-replies-menu demo page opens the message menu while the shot harness holds a synthetic pointer on the Quick Replies row, whose rect the submenu records under its label (the same mechanism as the link menu's web-link-hits), so the shot shows the open Yes/No/Later column. No merge by the author.
 
+## 2026-11-25: Review PR #478 resumed-draft send cleanup
+
+Reviewed current head `11ca523d` and the six-file diff. No verified code
+findings: the shelf identity travels with the accepted Beeper pending-send ID,
+only explicit send confirmation emits its removal, stale write acknowledgments
+reapply it, and park/clear/media paths detach it. Devin Review status is
+successful with no open inline threads; Policy passed. Exact-head CI run 2186
+is still in progress (run 2184 was cancelled after the head advanced). No local
+tests run and no code or remote PR changes made.
+
+## 2026-11-25: Adversarial review of open PRs #456, #460, #464 and #477
+
+Reviewed the current PR heads and source diffs. #464 has a verified shortcut
+mismatch: its documented Cmd-Shift-Y Quick Replies chord is registered as
+Cmd-Y (`src/ui/keys.rs`), including the native menu accelerator. #477 and #460
+still have exact-head CI running; #460 advanced to 3b6bf43 during review, so the
+older 2691a03 CI result does not gate the current head. #456 and #464 CI passed
+on their current heads, but GitHub reports both branches merge-conflicted with
+main. Devin Review status is success and there are no open inline review threads
+on the four heads. Synthetic before/after UI evidence is still outstanding per
+the PR descriptions/review notes. No PR was merged: the shortcut finding,
+unresolved UI evidence, incomplete CI, and merge conflicts leave the repo's
+current-head merge gate unmet. No code or remote PR changes made.
+
 ## 2026-11-25: Keep earlier album files during small downloads
 
 Branch fix/album-cache-eviction. Manual downloads reserved the entire maximum transfer allowance before writing, making the default256MiB cache empty itself on each tiny image. Reserve each received chunk against the actual cache size instead, exclude the active partial and staged uploads, fail closed if protected bytes exhaust the budget. Per-file64/500MiB limits and the account budget remain. Added three-image HTTP regression and partial-budget test; existing unknown-length oversize test retained. Local extracted std-only reservation harness fails under the old eviction model and passes the new helper (2tests), but full HTTP/native regressions not run locally because no cached dependency build and209MiB free. Native CI must run those before merge. Traced cache_files, trim_cache callers (unchanged), temporary cleanup, media limits and download completion. No auto-download policy, workflow, DB, credentials or version change; PR only.
@@ -2481,3 +2505,31 @@ Owner confirmed in chat: tagged releases (`v*`) publish an attested, versioned `
 ## 2026-12-03: Release workflow accepts -rc.N trial tags
 
 `release.yml` required the tag to equal `v<Cargo version>`, and the scheduler check compared `--version` with the tag, so an `-rc` tag stopped before the Package step that #587 needs exercised. The Cargo check now accepts `v<version>` and `v<version>-rc.N` only; the scheduler check strips `-rc.N` before comparing. Test first (CI log: only the new test failed, on its own assertion, both checks). The fix commit also changes how the test extracts the scheduler snippet (it now spans three lines); a loosened `case` arm makes the test fail. Not verified: whether `native-packages` builds Windows and macOS packages from a `-rc` version, and the release job end to end; only a real `-rc` tag shows it. Workflow change: needs the owner's yes before merge.
+
+## 2026-12-03: Chat context menu in three groups (#607, #608)
+
+Test commit first: the menu paints the section list first, Select for archive in the second group and Clear/Delete chat last; red on ubuntu and macOS (run 47172497060) on its own assertion. Fix: the menu is regrouped (section list, read/unread, Deal with later, Favorite, Archive, Move to / Mute, Hide and mute, sound, voice, labels, lock, Rename, Info, Select for archive / Leave, Clear, Delete); no item added or removed. Not verified: no local build, CI is the check; the real look in the app, Mac, and Beeper accounts.
+
+## 2026-12-03: Open chat pinned in the list pane (S3, #607, #608)
+
+Test commit first (1b75f5c): with the open chat archived, its title is painted once in the list pane (a positive control checks a listed open chat is painted once, not twice); red on ubuntu (job 144538883361) and macOS (job 144538883596), run 47185974067, on its own assertion at src/ui/chats.rs:5287. Fix: row() records the pass in which the open chat's row was visible; body() draws a compact pinned row (title and section chip) over the top of the list when it was not, except in the search, starred, saved and locked views. The chip opens the shared section picker (assign_menu_labeled in src/ui/flat_groups.rs). The overlay does not move the rows below. Not verified: no local build, CI is the check (it may not even compile until CI says so); the real look and click behaviour in the app, Mac, Beeper accounts; the sketch's "open" subtitle and avatar are not drawn, and clicking the title does not scroll to the real row.
+
+## 2026-12-03 Header More menu merged with the row menu groups (S4, #608)
+
+The header More menu now carries Assign groups, Mute or Unmute and Labels (Labels only for non-Beeper chats), in the order of sketch S4: Info, Select messages | Assign groups, favorites, Archive | Mute, Labels, Copy number, Close chat | Leave, Clear chat. The row-menu builders are reused (`mute_menu` is now pub(crate)). Menu width list updated. Test `header_menu_merges_with_the_context_menu_groups` failed on ubuntu CI on its own assertion ("Assign groups missing") before this change. Not verified: cargo check and cargo test cannot run in this session (libpipewire missing), so CI only; the look of the menu on macOS; the width with long translated labels; keyboard navigation through the new submenus.
+
+## 2026-12-04 Section control in the chat header and the Info panel (S2, S5, #607)
+
+A slim sub-row under the chat title shows `Section: <group or Other>` and opens the same quick list as the context menu's Assign groups (pick a group, Other, Choose in a window). The Info panel has the same control on its own row under the action buttons, for chats that exist. The label comes from one function, `flat_groups::section_chip_label`, which follows the linked-person alias like the menu does. Two tests failed on ubuntu CI on their own assertions before the change (the label was empty; no Section control was painted). Not verified: how the sub-row looks and sizes on macOS, whether the taller header breaks an existing header layout test (CI is the only check, cargo cannot run here), the narrow-window layout (no icon-only fallback built), keyboard navigation to the control, and the Info panel row in a narrow window.
+
+## 2026-12-04: Reaction chip inset from the bubble's right border (#613)
+
+Branch `reaction-inset-613`. Olli asked for reactions slightly offset from the
+bubble's right border, overlapping the bottom edge like WhatsApp. The reaction row
+now ends `GIVEN_REACTION_INSET` (8 px) inside the bubble's right edge instead of
+flush with it; the 12 px bottom tuck, the bubble padding and the footer sharing
+logic are unchanged. The existing tuck test's right-edge assertion became the red
+test (the chip must sit 4 to 12 px inside the border, both directions).
+Assumption: "offset" means inset inwards, not pushed outside the border.
+Not verified: the look on a Mac, a narrow window with wrapped chips, a tail
+overlap on a received bubble at other text sizes.
