@@ -35084,6 +35084,51 @@ mod conversation_palette_tests {
     }
 
     #[test]
+    fn a_saved_message_puts_its_chat_in_needs_me_until_the_mark_is_removed() {
+        use crate::model::ListMode;
+        let mut app = app();
+        let chat = later_chat("chat-1", 10);
+        app.chats = vec![chat.clone()];
+        assert!(!app.mode_matches_at(&chat, ListMode::NeedsMe, 101));
+        let message = Message {
+            id: "m1".into(),
+            chat: "chat-1".into(),
+            sender: "chat-1".into(),
+            sender_name: None,
+            from_me: false,
+            timestamp: 1,
+            content: Content::text("hi"),
+            status: Delivery::None,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            history_order: None,
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        };
+        app.settings
+            .beeper
+            .saved
+            .push(crate::saved::SavedMessage::new(
+                app.later_key(&chat),
+                &message,
+                "Ada".into(),
+                "Ada".into(),
+                "hi".into(),
+            ));
+        assert!(app.mode_matches_at(&chat, ListMode::NeedsMe, 101));
+        // A muted chat still stays out, as it does for every other mark.
+        let mut muted = chat.clone();
+        muted.muted_until = Some(1_000);
+        assert!(!app.mode_matches_at(&muted, ListMode::NeedsMe, 101));
+        app.settings.beeper.saved.clear();
+        assert!(!app.mode_matches_at(&chat, ListMode::NeedsMe, 101));
+    }
+
+    #[test]
     fn unread_mode_keeps_muted_chats_and_read_chats_leave() {
         use crate::model::ListMode;
         let app = app();
