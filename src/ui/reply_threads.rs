@@ -689,7 +689,12 @@ pub fn row(
     }) {
         f.chains.insert(key.clone(), chain);
     }
-    if marker_active {
+    // The line shows from either end: over the reply's chain badge, or over
+    // the body of any message that has a loaded parent or loaded replies.
+    let linked = f.parents.contains_key(&key)
+        || f.replies.get(&key).is_some_and(|r| !r.is_empty());
+    let over_body = pointer.is_some_and(|p| body.contains(p));
+    if marker_active || (linked && over_body) {
         f.hover = Some(key.clone());
     }
 }
@@ -734,17 +739,15 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         return;
     };
     let f = shared.lock().unwrap_or_else(|e| e.into_inner());
-    let pairs: Vec<_> = if let Some(hover) = f.hover.as_ref() {
+    let mut pairs = Vec::new();
+    if let Some(hover) = f.hover.as_ref() {
         if let Some(parent) = f.parents.get(hover) {
-            vec![(parent, hover)]
-        } else if let Some(child) = f.replies.get(hover).and_then(|r| r.first()) {
-            vec![(hover, child)]
-        } else {
-            Vec::new()
+            pairs.push((parent, hover));
         }
-    } else {
-        Vec::new()
-    };
+        for child in f.replies.get(hover).into_iter().flatten() {
+            pairs.push((hover, child));
+        }
+    }
     for (parent, child) in pairs {
         let (Some(a), Some(b)) = (f.rects.get(parent), f.rects.get(child)) else {
             continue;
@@ -1567,6 +1570,54 @@ mod tests {
                 .iter()
                 .any(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. })),
             "normal chat hover route remains"
+        );
+    }
+    fn hover_lines(hover: &str, replies: &[&str]) -> usize {
+        let ctx = egui::Context::default();
+        let key = |id: &str| Key {
+            chat: "chat".into(),
+            id: id.into(),
+        };
+        let mut f = Frame::default();
+        let rect = |y: f32| egui::Rect::from_min_size(egui::pos2(50., y), egui::vec2(150., 50.));
+        f.rects.insert(key("parent"), rect(50.));
+        let mut children = Vec::new();
+        for (i, id) in replies.iter().enumerate() {
+            let y = 160. + 110. * i as f32;
+            f.parents.insert(key(id), key("parent"));
+            f.rects.insert(key(id), rect(y));
+            f.chains.insert(
+                key(id),
+                egui::Rect::from_min_size(egui::pos2(65., y), egui::Vec2::ZERO),
+            );
+            children.push(key(id));
+        }
+        f.replies.insert(key("parent"), children);
+        f.hover = Some(key(hover));
+        ctx.data_mut(|d| d.insert_temp(frame_id(), std::sync::Arc::new(std::sync::Mutex::new(f))));
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(500., 500.),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| finish(ui, egui::Color32::WHITE));
+        output
+            .shapes
+            .iter()
+            .filter(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. }))
+            .count()
+    }
+    #[test]
+    fn the_route_shows_from_the_parent_and_from_the_reply() {
+        let from_reply = hover_lines("one", &["one"]);
+        let from_parent = hover_lines("parent", &["one"]);
+        assert!(from_reply > 0, "hovering the reply draws the line up");
+        assert!(from_parent > 0, "hovering the parent draws the line down");
+        assert!(
+            hover_lines("parent", &["one", "two"]) > from_parent,
+            "the parent shows the line to every loaded reply"
         );
     }
     #[test]
