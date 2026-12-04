@@ -236,10 +236,10 @@ class WorkflowTests(unittest.TestCase):
 
     def test_expensive_checks_follow_selection_and_portable_failure(self):
         text = workflow('ci.yml')
-        self.assertEqual(text.count('needs: [changes, portable]'), 7)
+        self.assertEqual(text.count('needs: [changes, portable]'), 8)
         self.assertNotIn('needs: [changes, portable, mac-test]', text)
         self.assertNotIn('needs.mac-test.result', text)
-        self.assertEqual(text.count('save-on-pull-request: true'), 3)
+        self.assertEqual(text.count('save-on-pull-request: true'), 4)
         self.assertEqual(text.count('SELECTED_SCENES: ${{ needs.changes.outputs.scenes }}'), 2)
         self.assertEqual(text.count("printf '%s\\n' $scenes | xargs -n1 -P2 bash -c"), 2)
         self.assertIn('"$SELECTED_SCENES" != full', text)
@@ -249,7 +249,7 @@ class WorkflowTests(unittest.TestCase):
         text = workflow('ci.yml')
         # The macOS gate reports under the same name the tag matrix leg uses.
         self.assertIn('name: test (macos-latest)', text)
-        block = text.split('  mac-test:', 1)[1].split('  # Linux releases build', 1)[0]
+        block = text.split('  mac-test:', 1)[1].split('  mac-smoke:', 1)[0]
         self.assertIn("github.event_name == 'pull_request'", block)
         self.assertIn("!startsWith(github.ref, 'refs/tags/')", block)
         # Quality, Ubuntu tests and the Nix package report after the gate.
@@ -310,6 +310,28 @@ class WorkflowTests(unittest.TestCase):
                     # Anything else is still refused.
                     for bad in ['v26.11.19', 'v26.11.19-rc.1', 'v26.11.18-beta.1', 'v26.11.18-rc', 'v26.11.18rc.1', 'v26.11.18-']:
                         self.assertFalse(passes(script, bad), f'{bad} must be refused')
+
+    def test_macos_smoke_test_runs_in_its_own_job_beside_the_tests(self):
+        text = workflow('ci.yml')
+        self.assertTrue('\n  mac-smoke:\n' in text, 'the smoke test needs its own job (mac-smoke)')
+        tests = text.split('  mac-test:', 1)[1].split('  mac-smoke:', 1)[0]
+        smoke = text.split('  mac-smoke:', 1)[1].split('  # Linux releases build', 1)[0]
+        # The test job keeps only the tests; the smoke job has the rest, so
+        # the two run at the same time instead of one after the other.
+        self.assertIn('mbx test --locked --all-targets --all-features', tests)
+        for step in ['Build macOS demo', 'macOS window smoke test', 'macOS preview']:
+            self.assertNotIn(step, tests)
+            self.assertIn(step, smoke)
+        self.assertIn('name: smoke (macos-latest)', smoke)
+        self.assertIn('runs-on: macos-latest', smoke)
+        self.assertEqual(smoke.count('needs: [changes, portable]'), 1)
+        # Same trigger as the test job, so neither runs without the other.
+        condition = next(l for l in tests.splitlines() if l.strip().startswith('if:'))
+        self.assertIn(condition.strip(), smoke)
+        # Its own cache generation, so it never reads the test job's cache.
+        self.assertIn('cache-generation: mac-smoke-v1', smoke)
+        # Positive control: the tag matrix still runs the smoke test inside its test job.
+        self.assertEqual(text.count('name: macOS window smoke test'), 2)
 
 
 if __name__ == '__main__':
