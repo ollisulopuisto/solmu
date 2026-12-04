@@ -23932,7 +23932,7 @@ mod tests {
     }
 
     #[test]
-    fn reply_tail_links_take_the_quoted_senders_colour() {
+    fn reply_stubs_take_the_quoted_senders_colour() {
         let mut app = app();
         apply_flags(&mut app, Some("quotes"));
         let ctx = egui::Context::default();
@@ -23963,23 +23963,25 @@ mod tests {
             expected
                 .push(crate::theme::readable_on(fill, ink, palette.text, 3.0).gamma_multiply(0.85));
         }
-        fn links(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+        // A resting reply stub is the solid piece of a stub: a vertical segment.
+        fn stubs(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
             match shape {
-                egui::Shape::Rect(r)
-                    if (r.rect.width() - 9.0).abs() < 0.01
-                        && (r.rect.height() - 13.0).abs() < 0.01 =>
+                egui::Shape::LineSegment { points, stroke }
+                    if (stroke.width - 1.8).abs() < 0.01
+                        && points[0].x == points[1].x
+                        && (points[0].y - points[1].y - 8.0).abs() < 0.01 =>
                 {
-                    out.push(r.stroke.color)
+                    out.push(stroke.color)
                 }
-                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| links(s, out)),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| stubs(s, out)),
                 _ => {}
             }
         }
         let mut drawn = Vec::new();
         for s in shapes {
-            links(&s.shape, &mut drawn);
+            stubs(&s.shape, &mut drawn);
         }
-        assert!(drawn.len() >= 4, "both exact reply tails paint two links");
+        assert!(drawn.len() >= 2, "both exact replies paint a resting stub");
         // Colours are checked through the actual strokes, not a removed quote bar.
         assert!(expected.iter().all(|c| drawn.contains(c)));
     }

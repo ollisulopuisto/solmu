@@ -76,29 +76,20 @@ pub fn album_connector(body: Rect, own: bool) -> [egui::Pos2; 2] {
     ]
 }
 
-/// Resting continuation stops above the chain instead of suggesting a full route.
-pub fn resting_stub(body: Rect, own: bool) -> Vec<([egui::Pos2; 2], f32)> {
-    let chain = chain_geometry(body, own);
-    let x = chain.center().x;
-    let mut lines = vec![
-        ([pos2(x, chain.bottom()), pos2(x, body.top())], 1.0),
-        ([pos2(x, chain.top()), pos2(x, chain.bottom())], 1.0),
-    ];
-    for i in 0..12 {
-        lines.push((
-            [
-                pos2(x, chain.top() - i as f32),
-                pos2(x, chain.top() - i as f32 - 1.0),
-            ],
-            1.0 - i as f32 / 12.0,
-        ));
+/// Paints a resting stub: solid line first, then fading dots.
+fn paint_stub(painter: &Painter, stub: &Stub, ink: Color32) {
+    painter.line_segment(stub.solid, Stroke::new(1.8, ink));
+    for (at, strength) in &stub.dots {
+        painter.circle_filled(*at, 1.2, ink.gamma_multiply(*strength));
     }
-    lines
 }
+
 pub fn paint_resting_stub(painter: &Painter, body: Rect, own: bool, ink: Color32) {
-    for (points, strength) in resting_stub(body, own) {
-        painter.line_segment(points, Stroke::new(1.8, ink.gamma_multiply(strength)));
-    }
+    paint_stub(painter, &reply_stub(body, own), ink);
+}
+
+pub fn paint_source_stub(painter: &Painter, body: Rect, ink: Color32) {
+    paint_stub(painter, &source_stub(body), ink);
 }
 
 pub fn paint(painter: &Painter, body: Rect, own: bool, ink: Color32) {
@@ -130,9 +121,107 @@ pub fn interact(ui: &mut egui::Ui, rect: Rect, id: egui::Id) -> egui::Response {
     ui.interact(rect, id, egui::Sense::click())
 }
 
+/// A resting stub: a short solid line that turns into dots and fades out.
+/// The same shape marks a reply (up from its tail) and a source (out of its
+/// right edge); hover, not this, carries the link icon.
+#[derive(Default, Clone, Debug)]
+pub struct Stub {
+    pub solid: [egui::Pos2; 2],
+    pub dots: Vec<(egui::Pos2, f32)>,
+}
+
+/// Rises from the top edge of a reply, in the chain's column.
+pub fn reply_stub(body: Rect, own: bool) -> Stub {
+    let x = chain_geometry(body, own).center().x;
+    let top = body.top();
+    Stub {
+        solid: [pos2(x, top), pos2(x, top - STUB_SOLID)],
+        dots: stub_dots(|d| pos2(x, top - STUB_SOLID - d)),
+    }
+}
+
+/// Leaves the right edge of a source, level with its first line.
+pub fn source_stub(body: Rect) -> Stub {
+    let y = body.top() + 22.0;
+    let right = body.right();
+    Stub {
+        solid: [pos2(right, y), pos2(right + STUB_SOLID, y)],
+        dots: stub_dots(|d| pos2(right + STUB_SOLID + d, y)),
+    }
+}
+
+/// Length of the solid piece before the dots start.
+const STUB_SOLID: f32 = 8.0;
+
+/// Four dots, 3.5 px apart, each fainter than the one before. `at` maps the
+/// distance from the end of the solid piece to a position.
+fn stub_dots(at: impl Fn(f32) -> egui::Pos2) -> Vec<(egui::Pos2, f32)> {
+    (0..4)
+        .map(|i| (at(3.0 + 3.5 * i as f32), 0.85 - 0.2 * i as f32))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn fades(stub: &Stub) -> bool {
+        !stub.dots.is_empty()
+            && stub.dots.iter().all(|d| d.1 > 0.0 && d.1 < 1.0)
+            && stub.dots.windows(2).all(|pair| pair[0].1 > pair[1].1)
+    }
+
+    #[test]
+    fn reply_stub_is_a_solid_line_that_turns_into_fading_dots_going_up() {
+        let body = Rect::from_min_size(pos2(80., 100.), vec2(180., 100.));
+        for own in [false, true] {
+            let stub = reply_stub(body, own);
+            let x = chain_geometry(body, own).center().x;
+            assert_eq!(stub.solid[0], pos2(x, body.top()));
+            assert!(stub.solid[1].y <= body.top() - 6.0, "a visible solid piece");
+            assert_eq!(stub.solid[1].x, x);
+            assert!(fades(&stub), "dots must fade out");
+            let mut y = stub.solid[1].y;
+            for (dot, _) in &stub.dots {
+                assert_eq!(dot.x, x);
+                assert!(dot.y < y, "dots continue upward, never back into the line");
+                y = dot.y;
+            }
+            assert!(
+                body.top() - y <= 40.0,
+                "stays inside the 36 px slot plus a margin"
+            );
+        }
+    }
+
+    #[test]
+    fn source_stub_leaves_the_right_edge_and_fits_the_pane_margin() {
+        for width in [40.0, 180.0] {
+            let body = Rect::from_min_size(pos2(80., 100.), vec2(width, 100.));
+            let stub = source_stub(body);
+            assert_eq!(stub.solid[0].x, body.right());
+            assert!(
+                stub.solid[1].x >= body.right() + 6.0,
+                "a visible solid piece"
+            );
+            assert_eq!(stub.solid[0].y, stub.solid[1].y);
+            let y = stub.solid[0].y;
+            assert!(
+                y >= body.top() + 12.0 && y <= body.top() + 32.0,
+                "level with the first line"
+            );
+            assert!(fades(&stub), "dots must fade out");
+            let mut x = stub.solid[1].x;
+            for (dot, _) in &stub.dots {
+                assert_eq!(dot.y, y);
+                assert!(dot.x > x, "dots continue outward");
+                x = dot.x;
+            }
+            assert!(
+                x - body.right() <= 24.0,
+                "fits the right margin of the pane"
+            );
+        }
+    }
     #[test]
     fn source_handle_points_down_at_right_without_covering_body_or_next_row() {
         for width in [40.0, 180.0] {
@@ -163,19 +252,6 @@ mod tests {
             assert!(tip.y > badge.bottom());
             assert!(tip.y <= body.bottom() + SLOT_HEIGHT);
             assert_eq!(centre.x, target.center().x);
-        }
-    }
-    #[test]
-    fn resting_stub_reaches_chain_and_fades_above_it() {
-        let body = Rect::from_min_size(pos2(80., 100.), vec2(180., 100.));
-        for own in [false, true] {
-            let chain = chain_geometry(body, own);
-            let lines = resting_stub(body, own);
-            assert_eq!(lines[0].0[0].y, chain.bottom());
-            assert_eq!(lines[0].0[1].y, body.top());
-            assert_eq!(lines[2].0[0].y, chain.top());
-            assert_eq!(lines.last().unwrap().0[1].y, chain.top() - 12.);
-            assert!(lines[2..].windows(2).all(|pair| pair[0].1 > pair[1].1));
         }
     }
     #[test]
