@@ -12760,6 +12760,48 @@ fn interactive_buttons(
     ui.spacing_mut().item_spacing.y = spacing;
 }
 
+/// Bodies longer than this are laid out as a bounded prefix while collapsed.
+const LONG_BODY_BYTES: usize = 16_000;
+/// Lines of a long body that are laid out while it is collapsed.
+const LONG_BODY_PREFIX_LINES: usize = 60;
+/// Bytes of a long body that are laid out while it is collapsed.
+const LONG_BODY_PREFIX_BYTES: usize = 8_000;
+
+/// The part of a very long body worth laying out while it is collapsed, and
+/// how many lines it leaves out. `None` for a body that is not long. The cut
+/// falls on a line boundary when the first lines fit the byte budget, else on
+/// a character boundary.
+fn long_body_prefix(text: &str) -> Option<(&str, usize)> {
+    if text.len() <= LONG_BODY_BYTES {
+        return None;
+    }
+    let mut cut = text.len();
+    let mut seen = 0;
+    for (index, _) in text.match_indices('\n') {
+        seen += 1;
+        if seen == LONG_BODY_PREFIX_LINES {
+            cut = index;
+            break;
+        }
+    }
+    if cut > LONG_BODY_PREFIX_BYTES {
+        cut = LONG_BODY_PREFIX_BYTES;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        // Prefer the last whole line inside the budget.
+        if let Some(newline) = text[..cut].rfind('\n') {
+            cut = newline;
+        }
+    }
+    let rest = &text[cut..];
+    let hidden = rest
+        .lines()
+        .count()
+        .saturating_sub(usize::from(rest.starts_with('\n')));
+    Some((&text[..cut], hidden))
+}
+
 /// Draws formatted message text. `reserve` leaves footer space on the last
 /// line. `span` sets a minimum left-aligned row width for text below cards.
 #[allow(clippy::too_many_arguments)]
@@ -12781,25 +12823,45 @@ fn rich_body(
         link: view.palette.link,
         mention: view.palette.accent,
     };
-    let laid = markup::layout_balanced(
-        ui,
-        text,
-        &mentions_of(view, message),
-        &style,
-        width,
-        grow_emoji,
-    );
-    let total = laid.galley.rows.len();
-    if total <= 25 {
-        return rich_body_full(
-            ui, view, message, text, width, reserve, span, actions, laid, None,
+    // A very long body lays out only a bounded prefix while collapsed, so a
+    // pasted wall of text costs a few dozen lines per frame, not the lot. The
+    // revision key of such a body samples it instead of hashing every byte.
+    let long = long_body_prefix(text);
+    // An ordinary body that fits needs neither the revision key nor a second
+    // layout: lay it out once and return.
+    let mut whole = None;
+    if long.is_none() {
+        let laid = markup::layout_balanced(
+            ui,
+            text,
+            &mentions_of(view, message),
+            &style,
+            width,
+            grow_emoji,
         );
+        if laid.galley.rows.len() <= 25 {
+            return rich_body_full(
+                ui, view, message, text, width, reserve, span, actions, laid, None, None,
+            );
+        }
+        whole = Some(laid);
     }
-    // Scoped to this local account, exact source and message revision. An edit
-    // starts collapsed; no expansion preference or shortened text is persisted.
     use std::hash::{Hash, Hasher};
     let mut revision = std::collections::hash_map::DefaultHasher::new();
-    text.hash(&mut revision);
+    if long.is_some() {
+        text.len().hash(&mut revision);
+        let bytes = text.as_bytes();
+        let middle = bytes.len() / 2;
+        for range in [
+            0..4096,
+            middle - 2048..middle + 2048,
+            bytes.len() - 4096..bytes.len(),
+        ] {
+            bytes[range].hash(&mut revision);
+        }
+    } else {
+        text.hash(&mut revision);
+    }
     let id = egui::Id::new((
         "long-body",
         view.transcription_account,
@@ -12821,7 +12883,25 @@ fn rich_body(
         .ctx()
         .data(|data| data.get_temp::<bool>(id))
         .unwrap_or(false);
-    let shown = if expanded { total } else { 25 };
+    let (layout_text, left_out) = match long {
+        Some((prefix, hidden)) if !expanded => (prefix, hidden),
+        _ => (text, 0),
+    };
+    let laid = match whole {
+        Some(laid) => laid,
+        None => markup::layout_balanced(
+            ui,
+            layout_text,
+            &mentions_of(view, message),
+            &style,
+            width,
+            grow_emoji,
+        ),
+    };
+    let total = laid.galley.rows.len();
+    let shown = if expanded { total } else { total.min(25) };
+    // Lines the prefix left out count towards the label and the test hook.
+    let total = total + left_out;
     let height = if expanded {
         laid.galley.size().y
     } else {
@@ -12853,6 +12933,8 @@ fn rich_body(
         actions,
         laid,
         (!expanded).then_some(height),
+        // The text after the laid-out prefix still belongs to the copy.
+        (!expanded && long.is_some()).then(|| &text[layout_text.len()..]),
     );
     let label = if expanded {
         crate::i18n::gettext(view.locale, "Show less").into_owned()
@@ -12942,6 +13024,7 @@ fn rich_body_full(
     actions: &mut Vec<Action>,
     laid: std::sync::Arc<markup::Text>,
     displayed_height: Option<f32>,
+    left_out: Option<&str>,
 ) -> Option<Rect> {
     let palette = view.palette;
     let rtl = crate::bidi::message_rtl(text);
@@ -12972,6 +13055,20 @@ fn rich_body_full(
             // the row matches against it and drops the inserted characters.
             row.broken = Some(broken.to_owned());
             row.inserted = laid.inserted().to_vec();
+        }
+        if let Some(rest) = left_out.filter(|rest| !rest.is_empty()) {
+            // Plain text of the whole message, cached: parsing is cheap next to
+            // a layout, but a 180 KB body should not be parsed every frame.
+            let key = bubble_id(&view.chat.id, &message.id).with(("copy-tail", text.len()));
+            let mentions = mentions_of(view, message);
+            let whole: String = ui.ctx().data_mut(|data| {
+                data.get_temp_mut_or_insert_with(key, || markup::plain(text, &mentions))
+                    .clone()
+            });
+            row.tail = match whole.strip_prefix(laid.unbroken_text()) {
+                Some(after) => after.to_owned(),
+                None => markup::plain(rest, &mentions),
+            };
         }
         copy_rows
             .lock()
@@ -18575,6 +18672,69 @@ mod tests {
         });
     }
 
+    /// A collapsed long message lays out only a prefix, but copying it (alone
+    /// or across messages) must return the whole message (#609 review finding).
+    #[test]
+    fn copying_a_collapsed_long_message_returns_the_full_text() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        with_still_view(|view| {
+            let long = (0..2000)
+                .map(|index| format!("line {index}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let mut first = crate::archive::tests::message("1@s.whatsapp.net", "huge", 0, false);
+            first.content = Content::text(&long);
+            let mut second = crate::archive::tests::message("1@s.whatsapp.net", "after", 1, false);
+            second.content = Content::text("the next message");
+            if let Some(rows) = view.copy_rows {
+                rows.lock().unwrap().clear();
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 2400.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    let mut actions = Vec::new();
+                    for (message, text) in [(&first, long.as_str()), (&second, "the next message")]
+                    {
+                        rich_body(
+                            ui,
+                            view,
+                            message,
+                            text,
+                            600.0,
+                            Some(40.0),
+                            Some(600.0),
+                            &mut actions,
+                            true,
+                        );
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            let rows = view.copy_rows.unwrap().lock().unwrap().clone();
+            assert_eq!(rows.len(), 2);
+            let shown = |row: &crate::transcript::Row| {
+                row.broken.clone().unwrap_or_else(|| row.body.clone())
+            };
+            // Selecting the whole shown part of the long message alone.
+            let copied = shown(&rows[0]);
+            let refined = crate::transcript::refine(&copied, &rows[..1]).unwrap_or(copied);
+            assert_eq!(refined, markup::plain(&long, &[]), "single message copy");
+            // A drag from the long message into the next one.
+            let spanning = format!("{}\n{}", shown(&rows[0]), shown(&rows[1]));
+            let annotated = crate::transcript::annotate(&spanning, &rows).expect("two messages");
+            assert!(
+                annotated.contains("line 1999"),
+                "the left-out lines are copied: {}",
+                &annotated[annotated.len().saturating_sub(200)..]
+            );
+            assert!(annotated.ends_with("the next message"));
+        });
+    }
+
     #[test]
     fn context_menu_ctrl_e_edits_the_menu_message() {
         let ctx = egui::Context::default();
@@ -21569,5 +21729,42 @@ mod card_width_tests {
                 "natural {natural}, cap {cap}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod long_body_prefix_tests {
+    use super::*;
+
+    #[test]
+    fn a_huge_many_line_body_is_cut_at_a_line_boundary_and_counts_the_rest() {
+        let text = (0..2000)
+            .map(|index| format!("line {index}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (prefix, hidden) = long_body_prefix(&text).expect("2000 lines is long");
+        assert_eq!(prefix.lines().count(), LONG_BODY_PREFIX_LINES);
+        assert!(
+            text.starts_with(prefix),
+            "the prefix is the start of the text"
+        );
+        assert_eq!(hidden, 2000 - LONG_BODY_PREFIX_LINES);
+    }
+
+    #[test]
+    fn a_short_body_is_laid_out_whole() {
+        // Positive control for the cases above: the cut is not unconditional.
+        let text = (0..200).map(|_| "x").collect::<Vec<_>>().join("\n");
+        assert!(long_body_prefix(&text).is_none());
+        assert!(long_body_prefix("hello").is_none());
+    }
+
+    #[test]
+    fn one_enormous_line_is_cut_on_a_character_boundary() {
+        let text = "äö€😀".repeat(30_000);
+        let (prefix, _) = long_body_prefix(&text).expect("a huge line is long");
+        assert!(prefix.len() <= LONG_BODY_PREFIX_BYTES);
+        assert!(!prefix.is_empty());
+        assert!(text.starts_with(prefix));
     }
 }

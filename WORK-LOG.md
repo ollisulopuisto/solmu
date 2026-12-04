@@ -2533,3 +2533,7 @@ test (the chip must sit 4 to 12 px inside the border, both directions).
 Assumption: "offset" means inset inwards, not pushed outside the border.
 Not verified: the look on a Mac, a narrow window with wrapped chips, a tail
 overlap on a received bubble at other text sizes.
+
+## 2026-12-04 Long collapsed messages lay out a bounded prefix (#609)
+
+A pasted 180 KB message made the chat lag because the collapse decided after laying out and hashing the whole text every frame. A body over 16,000 bytes now lays out only its first 60 lines (or 8,000 bytes, cut at a line or character boundary) while it is collapsed. The label count adds the lines left out. Show more lays out the full text. The expansion key of such a body samples the text (length plus three 4 KB windows) instead of hashing all of it, so an edit that keeps the length and the sampled windows would keep the body expanded. Ordinary bodies are unchanged. Three tests failed on ubuntu CI on their own assertions before the change (PR #612). Not verified: real frame time on a Mac with a 180 KB paste, macOS CI, Show more on a real long message, and that a drag-selection or multi-message copy of a collapsed long message copies only the laid-out part until it is expanded (the transcript row is registered from the laid-out text). cargo check and cargo test cannot run in this session, so CI only.
