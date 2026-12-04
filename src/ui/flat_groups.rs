@@ -1035,9 +1035,13 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
     {
         area = area.vertical_scroll_offset(offset);
     }
+    if ui.is_enabled()
+        && let Some(offset) = super::chats::pin_shifted_offset(ui)
+    {
+        area = area.vertical_scroll_offset(offset);
+    }
     let carried = if ui.is_enabled() {
         app.scroll_route.take(crate::app::ScrollPane::Chats)
-            + super::chats::take_pin_shift(ui.ctx())
     } else {
         0.0
     };

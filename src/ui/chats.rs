@@ -2038,11 +2038,29 @@ fn pin_scroll_delta(was_pinned: bool, pinned: bool) -> f32 {
     }
 }
 
-/// The scroll the pin's coming or going asks of the list this frame, taken by
-/// whichever chat list draws.
-pub(super) fn take_pin_shift(ctx: &egui::Context) -> f32 {
-    ctx.data_mut(|d| d.remove_temp::<f32>(pin_shift_id()))
-        .unwrap_or(0.0)
+/// The scroll offset the list must start this frame at because the pinned row
+/// came or went, taken by whichever chat list draws. It is applied as an
+/// absolute offset before the list is laid out: a delta applied inside the
+/// list would arrive a frame late, after the bottom row was already dropped.
+pub(super) fn pin_shifted_offset(ui: &egui::Ui) -> Option<f32> {
+    let shift = ui
+        .ctx()
+        .data_mut(|d| d.remove_temp::<f32>(pin_shift_id()))
+        .unwrap_or(0.0);
+    if shift == 0.0 {
+        return None;
+    }
+    let id = ui.make_persistent_id(egui::IdSalt::new("chat-list"));
+    let current = egui::scroll_area::State::load(ui.ctx(), id)
+        .unwrap_or_default()
+        .offset
+        .y;
+    // A list at its very top has no rows to keep in place: its first row
+    // must start below the pin, so only a scrolled list is compensated.
+    if shift < 0.0 && current <= 0.0 {
+        return None;
+    }
+    Some((current - shift).max(0.0))
 }
 
 fn pin_shift_id() -> egui::Id {
@@ -2236,9 +2254,14 @@ fn list_for_layout(app: &mut App, ui: &mut egui::Ui) {
         scroll_area = scroll_area.vertical_scroll_offset(offset);
         app.scroll_chat_into_view = None;
     }
+    if ui.is_enabled()
+        && let Some(offset) = pin_shifted_offset(ui)
+    {
+        scroll_area = scroll_area.vertical_scroll_offset(offset);
+    }
     // A scroll gesture that began over the list stays with it (#274).
     let carried = if ui.is_enabled() {
-        app.scroll_route.take(crate::app::ScrollPane::Chats) + take_pin_shift(ui.ctx())
+        app.scroll_route.take(crate::app::ScrollPane::Chats)
     } else {
         0.0
     };
