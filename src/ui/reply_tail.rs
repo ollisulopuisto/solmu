@@ -142,7 +142,8 @@ pub fn reply_stub(body: Rect, own: bool) -> Stub {
 
 /// Leaves the right edge of a source, level with its first line.
 pub fn source_stub(body: Rect) -> Stub {
-    let y = body.top() + 22.0;
+    // The router starts its line here too (`reply_router::STUB_DROP`).
+    let y = (body.top() + 22.0).min(body.center().y);
     let right = body.right();
     Stub {
         solid: [pos2(right, y), pos2(right + STUB_SOLID, y)],
