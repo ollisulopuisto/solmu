@@ -19684,9 +19684,10 @@ mod tests {
                     "the chip crosses the edge only into the grown padding, never over content: {chip:?} vs plain {plain:?}"
                 );
                 assert!(chip.bottom() > reacted.bottom());
+                let inset = reacted.right() - chip.right();
                 assert!(
-                    (chip.right() - reacted.right()).abs() < 2.0,
-                    "right edge, independent of direction: {chip:?} {reacted:?}"
+                    (4.0..=12.0).contains(&inset),
+                    "the chip sits a little inside the bubble's right border (#613), independent of direction: inset {inset} for {chip:?} {reacted:?}"
                 );
             }
         });
