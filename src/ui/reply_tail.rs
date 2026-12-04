@@ -150,6 +150,16 @@ pub fn source_stub(body: Rect) -> Stub {
     }
 }
 
+/// The hover and click target of a source's stub: the stub plus a margin
+/// that stays inside the right margin of the pane.
+pub fn source_stub_target(body: Rect) -> Rect {
+    let y = source_stub(body).solid[0].y;
+    Rect::from_min_max(
+        pos2(body.right() + 0.5, y - 10.0),
+        pos2(body.right() + 24.0, y + 10.0),
+    )
+}
+
 /// Length of the solid piece before the dots start.
 const STUB_SOLID: f32 = 8.0;
 
@@ -222,6 +232,26 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn source_stub_target_covers_the_whole_stub_and_stays_outside_the_body() {
+        for width in [40.0, 180.0] {
+            let body = Rect::from_min_size(pos2(80., 100.), vec2(width, 100.));
+            let target = source_stub_target(body);
+            let stub = source_stub(body);
+            assert!(target.contains(stub.solid[0] + vec2(1.0, 0.0)));
+            assert!(target.contains(stub.solid[1]));
+            for (dot, _) in &stub.dots {
+                assert!(target.contains(*dot), "dot {dot:?} outside {target:?}");
+            }
+            assert!(!target.intersects(body));
+            assert!(target.height() >= 16.0, "a hand-sized target");
+            assert!(
+                target.right() - body.right() <= 28.0,
+                "fits the pane margin"
+            );
+        }
+    }
+
     #[test]
     fn source_handle_points_down_at_right_without_covering_body_or_next_row() {
         for width in [40.0, 180.0] {
