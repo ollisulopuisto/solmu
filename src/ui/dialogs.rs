@@ -2964,6 +2964,13 @@ fn preview_text(text: &str) -> String {
 /// per-item cancel / retry / send-now / edit actions. Edit puts the text
 /// back in the composer and cancels the queued item, so a message is
 /// never both queued and composed.
+/// Whether a queue entry waits for the owner's decision rather than for its
+/// due time.
+fn needs_decision(state: &crate::scheduler::State) -> bool {
+    use crate::scheduler::State;
+    matches!(state, State::Failed | State::Missed | State::Uncertain)
+}
+
 fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
     use crate::scheduler::State;
 
@@ -2983,7 +2990,11 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
         return;
     };
     let mut items = items.clone();
-    items.sort_by_key(|m| m.due_at);
+    // What is still waiting comes first, in time order; entries that need a
+    // decision (failed, missed, unsure) follow in a group of their own.
+    // Sent history is not queue.
+    items.retain(|m| !matches!(m.state, State::Sent));
+    items.sort_by_key(|m| (needs_decision(&m.state), m.due_at));
     ui.horizontal(|ui| {
         if ui
             .selectable_label(
@@ -3038,10 +3049,26 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     let mut previous_date = String::new();
+    let mut decision_heading_shown = false;
     egui::ScrollArea::vertical()
         .max_height((ui.ctx().content_rect().height() - 240.0).max(160.0))
         .show(ui, |ui| {
+            let waiting_for_decision = items.iter().filter(|m| needs_decision(&m.state)).count();
             for m in &items {
+                if needs_decision(&m.state) && !decision_heading_shown {
+                    decision_heading_shown = true;
+                    previous_date.clear();
+                    ui.add_space(16.0);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} ({waiting_for_decision})",
+                            crate::i18n::gettext(app.locale, "Needs a decision")
+                        ))
+                        .size(15.0)
+                        .strong()
+                        .color(palette.secondary),
+                    );
+                }
                 let date = jiff::Timestamp::from_second(m.due_at)
                     .map(|t| {
                         t.to_zoned(jiff::tz::TimeZone::system())
