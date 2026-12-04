@@ -280,6 +280,37 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('--version', package)
         self.assertIn('${GITHUB_REF_NAME#v}', package)
 
+    def test_release_candidate_tags_pass_the_version_checks(self):
+        text = workflow('release.yml')
+        check = run_block(text, '      - name: Check release version\n        shell: bash\n        run: |\n')
+        lines = [line.strip() for line in text.splitlines()]
+        start = lines.index('expected="${GITHUB_REF_NAME#v}"')
+        end = next(i for i in range(start, len(lines)) if lines[i].startswith('test "$("$scheduler" --version)"'))
+        expect = '\n'.join(lines[start:end + 1])
+        # The scheduler's --version always prints the Cargo version; a
+        # candidate tag must still be accepted against it.
+        with tempfile.TemporaryDirectory() as work:
+            Path(work, 'Cargo.toml').write_text('[package]\nversion = "26.11.18"\n')
+            fake = Path(work, 'scheduler')
+            fake.write_text('#!/bin/sh\necho "solmu-scheduler 26.11.18"\n')
+            fake.chmod(0o755)
+
+            def passes(script, tag):
+                env = dict(os.environ, GITHUB_REF_NAME=tag)
+                body = f'scheduler=./scheduler\n{script}\n'
+                return subprocess.run(['bash', '-eu', '-c', body], cwd=work, env=env,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+            for name, script in [('Cargo version check', check), ('scheduler version check', expect)]:
+                with self.subTest(name):
+                    # Positive control: the exact release tag is accepted.
+                    self.assertTrue(passes(script, 'v26.11.18'), 'the plain release tag must pass')
+                    self.assertTrue(passes(script, 'v26.11.18-rc.1'), 'a release candidate must pass')
+                    self.assertTrue(passes(script, 'v26.11.18-rc.12'))
+                    # Anything else is still refused.
+                    for bad in ['v26.11.19', 'v26.11.19-rc.1', 'v26.11.18-beta.1', 'v26.11.18-rc', 'v26.11.18rc.1', 'v26.11.18-']:
+                        self.assertFalse(passes(script, bad), f'{bad} must be refused')
+
 
 if __name__ == '__main__':
     unittest.main()
