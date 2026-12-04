@@ -135,6 +135,14 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
             ui.set_min_height(height);
             ui.set_max_height(height);
             let pane = ui.available_rect_before_wrap();
+            // The pin is drawn over the top of the list. When the open chat
+            // is not listed at all (archived, or filtered out by the list
+            // mode) it would hide the first rows for good, so its height is
+            // set aside first. A listed chat that merely scrolled away keeps
+            // the overlay, so rows do not jump as the pin comes and goes.
+            if pin_applies(app) && !app.open_chat_is_listed() {
+                ui.add_space(PINNED_ROW_HEIGHT);
+            }
             list(app, ui);
             pinned_open_chat(app, ui, pane);
         },
@@ -1931,13 +1939,20 @@ fn open_row_pass_id() -> egui::Id {
 /// scrolled away. Pin a compact row over the top of the list so the chat and
 /// its section stay one click away. It is drawn on top of the list, so the
 /// rows below do not move and nothing flickers when it appears.
-fn pinned_open_chat(app: &mut App, ui: &mut egui::Ui, pane: Rect) {
-    if app.locked_folder_open()
+const PINNED_ROW_HEIGHT: f32 = 44.0;
+
+/// Whether the list pane may show a pinned open-chat row at all.
+fn pin_applies(app: &App) -> bool {
+    !(app.locked_folder_open()
         || app.secret_code_matched()
         || app.show_starred
         || app.show_saved
-        || !app.search.trim().is_empty()
-    {
+        || !app.search.trim().is_empty())
+        && app.open_chat.is_some()
+}
+
+fn pinned_open_chat(app: &mut App, ui: &mut egui::Ui, pane: Rect) {
+    if !pin_applies(app) {
         return;
     }
     let Some(open) = app.open_chat.clone() else {
@@ -1952,7 +1967,7 @@ fn pinned_open_chat(app: &mut App, ui: &mut egui::Ui, pane: Rect) {
         return;
     };
     let palette = app.palette;
-    let rect = Rect::from_min_size(pane.min, vec2(pane.width(), 44.0));
+    let rect = Rect::from_min_size(pane.min, vec2(pane.width(), PINNED_ROW_HEIGHT));
     let section = super::flat_groups::home_name(app, &chat)
         .unwrap_or_else(|| crate::i18n::gettext(app.locale, "Other").into_owned());
     let title = app.chat_title(&chat);
@@ -5360,6 +5375,55 @@ mod context_menu_key_tests {
             shown(&pinned),
             1,
             "the open chat is pinned when its row is not listed: {pinned:?}"
+        );
+    }
+
+    /// The top of the highest chat row the list pane painted, in a window tall
+    /// enough to hold every row. Rows that were not painted keep the rect of
+    /// an earlier pass, so the stored rects are cleared first.
+    fn first_row_top(app: &mut App, ctx: &egui::Context) -> f32 {
+        let ids: Vec<_> = app.chats.iter().map(|chat| chat.id.clone()).collect();
+        ctx.data_mut(|data| {
+            for id in &ids {
+                data.remove::<Rect>(chat_row_id(id));
+            }
+        });
+        let _ = pane_texts(app, ctx);
+        ids.iter()
+            .filter_map(|id| ctx.data(|data| data.get_temp::<Rect>(chat_row_id(id))))
+            .map(|rect| rect.top())
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    #[test]
+    fn the_pinned_open_chat_does_not_cover_the_first_listed_row() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        crate::demo::populate(&mut app);
+        let open = app.open_chat.clone().unwrap();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        // Positive control: with the open chat listed there is no pin, and
+        // the list starts above where a 44 px pin would end, so a pin that
+        // reserved no space would cover it.
+        let unpinned = first_row_top(&mut app, &ctx);
+        assert!(
+            unpinned < 44.0,
+            "without a pin the first row starts near the top: {unpinned}"
+        );
+        // Archived chats leave the list, but the open chat stays pinned.
+        app.chats
+            .iter_mut()
+            .find(|chat| chat.id == open)
+            .unwrap()
+            .archived = true;
+        let pinned = first_row_top(&mut app, &ctx);
+        assert!(
+            pinned >= 44.0,
+            "the pin covers the first listed row: first row top {pinned}, pin bottom 44"
         );
     }
 
