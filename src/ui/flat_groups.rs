@@ -1037,6 +1037,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
     }
     let carried = if ui.is_enabled() {
         app.scroll_route.take(crate::app::ScrollPane::Chats)
+            + super::chats::take_pin_shift(ui.ctx())
     } else {
         0.0
     };

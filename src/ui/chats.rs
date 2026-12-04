@@ -135,16 +135,53 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
             ui.set_min_height(height);
             ui.set_max_height(height);
             let pane = ui.available_rect_before_wrap();
-            // The pin is drawn over the top of the list. When the open chat
-            // is not listed at all (archived, or filtered out by the list
-            // mode) it would hide the first rows for good, so its height is
-            // set aside first. A listed chat that merely scrolled away keeps
-            // the overlay, so rows do not jump as the pin comes and goes.
-            if pin_applies(app) && !app.open_chat_is_listed() {
-                ui.add_space(PINNED_ROW_HEIGHT);
+            // The open chat is a real row above the list, with its own height,
+            // whenever its row is out of view (archived, filtered out, folded
+            // or scrolled away). Last frame's row decides, with hysteresis,
+            // so the height it holds cannot make it flicker.
+            // A chat that is not in the list at all needs no last frame to say so.
+            let pinned = pin_applies(app)
+                && (!app.open_chat_is_listed() || {
+                    let ctx = ui.ctx().clone();
+                    let was = ctx
+                        .data(|d| d.get_temp::<bool>(open_row_pinned_id()))
+                        .unwrap_or(false);
+                    let open = app.open_chat.clone();
+                    // Last frame's record of the open chat's own row. No record
+                    // for this chat yet (first frame, or a different chat was
+                    // opened): no evidence, no pin, and one more frame to see.
+                    match ctx
+                        .data(|d| d.get_temp::<(Option<ChatId>, Option<Rect>)>(open_row_seen_id()))
+                    {
+                        Some((chat, row)) if chat == open => open_row_pinned(was, row, pane),
+                        _ => {
+                            ctx.request_repaint();
+                            false
+                        }
+                    }
+                });
+            ui.ctx().data_mut(|d| {
+                let was = d.get_temp::<bool>(open_row_pinned_id()).unwrap_or(false);
+                if was != pinned {
+                    d.insert_temp(open_row_pinned_id(), pinned);
+                    d.insert_temp(pin_shift_id(), pin_scroll_delta(was, pinned));
+                }
+            });
+            if pinned {
+                pinned_open_chat(app, ui);
             }
             list(app, ui);
-            pinned_open_chat(app, ui, pane);
+            // What the list painted for the open chat's row this pass.
+            {
+                let ctx = ui.ctx().clone();
+                let pass = ctx.cumulative_pass_nr();
+                let row = ctx
+                    .data(|d| d.get_temp::<(u64, Rect)>(open_row_rect_id()))
+                    .filter(|(painted, _)| *painted == pass)
+                    .map(|(_, rect)| rect);
+                let seen = (app.open_chat.clone(), row);
+                ctx.data_mut(|d| d.insert_temp(open_row_seen_id(), seen));
+            }
         },
     );
     let palette = app.palette;
@@ -1931,6 +1968,25 @@ fn section_header(app: &App, ui: &mut egui::Ui, pinned: bool, height: f32) {
 
 /// The chat list in whichever layout is active. Hover is judged here, over the
 /// whole pane, so every layout holds row order the same way.
+fn open_row_rect_id() -> egui::Id {
+    egui::Id::new("open_chat_row_rect")
+}
+
+/// Set by the pinned row's click; the open chat's own row scrolls itself
+/// into the middle of the list when it next paints.
+fn reveal_open_chat_id() -> egui::Id {
+    egui::Id::new("reveal_open_chat_row")
+}
+
+/// The open chat and where its row was painted last pass (`None`: not painted).
+fn open_row_seen_id() -> egui::Id {
+    egui::Id::new("open_chat_row_seen")
+}
+
+fn open_row_pinned_id() -> egui::Id {
+    egui::Id::new("open_chat_row_pinned")
+}
+
 fn open_row_pass_id() -> egui::Id {
     egui::Id::new("open_chat_row_painted_in_pass")
 }
@@ -1957,52 +2013,93 @@ fn pin_applies(app: &App) -> bool {
 /// `pane` the list's viewport and `was_pinned` the state shown last frame.
 /// Pinning reserves `PINNED_ROW_HEIGHT` at the top, so releasing waits until
 /// the row is visible in the shortened viewport: two stable states, no flicker.
-#[allow(dead_code)] // placeholder until the fix commit wires it in
-fn open_row_pinned(_was_pinned: bool, _row: Option<Rect>, _pane: Rect) -> bool {
-    false
+fn open_row_pinned(was_pinned: bool, row: Option<Rect>, pane: Rect) -> bool {
+    let Some(row) = row else {
+        return true;
+    };
+    let in_view = row.bottom() > pane.top() && row.top() < pane.bottom();
+    if !was_pinned {
+        return !in_view;
+    }
+    // Pinned: stay until the row is visible below the space the pin holds.
+    let top = pane.top() + PINNED_ROW_HEIGHT;
+    !(row.top() >= top && row.top() < pane.bottom())
 }
 
 /// How far the list's content must scroll when the pinned row appears or goes
 /// away, so the rows stay where they are on screen instead of the bottom
 /// row falling out of view (and a focused one losing its focus). Scrolling
 /// content up is a negative delta in egui's convention.
-#[allow(dead_code)] // placeholder until the fix commit wires it in
-fn pin_scroll_delta(_was_pinned: bool, _pinned: bool) -> f32 {
-    0.0
+fn pin_scroll_delta(was_pinned: bool, pinned: bool) -> f32 {
+    match (was_pinned, pinned) {
+        (false, true) => -PINNED_ROW_HEIGHT,
+        (true, false) => PINNED_ROW_HEIGHT,
+        _ => 0.0,
+    }
 }
 
-fn pinned_open_chat(app: &mut App, ui: &mut egui::Ui, pane: Rect) {
-    if !pin_applies(app) {
-        return;
-    }
+/// The scroll the pin's coming or going asks of the list this frame, taken by
+/// whichever chat list draws.
+pub(super) fn take_pin_shift(ctx: &egui::Context) -> f32 {
+    ctx.data_mut(|d| d.remove_temp::<f32>(pin_shift_id()))
+        .unwrap_or(0.0)
+}
+
+fn pin_shift_id() -> egui::Id {
+    egui::Id::new("open_chat_pin_scroll_shift")
+}
+
+fn pinned_open_chat(app: &mut App, ui: &mut egui::Ui) {
     let Some(open) = app.open_chat.clone() else {
         return;
     };
-    let ctx = ui.ctx().clone();
-    let painted = ctx.data(|d| d.get_temp::<u64>(open_row_pass_id()));
-    if painted == Some(ctx.cumulative_pass_nr()) {
-        return;
-    }
     let Some(chat) = app.chats.iter().find(|chat| chat.id == open).cloned() else {
         return;
     };
     let palette = app.palette;
-    let rect = Rect::from_min_size(pane.min, vec2(pane.width(), PINNED_ROW_HEIGHT));
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), PINNED_ROW_HEIGHT),
+        Sense::click(),
+    );
+    let title = app.chat_title(&chat);
     let section = super::flat_groups::home_name(app, &chat)
         .unwrap_or_else(|| crate::i18n::gettext(app.locale, "Other").into_owned());
-    let title = app.chat_title(&chat);
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(12.0, 4.0)))
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-    child
-        .painter()
-        .rect_filled(rect, 0.0, palette.surface_active);
-    child.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
-    child.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        super::flat_groups::assign_menu_labeled(app, ui, &chat, &section);
+    let label = crate::i18n::gettext(app.locale, "Show the open chat in the list");
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_ref())
     });
+    theme::reveal_focus(&response);
+    if ui.is_rect_visible(rect) {
+        let fill = if response.hovered() {
+            palette.surface_hover
+        } else {
+            palette.surface_active
+        };
+        widgets::row_highlight(ui, &palette, rect, fill);
+        ui.painter().line_segment(
+            [rect.left_bottom(), rect.right_bottom()],
+            egui::Stroke::new(1.0, palette.accent.gamma_multiply(0.6)),
+        );
+        let avatar =
+            Rect::from_center_size(pos2(rect.left() + 28.0, rect.center().y), Vec2::splat(32.0));
+        let picture = app.avatar(&chat.id);
+        widgets::paint_avatar(ui, &palette, avatar, &title, &chat.id, picture.as_deref());
+        let mut text = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_max(
+                    pos2(rect.left() + 52.0, rect.top() + 4.0),
+                    pos2(rect.right() - 12.0, rect.bottom() - 4.0),
+                ))
+                .layout(Layout::top_down(Align::Min)),
+        );
+        text.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
+        text.add(egui::Label::new(egui::RichText::new(section).small().weak()).truncate());
+    }
+    if response.clicked() {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(reveal_open_chat_id(), true));
+        ui.ctx().request_repaint();
+    }
 }
 
 fn list(app: &mut App, ui: &mut egui::Ui) {
@@ -2141,7 +2238,7 @@ fn list_for_layout(app: &mut App, ui: &mut egui::Ui) {
     }
     // A scroll gesture that began over the list stays with it (#274).
     let carried = if ui.is_enabled() {
-        app.scroll_route.take(crate::app::ScrollPane::Chats)
+        app.scroll_route.take(crate::app::ScrollPane::Chats) + take_pin_shift(ui.ctx())
     } else {
         0.0
     };
@@ -2781,8 +2878,15 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
     if ui.is_rect_visible(rect) {
         if app.open_chat.as_ref() == Some(&chat.id) {
             let pass = ui.ctx().cumulative_pass_nr();
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(open_row_pass_id(), pass));
+            let reveal = ui.ctx().data_mut(|d| {
+                d.insert_temp(open_row_pass_id(), pass);
+                d.insert_temp(open_row_rect_id(), (pass, rect));
+                d.remove_temp::<bool>(reveal_open_chat_id())
+                    .unwrap_or(false)
+            });
+            if reveal {
+                ui.scroll_to_rect(rect, Some(Align::Center));
+            }
         }
         if selected || batch_selected {
             widgets::row_highlight(ui, &palette, rect, palette.surface_active);
@@ -5378,6 +5482,9 @@ mod context_menu_key_tests {
         let title = app.chat_title(app.chats.iter().find(|chat| chat.id == open).unwrap());
         let shown = |texts: &[String]| texts.iter().filter(|text| text.contains(&title)).count();
         // Positive control: while its row is listed, the chat appears once.
+        // The pin decides from the previous frame's record of the row, so a
+        // first frame only records and the second one is the settled state.
+        let _ = pane_texts(&mut app, &ctx);
         let listed = pane_texts(&mut app, &ctx);
         assert_eq!(
             shown(&listed),
