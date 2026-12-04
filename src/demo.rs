@@ -18559,6 +18559,54 @@ mod tests {
             .unwrap_or_default()
     }
 
+    /// The message menu is ordered by how often its entries are used: respond,
+    /// keep, react, use the content. The rare ones (info, reload, copy id,
+    /// hide) wait inside More. The reactions entry goes: the hover bar and the
+    /// grid already react.
+    #[test]
+    fn the_message_menu_groups_its_entries_and_keeps_the_rare_ones_in_more() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = app();
+        apply_flags(&mut app, Some("react-menu"));
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let y = |prefix: &str| {
+            nodes
+                .iter()
+                .find(|(label, _, _)| label.starts_with(prefix))
+                .map(|(_, _, pos)| pos.y)
+        };
+        let order = [
+            "Reply",
+            "Forward",
+            "Quick Replies",
+            "Save for later",
+            "Star",
+            "React",
+            "Select",
+            "Copy text",
+            "Translate locally",
+            "More",
+        ];
+        let mut last = f32::MIN;
+        for label in order {
+            let at = y(label).unwrap_or_else(|| panic!("the menu has a {label} entry"));
+            assert!(at > last, "{label} follows the entries before it");
+            last = at;
+        }
+        for rare in [
+            "Reactions",
+            "Message info",
+            "Reload earlier messages",
+            "Copy message ID",
+            "Hide in Solmu",
+        ] {
+            assert!(y(rare).is_none(), "{rare} waits inside More");
+        }
+    }
+
     /// The menu lists actions only: sent, delivery, and read times open from
     /// "Message info", and the message id is copied by a row that says so.
     #[test]
