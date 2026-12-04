@@ -369,7 +369,7 @@ pub fn paint_network_badge(ui: &Ui, palette: &Palette, avatar: Rect, network: &s
     let (size, center) = network_badge_geometry(avatar, slot);
     let rect = Rect::from_center_size(center, Vec2::splat(size));
     ui.painter()
-        .circle_filled(center, size * 0.58, palette.surface);
+        .circle_filled(center, size * 0.58, network_badge_fill(palette.surface));
     // Network identity is carried by the shape, not several competing brand
     // colors on every avatar. Keep these subordinate to unread/active marks.
     theme::paint_network_mark(
@@ -379,6 +379,11 @@ pub fn paint_network_badge(ui: &Ui, palette: &Palette, avatar: Rect, network: &s
         size * 0.85,
         palette.secondary,
     );
+}
+
+/// The disc behind a network mark.
+fn network_badge_fill(surface: Color32) -> Color32 {
+    surface
 }
 
 /// Shared geometry keeps the overflow mark in the existing overlapping cluster.
@@ -398,7 +403,7 @@ fn network_badge_geometry(avatar: Rect, slot: usize) -> (f32, egui::Pos2) {
 pub fn paint_network_overflow(ui: &Ui, palette: &Palette, avatar: Rect, slot: usize) {
     let (size, center) = network_badge_geometry(avatar, slot);
     ui.painter()
-        .circle_filled(center, size * 0.58, palette.surface);
+        .circle_filled(center, size * 0.58, network_badge_fill(palette.surface));
     let half = size * 0.25;
     let stroke = Stroke::new(1.5, palette.secondary);
     ui.painter()
@@ -2182,6 +2187,35 @@ mod tests {
             assert_eq!(right.y, left.y);
         });
         out.textures_delta.clear();
+    }
+    #[test]
+    fn network_badges_stay_small_enough_to_leave_the_avatar_visible() {
+        for (width, expected) in [
+            (28.0_f32, 12.0_f32),
+            (36.0, 12.0),
+            (48.0, 14.4),
+            (64.0, 15.0),
+        ] {
+            let avatar = Rect::from_min_size(pos2(0.0, 0.0), Vec2::splat(width));
+            let (size, _) = network_badge_geometry(avatar, 0);
+            assert!(
+                (size - expected).abs() < 0.01,
+                "a {width} px avatar gets a {size} px badge, expected {expected}"
+            );
+        }
+    }
+    #[test]
+    fn the_network_badge_disc_lets_the_avatar_show_through() {
+        for palette in [Palette::dark(), Palette::light()] {
+            // Positive control: the surface itself is opaque, so a lower alpha
+            // below comes from the badge fill and not from the palette.
+            assert_eq!(palette.surface.a(), 255);
+            let alpha = network_badge_fill(palette.surface).a();
+            assert!(
+                (140..=170).contains(&alpha),
+                "the disc has alpha {alpha}, expected about 60 percent"
+            );
+        }
     }
     #[test]
     fn avatar_tail_tip_is_one_third_above_bottom_for_any_avatar_rect() {
