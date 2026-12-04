@@ -8849,7 +8849,7 @@ fn source_reply_chip(
     let mut anchor = body;
     anchor.max.y = body.bottom().max(bottom);
     let rect = super::reply_tail::source_chain_geometry(anchor);
-    super::reply_tail::paint_source(ui.painter(), anchor, badge, view.palette.on_accent);
+    super::reply_tail::paint_source_stub(ui.painter(), body, badge);
     let id = bubble_id(&message.chat, &message.id);
     ui.ctx().data_mut(|d| {
         d.insert_temp(id.with("source-quote"), rect);
@@ -8871,6 +8871,10 @@ fn source_reply_chip(
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_ref())
     });
+    if response.hovered() || response.has_focus() {
+        // The chip, with its chain and chevron, appears only on hover or focus.
+        super::reply_tail::paint_source(ui.painter(), anchor, badge, view.palette.on_accent);
+    }
     theme::reveal_focus(&response);
     theme::focus_outline(ui, response.id, rect, 6.0);
     if response.clicked() {
@@ -8923,9 +8927,14 @@ fn quote_chip(
         return;
     }
     if quoted.is_some() {
-        super::reply_tail::paint_resting_stub(ui.painter(), body, message.from_me, connector);
+        // The stub carries the quoted sender's colour, like the link icon does.
+        super::reply_tail::paint_resting_stub(
+            ui.painter(),
+            body,
+            message.from_me,
+            ink.gamma_multiply(0.85),
+        );
     }
-    super::reply_tail::paint(ui.painter(), body, message.from_me, ink);
     ui.ctx().data_mut(|data| {
         data.insert_temp(bubble_id(&view.chat.id, &message.id).with("quote"), rect);
     });
@@ -8954,6 +8963,10 @@ fn quote_chip(
     let focused = response.has_focus();
     #[cfg(feature = "demo")]
     let focused = focused || crate::demo::chain_hover_shot(&message.id);
+    if response.hovered() || focused {
+        // The chain link icon appears only on hover or focus.
+        super::reply_tail::paint(ui.painter(), body, message.from_me, ink);
+    }
     if quoted.is_some() && (response.hovered() || focused) {
         if album_tail {
             ui.painter().line_segment(
