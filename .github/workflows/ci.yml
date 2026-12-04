@@ -204,9 +204,9 @@ jobs:
             scenes="$SELECTED_SCENES"
           fi
           if [ "$scenes" = baseline ]; then scenes=""; fi
-          # Two launches at a time: each one waits 8 s, so the gallery no
+          # Four launches at a time: each one waits 8 s, so the gallery no
           # longer runs them back to back. xargs fails if any scene fails.
-          [ -z "$scenes" ] || printf '%s\n' $scenes | xargs -n1 -P2 bash -c '
+          [ -z "$scenes" ] || printf '%s\n' $scenes | xargs -n1 -P4 bash -c '
             set -e
             page="$1"
             hover=()
@@ -284,9 +284,9 @@ jobs:
             scenes="$SELECTED_SCENES"
           fi
           if [ "$scenes" = baseline ]; then scenes=""; fi
-          # Two launches at a time: each one waits 8 s, so the gallery no
+          # Four launches at a time: each one waits 8 s, so the gallery no
           # longer runs them back to back. xargs fails if any scene fails.
-          [ -z "$scenes" ] || printf '%s\n' $scenes | xargs -n1 -P2 bash -c '
+          [ -z "$scenes" ] || printf '%s\n' $scenes | xargs -n1 -P4 bash -c '
             set -e
             page="$1"
             hover=()
