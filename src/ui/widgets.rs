@@ -368,8 +368,13 @@ pub fn paint_source_avatar(
 pub fn paint_network_badge(ui: &Ui, palette: &Palette, avatar: Rect, network: &str, slot: usize) {
     let (size, center) = network_badge_geometry(avatar, slot);
     let rect = Rect::from_center_size(center, Vec2::splat(size));
-    ui.painter()
-        .circle_filled(center, size * 0.58, palette.surface);
+    let variant = std::env::var("SOLMU_BADGE").unwrap_or_default();
+    let bg = if variant.contains('B') {
+        palette.surface.gamma_multiply(0.6)
+    } else {
+        palette.surface
+    };
+    ui.painter().circle_filled(center, size * 0.58, bg);
     // Network identity is carried by the shape, not several competing brand
     // colors on every avatar. Keep these subordinate to unread/active marks.
     theme::paint_network_mark(
@@ -383,7 +388,12 @@ pub fn paint_network_badge(ui: &Ui, palette: &Palette, avatar: Rect, network: &s
 
 /// Shared geometry keeps the overflow mark in the existing overlapping cluster.
 fn network_badge_geometry(avatar: Rect, slot: usize) -> (f32, egui::Pos2) {
-    let size = (avatar.width() * 0.38).clamp(14.0, 18.0);
+    let small = std::env::var("SOLMU_BADGE").is_ok_and(|v| v.contains('A'));
+    let size = if small {
+        (avatar.width() * 0.30).clamp(12.0, 15.0)
+    } else {
+        (avatar.width() * 0.38).clamp(14.0, 18.0)
+    };
     let shift = slot as f32 * size * 0.85;
     (
         size,
