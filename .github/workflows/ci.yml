@@ -28,7 +28,9 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name == 'schedule' && 'audit' || 'checks' }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A push to main saves the build cache that pull requests restore; a later
+  # push must not cancel that run before it saves. Pull requests still cancel.
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
