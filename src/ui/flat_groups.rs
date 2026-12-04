@@ -1470,12 +1470,15 @@ mod tests {
         assign(&mut app, &a);
         let ctx = egui::Context::default();
         app.attach(&ctx);
-        let mut output = ctx.run(
+        let mut output = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 800.0))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 800.0),
+                )),
                 ..Default::default()
             },
-            |ctx| dialogs(&mut app, ctx),
+            |ui| dialogs(&mut app, &ui.ctx().clone()),
         );
         output.textures_delta.clear();
         fn texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
