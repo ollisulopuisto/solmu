@@ -633,4 +633,34 @@ mod tests {
         }
         assert!(g.vertical.top() - g.reactions.bottom() >= SECTION_GAP);
     }
+
+    /// The grid is opened by hover, so one hand is on the pointer: its keys
+    /// are Option/Alt plus the digit, reachable with the other hand alone.
+    #[test]
+    fn grid_keys_are_option_plus_digit_and_nothing_else() {
+        let alt = egui::Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        assert_eq!(grid_key(egui::Key::Num1, alt), Some(0));
+        assert_eq!(grid_key(egui::Key::Num6, alt), Some(5));
+        assert_eq!(grid_key(egui::Key::Num9, alt), Some(8));
+        assert_eq!(
+            grid_key(egui::Key::Num1, egui::Modifiers::NONE),
+            None,
+            "a plain digit stays the reader's"
+        );
+        assert_eq!(
+            grid_key(egui::Key::Num1, egui::Modifiers::COMMAND),
+            None,
+            "Cmd+digit belongs to the favourites bar"
+        );
+        let alt_shift = egui::Modifiers {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(grid_key(egui::Key::Num1, alt_shift), None);
+        assert_eq!(GRID_KEYS[0].1, "\u{2325}1", "the cell label shows Option+1");
+    }
 }
