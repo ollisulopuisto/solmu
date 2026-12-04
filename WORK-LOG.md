@@ -2529,3 +2529,7 @@ test (the chip must sit 4 to 12 px inside the border, both directions).
 Assumption: "offset" means inset inwards, not pushed outside the border.
 Not verified: the look on a Mac, a narrow window with wrapped chips, a tail
 overlap on a received bubble at other text sizes.
+
+## 2026-12-04: Network badges smaller, translucent disc
+
+Owner picked "A + B" from test renders (synthetic demo content): the network mark on an avatar is `0.30 * avatar width`, clamped to 12-15 px (was `0.38`, 14-18 px), and its disc is the surface colour at about 60 percent alpha (was opaque). Tests first (CI log: ubuntu and macOS fail only the two new tests, on their own assertions), then the fix. The overflow plus mark shares the geometry and fill. The disappearing-messages badge keeps its own size on purpose (separate function, not part of the request). Not verified: contrast of the mark over a busy avatar (judged by eye, not measured), light theme before/after, other platforms' rendering.

@@ -383,12 +383,13 @@ pub fn paint_network_badge(ui: &Ui, palette: &Palette, avatar: Rect, network: &s
 
 /// The disc behind a network mark.
 fn network_badge_fill(surface: Color32) -> Color32 {
-    surface
+    // About 60 percent: the mark stays readable and the avatar shows through.
+    surface.gamma_multiply(0.6)
 }
 
 /// Shared geometry keeps the overflow mark in the existing overlapping cluster.
 fn network_badge_geometry(avatar: Rect, slot: usize) -> (f32, egui::Pos2) {
-    let size = (avatar.width() * 0.38).clamp(14.0, 18.0);
+    let size = (avatar.width() * 0.30).clamp(12.0, 15.0);
     let shift = slot as f32 * size * 0.85;
     (
         size,
