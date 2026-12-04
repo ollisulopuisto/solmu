@@ -1466,16 +1466,20 @@ mod tests {
         assign(&mut app, &a);
         let ctx = egui::Context::default();
         app.attach(&ctx);
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(800.0, 800.0),
-                )),
-                ..Default::default()
-            },
-            |ui| dialogs(&mut app, &ui.ctx().clone()),
-        );
+        // A window is sized on its first pass and painted on the next.
+        let mut output = egui::FullOutput::default();
+        for _ in 0..3 {
+            output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| dialogs(&mut app, &ui.ctx().clone()),
+            );
+        }
         output.textures_delta.clear();
         fn texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
             match shape {
