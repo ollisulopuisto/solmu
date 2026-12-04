@@ -25516,7 +25516,7 @@ mod tests {
             "send's centre is {} off the field's centre line",
             send.center().y - field_middle
         );
-        // Drafts now owns the left border; attach and emoji remain paired.
+        // Drafts owns the left end; attach and emoji remain paired.
         let rect = |stop| {
             let id = crate::ui::focus::stops(&ctx)
                 .into_iter()
@@ -25533,9 +25533,11 @@ mod tests {
             .unwrap();
         assert!(pill.contains_rect(drafts), "drafts stays inside composer");
         assert!(drafts.right() < plus.left(), "drafts precedes Attach");
+        // The icon keeps a small inset from the pill's rounded end instead of
+        // hugging the border (#645); it still belongs to the left end.
         assert!(
-            drafts.left() - pill.left() <= 6.0,
-            "drafts is at left border"
+            drafts.left() - pill.left() <= 10.0,
+            "drafts is at the left end"
         );
         let apart = emoji.center().x - plus.center().x;
         assert!(apart <= 32.0, "plus and emoji are {apart} apart");
