@@ -12841,7 +12841,7 @@ fn rich_body(
         );
         if laid.galley.rows.len() <= 25 {
             return rich_body_full(
-                ui, view, message, text, width, reserve, span, actions, laid, None,
+                ui, view, message, text, width, reserve, span, actions, laid, None, None,
             );
         }
         whole = Some(laid);
@@ -12933,6 +12933,8 @@ fn rich_body(
         actions,
         laid,
         (!expanded).then_some(height),
+        // The text after the laid-out prefix still belongs to the copy.
+        (!expanded && long.is_some()).then(|| &text[layout_text.len()..]),
     );
     let label = if expanded {
         crate::i18n::gettext(view.locale, "Show less").into_owned()
@@ -13022,6 +13024,7 @@ fn rich_body_full(
     actions: &mut Vec<Action>,
     laid: std::sync::Arc<markup::Text>,
     displayed_height: Option<f32>,
+    left_out: Option<&str>,
 ) -> Option<Rect> {
     let palette = view.palette;
     let rtl = crate::bidi::message_rtl(text);
@@ -13052,6 +13055,20 @@ fn rich_body_full(
             // the row matches against it and drops the inserted characters.
             row.broken = Some(broken.to_owned());
             row.inserted = laid.inserted().to_vec();
+        }
+        if let Some(rest) = left_out.filter(|rest| !rest.is_empty()) {
+            // Plain text of the whole message, cached: parsing is cheap next to
+            // a layout, but a 180 KB body should not be parsed every frame.
+            let key = bubble_id(&view.chat.id, &message.id).with(("copy-tail", text.len()));
+            let mentions = mentions_of(view, message);
+            let whole: String = ui.ctx().data_mut(|data| {
+                data.get_temp_mut_or_insert_with(key, || markup::plain(text, &mentions))
+                    .clone()
+            });
+            row.tail = match whole.strip_prefix(laid.unbroken_text()) {
+                Some(after) => after.to_owned(),
+                None => markup::plain(rest, &mentions),
+            };
         }
         copy_rows
             .lock()

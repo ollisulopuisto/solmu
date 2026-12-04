@@ -110,6 +110,10 @@ pub struct Row {
     /// Byte ranges in `broken` holding the balancer's inserted characters
     /// (a newline, or a hyphen and newline, per break), dropped from output.
     pub inserted: Vec<(usize, usize)>,
+    /// Plain text the layout left out after `body`: a collapsed long message
+    /// lays out only a prefix, but copying it still returns the whole message.
+    /// Added to any copy that reaches the end of the laid-out text.
+    pub tail: String,
 }
 
 impl Row {
@@ -141,6 +145,14 @@ impl Row {
     /// what the clipboard should carry. `start` is the segment's byte
     /// offset in the match text. Inserted ranges never cover placeholders.
     fn cleaned(&self, start: usize, segment: &str) -> String {
+        let mut out = self.cleaned_laid_out(start, segment);
+        if !self.tail.is_empty() && start + segment.len() >= self.match_text().len() {
+            out.push_str(&self.tail);
+        }
+        out
+    }
+
+    fn cleaned_laid_out(&self, start: usize, segment: &str) -> String {
         if self.inserted.is_empty() {
             return self.restored(start, segment);
         }
@@ -210,7 +222,9 @@ pub fn refine(copied: &str, rows: &[Row]) -> Option<String> {
     // Single-message selections need emoji restored and the balancer's
     // inserted hyphens and line breaks dropped.
     let needs_cleanup = copied.contains(crate::emoji::PLACEHOLDER)
-        || rows.iter().any(|row| !row.inserted.is_empty());
+        || rows
+            .iter()
+            .any(|row| !row.inserted.is_empty() || !row.tail.is_empty());
     if !needs_cleanup {
         return None;
     }
