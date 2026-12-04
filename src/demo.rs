@@ -18119,7 +18119,7 @@ mod tests {
             render(&mut app, &ctx);
             app.open_message_menu = Some("ada-reply".into());
             render(&mut app, &ctx);
-            let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+            let nodes = open_more(&mut app, &ctx);
             assert!(nodes.iter().any(|(label, _, _)| label == "Copy message ID"));
             for action in ["Select", "Forward"] {
                 assert_eq!(
@@ -18516,6 +18516,27 @@ mod tests {
         }
     }
 
+    /// The accessible nodes with the message menu's More submenu opened.
+    fn open_more(
+        app: &mut App,
+        ctx: &egui::Context,
+    ) -> Vec<(String, egui::accesskit::Role, egui::Pos2)> {
+        let nodes = accessible_nodes(app, ctx, Vec::new());
+        let (_, _, pos) = nodes
+            .into_iter()
+            .find(|(label, _, _)| label == "More…")
+            .expect("the menu has a More entry");
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        accessible_nodes(app, ctx, vec![egui::Event::PointerMoved(pos), press(true)]);
+        accessible_nodes(app, ctx, vec![press(false)]);
+        accessible_nodes(app, ctx, Vec::new())
+    }
+
     /// One frame with AccessKit on; returns (label, role, centre) per node.
     fn accessible_nodes(
         app: &mut App,
@@ -18572,23 +18593,30 @@ mod tests {
         app.attach(&ctx);
         render(&mut app, &ctx);
         let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
-        let y = |prefix: &str| {
+        // Exact labels, in the menu's own column: the chat list, the header
+        // and the bubbles carry labels that start the same way.
+        let column = nodes
+            .iter()
+            .find(|(label, _, _)| label == "Reply")
+            .map(|(_, _, pos)| pos.x)
+            .expect("the menu has a Reply entry");
+        let y = |label: &str| {
             nodes
                 .iter()
-                .find(|(label, _, _)| label.starts_with(prefix))
+                .find(|(found, _, pos)| found == label && (pos.x - column).abs() < 40.0)
                 .map(|(_, _, pos)| pos.y)
         };
+        // Translate locally needs a bridged account; the demo has none.
         let order = [
             "Reply",
             "Forward",
             "Quick Replies",
             "Save for later",
             "Star",
-            "React",
+            "React…",
             "Select",
             "Copy text",
-            "Translate locally",
-            "More",
+            "More…",
         ];
         let mut last = f32::MIN;
         for label in order {
@@ -18618,7 +18646,7 @@ mod tests {
         apply_flags(&mut app, Some("react-menu"));
         app.attach(&ctx);
         render(&mut app, &ctx);
-        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let nodes = open_more(&mut app, &ctx);
         let find = |prefix: &str| {
             nodes
                 .iter()
@@ -19019,7 +19047,7 @@ mod tests {
         app.attach(&ctx);
         app.backend.record_demo_commands();
         render(&mut app, &ctx);
-        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let nodes = open_more(&mut app, &ctx);
         let (_, _, pos) = nodes
             .into_iter()
             .find(|(label, _, _)| label == "Reload earlier messages")
