@@ -4642,6 +4642,25 @@ impl App {
             .collect()
     }
 
+    /// Whether the open chat is among the rows `visible_chats` returns: not
+    /// archived away, not filtered out by the list mode or the chat filter.
+    /// Cheaper than `visible_chats` (no sorting), for deciding once per frame
+    /// whether the pinned open-chat row has to be reserved space.
+    pub fn open_chat_is_listed(&self) -> bool {
+        let Some(open) = self.open_chat.as_ref() else {
+            return false;
+        };
+        let now = crate::util::now();
+        let mode_applies =
+            !self.show_archived && !self.locked_folder_open() && self.search.trim().is_empty();
+        self.matching_queue_chats(self.chat_filter)
+            .into_iter()
+            .any(|chat| {
+                &chat.id == open
+                    && (!mode_applies || self.mode_matches_at(chat, self.list_mode, now))
+            })
+    }
+
     /// Visible list, with pins first then parked drafts. Favorites retain phone order.
     pub fn visible_chats(&self) -> Vec<&Chat> {
         let mut chats = self.matching_queue_chats(self.chat_filter);
