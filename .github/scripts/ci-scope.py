@@ -17,6 +17,7 @@ import subprocess
 FULL_TRIGGER = {'.github/workflows/ci.yml', '.github/scripts/ci-scope.py',
                 '.github/scripts/test-ci-scope.py', '.github/scripts/test-ci-workflows.py',
                 '.github/scripts/scene-map.json', '.github/scripts/test-scene-map.py',
+                '.github/scripts/macos-gallery.sh',
                 '.github/scripts/install-ubuntu-build-deps.py',
                 '.github/scripts/test-install-ubuntu-build-deps.py'}
 
@@ -103,9 +104,14 @@ def scene_map_errors(root=ROOT, registry=None, check_contracts=False):
         errors.append('Unreviewed or stale scene mapping')
     if not scenes or len(scenes) != len(set(scenes)):
         errors.append('Empty or duplicate scene registry')
-    workflow = (root / '.github/workflows/ci.yml').read_text()
-    if workflow.count('python3 .github/scripts/ci-scope.py --gallery') != 2:
-        errors.append('Both workflow galleries must load the scene registry')
+    # Every gallery job runs the one shared script, which loads the registry.
+    gallery = (root / '.github/scripts/macos-gallery.sh').read_text()
+    if gallery.count('python3 .github/scripts/ci-scope.py --gallery') != 1:
+        errors.append('The shared gallery script must load the scene registry')
+    for name in ['ci.yml', 'release.yml']:
+        workflow = (root / '.github/workflows' / name).read_text()
+        if 'bash .github/scripts/macos-gallery.sh' not in workflow:
+            errors.append('Every gallery job must run the shared gallery script: ' + name)
     for path, entry in registry['modules'].items():
         coverage = entry['coverage']
         if not entry.get('reason'):
