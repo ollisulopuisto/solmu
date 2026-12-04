@@ -37561,6 +37561,39 @@ mod snapshot_view_tests {
     }
 
     #[test]
+    fn unlinking_from_the_lock_screen_removes_the_stored_snapshot_once_logged_out() {
+        let (mut app, _root) = app();
+        app.app_lock = crate::app_lock::AppLock::new(true);
+        recorded(&mut app);
+        let ctx = egui::Context::default();
+        app.apply(Action::UnlinkLockedApp, &ctx);
+        let commands = app.backend.take_demo_commands();
+        // Positive control: the recorder sees the unlink, so its silence about
+        // the snapshot means something.
+        assert!(
+            commands
+                .iter()
+                .any(|command| matches!(command, crate::backend::Command::Unlink)),
+            "the unlink was recorded: {} commands",
+            commands.len()
+        );
+        assert!(
+            !commands
+                .iter()
+                .any(|command| matches!(command, crate::backend::Command::ClearSnapshot)),
+            "nothing is cleared before the logout is confirmed"
+        );
+        app.handle_link(crate::backend::LinkStatus::LoggedOut, true);
+        assert!(
+            app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|command| matches!(command, crate::backend::Command::ClearSnapshot)),
+            "the stored copy goes with the confirmed logout"
+        );
+    }
+
+    #[test]
     fn text_sent_from_the_saved_view_is_handed_to_the_backend_queue() {
         let (mut app, _root) = app();
         let snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
