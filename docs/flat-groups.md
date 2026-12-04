@@ -1,4 +1,4 @@
-# Chat list modes and local groups
+# Chat list modes and sidebar sections
 
 All is the full list, latest activity first. Unread lists every chat with
 something unread, muted chats included. Needs me includes unread chats and the
@@ -10,13 +10,13 @@ mark, and clearing Deal with later clears both old marks.
 
 Every mode uses static section headers. Headers do not collapse or filter the
 list. Other is always last. Each chat has one home. Old settings with several
-memberships display the first saved group only until reassigned. Assign groups
+memberships display the first saved section only until reassigned. Assign section
 uses a single choice; dragging to a header moves the chat and all its linked
-source identities. Deleting a group deletes no chat or history.
+source identities. Deleting a section deletes no chat or history.
 
 Membership stays in local settings and is keyed by local account, backend
 origin, bridge account and chat. It does not change remote labels or folders.
-At most 100 groups are kept, with names up to 80 characters.
+At most 100 sections are kept, with names up to 80 characters.
 
 Mute offers next 08:00 local time or forever. Beeper's bridge supports only a
 boolean mute, so timed mute is explicitly local to Solmu. It clears an old
@@ -42,10 +42,10 @@ picking a mode clears all extra scope. These controls are no longer in the list.
 
 ## Layout and kept chats
 
-Each mode shows the group sections or one flat list (Cmd+G switches the current
+Each mode shows the sections or one flat list (Cmd+G switches the current
 mode; the choice is kept per mode in the account settings, and no entry means
 sections). A flat list has no headings (no Pinned or Other chats labels either; Archived keeps its own): each row of a grouped chat ends in
-` · Group name`, and the keyboard steps through the list in its on-screen order.
+` · Section name`, and the keyboard steps through the list in its on-screen order.
 Search results and Archived are unchanged.
 
 A chat opened from the list, or stepped to with the keyboard, in Unread, Unread
@@ -62,14 +62,14 @@ full Linux/Nix CI gate passed for bcefc08.
 
 
 The chat-list modes are **Recent**, **Unread**, and **Needs me**. Recent contains
-all chats in the current scope, newest activity first within each group (or
+all chats in the current scope, newest activity first within each section (or
 globally in flat layout), with no age limit. Unread includes muted chats; Needs
 me includes unread or manually marked-for-later chats but excludes muted ones.
 Old Unread 7d settings migrate to Recent. Cmd+D cycles these three modes.
 
-The **+** beside the Groups heading opens **New local group**. Enter a name and
+The **+** beside the section heading opens **New section**. Enter a name and
 press Create or Enter; Cancel, Escape, or clicking outside dismisses it without
-creating a group. The field is not part of the scrolling list and works in both
+creating a section. The field is not part of the scrolling list and works in both
 grouped and flat layouts. This creates a local sidebar section, never a new
 backend group conversation.
 
@@ -82,4 +82,4 @@ before and after in dark appearance. Tap an image to inspect its full size.
 The captures use the synthetic demo fixture, never private chats. Screenshots
 are hosted outside the repository, following its no-capture-assets rule.
 
-The list header uses a Group by section switch and a separate + for local group creation. The switch and Cmd+G (Ctrl+G outside macOS) share the same per-mode setting. Its shortcut is shown only in the hover tooltip; the extra mode explainer line is removed.
+The list header uses a Group by section switch and a separate + for creating a section. The switch and Cmd+G (Ctrl+G outside macOS) share the same per-mode setting. Its shortcut is shown only in the hover tooltip; the extra mode explainer line is removed.

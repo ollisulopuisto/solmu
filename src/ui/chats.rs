@@ -5390,7 +5390,7 @@ mod context_menu_key_tests {
                 .unwrap_or_else(|| panic!("{label} missing from {texts:?}"))
         };
         assert!(
-            at("Assign groups") < at("Mark as unread"),
+            at("Assign section") < at("Mark as unread"),
             "the section list opens the first group: {texts:?}"
         );
         assert!(
@@ -5445,8 +5445,8 @@ mod context_menu_key_tests {
             "Info opens the header menu: {texts:?}"
         );
         assert!(
-            at("Select messages") < at("Assign groups")
-                && at("Assign groups") < at("Add to favorites"),
+            at("Select messages") < at("Assign section")
+                && at("Assign section") < at("Add to favorites"),
             "the section list follows the chat-view items: {texts:?}"
         );
         assert!(

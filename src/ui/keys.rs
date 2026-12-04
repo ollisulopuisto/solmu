@@ -1585,14 +1585,14 @@ const GROUP_CYCLE: Shortcut = Shortcut {
     id: "group-cycle",
     keys: &[(Modifiers::ALT, Key::Tab), (ALT_SHIFT, Key::Tab)],
     label: Some("Alt+Tab / Alt+Shift+Tab"),
-    description: Some("Jump to the next group in the sidebar (Shift: previous)"),
+    description: Some("Jump to the next section in the sidebar (Shift: previous)"),
     menu: None,
 };
 const FOLD_TOGGLE: Shortcut = Shortcut {
     id: "fold-toggle",
     keys: &[(COMMAND_SHIFT, Key::G)],
     label: Some("Ctrl+Shift+G"),
-    description: Some("Collapse all groups in the sidebar (again: expand)"),
+    description: Some("Collapse all sections in the sidebar (again: expand)"),
     menu: None,
 };
 const RAIL_CHATS: Shortcut = Shortcut {
@@ -1667,10 +1667,10 @@ const LIST_LAYOUT: Shortcut = Shortcut {
     id: "list-layout",
     keys: &[(Modifiers::COMMAND, Key::G)],
     label: Some("Ctrl+G"),
-    description: Some("Show the chat list as group sections or as one flat list"),
+    description: Some("Show the chat list as sections or as one flat list"),
     menu: Some(MenuItem {
         id: "view-layout",
-        text: "Group Sections or Flat List",
+        text: "Sections or Flat List",
         accelerator: "Super+KeyG",
     }),
 };
@@ -2437,11 +2437,11 @@ mod tests {
             ("Ctrl+\u{2191}", "Jump to the oldest loaded message"),
             (
                 "Alt+Tab / Alt+Shift+Tab",
-                "Jump to the next group in the sidebar (Shift: previous)",
+                "Jump to the next section in the sidebar (Shift: previous)",
             ),
             (
                 "Ctrl+Shift+G",
-                "Collapse all groups in the sidebar (again: expand)",
+                "Collapse all sections in the sidebar (again: expand)",
             ),
             ("Alt+\u{2191} / Alt+\u{2193}", "Previous / next chat"),
             ("Ctrl+Shift+[ / ]", "Previous / next chat, as in WhatsApp"),
@@ -2493,7 +2493,7 @@ mod tests {
             ),
             (
                 "Ctrl+G",
-                "Show the chat list as group sections or as one flat list",
+                "Show the chat list as sections or as one flat list",
             ),
             ("Ctrl+Shift+B", "Open or close Bookmarks"),
             ("Ctrl+Alt+I", "Show or hide the info sidebar"),

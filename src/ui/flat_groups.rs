@@ -328,11 +328,11 @@ pub fn section_chip_label(app: &App, chat: &Chat) -> String {
     crate::i18n::gettext(app.locale, "Section: {name}").replace("{name}", &name)
 }
 
-/// The chat menu's "Assign groups" submenu: every group at once, one click to
+/// The chat menu's "Assign section" submenu: every group at once, one click to
 /// pick (it opens on hover). A chat has one home group, so this replaces the
 /// current one; "Other" removes it. Same effect as the assign window.
 pub fn assign_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
-    let label = crate::i18n::gettext(app.locale, "Assign groups");
+    let label = crate::i18n::gettext(app.locale, "Assign section");
     assign_menu_labeled(app, ui, chat, &label);
 }
 
@@ -363,10 +363,7 @@ pub fn assign_menu_labeled(app: &mut App, ui: &mut egui::Ui, chat: &Chat, label:
             }
         }
         if groups.is_empty() {
-            ui.label(crate::i18n::gettext(
-                locale,
-                "Create a group in the Groups list first.",
-            ));
+            ui.label(crate::i18n::gettext(locale, "Create a section first."));
         } else {
             ui.separator();
         }
@@ -503,12 +500,14 @@ const EXPANDER_H: f32 = 28.0;
 /// fold it back to the unread rows.
 fn expander_row(app: &mut App, ui: &mut egui::Ui, section: &Section) {
     let label = match section.expander {
-        Some(Expander::ShowAll) => crate::i18n::gettext(app.locale, "Show all {count} in {group}")
-            .replace("{count}", &section.all.len().to_string())
-            .replace("{group}", &section.name),
+        Some(Expander::ShowAll) => {
+            crate::i18n::gettext(app.locale, "Show all {count} in {section}")
+                .replace("{count}", &section.all.len().to_string())
+                .replace("{section}", &section.name)
+        }
         Some(Expander::UnreadOnly) => {
-            crate::i18n::gettext(app.locale, "Show unread only in {group}")
-                .replace("{group}", &section.name)
+            crate::i18n::gettext(app.locale, "Show unread only in {section}")
+                .replace("{section}", &section.name)
         }
         None => return,
     };
@@ -744,14 +743,14 @@ fn fold_all(app: &mut App, groups: &[crate::flat_groups::Group], fold: bool) {
 /// the same as the entry that applies.
 fn fold_menu(app: &mut App, ui: &mut egui::Ui, groups: &[crate::flat_groups::Group]) {
     if ui
-        .button(crate::i18n::gettext(app.locale, "Collapse all groups"))
+        .button(crate::i18n::gettext(app.locale, "Collapse all sections"))
         .clicked()
     {
         fold_all(app, groups, true);
         ui.close();
     }
     if ui
-        .button(crate::i18n::gettext(app.locale, "Expand all groups"))
+        .button(crate::i18n::gettext(app.locale, "Expand all sections"))
         .clicked()
     {
         fold_all(app, groups, false);
@@ -787,7 +786,7 @@ pub fn controls(app: &mut App, ui: &mut egui::Ui) {
                         18.0,
                         app.palette.secondary,
                         app.palette.text,
-                        &crate::i18n::gettext(app.locale, "New local group"),
+                        &crate::i18n::gettext(app.locale, "New section"),
                     )
                 })
                 .inner
@@ -805,11 +804,11 @@ pub fn controls(app: &mut App, ui: &mut egui::Ui) {
                 .show(|ui| {
                     // TextEdit may consume Escape; capture it before the field.
                     let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                    ui.label(crate::i18n::gettext(app.locale, "New local group"));
+                    ui.label(crate::i18n::gettext(app.locale, "New section"));
                     let name = ui.add(
                         egui::TextEdit::singleline(&mut app.flat_group_ui.name)
                             .id(egui::Id::new("new-local-group-name"))
-                            .hint_text(crate::i18n::gettext(app.locale, "Group name"))
+                            .hint_text(crate::i18n::gettext(app.locale, "Section name"))
                             .char_limit(80)
                             .desired_width(200.0),
                     );
@@ -1129,10 +1128,10 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
             response.context_menu(|ui| {
                 ui.label(crate::i18n::gettext(
                     app.locale,
-                    "Deleting a group never deletes chats or messages.",
+                    "Deleting a section never deletes chats or messages.",
                 ));
                 if ui
-                    .button(crate::i18n::gettext(app.locale, "Delete group"))
+                    .button(crate::i18n::gettext(app.locale, "Delete section"))
                     .clicked()
                 {
                     app.settings.flat_groups.delete(id);
@@ -1225,10 +1224,10 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
     let mut apply = false;
     egui::Modal::new(egui::Id::new("assign-flat-groups")).show(ctx, |ui| {
         ui.set_width(360.0);
-        ui.heading(crate::i18n::gettext(app.locale, "Assign groups"));
+        ui.heading(crate::i18n::gettext(app.locale, "Assign section"));
         ui.label(crate::i18n::gettext(
             app.locale,
-            "Choose one group. Chat history stays where it is.",
+            "Choose one section. Chat history stays where it is.",
         ));
         let mut home = selected.first().copied();
         ui.radio_value(&mut home, None, crate::i18n::gettext(app.locale, "Other"));
@@ -1237,10 +1236,7 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
         }
         selected = home.into_iter().collect();
         if app.settings.flat_groups.items.is_empty() {
-            ui.label(crate::i18n::gettext(
-                app.locale,
-                "Create a group in the Groups list first.",
-            ));
+            ui.label(crate::i18n::gettext(app.locale, "Create a section first."));
         }
         ui.horizontal(|ui| {
             apply = ui
@@ -1460,6 +1456,59 @@ mod tests {
         });
         app.chats = vec![a.clone(), b.clone()];
         (app, root, a, b)
+    }
+
+    /// The assign dialog speaks of sections, like the chip and the switch
+    /// (#615): one word for the sidebar groupings.
+    #[test]
+    fn the_assign_dialog_calls_the_groupings_sections() {
+        let (mut app, _root, a, _b) = linked_pair();
+        assign(&mut app, &a);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        // A window is sized on its first pass and painted on the next.
+        let mut output = egui::FullOutput::default();
+        for _ in 0..3 {
+            let mut pass = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| dialogs(&mut app, &ui.ctx().clone()),
+            );
+            // Every pass carries texture deltas that must be handled before
+            // the output is dropped.
+            pass.textures_delta.clear();
+            output = pass;
+        }
+        fn texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::epaint::Shape::Vec(inner) => inner.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let mut painted = Vec::new();
+        for clipped in &output.shapes {
+            texts(&clipped.shape, &mut painted);
+        }
+        for expected in [
+            "Assign section",
+            "Choose one section",
+            "Create a section first.",
+        ] {
+            assert!(
+                painted.iter().any(|text| text.contains(expected)),
+                "{expected:?} missing from {painted:?}"
+            );
+        }
+        assert!(
+            !painted.iter().any(|text| text.contains("Assign group")),
+            "the old label is gone: {painted:?}"
+        );
     }
 
     #[test]
