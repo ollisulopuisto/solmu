@@ -1962,6 +1962,15 @@ fn open_row_pinned(_was_pinned: bool, _row: Option<Rect>, _pane: Rect) -> bool {
     false
 }
 
+/// How far the list's content must scroll when the pinned row appears or goes
+/// away, so the rows stay where they are on screen instead of the bottom
+/// row falling out of view (and a focused one losing its focus). Scrolling
+/// content up is a negative delta in egui's convention.
+#[allow(dead_code)] // placeholder until the fix commit wires it in
+fn pin_scroll_delta(_was_pinned: bool, _pinned: bool) -> f32 {
+    0.0
+}
+
 fn pinned_open_chat(app: &mut App, ui: &mut egui::Ui, pane: Rect) {
     if !pin_applies(app) {
         return;
@@ -5404,6 +5413,14 @@ mod context_menu_key_tests {
             .filter_map(|id| ctx.data(|data| data.get_temp::<Rect>(chat_row_id(id))))
             .map(|rect| rect.top())
             .fold(f32::INFINITY, f32::min)
+    }
+
+    #[test]
+    fn the_list_scrolls_by_the_pins_height_when_the_pin_comes_and_goes() {
+        assert_eq!(pin_scroll_delta(false, true), -PINNED_ROW_HEIGHT);
+        assert_eq!(pin_scroll_delta(true, false), PINNED_ROW_HEIGHT);
+        assert_eq!(pin_scroll_delta(true, true), 0.0);
+        assert_eq!(pin_scroll_delta(false, false), 0.0);
     }
 
     #[test]
