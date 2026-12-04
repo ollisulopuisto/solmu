@@ -25172,12 +25172,13 @@ mod tests {
         let ctx = egui::Context::default();
         app.attach(&ctx);
         let chat = app.open_chat.clone().unwrap();
-        app.draft_states.entry(chat.clone()).or_default().shelf = vec![crate::draft_state::Parked {
-            id: 1,
-            text: "A synthetic retained draft".into(),
-            auto: true,
-            seen: true,
-        }];
+        app.draft_states.entry(chat.clone()).or_default().shelf =
+            vec![crate::draft_state::Parked {
+                id: 1,
+                text: "A synthetic retained draft".into(),
+                auto: true,
+                seen: true,
+            }];
         app.composer = "A synthetic composer text".into();
         for _ in 0..4 {
             frame_sized(&mut app, &ctx, 780.0, Vec::new());
@@ -25201,14 +25202,33 @@ mod tests {
         // The icon is 22 points wide, drawn 13 points from the button's left.
         let icon_left = button.left() + 13.0 - 11.0;
         let inset = icon_left - pill.left();
-        let gap = attach.left() - (button.left() + 13.0 + 11.0);
+        let emoji = ctx
+            .read_response(
+                crate::ui::focus::stops(&ctx)
+                    .into_iter()
+                    .find(|(found, _)| *found == Stop::Emoji)
+                    .map(|(_, id)| id)
+                    .expect("emoji is drawn"),
+            )
+            .unwrap()
+            .rect;
+        // Glyphs are 22 points wide, centred in their controls: the gap the
+        // Drafts icon leaves before the attach icon follows the rhythm the
+        // other icons keep between each other (attach to emoji), plus a little.
+        let glyph_gap = |left: egui::Rect, right: egui::Rect| {
+            (right.left() + (right.width() - 22.0) / 2.0)
+                - (left.right() - (left.width() - 22.0) / 2.0)
+        };
+        let drafts_gap =
+            (attach.left() + (attach.width() - 22.0) / 2.0) - (button.left() + 13.0 + 11.0);
+        let rhythm = glyph_gap(attach, emoji);
         assert!(
             inset >= 8.0,
             "the Drafts icon is inset {inset} from the pill edge: pill {pill:?}, button {button:?}"
         );
         assert!(
-            gap <= 8.0,
-            "the Drafts icon sits {gap} before attach: button {button:?}, attach {attach:?}"
+            drafts_gap <= rhythm + 8.0,
+            "the Drafts icon sits {drafts_gap} before attach, the other icons {rhythm} apart: button {button:?}, attach {attach:?}"
         );
     }
 
