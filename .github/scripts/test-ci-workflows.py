@@ -241,7 +241,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn('needs.mac-test.result', text)
         self.assertEqual(text.count('save-on-pull-request: true'), 3)
         self.assertEqual(text.count('SELECTED_SCENES: ${{ needs.changes.outputs.scenes }}'), 2)
-        self.assertEqual(text.count("printf '%s\\n' $scenes | xargs -n1 -P2 bash -c"), 2)
+        self.assertEqual(text.count("printf '%s\\n' $scenes | xargs -n1 -P4 bash -c"), 2)
         self.assertIn('"$SELECTED_SCENES" != full', text)
         self.assertIn('!cancelled() && !failure()', text)
 
@@ -310,6 +310,15 @@ class WorkflowTests(unittest.TestCase):
                     # Anything else is still refused.
                     for bad in ['v26.11.19', 'v26.11.19-rc.1', 'v26.11.18-beta.1', 'v26.11.18-rc', 'v26.11.18rc.1', 'v26.11.18-']:
                         self.assertFalse(passes(script, bad), f'{bad} must be refused')
+
+    def test_screenshot_gallery_runs_four_launches_at_a_time(self):
+        text = workflow('ci.yml')
+        # Both macOS gallery loops (the merge-gate job and the test matrix).
+        # Each launch waits 8 seconds, so the width sets the gallery's time.
+        self.assertEqual(text.count('xargs -n1 -P4 bash -c'), 2, 'gallery launches four at a time')
+        self.assertNotIn('xargs -n1 -P2 bash -c', text)
+        # Positive control: the loops are still found by their launch line.
+        self.assertEqual(text.count('--demo-shot-delay 8000'), 6)
 
     def test_main_pushes_are_not_cancelled_before_they_save_the_build_cache(self):
         text = workflow('ci.yml')

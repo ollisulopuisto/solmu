@@ -2553,7 +2553,13 @@ A pasted 180 KB message made the chat lag because the collapse decided after lay
 ## 2026-12-04: Section rename (#615): assign-dialog test fixed
 
 The assign-dialog test (`the_assign_dialog_calls_the_groupings_sections`) kept only the last of three paint passes and dropped the earlier outputs with their texture deltas unapplied, which panics in egui; and its last assertion checked that "Assign section" was absent right after requiring it. Each pass now clears its deltas, and the old-label check looks for "Assign group". Not verified: how the new wording looks on a Mac.
+## 2026-12-04: macOS screenshot gallery runs four launches at a time
+
+The gallery has 97 scenes and every launch waits 8 s (`--demo-shot-delay 8000`), so two at a time is about 390 s of waiting in the macOS smoke test. Both loops in `ci.yml` now use `xargs -n1 -P4`. Test first (CI log of the test-only head: only the new test failed, on its own assertion). Not verified: stability of four parallel launches on the macOS runner (a flaky scene would show as a failed capture) and the time actually saved. Workflow change: needs the owner's yes before merge.
 
 ## 2026-12-04: CI no longer cancels a push run before it saves the build cache
 
 `cancel-in-progress` was `true` for every event, so each merge to main cancelled the previous main run before its post-step saved the mbx cache. Evidence from logs: two main runs at 09:25 were cancelled, the first successful save was about 11:07, and a PR job that then restored it ran `Tests (default features)` in 333 s instead of about 1200 s. Now only non-push events cancel (`github.event_name != 'push'`). Test first (CI log of the test-only head: only the new test failed, on its own assertion). Not verified: that main runs then finish and save more often (needs a few merges), and how GitHub queues consecutive pushes (one running, one pending). Workflow change: needs the owner's yes before merge.
+
+## 2026-12-04 Devin review removed from the merge gate (AGENTS.md)
+The owner no longer has access to Devin and asked for the gate to go. `AGENTS.md` now says a PR merges when the required CI checks are green on the current head and the owner has said so for that PR. Old mentions in `CHECKPOINT.md` and this log are history and stay. One code comment (`src/markup.rs`, "Devin finding on db154ed") is also history and was not touched. Not done: other repositories (this session may only touch ollisulopuisto/solmu), and no branch protection or workflow referenced Devin in this repo (grep found none).

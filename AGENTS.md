@@ -56,10 +56,10 @@ Test failures observed on unrelated diffs:
   fails on your PR, check whether main fails the same way and report that
   evidence instead of patching around it.
 
-Merge gate: a PR merges only when Devin review shows no open findings on the
-current head and the required CI checks are green (owner's standing rule). If
-Devin has not reviewed the current head, wait for it instead of merging on CI
-alone.
+Merge gate: a PR merges only when the required CI checks are green on the
+current head and the owner has said so for that PR (owner's standing rule).
+Devin review is no longer part of the gate: the owner has no access to it, so
+do not wait for it or cite it.
 
 Loop guard: if the same check fails twice with the same error, stop. Report
 the command, the error and what you tried instead of retrying a third time or
