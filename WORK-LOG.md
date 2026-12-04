@@ -2534,6 +2534,10 @@ Assumption: "offset" means inset inwards, not pushed outside the border.
 Not verified: the look on a Mac, a narrow window with wrapped chips, a tail
 overlap on a received bubble at other text sizes.
 
+## 2026-12-04: Network badges smaller, translucent disc
+
+Owner picked "A + B" from test renders (synthetic demo content): the network mark on an avatar is `0.30 * avatar width`, clamped to 12-15 px (was `0.38`, 14-18 px), and its disc is the surface colour at about 60 percent alpha (was opaque). Tests first (CI log: ubuntu and macOS fail only the two new tests, on their own assertions), then the fix. The overflow plus mark shares the geometry and fill. The disappearing-messages badge keeps its own size on purpose (separate function, not part of the request). Not verified: contrast of the mark over a busy avatar (judged by eye, not measured), light theme before/after, other platforms' rendering.
+
 ## 2026-12-04 Long collapsed messages lay out a bounded prefix (#609)
 
 A pasted 180 KB message made the chat lag because the collapse decided after laying out and hashing the whole text every frame. A body over 16,000 bytes now lays out only its first 60 lines (or 8,000 bytes, cut at a line or character boundary) while it is collapsed. The label count adds the lines left out. Show more lays out the full text. The expansion key of such a body samples the text (length plus three 4 KB windows) instead of hashing all of it, so an edit that keeps the length and the sampled windows would keep the body expanded. Ordinary bodies are unchanged. Three tests failed on ubuntu CI on their own assertions before the change (PR #612). Not verified: real frame time on a Mac with a 180 KB paste, macOS CI, Show more on a real long message, and that a drag-selection or multi-message copy of a collapsed long message copies only the laid-out part until it is expanded (the transcript row is registered from the laid-out text). cargo check and cargo test cannot run in this session, so CI only.
