@@ -311,6 +311,17 @@ class WorkflowTests(unittest.TestCase):
                     for bad in ['v26.11.19', 'v26.11.19-rc.1', 'v26.11.18-beta.1', 'v26.11.18-rc', 'v26.11.18rc.1', 'v26.11.18-']:
                         self.assertFalse(passes(script, bad), f'{bad} must be refused')
 
+    def test_main_pushes_are_not_cancelled_before_they_save_the_build_cache(self):
+        text = workflow('ci.yml')
+        line = next(l.strip() for l in text.splitlines() if l.strip().startswith('cancel-in-progress:'))
+        # Positive control: the line is the concurrency setting, not another key.
+        self.assertIn('ci-${{ github.workflow }}', text.split('cancel-in-progress:', 1)[0].rsplit('concurrency:', 1)[1])
+        # A push to main saves the cache that pull requests restore. A later
+        # push must not cancel it first, or the cache is never written and
+        # every pull request builds cold.
+        self.assertIn('github.event_name', line, f'cancellation must depend on the event: {line}')
+        self.assertIn("'push'", line, f'pushes must not be cancelled: {line}')
+
 
 if __name__ == '__main__':
     unittest.main()
