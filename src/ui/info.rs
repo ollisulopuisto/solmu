@@ -2438,10 +2438,14 @@ mod section_control_tests {
         let count = |texts: &[String]| {
             texts
                 .iter()
-                .filter(|text| text.starts_with("Group: "))
+                .filter(|text| text.starts_with("Section: "))
                 .count()
         };
         // Header chip plus the Info panel button.
-        assert_eq!(count(&open), 2, "Group control on both surfaces: {open:?}");
+        assert_eq!(
+            count(&open),
+            2,
+            "Section control on both surfaces: {open:?}"
+        );
     }
 }

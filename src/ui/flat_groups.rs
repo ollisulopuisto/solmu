@@ -1462,6 +1462,49 @@ mod tests {
         (app, root, a, b)
     }
 
+    /// The assign dialog speaks of sections, like the chip and the switch
+    /// (#615): one word for the sidebar groupings.
+    #[test]
+    fn the_assign_dialog_calls_the_groupings_sections() {
+        let (mut app, _root, a, _b) = linked_pair();
+        assign(&mut app, &a);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 800.0))),
+                ..Default::default()
+            },
+            |ctx| dialogs(&mut app, ctx),
+        );
+        output.textures_delta.clear();
+        fn texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::epaint::Shape::Vec(inner) => inner.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let mut painted = Vec::new();
+        for clipped in &output.shapes {
+            texts(&clipped.shape, &mut painted);
+        }
+        for expected in [
+            "Assign section",
+            "Choose one section",
+            "Create a section first.",
+        ] {
+            assert!(
+                painted.iter().any(|text| text.contains(expected)),
+                "{expected:?} missing from {painted:?}"
+            );
+        }
+        assert!(
+            !painted.iter().any(|text| text.contains("Assign groups")),
+            "the old label is gone: {painted:?}"
+        );
+    }
+
     #[test]
     fn menu_choice_moves_a_chat_and_its_alias_between_groups() {
         let (mut app, _root, a, b) = linked_pair();
@@ -1481,14 +1524,14 @@ mod tests {
     fn section_chip_label_names_the_home_group_or_other() {
         let (mut app, _root, a, b) = linked_pair();
         // Ungrouped chats read "Other".
-        assert_eq!(section_chip_label(&app, &a), "Group: Other");
+        assert_eq!(section_chip_label(&app, &a), "Section: Other");
         let work = app.settings.flat_groups.create("Work").unwrap();
         set_home(&mut app, &a, Some(work));
-        assert_eq!(section_chip_label(&app, &a), "Group: Work");
+        assert_eq!(section_chip_label(&app, &a), "Section: Work");
         // The linked alias shares the home, as the menu does.
-        assert_eq!(section_chip_label(&app, &b), "Group: Work");
+        assert_eq!(section_chip_label(&app, &b), "Section: Work");
         set_home(&mut app, &a, None);
-        assert_eq!(section_chip_label(&app, &b), "Group: Other");
+        assert_eq!(section_chip_label(&app, &b), "Section: Other");
     }
 
     #[test]

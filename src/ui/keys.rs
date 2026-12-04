@@ -2437,11 +2437,11 @@ mod tests {
             ("Ctrl+\u{2191}", "Jump to the oldest loaded message"),
             (
                 "Alt+Tab / Alt+Shift+Tab",
-                "Jump to the next group in the sidebar (Shift: previous)",
+                "Jump to the next section in the sidebar (Shift: previous)",
             ),
             (
                 "Ctrl+Shift+G",
-                "Collapse all groups in the sidebar (again: expand)",
+                "Collapse all sections in the sidebar (again: expand)",
             ),
             ("Alt+\u{2191} / Alt+\u{2193}", "Previous / next chat"),
             ("Ctrl+Shift+[ / ]", "Previous / next chat, as in WhatsApp"),
@@ -2491,7 +2491,10 @@ mod tests {
                 "Ctrl+D",
                 "Switch the chat list between Recent, Unread and Needs me",
             ),
-            ("Ctrl+G", "Show the chat list as groups or as one flat list"),
+            (
+                "Ctrl+G",
+                "Show the chat list as sections or as one flat list",
+            ),
             ("Ctrl+Shift+B", "Open or close Bookmarks"),
             ("Ctrl+Alt+I", "Show or hide the info sidebar"),
             (
