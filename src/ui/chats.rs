@@ -5363,6 +5363,55 @@ mod context_menu_key_tests {
         );
     }
 
+    /// The top of the highest chat row the list pane painted, in a window tall
+    /// enough to hold every row. Rows that were not painted keep the rect of
+    /// an earlier pass, so the stored rects are cleared first.
+    fn first_row_top(app: &mut App, ctx: &egui::Context) -> f32 {
+        let ids: Vec<_> = app.chats.iter().map(|chat| chat.id.clone()).collect();
+        ctx.data_mut(|data| {
+            for id in &ids {
+                data.remove::<Rect>(chat_row_id(id));
+            }
+        });
+        let _ = pane_texts(app, ctx);
+        ids.iter()
+            .filter_map(|id| ctx.data(|data| data.get_temp::<Rect>(chat_row_id(id))))
+            .map(|rect| rect.top())
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    #[test]
+    fn the_pinned_open_chat_does_not_cover_the_first_listed_row() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        crate::demo::populate(&mut app);
+        let open = app.open_chat.clone().unwrap();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        // Positive control: with the open chat listed there is no pin, and
+        // the list starts above where a 44 px pin would end, so a pin that
+        // reserved no space would cover it.
+        let unpinned = first_row_top(&mut app, &ctx);
+        assert!(
+            unpinned < 44.0,
+            "without a pin the first row starts near the top: {unpinned}"
+        );
+        // Archived chats leave the list, but the open chat stays pinned.
+        app.chats
+            .iter_mut()
+            .find(|chat| chat.id == open)
+            .unwrap()
+            .archived = true;
+        let pinned = first_row_top(&mut app, &ctx);
+        assert!(
+            pinned >= 44.0,
+            "the pin covers the first listed row: first row top {pinned}, pin bottom 44"
+        );
+    }
+
     #[test]
     fn context_menu_orders_sections_first_and_destructive_actions_last() {
         let root = tempfile::tempdir().unwrap();
