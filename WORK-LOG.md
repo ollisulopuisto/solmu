@@ -129,6 +129,30 @@ Owner asked Nov25 15:40 for cursor placement,15:45 for target highlight,15:48 fo
 
 Approved Lokikirja sketch (item solmu-quick-replies-sketch-20261123: sketch seq272, owner "Looks good, build" seq287). The message menu gains a Quick Replies submenu (Yes / No / Later) between Reply privately and Star. A choice reuses the existing Action::PrefillComposer path: the text lands in the composer marked as an untouched prefill with the composer focused, an already written draft is never overwritten (the reader gets the existing keep-or-clear toast), and nothing is sent. From the starred list the chat opens at the message first, the same as Reply. The composer text follows the interface language, so the new gettext keys ("Quick Replies", "Yes", "No", "Later") await the maintainer's catalog extraction; the two menu-language tests exempt "Quick Replies" meanwhile (the submenu rows are not drawn closed, so they are outside those fixtures). Demo tests: hovering the row opens the submenu with Yes/No/Later (found as one column, so a Yes elsewhere on screen is never clicked); clicking Yes fills and focuses the composer, closes the menu and records no SendText; a written draft is never overwritten (keep-or-clear toast); a second choice while the first sits untouched is refused the same way, matching the share-link prefill rule; from the starred list the choice opens the message's chat first and lands in its composer. No version bump: Unreleased collects the bullet until the next release. Not compiled locally (no Rust toolchain in this checkout), CI is the check. A deterministic capture scene ships with it: the quick-replies-menu demo page opens the message menu while the shot harness holds a synthetic pointer on the Quick Replies row, whose rect the submenu records under its label (the same mechanism as the link menu's web-link-hits), so the shot shows the open Yes/No/Later column. No merge by the author.
 
+## 2026-11-25: Review PR #478 resumed-draft send cleanup
+
+Reviewed current head `11ca523d` and the six-file diff. No verified code
+findings: the shelf identity travels with the accepted Beeper pending-send ID,
+only explicit send confirmation emits its removal, stale write acknowledgments
+reapply it, and park/clear/media paths detach it. Devin Review status is
+successful with no open inline threads; Policy passed. Exact-head CI run 2186
+is still in progress (run 2184 was cancelled after the head advanced). No local
+tests run and no code or remote PR changes made.
+
+## 2026-11-25: Adversarial review of open PRs #456, #460, #464 and #477
+
+Reviewed the current PR heads and source diffs. #464 has a verified shortcut
+mismatch: its documented Cmd-Shift-Y Quick Replies chord is registered as
+Cmd-Y (`src/ui/keys.rs`), including the native menu accelerator. #477 and #460
+still have exact-head CI running; #460 advanced to 3b6bf43 during review, so the
+older 2691a03 CI result does not gate the current head. #456 and #464 CI passed
+on their current heads, but GitHub reports both branches merge-conflicted with
+main. Devin Review status is success and there are no open inline review threads
+on the four heads. Synthetic before/after UI evidence is still outstanding per
+the PR descriptions/review notes. No PR was merged: the shortcut finding,
+unresolved UI evidence, incomplete CI, and merge conflicts leave the repo's
+current-head merge gate unmet. No code or remote PR changes made.
+
 ## 2026-11-25: Keep earlier album files during small downloads
 
 Branch fix/album-cache-eviction. Manual downloads reserved the entire maximum transfer allowance before writing, making the default256MiB cache empty itself on each tiny image. Reserve each received chunk against the actual cache size instead, exclude the active partial and staged uploads, fail closed if protected bytes exhaust the budget. Per-file64/500MiB limits and the account budget remain. Added three-image HTTP regression and partial-budget test; existing unknown-length oversize test retained. Local extracted std-only reservation harness fails under the old eviction model and passes the new helper (2tests), but full HTTP/native regressions not run locally because no cached dependency build and209MiB free. Native CI must run those before merge. Traced cache_files, trim_cache callers (unchanged), temporary cleanup, media limits and download completion. No auto-download policy, workflow, DB, credentials or version change; PR only.
@@ -2478,6 +2502,10 @@ yet when this entry was written.
 
 Owner confirmed in chat: tagged releases (`v*`) publish an attested, versioned `solmu-scheduler` Linux binary (x86_64 and aarch64, built in the existing Debian 12 container); no rolling `edge` release on every push to main. The Package step copies the binary to `dist/solmu-scheduler-<tag>-<target>`, requires `--version` (from #586) to print the tag's version, and the existing attest and upload steps take the new path. Test in test-ci-workflows.py failed on ubuntu in CI before the change. Not verified: whether the shared attest action records a GitHub attestation for a bare binary (I could not read crmne/native-packages from this session), and the release job end to end, which only a real tag run exercises (suggest an -rc tag first). Depends on #586.
 
+## 2026-12-03: Release workflow accepts -rc.N trial tags
+
+`release.yml` required the tag to equal `v<Cargo version>`, and the scheduler check compared `--version` with the tag, so an `-rc` tag stopped before the Package step that #587 needs exercised. The Cargo check now accepts `v<version>` and `v<version>-rc.N` only; the scheduler check strips `-rc.N` before comparing. Test first (CI log: only the new test failed, on its own assertion, both checks). The fix commit also changes how the test extracts the scheduler snippet (it now spans three lines); a loosened `case` arm makes the test fail. Not verified: whether `native-packages` builds Windows and macOS packages from a `-rc` version, and the release job end to end; only a real `-rc` tag shows it. Workflow change: needs the owner's yes before merge.
+
 ## 2026-12-03: Chat context menu in three groups (#607, #608)
 
 Test commit first: the menu paints the section list first, Select for archive in the second group and Clear/Delete chat last; red on ubuntu and macOS (run 47172497060) on its own assertion. Fix: the menu is regrouped (section list, read/unread, Deal with later, Favorite, Archive, Move to / Mute, Hide and mute, sound, voice, labels, lock, Rename, Info, Select for archive / Leave, Clear, Delete); no item added or removed. Not verified: no local build, CI is the check; the real look in the app, Mac, and Beeper accounts.
@@ -2509,3 +2537,11 @@ overlap on a received bubble at other text sizes.
 ## 2026-12-04: One word for sidebar groupings, section (#615)
 
 First audit favoured "group" (about 13 labels against 4), but Olli chose "Section is fine" and "keep group where it means a WhatsApp group chat". Renamed the English sources: Assign section, New section, Delete section, Section name (the new-section field only; the WhatsApp Group name field is unchanged), Collapse/Expand all sections, Show all/unread in {section}, Create a section first, the Delete and Assign dialog sentences, shortcut texts. The chip and the Group by section switch already said section. Placeholders {group} became {section}. Left alone: Groups (the WhatsApp groups filter), New group and Group name (WhatsApp), ghost groups, identifiers. Translation catalogs untouched per AGENTS.md, so other languages show English for the changed strings until the catalog update. Not verified: the look on a Mac.
+
+## 2026-12-04 Long collapsed messages lay out a bounded prefix (#609)
+
+A pasted 180 KB message made the chat lag because the collapse decided after laying out and hashing the whole text every frame. A body over 16,000 bytes now lays out only its first 60 lines (or 8,000 bytes, cut at a line or character boundary) while it is collapsed. The label count adds the lines left out. Show more lays out the full text. The expansion key of such a body samples the text (length plus three 4 KB windows) instead of hashing all of it, so an edit that keeps the length and the sampled windows would keep the body expanded. Ordinary bodies are unchanged. Three tests failed on ubuntu CI on their own assertions before the change (PR #612). Not verified: real frame time on a Mac with a 180 KB paste, macOS CI, Show more on a real long message, and that a drag-selection or multi-message copy of a collapsed long message copies only the laid-out part until it is expanded (the transcript row is registered from the laid-out text). cargo check and cargo test cannot run in this session, so CI only.
+
+## 2026-12-04: Section rename (#615): assign-dialog test fixed
+
+The assign-dialog test (`the_assign_dialog_calls_the_groupings_sections`) kept only the last of three paint passes and dropped the earlier outputs with their texture deltas unapplied, which panics in egui; and its last assertion checked that "Assign section" was absent right after requiring it. Each pass now clears its deltas, and the old-label check looks for "Assign group". Not verified: how the new wording looks on a Mac.

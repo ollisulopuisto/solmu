@@ -1469,7 +1469,7 @@ mod tests {
         // A window is sized on its first pass and painted on the next.
         let mut output = egui::FullOutput::default();
         for _ in 0..3 {
-            output = ctx.run_ui(
+            let mut pass = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -1479,8 +1479,11 @@ mod tests {
                 },
                 |ui| dialogs(&mut app, &ui.ctx().clone()),
             );
+            // Every pass carries texture deltas that must be handled before
+            // the output is dropped.
+            pass.textures_delta.clear();
+            output = pass;
         }
-        output.textures_delta.clear();
         fn texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
             match shape {
                 egui::epaint::Shape::Text(text) => out.push(text.galley.text().to_owned()),
@@ -1503,7 +1506,7 @@ mod tests {
             );
         }
         assert!(
-            !painted.iter().any(|text| text.contains("Assign section")),
+            !painted.iter().any(|text| text.contains("Assign group")),
             "the old label is gone: {painted:?}"
         );
     }
