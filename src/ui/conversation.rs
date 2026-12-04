@@ -6589,21 +6589,20 @@ fn bubble(
                         .map(|row| reaction_row_width(ui, view, row))
                         .reduce(|total, width| total + GIVEN_REACTION_GAP + width)
                         .unwrap_or(0.0);
-                    let width = total.min((body.rect.right() - area.left()).max(1.0));
+                    let width = total
+                        .min((body.rect.right() - GIVEN_REACTION_INSET - area.left()).max(1.0));
                     // Chips attach to the bubble's bottom-right edge, tucked
                     // GIVEN_REACTION_TUCK into it; the frame grew the same
                     // extra bottom padding, so only empty margin is overlapped.
-                    // The row runs left to right from this edge, so the last
-                    // chip's fill ends flush with the bubble's right edge and
-                    // its outside-stroked ring lands over the tail. The child
+                    // The row runs left to right from an edge inset by
+                    // GIVEN_REACTION_INSET from the border, so the last chip
+                    // and its outside-stroked ring stay clear of the corner. The child
                     // inherits the parent's clip rect, so the ring is never
                     // clipped by the overlay itself.
+                    let edge = body.rect.right() - GIVEN_REACTION_INSET;
                     let overlay = Rect::from_min_max(
-                        pos2(
-                            body.rect.right() - width,
-                            body.rect.bottom() - GIVEN_REACTION_TUCK,
-                        ),
-                        pos2(body.rect.right() + GIVEN_REACTION_RING, area.bottom()),
+                        pos2(edge - width, body.rect.bottom() - GIVEN_REACTION_TUCK),
+                        pos2(edge + GIVEN_REACTION_RING, area.bottom()),
                     );
                     // Reserve the wrapped block's measured overhang below the
                     // body. A scope would also advance its unrelated cursor
@@ -9697,6 +9696,10 @@ const GIVEN_REACTION_PADDING_X: f32 = 12.0;
 /// Twice the ring width, so a chip's outside-stroked ring never covers a
 /// neighbour chip's fill.
 const GIVEN_REACTION_GAP: f32 = 6.0;
+/// The reaction row sits this far inside the bubble's right border, so a chip
+/// overlaps the bottom edge near the corner like WhatsApp's instead of
+/// sitting on the rounded corner and the tail (#613).
+pub(crate) const GIVEN_REACTION_INSET: f32 = 8.0;
 /// An attached reaction chip crosses the bubble's bottom edge by this much;
 /// a padded bubble grows the same extra bottom margin, so the chip covers
 /// only empty margin, never content (sketch R3).
