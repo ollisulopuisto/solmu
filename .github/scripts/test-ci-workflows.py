@@ -311,6 +311,15 @@ class WorkflowTests(unittest.TestCase):
                     for bad in ['v26.11.19', 'v26.11.19-rc.1', 'v26.11.18-beta.1', 'v26.11.18-rc', 'v26.11.18rc.1', 'v26.11.18-']:
                         self.assertFalse(passes(script, bad), f'{bad} must be refused')
 
+    def test_screenshot_gallery_runs_four_launches_at_a_time(self):
+        text = workflow('ci.yml')
+        # Both macOS gallery loops (the merge-gate job and the test matrix).
+        # Each launch waits 8 seconds, so the width sets the gallery's time.
+        self.assertEqual(text.count('xargs -n1 -P4 bash -c'), 2, 'gallery launches four at a time')
+        self.assertNotIn('xargs -n1 -P2 bash -c', text)
+        # Positive control: the loops are still found by their launch line.
+        self.assertEqual(text.count('--demo-shot-delay 8000'), 6)
+
 
 if __name__ == '__main__':
     unittest.main()
