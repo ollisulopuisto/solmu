@@ -542,7 +542,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     actions(ui, app, &mut state);
-                    super::conversation::chat_actions_toolbar(app, ui, chat);
+                    super::conversation::chat_actions_toolbar(app, ui, chat, true);
                     super::conversation::connection_status(
                         app,
                         ui,
