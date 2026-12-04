@@ -3394,7 +3394,7 @@ pub enum Action {
     SetChatFilter(ChatFilter),
     /// Picks the chat list's mode (All, Unread or Needs me).
     SetListMode(ListMode),
-    /// Cmd+G: the current list mode switches between group sections and one
+    /// Cmd+G: the current list mode switches between sections and one
     /// flat list. The choice is remembered per mode.
     ToggleListLayout,
     /// Jumps the sidebar to the next (true) or previous (false) group

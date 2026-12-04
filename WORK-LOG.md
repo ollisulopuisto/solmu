@@ -2505,3 +2505,7 @@ test (the chip must sit 4 to 12 px inside the border, both directions).
 Assumption: "offset" means inset inwards, not pushed outside the border.
 Not verified: the look on a Mac, a narrow window with wrapped chips, a tail
 overlap on a received bubble at other text sizes.
+
+## 2026-12-04: One word for sidebar groupings, section (#615)
+
+First audit favoured "group" (about 13 labels against 4), but Olli chose "Section is fine" and "keep group where it means a WhatsApp group chat". Renamed the English sources: Assign section, New section, Delete section, Section name (the new-section field only; the WhatsApp Group name field is unchanged), Collapse/Expand all sections, Show all/unread in {section}, Create a section first, the Delete and Assign dialog sentences, shortcut texts. The chip and the Group by section switch already said section. Placeholders {group} became {section}. Left alone: Groups (the WhatsApp groups filter), New group and Group name (WhatsApp), ghost groups, identifiers. Translation catalogs untouched per AGENTS.md, so other languages show English for the changed strings until the catalog update. Not verified: the look on a Mac.

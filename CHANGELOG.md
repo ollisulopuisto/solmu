@@ -15,6 +15,7 @@ this is the whole scheme. Older releases (`v0.24.21` and before) keep their numb
 
 ## Unreleased
 
+- Sidebar groupings are called "sections" everywhere: Assign section, New section, Delete section, Collapse all sections, and the shortcuts, so the menu matches the "Section: Work" control and the "Group by section" switch. "Group" now means only a WhatsApp group chat.
 - Message action grid: holding Ctrl or Cmd no longer closes it, so the Ctrl+Cmd+digit shortcuts work.
 - Drafts icon: when the only draft is the autosaved last one, draw no count (the icon stays).
 

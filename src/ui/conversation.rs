@@ -904,7 +904,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         &[
                             info_row.as_str(),
                             select_messages_label.as_ref(),
-                            "Assign groups",
+                            "Assign section",
                             favorite_label.as_ref(),
                             archive_row.as_str(),
                             "Mute",
