@@ -25162,6 +25162,56 @@ mod tests {
         );
     }
 
+    /// The Drafts icon keeps the inset the other composer icons have from
+    /// the pill's edge, and without a count it leaves no dead space before
+    /// the attach icon.
+    #[test]
+    fn the_drafts_icon_is_inset_from_the_pill_and_leaves_no_gap_without_a_count() {
+        use crate::ui::focus::Stop;
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let chat = app.open_chat.clone().unwrap();
+        app.draft_states.entry(chat.clone()).or_default().shelf = vec![crate::draft_state::Parked {
+            id: 1,
+            text: "A synthetic retained draft".into(),
+            auto: true,
+            seen: true,
+        }];
+        app.composer = "A synthetic composer text".into();
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let pill = ctx
+            .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
+            .expect("the composer pill");
+        let button = ctx
+            .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::draft_button_id(&chat)))
+            .expect("the Drafts button (an auto-draft waits, no count)");
+        let attach = ctx
+            .read_response(
+                crate::ui::focus::stops(&ctx)
+                    .into_iter()
+                    .find(|(found, _)| *found == Stop::Attach)
+                    .map(|(_, id)| id)
+                    .expect("attach is drawn"),
+            )
+            .unwrap()
+            .rect;
+        // The icon is 22 points wide, drawn 13 points from the button's left.
+        let icon_left = button.left() + 13.0 - 11.0;
+        let inset = icon_left - pill.left();
+        let gap = attach.left() - (button.left() + 13.0 + 11.0);
+        assert!(
+            inset >= 8.0,
+            "the Drafts icon is inset {inset} from the pill edge: pill {pill:?}, button {button:?}"
+        );
+        assert!(
+            gap <= 8.0,
+            "the Drafts icon sits {gap} before attach: button {button:?}, attach {attach:?}"
+        );
+    }
+
     /// Send options sit against Send, after the overflow button, and exist
     /// only while there is a message to send.
     #[test]
