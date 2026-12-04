@@ -241,7 +241,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn('needs.mac-test.result', text)
         self.assertEqual(text.count('save-on-pull-request: true'), 3)
         self.assertEqual(text.count('SELECTED_SCENES: ${{ needs.changes.outputs.scenes }}'), 2)
-        self.assertEqual(text.count("printf '%s\\n' $scenes | xargs -n1 -P2 bash -c"), 2)
+        self.assertEqual(text.count("printf '%s\\n' $scenes | xargs -n1 -P4 bash -c"), 2)
         self.assertIn('"$SELECTED_SCENES" != full', text)
         self.assertIn('!cancelled() && !failure()', text)
 
