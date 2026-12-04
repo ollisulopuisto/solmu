@@ -2493,3 +2493,15 @@ The header More menu now carries Assign groups, Mute or Unmute and Labels (Label
 ## 2026-12-04 Section control in the chat header and the Info panel (S2, S5, #607)
 
 A slim sub-row under the chat title shows `Section: <group or Other>` and opens the same quick list as the context menu's Assign groups (pick a group, Other, Choose in a window). The Info panel has the same control on its own row under the action buttons, for chats that exist. The label comes from one function, `flat_groups::section_chip_label`, which follows the linked-person alias like the menu does. Two tests failed on ubuntu CI on their own assertions before the change (the label was empty; no Section control was painted). Not verified: how the sub-row looks and sizes on macOS, whether the taller header breaks an existing header layout test (CI is the only check, cargo cannot run here), the narrow-window layout (no icon-only fallback built), keyboard navigation to the control, and the Info panel row in a narrow window.
+
+## 2026-12-04: Reaction chip inset from the bubble's right border (#613)
+
+Branch `reaction-inset-613`. Olli asked for reactions slightly offset from the
+bubble's right border, overlapping the bottom edge like WhatsApp. The reaction row
+now ends `GIVEN_REACTION_INSET` (8 px) inside the bubble's right edge instead of
+flush with it; the 12 px bottom tuck, the bubble padding and the footer sharing
+logic are unchanged. The existing tuck test's right-edge assertion became the red
+test (the chip must sit 4 to 12 px inside the border, both directions).
+Assumption: "offset" means inset inwards, not pushed outside the border.
+Not verified: the look on a Mac, a narrow window with wrapped chips, a tail
+overlap on a received bubble at other text sizes.
