@@ -25162,6 +25162,63 @@ mod tests {
         );
     }
 
+    /// The Send Later queue lists what is still waiting first. Missed and
+    /// failed entries, however old, do not push it out of sight.
+    #[test]
+    fn the_send_later_queue_lists_upcoming_items_before_missed_ones() {
+        use crate::scheduler::{ScheduledMessage, State};
+        let mut app = app();
+        let chat = app.open_chat.clone().unwrap();
+        let now = crate::util::now();
+        let item = |id: &str, text: &str, due_at: i64, state: State| ScheduledMessage {
+            id: id.into(),
+            account_id: app.account().id.0.clone(),
+            chat_id: chat.clone(),
+            text: text.into(),
+            reply_to: None,
+            due_at,
+            created_at: now - 86_400 * 10,
+            state,
+            attempts: 0,
+            error: None,
+            sent_message_id: None,
+            repeat: None,
+        };
+        app.scheduled_messages = Some(vec![
+            item("m1", "Missed alpha", now - 86_400 * 3, State::Missed),
+            item("m2", "Missed beta", now - 86_400 * 2, State::Missed),
+            item("u1", "Upcoming gamma", now + 3_600, State::Scheduled),
+        ]);
+        app.scheduled_requested = true;
+        app.dialog = Some(crate::model::Dialog::ScheduledList);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut shapes = Vec::new();
+        for _ in 0..4 {
+            shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let mut texts = Vec::new();
+        for clipped in &shapes {
+            painted_texts(&clipped.shape, &mut texts);
+        }
+        let top = |label: &str| {
+            texts
+                .iter()
+                .find(|(text, _)| text.contains(label))
+                .map(|(_, rect)| rect.top())
+        };
+        let upcoming = top("Upcoming gamma");
+        let missed = top("Missed alpha");
+        assert!(
+            upcoming.is_some(),
+            "the upcoming item is in view when the queue opens; missed at {missed:?}"
+        );
+        assert!(
+            upcoming < missed || missed.is_none(),
+            "what is waiting comes first: upcoming {upcoming:?} vs missed {missed:?}"
+        );
+    }
+
     /// Send options sit against Send, after the overflow button, and exist
     /// only while there is a message to send.
     #[test]
