@@ -313,10 +313,32 @@ fn drop_on_other(groups: &mut crate::flat_groups::Groups, target: &Member, sourc
     groups.assign_linked(target, sources, &[]);
 }
 
+/// "Section: Work" for the chat's home group, "Section: Other" when it has none.
+/// One label for the header chip and the Info panel button (S2, S5).
+pub fn section_chip_label(app: &App, chat: &Chat) -> String {
+    let targets = identities(app, chat);
+    let name = app
+        .settings
+        .flat_groups
+        .items
+        .iter()
+        .find(|group| belongs(group, &targets))
+        .map(|group| group.name.clone())
+        .unwrap_or_else(|| crate::i18n::gettext(app.locale, "Other").into_owned());
+    crate::i18n::gettext(app.locale, "Section: {name}").replace("{name}", &name)
+}
+
 /// The chat menu's "Assign groups" submenu: every group at once, one click to
 /// pick (it opens on hover). A chat has one home group, so this replaces the
 /// current one; "Other" removes it. Same effect as the assign window.
 pub fn assign_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
+    let label = crate::i18n::gettext(app.locale, "Assign groups");
+    assign_menu_labeled(app, ui, chat, &label);
+}
+
+/// The section picker with a caller-chosen button label, so the context menu
+/// and the pinned open-chat row share one menu builder.
+pub fn assign_menu_labeled(app: &mut App, ui: &mut egui::Ui, chat: &Chat, label: &str) {
     let locale = app.locale;
     let targets = identities(app, chat);
     let current = app
@@ -333,7 +355,7 @@ pub fn assign_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
         .iter()
         .map(|group| (group.id, group.name.clone()))
         .collect();
-    ui.menu_button(crate::i18n::gettext(locale, "Assign groups"), |ui| {
+    ui.menu_button(label, |ui| {
         let mut choice: Option<Option<u64>> = None;
         for (id, name) in &groups {
             if ui.selectable_label(current == Some(*id), name).clicked() {
@@ -1453,6 +1475,20 @@ mod tests {
         let refs: Vec<&Chat> = app.chats.iter().collect();
         assert_eq!(membership_rows(&app, &refs), vec![vec![], vec![0, 1]]);
         assert!(matches!(app.actions.last(), Some(Action::SettingsChanged)));
+    }
+
+    #[test]
+    fn section_chip_label_names_the_home_group_or_other() {
+        let (mut app, _root, a, b) = linked_pair();
+        // Ungrouped chats read "Other".
+        assert_eq!(section_chip_label(&app, &a), "Section: Other");
+        let work = app.settings.flat_groups.create("Work").unwrap();
+        set_home(&mut app, &a, Some(work));
+        assert_eq!(section_chip_label(&app, &a), "Section: Work");
+        // The linked alias shares the home, as the menu does.
+        assert_eq!(section_chip_label(&app, &b), "Section: Work");
+        set_home(&mut app, &a, None);
+        assert_eq!(section_chip_label(&app, &b), "Section: Other");
     }
 
     #[test]
