@@ -130,9 +130,86 @@ pub fn interact(ui: &mut egui::Ui, rect: Rect, id: egui::Id) -> egui::Response {
     ui.interact(rect, id, egui::Sense::click())
 }
 
+/// A resting stub: a short solid line that turns into dots and fades out.
+/// The same shape marks a reply (up from its tail) and a source (out of its
+/// right edge); hover, not this, carries the link icon.
+#[derive(Default, Clone, Debug)]
+pub struct Stub {
+    pub solid: [egui::Pos2; 2],
+    pub dots: Vec<(egui::Pos2, f32)>,
+}
+
+/// Rises from the top edge of a reply, in the chain's column.
+pub fn reply_stub(_body: Rect, _own: bool) -> Stub {
+    Stub::default()
+}
+
+/// Leaves the right edge of a source, level with its first line.
+pub fn source_stub(_body: Rect) -> Stub {
+    Stub::default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn fades(stub: &Stub) -> bool {
+        !stub.dots.is_empty()
+            && stub.dots.iter().all(|d| d.1 > 0.0 && d.1 < 1.0)
+            && stub.dots.windows(2).all(|pair| pair[0].1 > pair[1].1)
+    }
+
+    #[test]
+    fn reply_stub_is_a_solid_line_that_turns_into_fading_dots_going_up() {
+        let body = Rect::from_min_size(pos2(80., 100.), vec2(180., 100.));
+        for own in [false, true] {
+            let stub = reply_stub(body, own);
+            let x = chain_geometry(body, own).center().x;
+            assert_eq!(stub.solid[0], pos2(x, body.top()));
+            assert!(stub.solid[1].y <= body.top() - 6.0, "a visible solid piece");
+            assert_eq!(stub.solid[1].x, x);
+            assert!(fades(&stub), "dots must fade out");
+            let mut y = stub.solid[1].y;
+            for (dot, _) in &stub.dots {
+                assert_eq!(dot.x, x);
+                assert!(dot.y < y, "dots continue upward, never back into the line");
+                y = dot.y;
+            }
+            assert!(
+                body.top() - y <= 40.0,
+                "stays inside the 36 px slot plus a margin"
+            );
+        }
+    }
+
+    #[test]
+    fn source_stub_leaves_the_right_edge_and_fits_the_pane_margin() {
+        for width in [40.0, 180.0] {
+            let body = Rect::from_min_size(pos2(80., 100.), vec2(width, 100.));
+            let stub = source_stub(body);
+            assert_eq!(stub.solid[0].x, body.right());
+            assert!(
+                stub.solid[1].x >= body.right() + 6.0,
+                "a visible solid piece"
+            );
+            assert_eq!(stub.solid[0].y, stub.solid[1].y);
+            let y = stub.solid[0].y;
+            assert!(
+                y >= body.top() + 12.0 && y <= body.top() + 32.0,
+                "level with the first line"
+            );
+            assert!(fades(&stub), "dots must fade out");
+            let mut x = stub.solid[1].x;
+            for (dot, _) in &stub.dots {
+                assert_eq!(dot.y, y);
+                assert!(dot.x > x, "dots continue outward");
+                x = dot.x;
+            }
+            assert!(
+                x - body.right() <= 24.0,
+                "fits the right margin of the pane"
+            );
+        }
+    }
     #[test]
     fn source_handle_points_down_at_right_without_covering_body_or_next_row() {
         for width in [40.0, 180.0] {
