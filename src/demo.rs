@@ -29374,11 +29374,6 @@ mod info_grid_tests {
             apply_flags(&mut app, Some(flags));
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
-            ctx.all_styles_mut(|style| {
-                style.interaction.tooltip_delay = 0.0;
-                style.interaction.show_tooltips_only_when_still = false;
-                style.animation_time = 0.0;
-            });
             // The sample chat starts as a favourite; these tests start from none.
             if let Some(chat) = app.open_chat.clone() {
                 for known in app.chats.iter_mut().filter(|c| c.id == chat) {
@@ -29403,6 +29398,12 @@ mod info_grid_tests {
             events: Vec<egui::Event>,
         ) -> (Vec<Node>, Vec<egui::epaint::ClippedShape>) {
             self.time += 0.1;
+            // The app sets its own style each frame; tooltips show at once here.
+            self.ctx.all_styles_mut(|style| {
+                style.interaction.tooltip_delay = 0.0;
+                style.interaction.show_tooltips_only_when_still = false;
+                style.animation_time = 0.0;
+            });
             let mut output = self.ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -29536,17 +29537,11 @@ mod info_grid_tests {
             let gap = pair[1].rect.left() - pair[0].rect.right();
             assert!((gap - 8.0).abs() < 0.5, "tiles are 8 px apart, not {gap}");
         }
-        // The gutter is 16 px on the right, and the tiles start where the
-        // header's own content does.
-        let close = find(&nodes, Role::Button, "Close").expect("the header's Close");
+        // 16 px gutters on both sides of the panel.
+        let left = first.left() - (WIDTH - PANEL);
         let right = WIDTH - tiles[3].rect.right();
+        assert!((left - 16.0).abs() < 0.5, "left gutter {left}");
         assert!((right - 16.0).abs() < 0.5, "right gutter {right}");
-        assert!(
-            (first.left() - close.rect.left()).abs() < 0.5,
-            "tiles start at the header's gutter: {} vs {}",
-            first.left(),
-            close.rect.left()
-        );
     }
 
     /// A favourite shows an on-state on its tile.
