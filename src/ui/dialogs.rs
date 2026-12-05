@@ -3050,8 +3050,13 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut previous_date = String::new();
     let mut decision_heading_shown = false;
+    // One height whatever the list holds: the viewport neither shrinks to a
+    // short list nor grows past what the window can show.
+    let viewport = (ui.ctx().content_rect().height() - 240.0).clamp(160.0, 360.0);
     egui::ScrollArea::vertical()
-        .max_height((ui.ctx().content_rect().height() - 240.0).max(160.0))
+        .min_scrolled_height(viewport)
+        .max_height(viewport)
+        .auto_shrink([false, false])
         .show(ui, |ui| {
             let waiting_for_decision = items.iter().filter(|m| needs_decision(&m.state)).count();
             for m in &items {
