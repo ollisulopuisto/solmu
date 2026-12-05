@@ -1279,7 +1279,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         app.attach(&ctx);
-        let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
