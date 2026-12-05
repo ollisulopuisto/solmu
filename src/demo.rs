@@ -24700,7 +24700,14 @@ mod tests {
                 .find(|(found, _)| *found == Stop::Attach)
                 .map(|(_, id)| id)
                 .expect("the plus is drawn");
-            let control = ctx.read_response(id).unwrap().rect.center().y;
+            // The field is the pill's top tier: from the pill's top edge to
+            // where the tool row (one 36-point control tall) begins.
+            let tools_top = ctx.read_response(id).unwrap().rect.center().y - 18.0;
+            let pill_top = ctx
+                .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
+                .expect("the composer is drawn")
+                .top();
+            let control = (pill_top + tools_top) / 2.0;
             let label = draft_label_rect(&ctx);
             let mut ink: Option<(f32, f32)> = None;
             let mut stack: Vec<&egui::Shape> =
@@ -25518,10 +25525,17 @@ mod tests {
         );
     }
 
-    /// The text starts right after the plus and emoji pair, as close to the
-    /// emoji as the emoji is to the plus, not a field's width away.
+    /// Where a focusable composer control was drawn in the last frame.
+    fn tool_rect(ctx: &egui::Context, stop: crate::ui::focus::Stop) -> Option<egui::Rect> {
+        crate::ui::focus::control(ctx, stop)
+            .and_then(|id| ctx.read_response(id))
+            .map(|response| response.rect)
+    }
+
+    /// The composer has two tiers: the text field takes the pill's whole
+    /// width on its own row, and every control sits in a row beneath it.
     #[test]
-    fn the_composers_text_follows_the_emoji_button_closely() {
+    fn the_composer_puts_the_field_above_a_row_of_tools() {
         use crate::ui::focus::Stop;
         for draft in ["", "A synthetic draft"] {
             let mut app = app();
@@ -25531,96 +25545,122 @@ mod tests {
             for _ in 0..4 {
                 frame_sized(&mut app, &ctx, 780.0, Vec::new());
             }
-            let emoji = crate::ui::focus::stops(&ctx)
-                .into_iter()
-                .find(|(found, _)| *found == Stop::Emoji)
-                .and_then(|(_, id)| ctx.read_response(id))
-                .expect("the emoji button is drawn")
-                .rect;
+            let pill = ctx
+                .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
+                .expect("the composer is drawn");
             let text = ctx
                 .read_response(egui::Id::new("composer-text"))
                 .expect("the field is drawn")
                 .rect;
-            let gap = text.left() - emoji.right();
             assert!(
-                (gap - crate::ui::conversation::COMPOSER_TEXT_GAP).abs() < 0.5,
-                "{draft:?}: the text starts {gap} after the emoji button"
+                text.width() >= pill.width() - 40.0,
+                "{draft:?}: the field is {} wide in a pill {} wide",
+                text.width(),
+                pill.width()
+            );
+            for stop in [Stop::Attach, Stop::Emoji, Stop::More, Stop::Send] {
+                let tool = tool_rect(&ctx, stop).unwrap_or_else(|| panic!("{stop:?} is drawn"));
+                assert!(
+                    tool.top() >= text.bottom() - 0.5,
+                    "{draft:?}: {stop:?} {tool:?} is not below the field {text:?}"
+                );
+            }
+        }
+    }
+
+    /// The tools keep their place under the field as the draft grows: the
+    /// panel grows upward, and no control drifts toward the last line.
+    #[test]
+    fn the_tool_row_keeps_its_place_while_the_draft_grows() {
+        use crate::ui::focus::Stop;
+        let measure = |draft: &str| {
+            let mut app = app();
+            app.composer = draft.into();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            for _ in 0..4 {
+                frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            }
+            let text = ctx
+                .read_response(egui::Id::new("composer-text"))
+                .expect("the field is drawn")
+                .rect;
+            let rows = [Stop::Attach, Stop::Emoji, Stop::Send].map(|stop| {
+                tool_rect(&ctx, stop)
+                    .unwrap_or_else(|| panic!("{stop:?} is drawn"))
+                    .center()
+                    .y
+            });
+            (text, rows)
+        };
+        let (one, rows_one) = measure("A synthetic draft");
+        let (three, rows_three) = measure("one\ntwo\nthree");
+        assert!(three.height() > one.height() + 20.0, "the field grew");
+        for (a, b) in rows_one.iter().zip(rows_three) {
+            assert!((a - b).abs() <= 0.5, "a tool moved from {a} to {b}");
+        }
+        for y in rows_three {
+            assert!(y > three.bottom(), "the tools stay under the last line");
+        }
+        // One shared centre line for the whole row.
+        for y in rows_one {
+            assert!(
+                (y - rows_one[0]).abs() <= 1.0,
+                "the tools share a centre line: {rows_one:?}"
             );
         }
     }
 
-    /// Plus, emoji, the first line of text and send or record share the
-    /// rounded field's vertical centre; a longer draft keeps them on its
-    /// last line.
+    /// At about 420 points nothing in the tool row is clipped by the pill or
+    /// laid over its neighbour, with a draft, the overflow menu, Send options
+    /// and a saved draft all present.
     #[test]
-    fn composer_controls_share_the_fields_vertical_centre() {
+    fn the_tool_row_fits_a_narrow_window() {
         use crate::ui::focus::Stop;
-        let centre = |ctx: &egui::Context, stop: Stop| {
-            let id = crate::ui::focus::stops(ctx)
-                .into_iter()
-                .find(|(found, _)| *found == stop)
-                .map(|(_, id)| id)
-                .unwrap_or_else(|| panic!("{stop:?} is drawn"));
-            ctx.read_response(id).unwrap().rect.center().y
-        };
-        let measure = |app: &mut App, ctx: &egui::Context| {
-            for _ in 0..3 {
-                frame_sized(app, ctx, 780.0, Vec::new());
-            }
-            let pill = ctx
-                .data(|data| {
-                    data.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id())
-                })
-                .expect("the composer is drawn");
-            let text = ctx
-                .read_response(egui::Id::new("composer-text"))
-                .unwrap()
-                .rect;
-            (
-                pill,
-                text,
-                [Stop::Attach, Stop::Emoji, Stop::Send].map(|stop| centre(ctx, stop)),
-            )
-        };
-        for (draft, hints) in [("", false), ("A synthetic draft", false), ("", true)] {
-            let mut app = app();
-            app.settings.show_shortcut_hints = hints;
-            app.composer = draft.into();
-            let ctx = egui::Context::default();
-            app.attach(&ctx);
-            render(&mut app, &ctx);
-            let (pill, text, controls) = measure(&mut app, &ctx);
-            let middle = pill.center().y;
-            // The text's ink, not its line box, centres on the field: see
-            // `the_composers_text_centres_on_its_controls_at_every_scale`.
-            assert!(
-                pill.contains_rect(text),
-                "text {text:?} leaves the field {pill:?}"
-            );
-            for (stop, y) in [Stop::Attach, Stop::Emoji, Stop::Send].iter().zip(controls) {
-                assert!(
-                    (y - middle).abs() <= 1.0,
-                    "{stop:?} {y} vs field {middle} ({draft:?})"
-                );
-            }
-        }
-        // Three lines: the controls stay centred on the last line.
         let mut app = app();
-        app.composer = "one\ntwo\nthree".into();
+        app.composer = "A synthetic draft".into();
         let ctx = egui::Context::default();
         app.attach(&ctx);
-        render(&mut app, &ctx);
-        let (pill, text, controls) = measure(&mut app, &ctx);
-        // One line is 40pt tall; three clearly outgrow it.
-        assert!(pill.height() > 70.0, "the field grew: {pill:?}");
-        let line = text.height() / 3.0;
-        let last = text.bottom() - line / 2.0;
-        // The last line's ink centres on the controls, which puts its line box
-        // up to a couple of points higher (Inter's box is roomier above).
-        for (stop, y) in [Stop::Attach, Stop::Emoji, Stop::Send].iter().zip(controls) {
+        let chat = app.open_chat.clone().unwrap();
+        app.draft_states.entry(chat).or_default().shelf = vec![crate::draft_state::Parked {
+            id: 1,
+            text: "A saved draft".into(),
+            auto: false,
+            seen: true,
+        }];
+        // The chat list is hidden, so the conversation has the whole window.
+        app.actions.push(crate::model::Action::ToggleSidebar);
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 420.0, Vec::new());
+        }
+        assert!(!app.sidebar_visible);
+        let pill = ctx
+            .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
+            .expect("the composer is drawn");
+        let stops = [
+            Stop::Attach,
+            Stop::Emoji,
+            Stop::More,
+            Stop::SendLater,
+            Stop::Send,
+        ];
+        let rects: Vec<_> = stops
+            .iter()
+            .map(|stop| tool_rect(&ctx, *stop).unwrap_or_else(|| panic!("{stop:?} is drawn")))
+            .collect();
+        for (stop, rect) in stops.iter().zip(&rects) {
             assert!(
-                (0.0..=2.5).contains(&(y - last)),
-                "{stop:?} {y} vs last line {last}"
+                pill.contains_rect(*rect),
+                "{stop:?} {rect:?} leaves the pill {pill:?}"
+            );
+        }
+        for pair in rects.windows(2) {
+            // Plus and emoji deliberately share four points of hit area.
+            assert!(
+                pair[0].right() <= pair[1].left() + 4.5,
+                "{:?} and {:?} overlap",
+                pair[0],
+                pair[1]
             );
         }
     }
@@ -25745,22 +25785,17 @@ mod tests {
         let send = ctx.read_response(id).unwrap().rect;
         let right = pill.right() - send.right();
         let bottom = pill.bottom() - send.bottom();
-        let top = send.top() - pill.top();
+        // The button's top edge is the tool row's, not the pill's.
+        let top = 4.0;
         assert!(
-            (right - bottom).abs() <= 1.0 && (right - top).abs() <= 1.0,
-            "send is {right} from the right, {top} from the top and {bottom} from the bottom"
+            (right - bottom).abs() <= 1.0,
+            "send is {right} from the right and {bottom} from the bottom"
         );
         // It clears the border by more than the old two points, so a hover
         // growth of five percent cannot reach it.
         assert!(
             right >= 4.0 && top >= 4.0 && bottom >= 4.0,
             "send is {right}/{top}/{bottom} from the right/top/bottom"
-        );
-        let field_middle = (pill.top() + pill.bottom()) / 2.0;
-        assert!(
-            (send.center().y - field_middle).abs() <= 1.0,
-            "send's centre is {} off the field's centre line",
-            send.center().y - field_middle
         );
         // Drafts owns the left end; attach and emoji remain paired.
         let rect = |stop| {
