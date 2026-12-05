@@ -29,6 +29,23 @@ pub fn grid_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<usize> {
         .iter()
         .position(|(candidate, _)| *candidate == key)
 }
+/// A modifier pressed on its own. egui-winit reports it as a key event next
+/// to `ModifiersChanged`, but it only starts a chord: it must not end the grid
+/// or count as the key that does.
+pub fn is_modifier_key(key: egui::Key) -> bool {
+    use egui::Key;
+    matches!(
+        key,
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::SuperLeft
+            | Key::SuperRight
+    )
+}
 pub fn click_feedback(age: f64, reduced: bool) -> f32 {
     if reduced {
         return 0.0;
@@ -650,6 +667,29 @@ mod tests {
 
     /// The grid is opened by hover, so one hand is on the pointer: its keys
     /// are Option/Alt plus the digit, reachable with the other hand alone.
+    #[test]
+    fn lone_modifier_keys_are_not_grid_keys_and_ordinary_keys_are() {
+        for key in [
+            egui::Key::ShiftLeft,
+            egui::Key::ShiftRight,
+            egui::Key::ControlLeft,
+            egui::Key::ControlRight,
+            egui::Key::AltLeft,
+            egui::Key::AltRight,
+            egui::Key::SuperLeft,
+            egui::Key::SuperRight,
+        ] {
+            assert!(is_modifier_key(key), "{key:?} is a modifier");
+        }
+        for key in [
+            egui::Key::Num1,
+            egui::Key::A,
+            egui::Key::Enter,
+            egui::Key::Escape,
+        ] {
+            assert!(!is_modifier_key(key), "{key:?} is not a modifier");
+        }
+    }
     #[test]
     fn grid_keys_are_option_plus_digit_and_nothing_else() {
         let alt = egui::Modifiers {
