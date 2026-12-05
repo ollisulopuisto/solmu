@@ -25394,6 +25394,70 @@ mod tests {
         );
     }
 
+    /// The Send Later queue keeps one height whatever it holds, with its own
+    /// scroll area inside, instead of growing and shrinking with the list.
+    #[test]
+    fn the_send_later_queue_keeps_a_fixed_height() {
+        use crate::scheduler::{ScheduledMessage, State};
+        let height_with = |count: usize| {
+            let mut app = app();
+            let chat = app.open_chat.clone().unwrap();
+            let now = crate::util::now();
+            app.scheduled_messages = Some(
+                (0..count)
+                    .map(|index| ScheduledMessage {
+                        id: format!("m{index}"),
+                        account_id: app.account().id.0.clone(),
+                        chat_id: chat.clone(),
+                        text: format!("Queued note {index}"),
+                        reply_to: None,
+                        due_at: now + 3_600 * (index as i64 + 1),
+                        created_at: now,
+                        state: State::Scheduled,
+                        attempts: 0,
+                        error: None,
+                        sent_message_id: None,
+                        repeat: None,
+                    })
+                    .collect(),
+            );
+            app.scheduled_requested = true;
+            app.dialog = Some(crate::model::Dialog::ScheduledList);
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let mut shapes = Vec::new();
+            for _ in 0..4 {
+                shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            }
+            fn frames(shape: &egui::Shape, out: &mut Vec<egui::Rect>) {
+                match shape {
+                    egui::Shape::Rect(rect)
+                        if rect.rect.width() > 600.0 && rect.rect.width() < 720.0 =>
+                    {
+                        out.push(rect.rect)
+                    }
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| frames(shape, out)),
+                    _ => {}
+                }
+            }
+            let mut found = Vec::new();
+            for clipped in &shapes {
+                frames(&clipped.shape, &mut found);
+            }
+            found
+                .iter()
+                .map(|rect| rect.height())
+                .fold(0.0_f32, f32::max)
+        };
+        let few = height_with(1);
+        let many = height_with(14);
+        assert!(few > 100.0, "the queue's frame was found: {few}");
+        assert!(
+            (few - many).abs() < 0.5,
+            "the queue's height does not follow its length: {few} with 1, {many} with 14"
+        );
+    }
+
     /// Send options sit against Send, after the overflow button, and exist
     /// only while there is a message to send.
     #[test]
