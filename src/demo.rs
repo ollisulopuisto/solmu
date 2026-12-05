@@ -15491,11 +15491,11 @@ mod tests {
         assert!(!nodes.iter().any(|(label, _, _)| label == "Save all…"));
         assert!(nodes.iter().any(|(label, _, _)| label == "Download all"));
         // The quote-free chip replaced the quoted text: the member keeps a
-        // jump button naming its quoted sender alongside the actions.
+        // button for its quote alongside the actions. The fixture's quoted
+        // message is not in the complete history, so the button says so
+        // instead of naming a sender.
         assert!(nodes.iter().any(|(label, role, _)| {
-            label.starts_with("Open thread replying to ")
-                && label.contains("click to jump to the original message)")
-                && *role == egui::accesskit::Role::Button
+            label == "Original message not available" && *role == egui::accesskit::Role::Button
         }));
     }
 
@@ -24326,6 +24326,507 @@ mod tests {
                 "other messages keep their resting stubs"
             );
         }
+    }
+
+    /// The centres of the chain icons (two stroked 9x13 links, the glyph the
+    /// reply end draws) among these shapes.
+    fn chain_glyphs(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Pos2> {
+        fn walk(shape: &egui::Shape, links: &mut Vec<egui::Rect>) {
+            match shape {
+                egui::Shape::Rect(rect)
+                    if (rect.rect.width() - 9.0).abs() < 0.01
+                        && (rect.rect.height() - 13.0).abs() < 0.01 =>
+                {
+                    links.push(rect.rect)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, links)),
+                _ => {}
+            }
+        }
+        let mut links = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, &mut links);
+        }
+        links
+            .iter()
+            .filter_map(|a| {
+                links
+                    .iter()
+                    .find(|b| {
+                        (b.center().x - a.center().x - 7.0).abs() < 0.01
+                            && (b.center().y - a.center().y + 4.2).abs() < 0.01
+                    })
+                    .map(|b| a.center().lerp(b.center(), 0.5))
+            })
+            .collect()
+    }
+
+    /// One frame of an ordinary window (too short for the whole transcript,
+    /// so the list is not at its top) with the accessible labels it exposed.
+    fn frame_labels(
+        app: &mut App,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> (Vec<egui::epaint::ClippedShape>, Vec<(String, egui::Pos2)>) {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        let scale = ctx.pixels_per_point() as f64;
+        let labels = output
+            .platform_output
+            .accesskit_update
+            .map(|tree| {
+                tree.nodes
+                    .iter()
+                    .filter_map(|(_, node)| {
+                        let label = node.label().or_else(|| node.value())?.to_owned();
+                        let bounds = node.bounds()?;
+                        Some((
+                            label,
+                            egui::pos2(
+                                ((bounds.x0 + bounds.x1) / 2.0 / scale) as f32,
+                                ((bounds.y0 + bounds.y1) / 2.0 / scale) as f32,
+                            ),
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        (output.shapes, labels)
+    }
+
+    /// A click at `pos`, one frame per step as a pointer delivers it.
+    fn click_at(app: &mut App, ctx: &egui::Context, pos: egui::Pos2) {
+        frame_labels(app, ctx, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame_labels(
+                app,
+                ctx,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        frame_labels(app, ctx, Vec::new());
+    }
+
+    /// An incoming reply in view whose original has not been loaded: the
+    /// quote stays on the reply, the original is gone from the loaded
+    /// messages, and older history may still hold it.
+    struct Unloaded {
+        app: App,
+        ctx: egui::Context,
+        commands: tokio::sync::mpsc::UnboundedReceiver<crate::backend::Command>,
+        chat: String,
+        reply: String,
+        original: crate::model::Message,
+        index: usize,
+    }
+
+    impl Unloaded {
+        /// The first incoming reply that stays in view with its original
+        /// taken away: rows below the removed one move up.
+        fn new() -> Self {
+            let ids: Vec<String> = {
+                let app = app();
+                let mut app = app;
+                apply_flags(&mut app, Some("quotes"));
+                let chat = app.open_chat.clone().unwrap();
+                app.conversations[&chat]
+                    .messages
+                    .iter()
+                    .filter(|row| !row.from_me)
+                    .filter(|row| {
+                        row.quoted
+                            .as_ref()
+                            .is_some_and(|quote| quote.chat.is_none())
+                    })
+                    .map(|row| row.id.clone())
+                    .collect()
+            };
+            ids.iter()
+                .find_map(|id| Self::with_reply(id))
+                .expect("an incoming reply stays in view without its original")
+        }
+
+        fn with_reply(reply: &str) -> Option<Self> {
+            let mut app = app();
+            apply_flags(&mut app, Some("quotes"));
+            let (backend, commands) = crate::backend::Backend::recording();
+            app.backend = backend;
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            app.attach(&ctx);
+            let chat = app.open_chat.clone().unwrap();
+            let conversation = app.conversations.get_mut(&chat).unwrap();
+            let source = conversation
+                .messages
+                .iter()
+                .find(|row| row.id == reply)?
+                .quoted
+                .as_ref()?
+                .id
+                .clone();
+            let index = conversation
+                .messages
+                .iter()
+                .position(|row| row.id == source)?;
+            let original = conversation.messages.remove(index);
+            // Older history exists and nothing is being loaded.
+            conversation.complete = false;
+            conversation.loading_older = false;
+            for _ in 0..12 {
+                frame_labels(&mut app, &ctx, Vec::new());
+            }
+            let chain = ctx.data(|d| {
+                d.get_temp::<egui::Rect>(
+                    crate::ui::conversation::bubble_id(&chat, reply).with("quote"),
+                )
+            })?;
+            (chain.top() > 140.0 && chain.bottom() < 480.0).then(|| Self {
+                app,
+                ctx,
+                commands,
+                chat,
+                reply: reply.to_owned(),
+                original,
+                index,
+            })
+        }
+
+        fn chain(&self) -> egui::Rect {
+            self.ctx
+                .data(|d| {
+                    d.get_temp::<egui::Rect>(
+                        crate::ui::conversation::bubble_id(&self.chat, &self.reply).with("quote"),
+                    )
+                })
+                .expect("the reply's chain icon is drawn")
+        }
+
+        fn labels(&mut self) -> Vec<String> {
+            for _ in 0..3 {
+                frame_labels(&mut self.app, &self.ctx, Vec::new());
+            }
+            let chain = self.chain();
+            frame_labels(&mut self.app, &self.ctx, Vec::new())
+                .1
+                .into_iter()
+                .filter(|(_, at)| chain.contains(*at))
+                .map(|(label, _)| label)
+                .collect()
+        }
+
+        fn loads(&mut self) -> Vec<(String, String)> {
+            std::iter::from_fn(|| self.commands.try_recv().ok())
+                .filter_map(|command| match command {
+                    crate::backend::Command::LoadUntil { chat, id, .. } => Some((chat, id)),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    /// While a line joins a source to its reply, the source end carries the
+    /// same chain icon as the reply end, and it opens the thread.
+    #[test]
+    fn a_drawn_connector_shows_a_chain_icon_at_the_parent_end_too() {
+        for own in [false, true] {
+            let mut app = app();
+            apply_flags(&mut app, Some("quotes"));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            for _ in 0..3 {
+                frame_sized(&mut app, &ctx, 1600.0, Vec::new());
+            }
+            let chat = app.open_chat.clone().unwrap();
+            let rect = |id: &str, key: &str| {
+                ctx.data(|d| {
+                    d.get_temp::<egui::Rect>(
+                        crate::ui::conversation::bubble_id(&chat, id).with(key),
+                    )
+                })
+            };
+            let on_screen = |id: &str| {
+                rect(id, "rect").is_some_and(|rect| rect.top() > 60.0 && rect.bottom() < 1500.0)
+            };
+            let (reply, source) = app.conversations[&chat]
+                .messages
+                .iter()
+                .filter(|row| row.from_me == own)
+                .filter_map(|row| Some((row.id.clone(), row.quoted.as_ref()?)))
+                .find(|(id, quote)| quote.chat.is_none() && on_screen(&quote.id) && on_screen(id))
+                .map(|(id, quote)| (id, quote.id.clone()))
+                .expect("a reply with its source in view");
+            let source_rect = rect(&source, "rect").unwrap();
+            let chain = rect(&reply, "quote").unwrap();
+            let stub_y = crate::ui::reply_tail::source_stub(source_rect).solid[0].y;
+            let beside_parent = |glyphs: &[egui::Pos2]| {
+                glyphs
+                    .iter()
+                    .filter(|g| {
+                        g.x > source_rect.right()
+                            && g.x < source_rect.right() + 40.0
+                            && (g.y - stub_y).abs() < 6.0
+                    })
+                    .count()
+            };
+            let resting = frame_sized(&mut app, &ctx, 1600.0, Vec::new());
+            assert_eq!(
+                beside_parent(&chain_glyphs(&resting)),
+                0,
+                "no chain icon at the parent end at rest (own: {own})"
+            );
+            let lines = |shapes: &[egui::epaint::ClippedShape]| {
+                shapes
+                    .iter()
+                    .filter(|clipped| matches!(clipped.shape, egui::Shape::CubicBezier(_)))
+                    .count()
+            };
+            let before = lines(&resting);
+            let mut shapes = Vec::new();
+            for i in 0..4 {
+                let events = if i == 0 {
+                    vec![egui::Event::PointerMoved(chain.center())]
+                } else {
+                    Vec::new()
+                };
+                shapes = frame_sized(&mut app, &ctx, 1600.0, events);
+                if lines(&shapes) > before {
+                    break;
+                }
+            }
+            assert!(
+                lines(&shapes) > before,
+                "hovering {reply}'s chain draws its line"
+            );
+            let glyphs = chain_glyphs(&shapes);
+            assert!(
+                glyphs.iter().any(|g| g.distance(chain.center()) < 6.0),
+                "the reply end keeps its chain icon (own: {own})"
+            );
+            assert_eq!(
+                beside_parent(&glyphs),
+                1,
+                "the parent end shows one chain icon beside the source (own: {own}): {glyphs:?}"
+            );
+            // The icon is a target: the pointer moves from the reply's chain
+            // onto it and a click opens the thread.
+            let icon = *glyphs
+                .iter()
+                .find(|g| g.x > source_rect.right() && g.x < source_rect.right() + 40.0)
+                .unwrap();
+            frame_sized(
+                &mut app,
+                &ctx,
+                1600.0,
+                vec![egui::Event::PointerMoved(icon)],
+            );
+            for pressed in [true, false] {
+                frame_sized(
+                    &mut app,
+                    &ctx,
+                    1600.0,
+                    vec![egui::Event::PointerButton {
+                        pos: icon,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                );
+            }
+            for _ in 0..3 {
+                frame_sized(&mut app, &ctx, 1600.0, Vec::new());
+            }
+            assert!(
+                crate::ui::reply_threads::active(&ctx),
+                "clicking the parent end's chain icon opens the thread (own: {own})"
+            );
+        }
+    }
+
+    /// A reply whose original is not loaded still draws its line on hover:
+    /// straight up from the chain icon to the edge of the view, fading out,
+    /// with no dotted stub left at the reply.
+    #[test]
+    fn an_unloaded_original_fades_the_line_out_at_the_viewport_edge() {
+        let mut t = Unloaded::new();
+        let chain = t.chain();
+        let body = t
+            .ctx
+            .data(|d| {
+                d.get_temp::<egui::Rect>(
+                    crate::ui::conversation::bubble_id(&t.chat, &t.reply).with("rect"),
+                )
+            })
+            .unwrap();
+        let reply_stub = crate::ui::reply_tail::reply_stub(body, false);
+        let mut shapes = Vec::new();
+        for i in 0..4 {
+            let events = if i == 0 {
+                vec![egui::Event::PointerMoved(chain.center())]
+            } else {
+                Vec::new()
+            };
+            shapes = frame_labels(&mut t.app, &t.ctx, events).0;
+        }
+        // (y, alpha, top of the clip it is drawn in) of the line's ends.
+        fn walk(shape: &egui::Shape, clip: f32, x: f32, below: f32, out: &mut Vec<(f32, u8, f32)>) {
+            match shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if points
+                        .iter()
+                        .all(|p| (p.x - x).abs() < 1.0 && p.y <= below + 1.0)
+                        && (points[0].distance(points[1]) - 8.0).abs() > 0.01 =>
+                {
+                    for p in points {
+                        out.push((p.y, stroke.color.a(), clip));
+                    }
+                }
+                egui::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|s| walk(s, clip, x, below, out))
+                }
+                _ => {}
+            }
+        }
+        let mut ends = Vec::new();
+        for clipped in &shapes {
+            walk(
+                &clipped.shape,
+                clipped.clip_rect.top(),
+                chain.center().x,
+                chain.top(),
+                &mut ends,
+            );
+        }
+        assert!(
+            !ends.is_empty(),
+            "hovering the chain draws a line up from it"
+        );
+        let top = ends.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        let bottom = ends.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        assert!(
+            top.0 <= top.2 + 1.5,
+            "the line runs up to the viewport edge: ends at {} of {}",
+            top.0,
+            top.2
+        );
+        assert!(
+            (bottom.0 - chain.top()).abs() < 6.0,
+            "and starts at the chain icon: {} vs {}",
+            bottom.0,
+            chain.top()
+        );
+        assert!(
+            top.1 < bottom.1 && top.1 <= 24,
+            "it fades out toward the edge: alpha {} at the top, {} at the chain",
+            top.1,
+            bottom.1
+        );
+        let (solids, dots) = stub_parts(&shapes);
+        assert!(
+            !dots.iter().any(|dot| reply_stub
+                .dots
+                .iter()
+                .any(|(at, _)| at.distance(*dot) < 4.0)),
+            "the reply's dotted stub gives way to the line"
+        );
+        assert!(
+            !solids
+                .iter()
+                .any(|solid| solid[0].distance(reply_stub.solid[0]) < 4.0),
+            "and so does its solid piece"
+        );
+    }
+
+    /// The chain icon of a reply whose original is not loaded offers to load
+    /// it. A click asks for older history up to that message without moving
+    /// the view, and once it arrives the normal line and tooltip are back.
+    #[test]
+    fn an_unloaded_original_is_loaded_from_the_chain_icon() {
+        let mut t = Unloaded::new();
+        let labels = t.labels();
+        assert!(
+            labels.iter().any(|label| label == "Load original message"),
+            "the chain icon offers to load: {labels:?}"
+        );
+        assert!(
+            !labels
+                .iter()
+                .any(|label| label.starts_with("Open thread replying to")),
+            "instead of naming an unknown sender: {labels:?}"
+        );
+        assert!(t.loads().is_empty(), "nothing loads before the click");
+        let chain = t.chain();
+        click_at(&mut t.app, &t.ctx, chain.center());
+        assert_eq!(
+            t.loads(),
+            [(t.chat.clone(), t.original.id.clone())],
+            "the click asks the backend to load back to the original, once"
+        );
+        assert!(t.app.conversations[&t.chat].loading_older);
+        assert!(
+            t.app.scroll_anchor.is_none() && t.app.open_chat.as_deref() == Some(t.chat.as_str()),
+            "loading leaves the view where it is"
+        );
+        click_at(&mut t.app, &t.ctx, chain.center());
+        assert!(
+            t.loads().is_empty(),
+            "a second click while loading asks nothing"
+        );
+        // The page arrives with the original in it.
+        let conversation = t.app.conversations.get_mut(&t.chat).unwrap();
+        conversation.messages.insert(t.index, t.original.clone());
+        conversation.loading_older = false;
+        let labels = t.labels();
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.starts_with("Open thread replying to")),
+            "the loaded original gives the normal tooltip back: {labels:?}"
+        );
+        assert!(!labels.iter().any(|label| label == "Load original message"));
+    }
+
+    /// When loading older history has not found the original either, the
+    /// icon says so and a click asks for nothing more.
+    #[test]
+    fn an_original_that_loading_did_not_find_is_reported_unavailable() {
+        let mut t = Unloaded::new();
+        let chain = t.chain();
+        click_at(&mut t.app, &t.ctx, chain.center());
+        assert_eq!(t.loads().len(), 1);
+        // The older page arrived, the archive has nothing earlier, and the
+        // original is still not among the messages.
+        let conversation = t.app.conversations.get_mut(&t.chat).unwrap();
+        conversation.loading_older = false;
+        conversation.complete = true;
+        let labels = t.labels();
+        assert!(
+            labels
+                .iter()
+                .any(|label| label == "Original message not available"),
+            "the chain icon reports it: {labels:?}"
+        );
+        assert!(!labels.iter().any(|label| label == "Load original message"));
+        click_at(&mut t.app, &t.ctx, chain.center());
+        assert!(t.loads().is_empty(), "nothing more can be loaded");
     }
 
     #[test]
