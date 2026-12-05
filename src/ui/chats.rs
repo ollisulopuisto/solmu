@@ -1951,6 +1951,26 @@ fn pin_applies(app: &App) -> bool {
         && app.open_chat.is_some()
 }
 
+/// Whether the open chat's row is shown as a real row above the list.
+/// `row` is where the open chat's own row was painted last frame (`None`:
+/// not painted at all, as when archived, filtered out or in a folded section),
+/// `pane` the list's viewport and `was_pinned` the state shown last frame.
+/// Pinning reserves `PINNED_ROW_HEIGHT` at the top, so releasing waits until
+/// the row is visible in the shortened viewport: two stable states, no flicker.
+#[allow(dead_code)] // placeholder until the fix commit wires it in
+fn open_row_pinned(_was_pinned: bool, _row: Option<Rect>, _pane: Rect) -> bool {
+    false
+}
+
+/// How far the list's content must scroll when the pinned row appears or goes
+/// away, so the rows stay where they are on screen instead of the bottom
+/// row falling out of view (and a focused one losing its focus). Scrolling
+/// content up is a negative delta in egui's convention.
+#[allow(dead_code)] // placeholder until the fix commit wires it in
+fn pin_scroll_delta(_was_pinned: bool, _pinned: bool) -> f32 {
+    0.0
+}
+
 fn pinned_open_chat(app: &mut App, ui: &mut egui::Ui, pane: Rect) {
     if !pin_applies(app) {
         return;
@@ -5393,6 +5413,40 @@ mod context_menu_key_tests {
             .fold(f32::INFINITY, f32::min)
     }
 
+    #[test]
+    fn the_list_scrolls_by_the_pins_height_when_the_pin_comes_and_goes() {
+        assert_eq!(pin_scroll_delta(false, true), -PINNED_ROW_HEIGHT);
+        assert_eq!(pin_scroll_delta(true, false), PINNED_ROW_HEIGHT);
+        assert_eq!(pin_scroll_delta(true, true), 0.0);
+        assert_eq!(pin_scroll_delta(false, false), 0.0);
+    }
+
+    #[test]
+    fn the_open_row_is_pinned_when_it_is_not_in_view_and_released_without_flicker() {
+        let pane = Rect::from_min_size(egui::pos2(0.0, 100.0), vec2(300.0, 400.0));
+        let row = |top: f32| Some(Rect::from_min_size(egui::pos2(0.0, top), vec2(300.0, 56.0)));
+        // Not painted at all (archived, filtered out, folded): pinned.
+        assert!(open_row_pinned(false, None, pane));
+        assert!(open_row_pinned(true, None, pane));
+        // Plainly in view: not pinned, whatever it was before.
+        assert!(!open_row_pinned(false, row(250.0), pane));
+        assert!(!open_row_pinned(true, row(250.0), pane));
+        // Scrolled away above or below: pinned.
+        assert!(open_row_pinned(false, row(-200.0), pane));
+        assert!(open_row_pinned(false, row(600.0), pane));
+        // In the top band the pin would cover: both states hold (hysteresis).
+        let band = row(100.0 + 4.0);
+        assert!(open_row_pinned(true, band, pane), "stays pinned");
+        assert!(!open_row_pinned(false, band, pane), "stays unpinned");
+        // Just past the band it is visible under the pin: released.
+        assert!(!open_row_pinned(
+            true,
+            row(100.0 + PINNED_ROW_HEIGHT + 1.0),
+            pane
+        ));
+        // Pinning moved the pane down; a row hidden behind it is not "in view".
+        assert!(open_row_pinned(false, row(100.0 - 56.0), pane));
+    }
     #[test]
     fn the_pinned_open_chat_does_not_cover_the_first_listed_row() {
         let root = tempfile::tempdir().unwrap();
