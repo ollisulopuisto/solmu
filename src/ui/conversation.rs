@@ -1942,65 +1942,15 @@ pub(crate) fn composer_with_capabilities(
             let composer_overflows = measured_height > line_height * 6.0 + 0.5;
             let row_height = (text_height + 2.0 * field_margin).max(line);
             let pill = widgets::raised(ui, &palette, composer_pill(&palette), |ui| {
+            ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // The field takes the pill's whole width on its own row.
             ui.allocate_ui_with_layout(
                 vec2(ui.available_width(), row_height),
-                Layout::left_to_right(Align::Max),
+                Layout::left_to_right(Align::Min),
                 |ui| {
-                // The plus sits in the field's rounded left end, centred as
-                // the send button is in the right one.
-                ui.add_space((line / 2.0 - PLUS_EDGE / 2.0).max(0.0));
-                if app.editing.is_none() {
-                    if draft_button_visible(app, &chat.id) {
-                        // The icon keeps its own inset from the pill's end.
-                        ui.add_space(DRAFT_ICON_INSET);
-                        last_line(ui, line, |ui| draft_button(app, ui, &chat.id));
-                    }
-                    if attachments {
-                    let tools = last_line(ui, line, |ui| theme::icon_button(
-                        ui,
-                        Icon::Paperclip,
-                        22.0,
-                        if app.composer_tools_open {
-                            palette.accent
-                        } else {
-                            palette.secondary
-                        },
-                        palette.text,
-                        &crate::i18n::gettext(app.locale, "Attach"),
-                    ))
-                    .tab_stop(Stop::Attach);
-                    composer_tools_menu(app, chat, &tools);
-                    // Plus and emoji sit close together, as a pair.
-                    ui.add_space(COMPOSER_PAIR_GAP - ui.spacing().item_spacing.x);
-                    }
-                    let smile = last_line(ui, line, |ui| theme::icon_button(
-                        ui,
-                        Icon::Smile,
-                        22.0,
-                        if app.picker.is_some() {
-                            palette.accent
-                        } else {
-                            palette.secondary
-                        },
-                        palette.text,
-                        if attachments { "Emoji, GIFs, and stickers" } else { "Emoji (text only)" },
-                    )).tab_stop(Stop::Emoji);
-                    app.picker_anchor = Some(smile.rect);
-                    if smile.clicked() {
-                        if app.composer_tools_open {
-                            app.actions.push(Action::SetComposerTools(false));
-                        }
-                        app.actions.push(Action::TogglePicker(PickerTab::Emoji));
-                    }
-                    // The text follows the pair as closely as the emoji
-                    // follows the plus (the field's own left margin included).
-                    ui.add_space(COMPOSER_TEXT_GAP - ui.spacing().item_spacing.x - 8.0);
-                }
-                // The send button closes the row, flush with the field's end.
-                let field_width =
-                    (ui.available_width() - button_width - SEND_BUTTON_GAP - view_once_width - schedule_width - extras_width - later_width - more_width - ui.spacing().item_spacing.x).max(0.0);
-
-                // The ink is centred on the controls, not the line box: the
+                let field_width = ui.available_width();
+                // The ink is centred on the field row, not the line box: the
                 // span from a capital's top to a descender's bottom sits as far
                 // from the field's top as from its bottom. Inter's box leaves
                 // more room above the capitals than below the descenders, and
@@ -2008,7 +1958,7 @@ pub(crate) fn composer_with_capabilities(
                 // centre in it. Measured at this scale, snapped to a pixel.
                 let ink_middle = ink_middle(ui, line_height);
                 let top = fastframe_text::snap_to_pixels(
-                    row_height - line / 2.0 - (text_height - line_height) - ink_middle,
+                    line / 2.0 - ink_middle,
                     ui.ctx().pixels_per_point(),
                 )
                 .max(0.0);
@@ -2016,13 +1966,13 @@ pub(crate) fn composer_with_capabilities(
                 Frame::new()
                     .fill(Color32::TRANSPARENT)
                     .inner_margin(Margin {
-                        left: 8,
-                        right: 8,
+                        left: 12,
+                        right: 12,
                         top: 0,
                         bottom: 0,
                     })
                     .show(ui, |ui| {
-                        ui.set_width((field_width - 16.0).max(0.0));
+                        ui.set_width((field_width - 24.0).max(0.0));
                         ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         ui.add_space(top);
@@ -2241,6 +2191,70 @@ pub(crate) fn composer_with_capabilities(
                         ui.add_space(bottom);
                         });
                     });
+                },
+            );
+            // Every control sits in a row beneath it, as tall as a one-line
+            // field, so the controls keep their place as the draft grows.
+            let tools_row = ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), line),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                // The plus sits in the field's rounded left end, centred as
+                // the send button is in the right one.
+                ui.add_space((line / 2.0 - PLUS_EDGE / 2.0).max(0.0));
+                if app.editing.is_none() {
+                    if draft_button_visible(app, &chat.id) {
+                        // The icon keeps its own inset from the pill's end.
+                        ui.add_space(DRAFT_ICON_INSET);
+                        last_line(ui, line, |ui| draft_button(app, ui, &chat.id));
+                    }
+                    if attachments {
+                    let tools = last_line(ui, line, |ui| theme::icon_button(
+                        ui,
+                        Icon::Paperclip,
+                        22.0,
+                        if app.composer_tools_open {
+                            palette.accent
+                        } else {
+                            palette.secondary
+                        },
+                        palette.text,
+                        &crate::i18n::gettext(app.locale, "Attach"),
+                    ))
+                    .tab_stop(Stop::Attach);
+                    composer_tools_menu(app, chat, &tools);
+                    // Plus and emoji sit close together, as a pair.
+                    ui.add_space(COMPOSER_PAIR_GAP - ui.spacing().item_spacing.x);
+                    }
+                    let smile = last_line(ui, line, |ui| theme::icon_button(
+                        ui,
+                        Icon::Smile,
+                        22.0,
+                        if app.picker.is_some() {
+                            palette.accent
+                        } else {
+                            palette.secondary
+                        },
+                        palette.text,
+                        if attachments { "Emoji, GIFs, and stickers" } else { "Emoji (text only)" },
+                    )).tab_stop(Stop::Emoji);
+                    app.picker_anchor = Some(smile.rect);
+                    if smile.clicked() {
+                        if app.composer_tools_open {
+                            app.actions.push(Action::SetComposerTools(false));
+                        }
+                        app.actions.push(Action::TogglePicker(PickerTab::Emoji));
+                    }
+                }
+                // Send and its companions close the row, flush with its end.
+                let right_width = button_width
+                    + SEND_BUTTON_GAP
+                    + view_once_width
+                    + schedule_width
+                    + extras_width
+                    + later_width
+                    + more_width;
+                ui.add_space((ui.available_width() - right_width).max(0.0));
                 if more_visible {
                     let more = last_line(ui, line, |ui| theme::icon_button(
                         ui,
@@ -2327,9 +2341,11 @@ pub(crate) fn composer_with_capabilities(
                     }
                     ui.add_space(SEND_BUTTON_GAP);
                 });
-            },
-                    );
-                });
+                },
+            );
+            ui.ctx().data_mut(|data| data.insert_temp(composer_tools_id(), tools_row.response.rect));
+            });
+            });
             theme::focus_outline(ui, id, pill.response.rect, f32::from(COMPOSER_RADIUS));
             ui.ctx()
                 .data_mut(|data| data.insert_temp(composer_pill_id(), pill.response.rect));
@@ -2418,11 +2434,6 @@ const SEND_BUTTON_GAP: f32 = 3.0;
 /// 22-point icon by six points a side, so this leaves eight between the
 /// icons, a pair.
 const COMPOSER_PAIR_GAP: f32 = -4.0;
-/// From the emoji button's edge to the text. The plus's glyph leaves more of
-/// its box empty than the round emoji's, so this is wider than the pair's
-/// gap: at it, the text starts as far from the emoji's ink as the emoji
-/// starts from the plus's.
-pub(crate) const COMPOSER_TEXT_GAP: f32 = 6.0;
 /// Width of the plus button: its 22-point icon and `icon_button`'s padding.
 const PLUS_EDGE: f32 = 34.0;
 
@@ -2430,6 +2441,11 @@ const PLUS_EDGE: f32 = 34.0;
 /// layout tests.
 pub(crate) fn composer_text_id() -> egui::Id {
     egui::Id::new("composer-text-rect")
+}
+
+/// Where the composer's row of tools was drawn, for layout tests.
+pub(crate) fn composer_tools_id() -> egui::Id {
+    egui::Id::new("composer-tools-row")
 }
 
 /// Where the composer's rounded field was drawn, for layout tests.
