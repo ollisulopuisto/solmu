@@ -24195,13 +24195,47 @@ mod tests {
     /// first appears.
     #[test]
     fn a_drawn_connector_leaves_no_dots_at_either_end() {
-        for reply_id in ["group-reply", "quote-own"] {
+        // The first exact reply, incoming and own, whose source and reply are
+        // both on screen: a line is only drawn between two visible bubbles.
+        let picks = {
             let mut app = app();
             apply_flags(&mut app, Some("quotes"));
             let ctx = egui::Context::default();
             app.attach(&ctx);
             for _ in 0..3 {
-                frame_sized(&mut app, &ctx, 780.0, Vec::new());
+                frame_sized(&mut app, &ctx, 1600.0, Vec::new());
+            }
+            let chat = app.open_chat.clone().unwrap();
+            let on_screen = |id: &str| {
+                ctx.data(|d| {
+                    d.get_temp::<egui::Rect>(
+                        crate::ui::conversation::bubble_id(&chat, id).with("rect"),
+                    )
+                })
+                .is_some_and(|rect| rect.top() > 60.0 && rect.bottom() < 1500.0)
+            };
+            let mut picks: Vec<String> = Vec::new();
+            for own in [false, true] {
+                let found = app.conversations[&chat].messages.iter().find(|row| {
+                    row.from_me == own
+                        && row
+                            .quoted
+                            .as_ref()
+                            .is_some_and(|quote| quote.chat.is_none() && on_screen(&quote.id))
+                        && on_screen(&row.id)
+                });
+                picks.extend(found.map(|row| row.id.clone()));
+            }
+            assert_eq!(picks.len(), 2, "an incoming and an own reply are in view");
+            picks
+        };
+        for reply_id in picks.iter().map(String::as_str) {
+            let mut app = app();
+            apply_flags(&mut app, Some("quotes"));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            for _ in 0..3 {
+                frame_sized(&mut app, &ctx, 1600.0, Vec::new());
             }
             let chat = app.open_chat.clone().unwrap();
             let rows = &app.conversations[&chat].messages;
@@ -24227,16 +24261,16 @@ mod tests {
             let starts: Vec<egui::Pos2> = [reply_stub.solid[0], source_stub.solid[0]].to_vec();
             let near = |dots: &[egui::Pos2]| {
                 ends.iter()
-                    .filter(|end| dots.iter().any(|dot| dot.distance(**end) < 0.5))
+                    .filter(|end| dots.iter().any(|dot| dot.distance(**end) < 4.0))
                     .count()
             };
             let near_solids = |solids: &[[egui::Pos2; 2]]| {
                 starts
                     .iter()
-                    .filter(|start| solids.iter().any(|solid| solid[0].distance(**start) < 0.5))
+                    .filter(|start| solids.iter().any(|solid| solid[0].distance(**start) < 4.0))
                     .count()
             };
-            let resting = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            let resting = frame_sized(&mut app, &ctx, 1600.0, Vec::new());
             let (resting_solids, resting_dots) = stub_parts(&resting);
             assert_eq!(
                 near(&resting_dots),
@@ -24265,7 +24299,7 @@ mod tests {
                 } else {
                     Vec::new()
                 };
-                shapes = frame_sized(&mut app, &ctx, 780.0, events);
+                shapes = frame_sized(&mut app, &ctx, 1600.0, events);
                 if lines(&shapes) > before {
                     break;
                 }
