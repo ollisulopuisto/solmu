@@ -9903,7 +9903,8 @@ pub(crate) fn menu_width(
 fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
     use crate::i18n::gettext;
     [
-        gettext(locale, "Reactions"),
+        gettext(locale, "React…"),
+        gettext(locale, "More…"),
         gettext(locale, "Reply"),
         gettext(locale, "Reply privately"),
         gettext(locale, "Quick Replies"),
@@ -10407,111 +10408,6 @@ fn context_menu(
 ) {
     let palette = view.palette;
     let chat = &view.chat.id;
-    let mine = own_reaction(message);
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), 34.0),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for emoji in quick_reactions(message, view.reaction_emoji, view.pinned_reactions) {
-                let chosen = mine == Some(emoji);
-                let line = widgets::line(ui, emoji, theme::regular(20.0), palette.text, 40.0, 1);
-                let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-                theme::focus_outline(ui, response.id, rect, 17.0);
-                if chosen {
-                    ui.painter()
-                        .circle_filled(rect.center(), 17.0, palette.surface_active);
-                    ui.painter().circle_stroke(
-                        rect.center(),
-                        16.0,
-                        Stroke::new(1.5, palette.accent),
-                    );
-                } else if response.hovered() {
-                    ui.painter()
-                        .circle_filled(rect.center(), 17.0, palette.surface_hover);
-                }
-                line.paint(ui, rect.center() - line.size() / 2.0, palette.text);
-                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                let response = if chosen {
-                    response.on_hover_text(
-                        crate::i18n::gettext(view.locale, "Remove your reaction").into_owned(),
-                    )
-                } else {
-                    response
-                };
-                if response.clicked() {
-                    // Selecting our current reaction removes it.
-                    actions.push(Action::React {
-                        chat: chat.clone(),
-                        message: message.id.clone(),
-                        emoji: reaction_choice(mine, emoji),
-                    });
-                    ui.close();
-                }
-            }
-            let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-            theme::focus_outline(ui, response.id, rect, 17.0);
-            if ui.is_rect_visible(rect) {
-                let hovered = response.hovered();
-                ui.painter().circle_filled(
-                    rect.center(),
-                    17.0,
-                    if hovered {
-                        palette.surface_hover
-                    } else {
-                        palette.surface
-                    },
-                );
-                ui.painter()
-                    .circle_stroke(rect.center(), 16.0, Stroke::new(1.0, palette.outline));
-                theme::paint_icon(ui, Icon::Plus, rect, 16.0, palette.secondary);
-            }
-            if response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(
-                    crate::i18n::gettext(view.locale, "React with any emoji").into_owned(),
-                )
-                .clicked()
-            {
-                actions.push(Action::OpenReactionPicker {
-                    chat: chat.clone(),
-                    message: message.id.clone(),
-                    beside_menu: true,
-                    from_thread: in_thread_pass(),
-                });
-            }
-        },
-    );
-    if !message.from_me
-        && !matches!(message.content, Content::Revoked | Content::Call { .. })
-        && matches!(origin, MenuOrigin::Chat)
-    {
-        for (templates, label, icon, binding) in [
-            (false, "Reactions", Icon::Smile, "message-react-menu"),
-            (
-                true,
-                "Quick Replies",
-                Icon::MessageCircle,
-                "message-template-menu",
-            ),
-        ] {
-            if widgets::menu_item_bound(
-                ui,
-                &palette,
-                Some(icon),
-                &crate::i18n::gettext(view.locale, label),
-                binding,
-            ) {
-                actions.push(Action::OpenMessageKeyMenu {
-                    chat: chat.clone(),
-                    message: message.id.clone(),
-                    templates,
-                });
-                ui.close();
-            }
-        }
-    }
-    widgets::menu_separator(ui, &palette);
     if !matches!(message.content, Content::Revoked)
         && widgets::menu_item_bound(
             ui,
@@ -10545,6 +10441,40 @@ fn context_menu(
             message: message.id.clone(),
         });
     }
+    if crate::app::can_select(&message.content)
+        && widgets::menu_item_bound(
+            ui,
+            &palette,
+            Some(Icon::Forward),
+            &crate::i18n::gettext(view.locale, "Forward"),
+            "forward-message",
+        )
+    {
+        actions.push(Action::ShowDialog(Dialog::Forward {
+            chat: chat.clone(),
+            messages: vec![message.id.clone()],
+        }));
+    }
+    // Choosing a quick reply on someone else's message opens the keyboard
+    // menu on it.
+    if !message.from_me
+        && !matches!(message.content, Content::Revoked | Content::Call { .. })
+        && matches!(origin, MenuOrigin::Chat)
+        && widgets::menu_item_bound(
+            ui,
+            &palette,
+            Some(Icon::MessageCircle),
+            &crate::i18n::gettext(view.locale, "Quick Replies"),
+            "message-template-menu",
+        )
+    {
+        actions.push(Action::OpenMessageKeyMenu {
+            chat: chat.clone(),
+            message: message.id.clone(),
+            templates: true,
+        });
+        ui.close();
+    }
     // Choosing a quick reply sends it now, quoting this exact message.
     // It never borrows or consumes an unrelated composer draft.
     if !matches!(message.content, Content::Revoked)
@@ -10574,6 +10504,32 @@ fn context_menu(
                 }
             }
         });
+    }
+    widgets::menu_separator(ui, &palette);
+    let saved = view.saved.is_some_and(|ids| ids.contains(&message.id));
+    let saved_label = if saved {
+        crate::i18n::gettext(view.locale, "Remove from Saved")
+    } else {
+        crate::i18n::gettext(view.locale, "Save for later")
+    };
+    // A local bookmark: the message stays put, nothing is starred or pinned
+    // on the account, and saving never marks the chat read.
+    if !matches!(message.content, Content::Revoked)
+        && view.saved.is_some()
+        && widgets::menu_item_bound(
+            ui,
+            &palette,
+            Some(Icon::Bookmark),
+            &saved_label,
+            "message-save",
+        )
+    {
+        actions.push(Action::SetSaved {
+            chat: chat.clone(),
+            message: message.id.clone(),
+            saved: !saved,
+        });
+        ui.close();
     }
     let starred = view.starred.is_some_and(|ids| ids.contains(&message.id));
     let star_label = if starred {
@@ -10607,42 +10563,21 @@ fn context_menu(
             pinned: !pinned,
         });
     }
-    if crate::app::can_select(&message.content)
-        && widgets::menu_item_bound(
-            ui,
-            &palette,
-            Some(Icon::Forward),
-            &crate::i18n::gettext(view.locale, "Forward"),
-            "forward-message",
-        )
-    {
-        actions.push(Action::ShowDialog(Dialog::Forward {
-            chat: chat.clone(),
-            messages: vec![message.id.clone()],
-        }));
-    }
-    let saved = view.saved.is_some_and(|ids| ids.contains(&message.id));
-    let saved_label = if saved {
-        crate::i18n::gettext(view.locale, "Remove from Saved")
-    } else {
-        crate::i18n::gettext(view.locale, "Save for later")
-    };
-    // A local bookmark: the message stays put, nothing is starred or pinned
-    // on the account, and saving never marks the chat read.
+    widgets::menu_separator(ui, &palette);
+    // The full picker; the quick six react from the hover bar and the grid.
     if !matches!(message.content, Content::Revoked)
-        && view.saved.is_some()
-        && widgets::menu_item_bound(
+        && widgets::menu_item(
             ui,
             &palette,
-            Some(Icon::Bookmark),
-            &saved_label,
-            "message-save",
+            Some(Icon::Smile),
+            &crate::i18n::gettext(view.locale, "React…"),
         )
     {
-        actions.push(Action::SetSaved {
+        actions.push(Action::OpenReactionPicker {
             chat: chat.clone(),
             message: message.id.clone(),
-            saved: !saved,
+            beside_menu: true,
+            from_thread: in_thread_pass(),
         });
         ui.close();
     }
@@ -10752,18 +10687,6 @@ fn context_menu(
         && widgets::menu_item(ui, &palette, Some(Icon::Copy), "Translate locally...")
     {
         actions.push(Action::TranslateLocally(text.clone()));
-    }
-    if widgets::menu_item(
-        ui,
-        &palette,
-        Some(Icon::EyeOff),
-        &crate::i18n::gettext(view.locale, "Hide in Solmu"),
-    ) {
-        actions.push(Action::SetMessageHidden {
-            chat: chat.clone(),
-            message: message.id.clone(),
-            hidden: true,
-        });
     }
     let age = view.now - message.timestamp;
     let can_edit =
@@ -10910,43 +10833,75 @@ fn context_menu(
     {
         speed_menu_row(ui, view, message, actions);
     }
+    // The Reactions entry is gone, but its chord still opens the reaction
+    // keys on this menu's message, not on the latest one.
+    if !message.from_me
+        && !matches!(message.content, Content::Revoked | Content::Call { .. })
+        && matches!(origin, MenuOrigin::Chat)
+        && super::keys::shortcut("message-react-menu")
+            .keys
+            .iter()
+            .any(|(modifiers, key)| super::keys::take_exact(ui.ctx(), *modifiers, *key))
+    {
+        actions.push(Action::OpenMessageKeyMenu {
+            chat: chat.clone(),
+            message: message.id.clone(),
+            templates: false,
+        });
+        ui.close();
+    }
+    // The rare entries wait in More.
     widgets::menu_separator(ui, &palette);
-    // The menu holds actions only. Sent, delivery, and read times, per member
-    // in a group, live in "Message info".
-    if has_message_info(message)
-        && widgets::menu_item(
+    let info_label = crate::i18n::gettext(view.locale, "Message info");
+    let reload_label = crate::i18n::gettext(view.locale, "Reload earlier messages");
+    let id_label = crate::i18n::gettext(view.locale, "Copy message ID");
+    let hide_label = crate::i18n::gettext(view.locale, "Hide in Solmu");
+    let more_label = crate::i18n::gettext(view.locale, "More…");
+    let rare = [
+        info_label.as_ref(),
+        reload_label.as_ref(),
+        id_label.as_ref(),
+        hide_label.as_ref(),
+    ];
+    widgets::submenu(ui, &palette, Icon::Ellipsis, &more_label, &rare, |ui| {
+        // The menu holds actions only. Sent, delivery, and read times, per
+        // member in a group, live in "Message info".
+        if has_message_info(message)
+            && widgets::menu_item(ui, &palette, Some(Icon::Info), info_label.as_ref())
+        {
+            actions.push(Action::ShowDialog(Dialog::MessageInfo {
+                chat: chat.clone(),
+                message: message.id.clone(),
+            }));
+            ui.close();
+        }
+        if widgets::menu_item_enabled(
             ui,
             &palette,
-            Some(Icon::Info),
-            &crate::i18n::gettext(view.locale, "Message info"),
-        )
-    {
-        actions.push(Action::ShowDialog(Dialog::MessageInfo {
-            chat: chat.clone(),
-            message: message.id.clone(),
-        }));
-    }
-    if widgets::menu_item_enabled(
-        ui,
-        &palette,
-        Some(Icon::Refresh),
-        &crate::i18n::gettext(view.locale, "Reload earlier messages"),
-        view.connected && !matches!(message.status, Delivery::Pending | Delivery::Failed),
-    ) {
-        actions.push(Action::ReloadHistory {
-            chat: chat.clone(),
-            message: message.id.clone(),
-        });
-    }
-    // The id helps when looking a message up for a bug report.
-    if widgets::menu_item(
-        ui,
-        &palette,
-        Some(Icon::Copy),
-        &crate::i18n::gettext(view.locale, "Copy message ID"),
-    ) {
-        actions.push(Action::CopyText(message.id.clone()));
-    }
+            Some(Icon::Refresh),
+            reload_label.as_ref(),
+            view.connected && !matches!(message.status, Delivery::Pending | Delivery::Failed),
+        ) {
+            actions.push(Action::ReloadHistory {
+                chat: chat.clone(),
+                message: message.id.clone(),
+            });
+            ui.close();
+        }
+        // The id helps when looking a message up for a bug report.
+        if widgets::menu_item(ui, &palette, Some(Icon::Copy), id_label.as_ref()) {
+            actions.push(Action::CopyText(message.id.clone()));
+            ui.close();
+        }
+        if widgets::menu_item(ui, &palette, Some(Icon::EyeOff), hide_label.as_ref()) {
+            actions.push(Action::SetMessageHidden {
+                chat: chat.clone(),
+                message: message.id.clone(),
+                hidden: true,
+            });
+            ui.close();
+        }
+    });
 }
 
 fn mentions_of(view: &View<'_>, message: &Message) -> Vec<markup::Mention> {
@@ -19447,7 +19402,9 @@ mod tests {
         with_still_view(|view| {
             let message =
                 crate::archive::tests::message("1@s.whatsapp.net", "older-menu-target", 0, false);
-            for (label, templates) in [("Reactions", false), ("Quick Replies", true)] {
+            // The Reactions entry is gone (the quick six react from the hover bar and
+            // the grid); its chord still acts on this menu's message, below.
+            for (label, templates) in [("Quick Replies", true)] {
                 let ctx = egui::Context::default();
                 crate::theme::install(&ctx);
                 let mut actions = Vec::new();
@@ -21094,7 +21051,7 @@ mod reaction_tests {
                 // in English, so they cannot count as untranslated here.
                 if matches!(
                     english.as_str(),
-                    "Save for later" | "Hide in Solmu" | "Quick Replies" | "Reactions"
+                    "Save for later" | "Hide in Solmu" | "Quick Replies" | "React…" | "More…"
                 ) {
                     continue;
                 }
@@ -21132,7 +21089,8 @@ mod reaction_tests {
                 || text == "Remove from Saved"
                 || text == "Hide in Solmu"
                 || text == "Quick Replies"
-                || text == "Reactions"
+                || text == "React…"
+                || text == "More…"
         };
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("photo.jpg");
@@ -21190,7 +21148,18 @@ mod reaction_tests {
             .collect();
         // Single-message fixture has no album export. Dedicated album menu
         // tests below exercise Save all and its exact displayed-member paths.
-        assert_eq!(undrawn, ["Reactions", "Reply privately", "Save all…"]);
+        // The rare entries wait inside the More submenu, which is closed here.
+        assert_eq!(
+            undrawn,
+            [
+                "Reply privately",
+                "Hide in Solmu",
+                "Save all…",
+                "Message info",
+                "Reload earlier messages",
+                "Copy message ID"
+            ]
+        );
         // Hover texts are not in the accessibility tree.
         labels.extend(["React with any emoji".into(), "Remove your reaction".into()]);
         labels.sort();
