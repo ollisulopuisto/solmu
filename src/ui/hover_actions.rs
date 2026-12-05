@@ -2,23 +2,24 @@
 use egui::{Color32, Rect, Stroke, pos2, vec2};
 /// One registry owns both visible corner hints and modified-key dispatch.
 pub const GRID_KEYS: [(egui::Key, &str); 9] = [
-    (egui::Key::Num1, "⌃⌘1"),
-    (egui::Key::Num2, "⌃⌘2"),
-    (egui::Key::Num3, "⌃⌘3"),
-    (egui::Key::Num4, "⌃⌘4"),
-    (egui::Key::Num5, "⌃⌘5"),
-    (egui::Key::Num6, "⌃⌘6"),
-    (egui::Key::Num7, "⌃⌘7"),
+    (egui::Key::Num1, "⌥1"),
+    (egui::Key::Num2, "⌥2"),
+    (egui::Key::Num3, "⌥3"),
+    (egui::Key::Num4, "⌥4"),
+    (egui::Key::Num5, "⌥5"),
+    (egui::Key::Num6, "⌥6"),
+    (egui::Key::Num7, "⌥7"),
     (egui::Key::Num8, "⌘R"),
-    (egui::Key::Num9, "⌃⌘9"),
+    (egui::Key::Num9, "⌥9"),
 ];
 pub fn grid_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<usize> {
-    // mac_cmd distinguishes this from the existing Ctrl-digit favourites
-    // accelerator on Linux/Windows. Exact physical modifiers reject Option/Shift.
-    if !modifiers.ctrl
-        || !modifiers.mac_cmd
-        || !modifiers.command
-        || modifiers.alt
+    // The grid opens by hover, so one hand is on the pointer: Option/Alt plus
+    // the digit, nothing else. Cmd/Ctrl+digit stays the favourites bar's and
+    // a plain digit stays the reader's.
+    if !modifiers.alt
+        || modifiers.ctrl
+        || modifiers.command
+        || modifiers.mac_cmd
         || modifiers.shift
         || key == egui::Key::Num8
     {
@@ -470,20 +471,17 @@ mod tests {
                 if cell == 7 {
                     "⌘R".to_owned()
                 } else {
-                    format!("⌃⌘{}", cell + 1)
+                    format!("⌥{}", cell + 1)
                 }
             );
             let chord = egui::Modifiers {
-                ctrl: true,
-                mac_cmd: true,
-                command: true,
+                alt: true,
                 ..egui::Modifiers::NONE
             };
             assert_eq!(grid_key(*key, chord), (cell != 7).then_some(cell));
             assert_eq!(grid_key(*key, egui::Modifiers::NONE), None);
             assert_eq!(grid_key(*key, egui::Modifiers::CTRL), None);
             assert_eq!(grid_key(*key, chord | egui::Modifiers::SHIFT), None);
-            assert_eq!(grid_key(*key, chord | egui::Modifiers::ALT), None);
             assert_eq!(grid_key(*key, egui::Modifiers::COMMAND), None);
         }
         assert!(click_feedback(0., false) > click_feedback(0.1, false));
@@ -648,6 +646,36 @@ mod tests {
             }
         }
         assert!(g.vertical.top() - g.reactions.bottom() >= SECTION_GAP);
+    }
+
+    /// The grid is opened by hover, so one hand is on the pointer: its keys
+    /// are Option/Alt plus the digit, reachable with the other hand alone.
+    #[test]
+    fn grid_keys_are_option_plus_digit_and_nothing_else() {
+        let alt = egui::Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        assert_eq!(grid_key(egui::Key::Num1, alt), Some(0));
+        assert_eq!(grid_key(egui::Key::Num6, alt), Some(5));
+        assert_eq!(grid_key(egui::Key::Num9, alt), Some(8));
+        assert_eq!(
+            grid_key(egui::Key::Num1, egui::Modifiers::NONE),
+            None,
+            "a plain digit stays the reader's"
+        );
+        assert_eq!(
+            grid_key(egui::Key::Num1, egui::Modifiers::COMMAND),
+            None,
+            "Cmd+digit belongs to the favourites bar"
+        );
+        let alt_shift = egui::Modifiers {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(grid_key(egui::Key::Num1, alt_shift), None);
+        assert_eq!(GRID_KEYS[0].1, "\u{2325}1", "the cell label shows Option+1");
     }
 
     /// The grid paints a panel behind its cells: slightly see-through, so a

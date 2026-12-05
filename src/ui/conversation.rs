@@ -15686,9 +15686,7 @@ mod tests {
                             pressed: true,
                             repeat: false,
                             modifiers: egui::Modifiers {
-                                ctrl: true,
-                                mac_cmd: true,
-                                command: true,
+                                alt: true,
                                 ..egui::Modifiers::NONE
                             },
                         },
@@ -15751,9 +15749,7 @@ mod tests {
             let id = egui::Id::new("modifier-grid");
             let message = crate::archive::tests::message(&view.chat.id, "modifier-grid", 0, false);
             let chord = egui::Modifiers {
-                ctrl: true,
-                mac_cmd: true,
-                command: true,
+                alt: true,
                 ..egui::Modifiers::NONE
             };
             for step in 0..6 {
@@ -15765,7 +15761,7 @@ mod tests {
                         repeat: false,
                         modifiers: chord,
                     }],
-                    // Ctrl and Cmd go down first, with no other key yet.
+                    // Option goes down first, with no other key yet.
                     3 => vec![egui::Event::ModifiersChanged(chord)],
                     4 => Vec::new(),
                     _ => vec![egui::Event::PointerMoved(pos2(120., 110.))],
