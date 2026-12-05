@@ -15239,13 +15239,17 @@ impl App {
         for event in self.power.events() {
             match event {
                 fastframe_power::Event::Suspending(ack) => {
+                    crate::debug_run::set_asleep(true);
+                    crate::debug_run::event("power: will-sleep notification received");
                     log::info!("sleep: saving state and acknowledging the suspend");
                     self.save_state();
                     // Within the time the system waits for the app.
                     self.files.flush(Duration::from_millis(1500));
                     ack.done();
+                    crate::debug_run::event("power: sleep acknowledged");
                 }
                 fastframe_power::Event::EndingSession(ack) => {
+                    crate::debug_run::event("power: session-ending notification received");
                     log::info!("session ending: saving state and acknowledging");
                     self.save_state();
                     // Within the time the system waits for the app.
@@ -15253,6 +15257,8 @@ impl App {
                     ack.done();
                 }
                 fastframe_power::Event::Resumed => {
+                    crate::debug_run::set_asleep(false);
+                    crate::debug_run::event("power: wake notification received");
                     log::info!("wake: resumed from sleep");
                     for account in &self.accounts {
                         account.backend.send(Command::Resumed);
