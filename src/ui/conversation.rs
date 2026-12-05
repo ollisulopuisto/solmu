@@ -5348,6 +5348,10 @@ struct HoverSnapshot {
     geometry: super::hover_actions::Geometry,
     bounds: Rect,
     bubble_rect: Rect,
+    /// Which side the bubble's tail points to, and where an avatar-aligned
+    /// tail's tip sits, for the outline round the target.
+    tail: Option<widgets::Side>,
+    tail_tip_y: Option<f32>,
     palette: Palette,
     locale: crate::i18n::Locale,
     quick: Vec<String>,
@@ -5455,6 +5459,12 @@ fn finish_hover_grid(ctx: &egui::Context, actions: &mut Vec<Action>) {
     }
     if rendered {
         let outline = snapshot.bubble_rect.expand(2.0);
+        let silhouette = widgets::bubble_outline_points(
+            &snapshot.palette,
+            snapshot.bubble_rect.expand(1.0),
+            snapshot.tail,
+            snapshot.tail_tip_y,
+        );
         let stroke = Stroke::new(
             2.0,
             theme::readable_on(
@@ -5480,12 +5490,9 @@ fn finish_hover_grid(ctx: &egui::Context, actions: &mut Vec<Action>) {
             .collect();
         let painter = ctx.layer_painter(hover_actions::target_outline_layer(snapshot.bubble_id));
         for piece in outline_clip_pieces(snapshot.bounds, outline, &chips) {
-            painter.with_clip_rect(piece).rect_stroke(
-                outline,
-                10.0,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
+            painter
+                .with_clip_rect(piece)
+                .add(egui::Shape::closed_line(silhouette.clone(), stroke));
         }
     }
     let before = actions.len();
@@ -6256,6 +6263,13 @@ fn grouped_hover_actions(
         geometry: g,
         bounds,
         bubble_rect: bubble.rect,
+        tail: ui
+            .ctx()
+            .data(|d| d.get_temp::<Option<widgets::Side>>(bubble.id.with("tail")))
+            .flatten(),
+        tail_tip_y: ui
+            .ctx()
+            .data(|d| d.get_temp::<f32>(bubble.id.with("avatar-tail-y"))),
         palette: view.palette,
         locale: view.locale,
         quick: quick.iter().map(|emoji| (*emoji).to_owned()).collect(),
@@ -7813,6 +7827,8 @@ fn bubble_frame(
         } else {
             widgets::Side::Left
         });
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(bubble_id.with("tail"), tail));
     let mut tiles: Vec<(Rect, String)> = Vec::new();
     let mut margin = bubble_margin(&palette, message, false);
     ui.ctx().data_mut(|d| {
@@ -17626,6 +17642,109 @@ mod tests {
         });
     }
 
+    /// The outline round the target is the bubble's own silhouette: a tail
+    /// that points out of the bubble is outlined too, not cut off by a
+    /// plain rounded rectangle.
+    #[test]
+    fn the_target_outline_follows_the_bubbles_tail() {
+        for tail in [Some(widgets::Side::Left), Some(widgets::Side::Right), None] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut app, _) = App::headless(
+                crate::paths::AppDirs::under(root.path()),
+                crate::settings::Settings::default(),
+            );
+            crate::demo::populate(&mut app);
+            let chat = app.current_chat().unwrap().clone();
+            let message = app.conversations[&chat.id].messages[0].clone();
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let rect = Rect::from_min_size(pos2(300.0, 180.0), vec2(200.0, 50.0));
+            let mut actions = Vec::new();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))),
+                    events: vec![egui::Event::PointerMoved(rect.center())],
+                    ..Default::default()
+                },
+                |ui| {
+                    let snapshot = HoverSnapshot {
+                        area_id: egui::Id::new("test-hover"),
+                        open_chat: app.open_chat.clone(),
+                        account: app.account().id.0.clone(),
+                        counts: Default::default(),
+                        bubble_id: egui::Id::new("test-bubble"),
+                        chat: chat.clone(),
+                        message: message.clone(),
+                        geometry: super::super::hover_actions::Geometry::beside_pointer(
+                            rect,
+                            Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0)),
+                            7,
+                            rect.center(),
+                        )
+                        .unwrap(),
+                        bounds: Rect::EVERYTHING,
+                        bubble_rect: rect,
+                        tail,
+                        tail_tip_y: None,
+                        palette: Palette::dark(),
+                        locale: app.locale,
+                        quick: vec![],
+                        mine: None,
+                        starred: false,
+                        can_reply: true,
+                        can_star: true,
+                        label: String::new(),
+                        from_thread: false,
+                        frame: ui.ctx().cumulative_frame_nr(),
+                        pointer: None,
+                        transit_origin: rect.center(),
+                        exit: Default::default(),
+                        last_focus: None,
+                        visited_grid: false,
+                    };
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(hover_snapshot_id(), snapshot));
+                    finish_hover_grid(ui.ctx(), &mut actions);
+                },
+            );
+            output.textures_delta.clear();
+            fn collect(shape: &egui::Shape, out: &mut Vec<egui::epaint::PathShape>) {
+                match shape {
+                    egui::Shape::Path(path) if path.closed && path.stroke.width == 2.0 => {
+                        out.push(path.clone())
+                    }
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, out)),
+                    _ => {}
+                }
+            }
+            let mut paths = Vec::new();
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &mut paths);
+            }
+            assert!(!paths.is_empty(), "the target is outlined ({tail:?})");
+            let xs: Vec<f32> = paths
+                .iter()
+                .flat_map(|path| path.points.iter().map(|point| point.x))
+                .collect();
+            let left = xs.iter().copied().fold(f32::MAX, f32::min);
+            let right = xs.iter().copied().fold(f32::MIN, f32::max);
+            match tail {
+                Some(widgets::Side::Left) => assert!(
+                    left < rect.left() - 4.0,
+                    "an incoming tail is outlined: leftmost {left}, bubble {rect:?}"
+                ),
+                Some(widgets::Side::Right) => assert!(
+                    right > rect.right() + 4.0,
+                    "an outgoing tail is outlined: rightmost {right}, bubble {rect:?}"
+                ),
+                None => assert!(
+                    left >= rect.left() - 2.0 && right <= rect.right() + 2.0,
+                    "a tailless bubble keeps a plain outline: {left}..{right}, bubble {rect:?}"
+                ),
+            }
+        }
+    }
+
     #[test]
     fn command_r_and_native_menu_reply_to_hover_highlight_not_latest() {
         for (native, revoked) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -17656,6 +17775,8 @@ mod tests {
                 .unwrap(),
                 bounds: Rect::EVERYTHING,
                 bubble_rect: rect,
+                tail: None,
+                tail_tip_y: None,
                 palette: Palette::dark(),
                 locale: app.locale,
                 quick: vec![],

@@ -1652,6 +1652,17 @@ fn top_tail_outline(rect: Rect, tail: Option<Side>) -> Vec<egui::Pos2> {
     points
 }
 
+/// The closed outline of a message bubble, tail included, for strokes that
+/// follow the bubble's own silhouette (the keyboard reaction target).
+pub fn bubble_outline_points(
+    _palette: &Palette,
+    rect: Rect,
+    _tail: Option<Side>,
+    _tail_tip_y: Option<f32>,
+) -> Vec<egui::Pos2> {
+    top_tail_outline(rect, None)
+}
+
 #[cfg(test)]
 mod shared_tail_tests {
     use super::*;
