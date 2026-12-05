@@ -1037,28 +1037,8 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
 /// puts it beside the name instead.
 pub(crate) fn chat_actions_toolbar(app: &mut App, ui: &mut egui::Ui, chat: &Chat, with_star: bool) {
     let palette = app.conversation_palette();
-    // Parent uses right-to-left layout: these appear read, reply, favorite,
-    // archive, search in the same header row, with no extra toolbar line.
-    let read = app.read_later_contains(chat);
-    let reply = app.reply_later_contains(chat);
-    let read_label = format!(
-        "{} ({})",
-        if read {
-            "Clear read later"
-        } else {
-            "Read later"
-        },
-        super::keys::label("Ctrl+U")
-    );
-    let reply_label = format!(
-        "{} ({})",
-        if reply {
-            "Clear reply later"
-        } else {
-            "Reply later"
-        },
-        super::keys::label("Ctrl+I")
-    );
+    // Needs me is a mark on a message, so the header carries no chat-level
+    // read-later or reply-later button.
     if with_star
         && !chat.is_channel()
         && header_icon(
@@ -1076,12 +1056,6 @@ pub(crate) fn chat_actions_toolbar(app: &mut App, ui: &mut egui::Ui, chat: &Chat
     {
         app.actions
             .push(Action::SetFavorite(chat.id.clone(), !chat.favorite));
-    }
-    if header_icon(ui, &palette, Icon::QueueReply, reply, &reply_label).clicked() {
-        app.actions.push(Action::ToggleReplyLater(chat.id.clone()));
-    }
-    if header_icon(ui, &palette, Icon::QueueRead, read, &read_label).clicked() {
-        app.actions.push(Action::ToggleReadLater(chat.id.clone()));
     }
 }
 
@@ -9918,8 +9892,8 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Star"),
         gettext(locale, "Unstar"),
         gettext(locale, "Forward"),
-        gettext(locale, "Save for later"),
-        gettext(locale, "Remove from Saved"),
+        gettext(locale, "Needs me"),
+        gettext(locale, "Clear Needs me"),
         gettext(locale, "Open in the viewer"),
         gettext(locale, "Transcription language…"),
         gettext(locale, "Playback speed 1x"),
@@ -10515,9 +10489,9 @@ fn context_menu(
     widgets::menu_separator(ui, &palette);
     let saved = view.saved.is_some_and(|ids| ids.contains(&message.id));
     let saved_label = if saved {
-        crate::i18n::gettext(view.locale, "Remove from Saved")
+        crate::i18n::gettext(view.locale, "Clear Needs me")
     } else {
-        crate::i18n::gettext(view.locale, "Save for later")
+        crate::i18n::gettext(view.locale, "Needs me")
     };
     // A local bookmark: the message stays put, nothing is starred or pinned
     // on the account, and saving never marks the chat read.
@@ -21053,12 +21027,17 @@ mod reaction_tests {
         for row in menu_fixtures(&file) {
             let spanish = drawn_menu_words(crate::i18n::Locale::Spanish, &row);
             for english in drawn_menu_words(crate::i18n::Locale::English, &row) {
-                // "Save for later" and "Quick Replies" await catalog extraction:
+                // "Needs me" and "Quick Replies" await catalog extraction:
                 // until the maintainer regenerates them, every locale draws them
                 // in English, so they cannot count as untranslated here.
                 if matches!(
                     english.as_str(),
-                    "Save for later" | "Hide in Solmu" | "Quick Replies" | "React…" | "More…"
+                    "Needs me"
+                        | "Clear Needs me"
+                        | "Hide in Solmu"
+                        | "Quick Replies"
+                        | "React…"
+                        | "More…"
                 ) {
                     continue;
                 }
@@ -21092,7 +21071,8 @@ mod reaction_tests {
                 // maintainer. These new gettext keys await that extraction;
                 // keep testing every existing catalogued menu item meanwhile.
                 || text == "Copy URL to clipboard"
-                || text == "Save for later"
+                || text == "Needs me"
+                || text == "Clear Needs me"
                 || text == "Remove from Saved"
                 || text == "Hide in Solmu"
                 || text == "Quick Replies"
@@ -21138,13 +21118,11 @@ mod reaction_tests {
         };
         let saved_labels = drawn_menu_words(crate::i18n::Locale::English, &saved_row);
         assert!(
-            saved_labels
-                .iter()
-                .any(|label| label == "Remove from Saved"),
+            saved_labels.iter().any(|label| label == "Clear Needs me"),
             "{saved_labels:?}"
         );
         assert!(
-            !saved_labels.iter().any(|label| label == "Save for later"),
+            !saved_labels.iter().any(|label| label == "Needs me"),
             "{saved_labels:?}"
         );
         labels.extend(saved_labels);
