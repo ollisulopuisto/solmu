@@ -2433,7 +2433,7 @@ mod section_control_tests {
     }
 
     #[test]
-    fn the_info_panel_and_the_chat_header_both_show_the_section_control() {
+    fn the_section_control_lives_in_the_info_panel_and_not_in_the_chat_header() {
         let open = frame_texts(Some("info"));
         let count = |texts: &[String]| {
             texts
@@ -2441,11 +2441,11 @@ mod section_control_tests {
                 .filter(|text| text.starts_with("Section: "))
                 .count()
         };
-        // Header chip plus the Info panel button.
+        // The Info panel's button only: the header stays the chat's name.
         assert_eq!(
             count(&open),
-            2,
-            "Section control on both surfaces: {open:?}"
+            1,
+            "Section control belongs to the Info panel alone: {open:?}"
         );
     }
 }
