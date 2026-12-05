@@ -219,8 +219,6 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     let editing_text = ctx.text_edit_focused();
     let find = find_action(app);
     let archive = archive_action(app);
-    let read_later = read_later_action(app);
-    let reply_later = reply_later_action(app);
     let next_account = account_switch_action(app, true);
     let prev_account = account_switch_action(app, false);
     let composer_focused = ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text")));
@@ -286,19 +284,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         key(modifiers, key_code, Action::ShowDialog(Dialog::JumpToChat));
         let (modifiers, key_code) = PALETTE.keys[0];
         key(modifiers, key_code, Action::ShowDialog(Dialog::Palette));
-        if let Some(read_later) = read_later {
-            let (modifiers, key_code) = READ_LATER.keys[0];
-            key(modifiers, key_code, read_later);
-        }
-        // Cmd+Alt+I is consumed before plain Cmd+I: consume_key also matches
-        // when the event carries extra modifiers, so Reply later would
-        // otherwise swallow the info-sidebar chord.
         let (modifiers, key_code) = INFO_SIDEBAR.keys[0];
         key(modifiers, key_code, Action::ToggleInfoSidebar);
-        if let Some(reply_later) = reply_later {
-            let (modifiers, key_code) = REPLY_LATER.keys[0];
-            key(modifiers, key_code, reply_later);
-        }
         if let Some(next_account) = next_account {
             let (modifiers, key_code) = NEXT_ACCOUNT.keys[0];
             key(modifiers, key_code, next_account);
@@ -1321,31 +1308,6 @@ fn archive_action(app: &App) -> Option<Action> {
     Some(Action::SetArchived(chat.id.clone(), !chat.archived))
 }
 
-/// Cmd+U queues the open chat for reading later, as the chat menus do.
-fn read_later_action(app: &App) -> Option<Action> {
-    Some(Action::ToggleDealLater(later_queue_target(app)?))
-}
-
-/// Cmd+I queues the open chat for replying later, as the chat menus do.
-fn reply_later_action(app: &App) -> Option<Action> {
-    Some(Action::ToggleDealLater(later_queue_target(app)?))
-}
-
-/// The open chat a later-queue key would mark, when no overlay owns keys.
-fn later_queue_target(app: &App) -> Option<crate::model::ChatId> {
-    if !app.chat_view()
-        || app.dialog.is_some()
-        || app.show_update
-        || app.picker.is_some()
-        || app.reaction_target.is_some()
-        || app.recording.is_some()
-    {
-        return None;
-    }
-    let chat = app.chat(app.open_chat.as_deref()?)?;
-    Some(chat.id.clone())
-}
-
 /// Ctrl+Alt+Right shows the next linked number, Ctrl+Alt+Left the
 /// previous, in the switcher's order and wrapping around. An account
 /// still being added is left through its own Cancel, not by these keys.
@@ -1762,28 +1724,6 @@ const CLOSE_CHAT: Shortcut = Shortcut {
     description: None,
     menu: None,
 };
-const READ_LATER: Shortcut = Shortcut {
-    id: "read-later",
-    keys: &[(Modifiers::COMMAND, Key::U)],
-    label: Some("Ctrl+U"),
-    description: Some("Mark the open chat to deal with later"),
-    menu: Some(MenuItem {
-        id: "chat-read-later",
-        text: "Read Later",
-        accelerator: "Super+KeyU",
-    }),
-};
-const REPLY_LATER: Shortcut = Shortcut {
-    id: "reply-later",
-    keys: &[(Modifiers::COMMAND, Key::I)],
-    label: Some("Ctrl+I"),
-    description: Some("Mark the open chat to deal with later"),
-    menu: Some(MenuItem {
-        id: "chat-reply-later",
-        text: "Reply Later",
-        accelerator: "Super+KeyI",
-    }),
-};
 /// Menu accelerators that edit text natively rather than through `handle`:
 /// winit's view is no NSTextView, so the menu sends the events itself.
 const EDIT_UNDO: Shortcut = Shortcut {
@@ -1919,8 +1859,6 @@ pub static REGISTRY: &[Row] = &[
     ),
     Row::Binding(&NEW_CHAT),
     Row::Binding(&ARCHIVE),
-    Row::Binding(&READ_LATER),
-    Row::Binding(&REPLY_LATER),
     Row::Binding(&NEXT_ACCOUNT),
     Row::Help(
         "Ctrl+V",
@@ -2010,8 +1948,6 @@ pub const MENU_COMMANDS: &[&str] = &[
     "view-layout",
     "chat-archive",
     "chat-favorite",
-    "chat-reply-later",
-    "chat-read-later",
     "chat-quote-reply",
     "chat-react-menu",
     "chat-template-menu",
@@ -2043,7 +1979,6 @@ pub(crate) fn route_native_actions(ctx: &egui::Context, actions: Vec<Action>) ->
             let binding = match &action {
                 Action::MenuCommand(id) => match id.as_str() {
                     "chat-archive" => "archive",
-                    "chat-reply-later" => "reply-later",
                     "chat-quote-reply" => "incoming-bridge",
                     "chat-forward" => "forward-message",
                     "chat-react-menu" => "message-react-menu",
@@ -2142,8 +2077,6 @@ pub fn menu_actions(app: &App, id: &str) -> Vec<Action> {
         "view-layout" => Some(Action::ToggleListLayout),
         "chat-archive" => archive_action(app),
         "chat-favorite" => chat.map(|chat| Action::SetFavorite(chat.id.clone(), !chat.favorite)),
-        "chat-reply-later" => reply_later_action(app),
-        "chat-read-later" => read_later_action(app),
         "chat-quote-reply" => {
             // As Cmd+R: leave selection mode first, or the toolbar hides the composer.
             let mut actions = Vec::new();
