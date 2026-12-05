@@ -5437,7 +5437,7 @@ mod context_menu_key_tests {
         let ctx = egui::Context::default();
         app.attach(&ctx);
         let palette = app.palette;
-        let mut menu = |app: &mut App| {
+        let menu = |app: &mut App| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 1400.0))),
