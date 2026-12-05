@@ -25162,6 +25162,43 @@ mod tests {
         );
     }
 
+    /// The chat header keeps the buttons a reader reaches for while reading;
+    /// Archive and the favourite star are not among them (Archive lives in the
+    /// More menu, the star sits beside the name).
+    #[test]
+    fn the_chat_header_has_no_archive_or_star_button() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut shapes = Vec::new();
+        for _ in 0..4 {
+            shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        fn count(shape: &egui::Shape, out: &mut usize) {
+            match shape {
+                egui::Shape::Rect(rect)
+                    if (rect.rect.width() - 30.0).abs() < 0.5
+                        && (rect.rect.height() - 30.0).abs() < 0.5
+                        && rect.rect.top() < 80.0
+                        && rect.rect.left() > 400.0 =>
+                {
+                    *out += 1
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| count(shape, out)),
+                _ => {}
+            }
+        }
+        let mut buttons = 0;
+        for clipped in &shapes {
+            count(&clipped.shape, &mut buttons);
+        }
+        // Read later, Reply later, Search and Info; More is not a framed button.
+        assert_eq!(
+            buttons, 4,
+            "the header's framed buttons: read later, reply later, search, info"
+        );
+    }
+
     /// The Send Later queue lists what is still waiting first. Missed and
     /// failed entries, however old, do not push it out of sight.
     #[test]

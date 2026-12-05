@@ -827,6 +827,50 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                 if block.clicked() {
                     app.actions.push(Action::OpenInfo(chat.id.clone()));
                 }
+                // The favourite star sits beside the name.
+                if !chat.is_channel() {
+                    let y = if subtitle.is_empty() {
+                        text.center().y
+                    } else {
+                        text.top() + 10.0
+                    };
+                    let star_rect =
+                        Rect::from_center_size(pos2(text.right() + 16.0, y), vec2(24.0, 24.0));
+                    let label = if chat.favorite {
+                        crate::i18n::gettext(app.locale, "Remove from favorites")
+                    } else {
+                        crate::i18n::gettext(app.locale, "Add to favorites")
+                    };
+                    let star = ui
+                        .interact(
+                            star_rect,
+                            ui.id().with("chat-header-favorite"),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(label.as_ref());
+                    theme::paint_icon(
+                        ui,
+                        if chat.favorite {
+                            Icon::StarFill
+                        } else {
+                            Icon::Star
+                        },
+                        star_rect,
+                        16.0,
+                        if chat.favorite {
+                            palette.accent
+                        } else if star.hovered() {
+                            palette.text
+                        } else {
+                            palette.secondary
+                        },
+                    );
+                    if star.clicked() {
+                        app.actions
+                            .push(Action::SetFavorite(chat.id.clone(), !chat.favorite));
+                    }
+                }
                 // The item and the width that has to hold it are measured from
                 // the same localized label: a translation wider than the
                 // English one would otherwise be clipped.
@@ -948,7 +992,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             Action::OpenChatSearch
                         });
                     }
-                    chat_actions_toolbar(app, ui, chat);
+                    chat_actions_toolbar(app, ui, chat, false);
                     connection_status(app, ui, &[&chat.id]);
                     // A narrow window shows the list or the chat, not both;
                     // this is the way back to the list.
@@ -989,7 +1033,9 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
 }
 
 /// Chat-level controls use the open chat's exact existing actions, not list selection.
-pub(crate) fn chat_actions_toolbar(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
+/// `with_star` keeps the favourite star among the buttons; the chat header
+/// puts it beside the name instead.
+pub(crate) fn chat_actions_toolbar(app: &mut App, ui: &mut egui::Ui, chat: &Chat, with_star: bool) {
     let palette = app.conversation_palette();
     // Parent uses right-to-left layout: these appear read, reply, favorite,
     // archive, search in the same header row, with no extra toolbar line.
@@ -1013,23 +1059,8 @@ pub(crate) fn chat_actions_toolbar(app: &mut App, ui: &mut egui::Ui, chat: &Chat
         },
         super::keys::label("Ctrl+I")
     );
-    if header_icon(
-        ui,
-        &palette,
-        Icon::Archive,
-        chat.archived,
-        if chat.archived {
-            "Unarchive"
-        } else {
-            "Archive"
-        },
-    )
-    .clicked()
-    {
-        app.actions
-            .push(Action::SetArchived(chat.id.clone(), !chat.archived));
-    }
-    if !chat.is_channel()
+    if with_star
+        && !chat.is_channel()
         && header_icon(
             ui,
             &palette,
