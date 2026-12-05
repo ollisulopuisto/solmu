@@ -201,6 +201,7 @@ fn main() -> eframe::Result<()> {
         log::error!("exit: the event loop ended with an error: {error}");
     } else {
         log::info!("exit: the event loop ended normally");
+        solmu::debug_run::clean_exit();
     }
     result
 }
@@ -325,6 +326,11 @@ fn run() -> eframe::Result<()> {
     // directories have been created and secured successfully.
     dirs.ensure()
         .map_err(|error| eframe::Error::AppCreation(error.into()))?;
+    // DEBUG BUILD (#640, #641): look at how the previous run ended and move
+    // its logs aside before the logger replaces solmu.log.
+    let previous_run = (!demo)
+        .then(|| dirs.log_file().parent().map(solmu::debug_run::begin))
+        .flatten();
     let logging = fastframe_log::Logging::new("solmu", env!("CARGO_PKG_VERSION"))
         .filter(default_filter)
         .panic_log(dirs.panic_log());
@@ -338,6 +344,11 @@ fn run() -> eframe::Result<()> {
     logging
         .init()
         .map_err(|error| eframe::Error::AppCreation(error.into()))?;
+    if let Some(previous) = &previous_run {
+        solmu::debug_run::announce(previous);
+        solmu::debug_run::start_heartbeat();
+        solmu::debug_run::install_signal_handlers();
+    }
     // Moving a single-account setup into its account folder needs the
     // keyring; when it cannot finish, the log says why.
     if !demo && let Err(error) = dirs.adopt_single_account() {
@@ -828,6 +839,7 @@ impl eframe::App for Shell {
 
     /// Saves essential state before the window closes.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        solmu::debug_run::event("window: closing, on_exit called");
         log::info!("exit: window closing, saving state");
         self.app.save_state();
     }
@@ -835,6 +847,9 @@ impl eframe::App for Shell {
 
 impl Shell {
     fn window_logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if ctx.input(|input| input.viewport().close_requested()) {
+            solmu::debug_run::event("window: CloseRequested");
+        }
         if !std::mem::replace(&mut self.window_recovery_checked, true) {
             fastframe_shell::window::recover_offscreen(ctx, frame);
         }

@@ -939,7 +939,7 @@
     "src/categories.rs": "058e547c8cb4d8facc713cefe3d09be83ae9771aaabbb4e80640959ba8f4fb49",
     "src/chat_search_names.rs": "283a9ca99f17c68d7d5922ea012b9d81315cbb1e155f458bcdfd7a07fe3639b3",
     "src/composed_forward.rs": "2592bf9373dc4c3156099f3b9495505fccb338d878328abbeee40f956381a6ac",
-    "src/debug_run.rs": "1dc7cda9b81ce903b7de765b7a0dbfd704a06d6c692acf1dc1e2b5250ba06744",
+    "src/debug_run.rs": "e2aa861a1b3da2f078d388d57fae28140134db054906ef5ba3881ed845a67f7d",
     "src/demo/stock.rs": "70ad5c77f7917f1bd8647f2edf4cb2d7ea0eef86029cade1a2f998aa2f154894",
     "src/demo/tour/capture.rs": "713f304f843bac44c7e7b2c03b643a1ab3db072f073d33542422d52deab3ec56",
     "src/demo/tour/media.rs": "d91d8e7b7552f5a884ebc0a90fd17196327e785dd5acb99b3cb52d5f51d773f1",

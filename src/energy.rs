@@ -22,6 +22,8 @@ pub fn set_app_nap_allowed(allowed: bool) {
 /// tray and not minimized). Cheap to call every frame.
 pub fn set_window_visible(visible: bool) {
     if WINDOW_VISIBLE.swap(visible, Ordering::Relaxed) != visible {
+        crate::debug_run::set_window_shown(visible);
+        crate::debug_run::event(&format!("window shown: {visible}"));
         sync();
     }
 }
@@ -63,16 +65,22 @@ mod imp {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         match (held, slot.take()) {
-            (false, Some(activity)) => unsafe {
-                NSProcessInfo::processInfo().endActivity(&activity.0);
-            },
+            (false, Some(activity)) => {
+                crate::debug_run::event("NSProcessInfo activity: ending");
+                unsafe {
+                    NSProcessInfo::processInfo().endActivity(&activity.0);
+                }
+                crate::debug_run::event("NSProcessInfo activity: ended");
+            }
             (true, None) => {
+                crate::debug_run::event("NSProcessInfo activity: beginning");
                 let reason = NSString::from_str("Solmu is open in a window");
                 let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
                     NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
                     &reason,
                 );
                 *slot = Some(SendableActivity(activity));
+                crate::debug_run::event("NSProcessInfo activity: begun");
             }
             (_, activity) => *slot = activity,
         }
