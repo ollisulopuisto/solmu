@@ -1653,19 +1653,85 @@ fn top_tail_outline(rect: Rect, tail: Option<Side>) -> Vec<egui::Pos2> {
 }
 
 /// The closed outline of a message bubble, tail included, for strokes that
-/// follow the bubble's own silhouette (the keyboard reaction target).
+/// follow the bubble's own silhouette (the keyboard reaction target). The
+/// path runs clockwise, as the bubble's own shape does.
 pub fn bubble_outline_points(
-    _palette: &Palette,
+    palette: &Palette,
     rect: Rect,
-    _tail: Option<Side>,
-    _tail_tip_y: Option<f32>,
+    tail: Option<Side>,
+    tail_tip_y: Option<f32>,
 ) -> Vec<egui::Pos2> {
-    top_tail_outline(rect, None)
+    let radius = f32::from(BUBBLE_RADIUS)
+        .min(rect.height() / 2.0)
+        .min(rect.width() / 2.0);
+    // An avatar-aligned tail sits lower on a fully rounded body; every other
+    // tail replaces the body's top corner.
+    let (Some(side), Some(tip)) = (tail, tail_tip_y) else {
+        return top_tail_outline(rect, tail);
+    };
+    let low = rect.top() + radius;
+    let high = rect.bottom() - radius - TAIL_HEIGHT;
+    if palette.bubbles == theme::BubbleStyle::Messages || high < low {
+        return top_tail_outline(rect, tail);
+    }
+    let y = tip.clamp(low, high);
+    let mut points = top_tail_outline(rect, None);
+    // Nine points to each corner's arc: the tail joins the edge between two.
+    match side {
+        Side::Left => {
+            let at = 3 * 9;
+            points.splice(
+                at..at,
+                [
+                    pos2(rect.left(), y + TAIL_HEIGHT),
+                    pos2(rect.left() - TAIL_WIDTH, y),
+                    pos2(rect.left(), y),
+                ],
+            );
+        }
+        Side::Right => {
+            let at = 9;
+            points.splice(
+                at..at,
+                [
+                    pos2(rect.right(), y),
+                    pos2(rect.right() + TAIL_WIDTH, y),
+                    pos2(rect.right(), y + TAIL_HEIGHT),
+                ],
+            );
+        }
+    }
+    points
 }
 
 #[cfg(test)]
 mod shared_tail_tests {
     use super::*;
+
+    /// An avatar-aligned tail sits on the edge at its own height, not on the
+    /// top corner; the outline reaches out to its tip there.
+    #[test]
+    fn the_outline_of_an_avatar_aligned_tail_reaches_out_at_its_tip() {
+        let rect = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 80.0));
+        let palette = Palette::dark();
+        let points = bubble_outline_points(&palette, rect, Some(Side::Left), Some(80.0));
+        let tip = points
+            .iter()
+            .find(|point| point.x < rect.left() - 1.0)
+            .expect("the tail tip pokes out past the left edge");
+        assert!(
+            (tip.y - 80.0).abs() < 0.5,
+            "the tip sits at the avatar's height: {tip:?}"
+        );
+        assert!(
+            points
+                .iter()
+                .all(|point| point.y >= rect.top() - 0.01 && point.y <= rect.bottom() + 0.01),
+            "the outline stays within the bubble's height"
+        );
+        let plain = bubble_outline_points(&palette, rect, None, None);
+        assert!(plain.iter().all(|point| point.x >= rect.left() - 0.01));
+    }
     #[test]
     fn every_tail_leaves_the_outer_top_corner_without_a_bottom_curl() {
         let rect = Rect::from_min_size(pos2(20., 30.), vec2(160., 80.));
