@@ -19,6 +19,7 @@ pub mod biometrics;
 pub mod categories;
 pub mod chat_search_names;
 pub mod composed_forward;
+pub mod debug_run;
 #[cfg(any(test, feature = "demo"))]
 pub mod demo;
 pub mod draft_state;
