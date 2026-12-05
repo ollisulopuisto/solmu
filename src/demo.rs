@@ -15491,11 +15491,11 @@ mod tests {
         assert!(!nodes.iter().any(|(label, _, _)| label == "Save all…"));
         assert!(nodes.iter().any(|(label, _, _)| label == "Download all"));
         // The quote-free chip replaced the quoted text: the member keeps a
-        // jump button naming its quoted sender alongside the actions.
+        // button for its quote alongside the actions. The fixture's quoted
+        // message is not in the complete history, so the button says so
+        // instead of naming a sender.
         assert!(nodes.iter().any(|(label, role, _)| {
-            label.starts_with("Open thread replying to ")
-                && label.contains("click to jump to the original message)")
-                && *role == egui::accesskit::Role::Button
+            label == "Original message not available" && *role == egui::accesskit::Role::Button
         }));
     }
 
@@ -24361,7 +24361,8 @@ mod tests {
             .collect()
     }
 
-    /// One 1600pt-high frame with the accessible labels it exposed.
+    /// One frame of an ordinary window (too short for the whole transcript,
+    /// so the list is not at its top) with the accessible labels it exposed.
     fn frame_labels(
         app: &mut App,
         ctx: &egui::Context,
@@ -24371,7 +24372,7 @@ mod tests {
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(1180.0, 1600.0),
+                    egui::vec2(1180.0, 780.0),
                 )),
                 events,
                 ..Default::default()
@@ -24439,7 +24440,32 @@ mod tests {
     }
 
     impl Unloaded {
+        /// The first incoming reply that stays in view with its original
+        /// taken away: rows below the removed one move up.
         fn new() -> Self {
+            let ids: Vec<String> = {
+                let app = app();
+                let mut app = app;
+                apply_flags(&mut app, Some("quotes"));
+                let chat = app.open_chat.clone().unwrap();
+                app.conversations[&chat]
+                    .messages
+                    .iter()
+                    .filter(|row| !row.from_me)
+                    .filter(|row| {
+                        row.quoted
+                            .as_ref()
+                            .is_some_and(|quote| quote.chat.is_none())
+                    })
+                    .map(|row| row.id.clone())
+                    .collect()
+            };
+            ids.iter()
+                .find_map(|id| Self::with_reply(id))
+                .expect("an incoming reply stays in view without its original")
+        }
+
+        fn with_reply(reply: &str) -> Option<Self> {
             let mut app = app();
             apply_flags(&mut app, Some("quotes"));
             let (backend, commands) = crate::backend::Backend::recording();
@@ -24447,48 +24473,41 @@ mod tests {
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
             app.attach(&ctx);
-            for _ in 0..3 {
-                frame_labels(&mut app, &ctx, Vec::new());
-            }
             let chat = app.open_chat.clone().unwrap();
-            let on_screen = |id: &str| {
-                ctx.data(|d| {
-                    d.get_temp::<egui::Rect>(
-                        crate::ui::conversation::bubble_id(&chat, id).with("rect"),
-                    )
-                })
-                .is_some_and(|rect| rect.top() > 200.0 && rect.bottom() < 1500.0)
-            };
-            let (reply, source) = app.conversations[&chat]
+            let conversation = app.conversations.get_mut(&chat).unwrap();
+            let source = conversation
                 .messages
                 .iter()
-                .filter(|row| !row.from_me)
-                .filter_map(|row| Some((row.id.clone(), row.quoted.as_ref()?)))
-                .find(|(id, quote)| quote.chat.is_none() && on_screen(&quote.id) && on_screen(id))
-                .map(|(id, quote)| (id, quote.id.clone()))
-                .expect("an incoming reply with its original in view");
-            let conversation = app.conversations.get_mut(&chat).unwrap();
+                .find(|row| row.id == reply)?
+                .quoted
+                .as_ref()?
+                .id
+                .clone();
             let index = conversation
                 .messages
                 .iter()
-                .position(|row| row.id == source)
-                .unwrap();
+                .position(|row| row.id == source)?;
             let original = conversation.messages.remove(index);
             // Older history exists and nothing is being loaded.
             conversation.complete = false;
             conversation.loading_older = false;
-            for _ in 0..3 {
+            for _ in 0..12 {
                 frame_labels(&mut app, &ctx, Vec::new());
             }
-            Self {
+            let chain = ctx.data(|d| {
+                d.get_temp::<egui::Rect>(
+                    crate::ui::conversation::bubble_id(&chat, reply).with("quote"),
+                )
+            })?;
+            (chain.top() > 140.0 && chain.bottom() < 480.0).then(|| Self {
                 app,
                 ctx,
                 commands,
                 chat,
-                reply,
+                reply: reply.to_owned(),
                 original,
                 index,
-            }
+            })
         }
 
         fn chain(&self) -> egui::Rect {
@@ -24502,6 +24521,9 @@ mod tests {
         }
 
         fn labels(&mut self) -> Vec<String> {
+            for _ in 0..3 {
+                frame_labels(&mut self.app, &self.ctx, Vec::new());
+            }
             let chain = self.chain();
             frame_labels(&mut self.app, &self.ctx, Vec::new())
                 .1
@@ -24665,17 +24687,21 @@ mod tests {
             shapes = frame_labels(&mut t.app, &t.ctx, events).0;
         }
         // (y, alpha, top of the clip it is drawn in) of the line's ends.
-        fn walk(shape: &egui::Shape, clip: f32, x: f32, out: &mut Vec<(f32, u8, f32)>) {
+        fn walk(shape: &egui::Shape, clip: f32, x: f32, below: f32, out: &mut Vec<(f32, u8, f32)>) {
             match shape {
                 egui::Shape::LineSegment { points, stroke }
-                    if points.iter().all(|p| (p.x - x).abs() < 1.0)
+                    if points
+                        .iter()
+                        .all(|p| (p.x - x).abs() < 1.0 && p.y <= below + 1.0)
                         && (points[0].distance(points[1]) - 8.0).abs() > 0.01 =>
                 {
                     for p in points {
                         out.push((p.y, stroke.color.a(), clip));
                     }
                 }
-                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, clip, x, out)),
+                egui::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|s| walk(s, clip, x, below, out))
+                }
                 _ => {}
             }
         }
@@ -24685,6 +24711,7 @@ mod tests {
                 &clipped.shape,
                 clipped.clip_rect.top(),
                 chain.center().x,
+                chain.top(),
                 &mut ends,
             );
         }

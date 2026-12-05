@@ -3505,6 +3505,12 @@ pub enum Action {
     FocusMessages,
     /// Scrolls the open chat to a message.
     ScrollTo(String),
+    /// Loads older history until a reply's original arrives, leaving the
+    /// view where it is.
+    LoadOriginal {
+        chat: ChatId,
+        id: String,
+    },
     /// Updates chat-list search text.
     Search(String),
     SearchMore,

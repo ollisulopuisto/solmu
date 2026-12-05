@@ -8987,6 +8987,9 @@ fn quote_chip(
         })
     };
     let ink = theme::readable_on(fill, ink, palette.text, 3.0);
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(bubble_id(&message.chat, &message.id).with("chain-ink"), ink)
+    });
     let in_thread = super::reply_threads::active(ui.ctx()) && in_thread_pass();
     if in_thread {
         // The thread has no chain glyph, connector or reserved slot. Its
@@ -9001,7 +9004,18 @@ fn quote_chip(
     ui.ctx().data_mut(|data| {
         data.insert_temp(bubble_id(&view.chat.id, &message.id).with("quote"), rect);
     });
-    let hint = if let Some(quoted) = quoted {
+    let original = quoted.and_then(|_| super::reply_threads::original(ui.ctx(), message));
+    let hint = if let Some(original) = original {
+        use super::reply_threads::Original;
+        crate::i18n::gettext(
+            view.locale,
+            match original {
+                Original::Unloaded | Original::Loading => "Load original message",
+                Original::Unavailable => "Original message not available",
+            },
+        )
+        .into_owned()
+    } else if let Some(quoted) = quoted {
         let sender = quoted_sender_name(view, quoted, &crate::i18n::gettext(view.locale, "You"));
         crate::i18n::gettext(
             view.locale,
@@ -9074,6 +9088,19 @@ fn quote_chip(
         let source_jump = modified_keyboard_jump
             || ui
                 .input(|i| i.modifiers.command || (!cfg!(target_os = "macos") && i.modifiers.ctrl));
+        if !source_jump && let Some(original) = original {
+            // The original is not here: a click loads it, once, and says
+            // nothing further when history holds no more.
+            if original == super::reply_threads::Original::Unloaded
+                && let Some(quoted) = quoted
+            {
+                actions.push(Action::LoadOriginal {
+                    chat: message.chat.clone(),
+                    id: quoted.id.clone(),
+                });
+            }
+            return;
+        }
         if !source_jump || quoted.is_none() {
             super::reply_threads::open_for_message(ui.ctx(), message);
             return;

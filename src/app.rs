@@ -14089,6 +14089,26 @@ impl App {
                 self.jump_highlight = Some(JumpHighlight::new(chat, id.clone()));
                 self.scroll_anchor = Some(id);
             }
+            Action::LoadOriginal { chat, id } => {
+                // The same paging a jump uses, without the jump: the reply's
+                // line and chain icon change once the page arrives.
+                let before = self.conversations.get_mut(&chat).and_then(|conversation| {
+                    if conversation.message(&id).is_none()
+                        && !conversation.loading_older
+                        && !conversation.complete
+                    {
+                        conversation.messages.first().map(|oldest| {
+                            conversation.loading_older = true;
+                            (oldest.timestamp, oldest.id.clone())
+                        })
+                    } else {
+                        None
+                    }
+                });
+                if let Some(before) = before {
+                    self.backend.send(Command::LoadUntil { chat, id, before });
+                }
+            }
             Action::SwitcherSearch(_) => self.jump_hits.clear(),
             Action::SearchMore => {
                 self.backend.send(Command::SearchMessagesMore {
