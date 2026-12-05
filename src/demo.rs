@@ -26282,6 +26282,165 @@ mod tests {
         );
     }
 
+    /// Labels of the accessibility tree as of the last frame.
+    fn node_labels(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+        accessible_nodes(app, ctx, Vec::new())
+            .into_iter()
+            .map(|(label, _, _)| label)
+            .collect()
+    }
+
+    /// Opens the Send options menu by clicking its caret.
+    fn open_send_menu(app: &mut App, ctx: &egui::Context) {
+        use crate::ui::focus::Stop;
+        for _ in 0..4 {
+            frame_sized(app, ctx, 780.0, Vec::new());
+        }
+        let caret = tool_rect(ctx, Stop::SendLater).expect("the Send caret is drawn");
+        click_painted(app, ctx, caret.center());
+    }
+
+    /// Send is a split button: its caret opens a menu with Send now, Send
+    /// later and Save as draft.
+    #[test]
+    fn the_send_caret_menu_offers_send_now_send_later_and_save_as_draft() {
+        let mut app = app();
+        app.composer = "A synthetic draft".into();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        ctx.enable_accesskit();
+        open_send_menu(&mut app, &ctx);
+        let labels = node_labels(&mut app, &ctx);
+        for wanted in ["Send now", "Send later", "Save as draft"] {
+            assert!(
+                labels.iter().any(|label| label.starts_with(wanted)),
+                "the menu offers {wanted:?}: {labels:?}"
+            );
+        }
+    }
+
+    /// Choosing Send now in the caret menu sends the text; Save as draft
+    /// keeps it as a draft.
+    #[test]
+    fn the_send_caret_menu_sends_now_and_saves_a_draft() {
+        for (entry, sends) in [("Send now", true), ("Save as draft", false)] {
+            let mut app = app();
+            app.backend.record_demo_commands();
+            app.composer = "A synthetic draft".into();
+            // The shelves are loaded, as they are in a running app.
+            app.draft_shelves_loaded = true;
+            let chat = app.open_chat.clone().unwrap();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            ctx.enable_accesskit();
+            open_send_menu(&mut app, &ctx);
+            let row = accessible_nodes(&mut app, &ctx, Vec::new())
+                .into_iter()
+                .find(|(label, _, _)| label.starts_with(entry))
+                .unwrap_or_else(|| panic!("{entry:?} is in the menu"));
+            click_painted(&mut app, &ctx, row.2);
+            for _ in 0..3 {
+                frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            }
+            let commands = app.backend.take_demo_commands();
+            let sent = commands.iter().any(|command| {
+                matches!(command, crate::backend::Command::SendText { text, .. } if text == "A synthetic draft")
+            });
+            assert_eq!(sent, sends, "{entry:?}: sent {sent}, commands {commands:?}");
+            if !sends {
+                // A saved draft is staged until the backend acknowledges it, so
+                // it is on the shelf, staged for it, or marked to clear the
+                // composer once saved.
+                let kept = app.draft_states.get(&chat).is_some_and(|state| {
+                    let holds = |shelf: &[crate::draft_state::Parked]| {
+                        shelf.iter().any(|d| d.text == "A synthetic draft")
+                    };
+                    holds(&state.shelf)
+                        || state.staged_shelf.as_deref().is_some_and(holds)
+                        || state.clear_after_save.as_deref() == Some("A synthetic draft")
+                });
+                assert!(kept, "Save as draft keeps the text as a draft");
+            }
+        }
+    }
+
+    /// How many messages are scheduled is visible beside Send whatever the
+    /// field holds, and the menu's Send later entry says it too.
+    #[test]
+    fn the_scheduled_count_shows_beside_send_while_there_is_text() {
+        use crate::scheduler::{ScheduledMessage, State};
+        use crate::ui::focus::Stop;
+        let mut app = app();
+        let chat = app.open_chat.clone().unwrap();
+        let now = crate::util::now();
+        let item = |id: &str, due_at: i64| ScheduledMessage {
+            id: id.into(),
+            account_id: app.account().id.0.clone(),
+            chat_id: chat.clone(),
+            text: "A synthetic scheduled message".into(),
+            reply_to: None,
+            due_at,
+            created_at: now,
+            state: State::Scheduled,
+            attempts: 0,
+            error: None,
+            sent_message_id: None,
+            repeat: None,
+        };
+        app.scheduled_messages = Some(vec![item("s1", now + 3_600), item("s2", now + 7_200)]);
+        app.scheduled_requested = true;
+        app.composer = "A synthetic draft".into();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        ctx.enable_accesskit();
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let count = tool_rect(&ctx, Stop::Schedule)
+            .expect("the scheduled count is drawn with text in the field");
+        let send = tool_rect(&ctx, Stop::Send).expect("Send is drawn");
+        assert!(
+            count.right() <= send.left() + 0.5,
+            "the count sits before Send"
+        );
+        open_send_menu(&mut app, &ctx);
+        let labels = node_labels(&mut app, &ctx);
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.starts_with("Send later") && label.contains("2 scheduled")),
+            "the Send later entry counts what is scheduled: {labels:?}"
+        );
+    }
+
+    /// Editing a message offers Cancel beside Save; Cancel leaves the edit.
+    #[test]
+    fn editing_offers_cancel_and_save() {
+        let mut app = app();
+        app.composer = "An edited synthetic message".into();
+        app.editing = Some("mine".into());
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        ctx.enable_accesskit();
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        assert!(
+            nodes.iter().any(|(label, _, _)| label.starts_with("Save")),
+            "Save is offered: {nodes:?}"
+        );
+        let cancel = nodes
+            .iter()
+            .find(|(label, _, _)| label == "Cancel")
+            .unwrap_or_else(|| panic!("Cancel is offered while editing: {nodes:?}"));
+        click_painted(&mut app, &ctx, cancel.2);
+        for _ in 0..3 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        assert!(app.editing.is_none(), "Cancel leaves the edit");
+    }
+
     /// Where a focusable composer control was drawn in the last frame.
     fn tool_rect(ctx: &egui::Context, stop: crate::ui::focus::Stop) -> Option<egui::Rect> {
         crate::ui::focus::control(ctx, stop)
