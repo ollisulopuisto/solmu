@@ -185,8 +185,6 @@ fn build_menu() -> tray_icon::menu::Result<Menu> {
     chat.append_items(&[
         &registered("archive"),
         &item("chat-favorite", "Favorite", None),
-        &registered("reply-later"),
-        &registered("read-later"),
         &Native::separator(),
         &item("chat-quote-reply", "Quote Reply", None),
         &registered("message-react-menu"),

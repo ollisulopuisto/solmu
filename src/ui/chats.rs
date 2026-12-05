@@ -3417,13 +3417,16 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     {
         app.actions.push(Action::MarkUnread(chat.id.clone()));
     }
-    let queued = app.reply_later_contains(chat) || app.read_later_contains(chat);
-    let label = if queued {
-        crate::i18n::gettext(locale, "Clear deal with later")
-    } else {
-        crate::i18n::gettext(locale, "Deal with later")
-    };
-    if widgets::menu_item_bound(ui, palette, Some(Icon::Clock), &label, "reply-later") {
+    // Needs me marks messages, not chats: the menu only clears an older chat
+    // mark, it never sets one.
+    if (app.reply_later_contains(chat) || app.read_later_contains(chat))
+        && widgets::menu_item(
+            ui,
+            palette,
+            Some(Icon::Clock),
+            &crate::i18n::gettext(locale, "Clear deal with later"),
+        )
+    {
         app.actions.push(Action::ToggleDealLater(chat.id.clone()));
     }
     // Channels cannot be favorites, as on the phone. A Beeper chat's mark
