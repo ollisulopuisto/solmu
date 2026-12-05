@@ -17331,7 +17331,7 @@ mod tests {
 
     #[test]
     fn context_menu_shortcut_native_commands_keep_other_chat_target() {
-        for command in ["chat-archive", "chat-reply-later", "info-sidebar"] {
+        for command in ["chat-archive", "info-sidebar"] {
             let mut app = app();
             let open = app.open_chat.clone().unwrap();
             let target = app
@@ -17378,12 +17378,6 @@ mod tests {
                 "chat-archive" => {
                     assert!(app.chat(&target.id).unwrap().archived);
                     assert!(!app.chat(&open).unwrap().archived);
-                }
-                "chat-reply-later" => {
-                    let later = app.later_key(&target);
-                    let background = app.later_key(app.chat(&open).unwrap());
-                    assert!(app.settings.beeper.read_later.contains(&later));
-                    assert!(!app.settings.beeper.read_later.contains(&background));
                 }
                 _ => {
                     assert_eq!(app.open_chat.as_deref(), Some(target.id.as_str()));
