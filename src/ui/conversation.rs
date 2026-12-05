@@ -8854,6 +8854,18 @@ fn quoted_sender_name(view: &View<'_>, quoted: &crate::model::Quoted, you: &str)
     }
 }
 
+/// The colour of a reply or source stub: the bubble it leaves, so a
+/// network-tinted bubble keeps its tint, nudged toward the text colour only
+/// when the bubble is too close to the chat background to be seen.
+fn stub_ink(view: &View<'_>, from_me: bool) -> Color32 {
+    let fill = if from_me {
+        view.palette.bubble_out
+    } else {
+        view.palette.bubble_in
+    };
+    theme::readable_on(view.chat_background, fill, view.palette.text, 1.6)
+}
+
 /// An exact loaded source, not a reply count or a promise about unloaded history.
 fn source_reply_chip(
     ui: &mut egui::Ui,
@@ -8869,10 +8881,11 @@ fn source_reply_chip(
         view.palette.text,
         3.0,
     );
+    let stub = stub_ink(view, message.from_me);
     let mut anchor = body;
     anchor.max.y = body.bottom().max(bottom);
     let rect = super::reply_tail::source_chain_geometry(anchor);
-    super::reply_tail::paint_source_stub(ui.painter(), body, badge);
+    super::reply_tail::paint_source_stub(ui.painter(), body, stub);
     let id = bubble_id(&message.chat, &message.id);
     ui.ctx().data_mut(|d| {
         d.insert_temp(id.with("source-quote"), rect);
@@ -8968,12 +8981,12 @@ fn quote_chip(
         return;
     }
     if quoted.is_some() {
-        // The stub carries the quoted sender's colour, like the link icon does.
+        // The stub is the bubble's own tail: it leaves in the bubble's colour.
         super::reply_tail::paint_resting_stub(
             ui.painter(),
             body,
             message.from_me,
-            ink.gamma_multiply(0.85),
+            stub_ink(view, message.from_me),
         );
     }
     ui.ctx().data_mut(|data| {

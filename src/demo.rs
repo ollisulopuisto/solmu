@@ -24001,8 +24001,11 @@ mod tests {
         );
     }
 
+    /// A reply stub and a source stub are the bubble's own tail: they take the
+    /// colour of the bubble they leave (its network tint included), not the
+    /// quoted sender's hue or the accent.
     #[test]
-    fn reply_stubs_take_the_quoted_senders_colour() {
+    fn reply_and_source_stubs_take_the_bubbles_colour() {
         let mut app = app();
         apply_flags(&mut app, Some("quotes"));
         let ctx = egui::Context::default();
@@ -24012,48 +24015,65 @@ mod tests {
             shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
         }
         let palette = app.palette;
-        let mut expected = Vec::new();
-        for id in ["group-reply", "quote-own"] {
-            let row = app.conversations[SAMPLES[1].id]
-                .messages
-                .iter()
-                .find(|row| row.id == id)
-                .unwrap();
-            let quote = row.quoted.as_ref().unwrap();
-            let ink = if app.me.as_deref() == Some(quote.sender.as_str()) {
-                palette.text
-            } else {
-                palette.sender(crate::util::hue(&quote.sender))
-            };
-            let fill = if row.from_me {
+        let background = app.conversation_wallpaper().color;
+        let ink = |from_me: bool| {
+            let fill = if from_me {
                 palette.bubble_out
             } else {
                 palette.bubble_in
             };
-            expected
-                .push(crate::theme::readable_on(fill, ink, palette.text, 3.0).gamma_multiply(0.85));
-        }
-        // A resting reply stub is the solid piece of a stub: a vertical segment.
-        fn stubs(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+            crate::theme::readable_on(background, fill, palette.text, 1.6)
+        };
+        let rows = &app.conversations[SAMPLES[1].id].messages;
+        let replies: Vec<_> = ["group-reply", "quote-own"]
+            .iter()
+            .map(|id| ink(rows.iter().find(|row| row.id == *id).unwrap().from_me))
+            .collect();
+        let sources: Vec<_> = rows
+            .iter()
+            .filter(|source| {
+                rows.iter().any(|row| {
+                    row.quoted
+                        .as_ref()
+                        .is_some_and(|quote| quote.id == source.id && quote.chat.is_none())
+                })
+            })
+            .map(|source| ink(source.from_me))
+            .collect();
+        assert!(!sources.is_empty(), "the fixture has a quoted source");
+        // The solid piece of a stub: a vertical segment going up for a reply,
+        // a horizontal one going out of the right edge for a source.
+        fn solids(shape: &egui::Shape, up: &mut Vec<egui::Color32>, out: &mut Vec<egui::Color32>) {
             match shape {
                 egui::Shape::LineSegment { points, stroke }
-                    if (stroke.width - 1.8).abs() < 0.01
-                        && points[0].x == points[1].x
-                        && (points[0].y - points[1].y - 8.0).abs() < 0.01 =>
+                    if (stroke.width - 1.8).abs() < 0.01 =>
                 {
-                    out.push(stroke.color)
+                    if points[0].x == points[1].x && (points[0].y - points[1].y - 8.0).abs() < 0.01
+                    {
+                        up.push(stroke.color)
+                    } else if points[0].y == points[1].y
+                        && (points[1].x - points[0].x - 8.0).abs() < 0.01
+                    {
+                        out.push(stroke.color)
+                    }
                 }
-                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| stubs(s, out)),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| solids(s, up, out)),
                 _ => {}
             }
         }
-        let mut drawn = Vec::new();
+        let (mut up, mut out) = (Vec::new(), Vec::new());
         for s in shapes {
-            stubs(&s.shape, &mut drawn);
+            solids(&s.shape, &mut up, &mut out);
         }
-        assert!(drawn.len() >= 2, "both exact replies paint a resting stub");
-        // Colours are checked through the actual strokes, not a removed quote bar.
-        assert!(expected.iter().all(|c| drawn.contains(c)));
+        assert!(up.len() >= 2, "both exact replies paint a resting stub");
+        assert!(
+            replies.iter().all(|colour| up.contains(colour)),
+            "reply stubs take their bubble's colour: wanted {replies:?}, drew {up:?}"
+        );
+        assert!(
+            sources.iter().all(|colour| out.contains(colour)),
+            "source stubs take their bubble's colour: wanted {sources:?}, drew {out:?}"
+        );
     }
 
     #[test]
