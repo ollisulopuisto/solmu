@@ -14884,7 +14884,9 @@ mod tests {
                         data.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id())
                     })
                     .unwrap();
-                assert!(caption.right() <= toggle.left(), "{page} {width}");
+                // The caption has the row above; the toggle sits in the tool
+                // row below it, before Send.
+                assert!(caption.bottom() <= toggle.top() + 0.5, "{page} {width}");
                 assert!(toggle.right() <= send.left(), "{page} {width}");
                 assert!(
                     pill.contains_rect(toggle) && pill.contains_rect(send),
@@ -24700,14 +24702,18 @@ mod tests {
                 .find(|(found, _)| *found == Stop::Attach)
                 .map(|(_, id)| id)
                 .expect("the plus is drawn");
-            // The field is the pill's top tier: from the pill's top edge to
-            // where the tool row (one 36-point control tall) begins.
-            let tools_top = ctx.read_response(id).unwrap().rect.center().y - 18.0;
+            // The field is the pill's top tier: from just inside the pill's
+            // top edge to where the tool row begins.
+            let tools_top = ctx
+                .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::composer_tools_id()))
+                .expect("the tool row is drawn")
+                .top();
             let pill_top = ctx
                 .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
                 .expect("the composer is drawn")
                 .top();
-            let control = (pill_top + tools_top) / 2.0;
+            let _ = id;
+            let control = (pill_top + 2.0 + tools_top) / 2.0;
             let label = draft_label_rect(&ctx);
             let mut ink: Option<(f32, f32)> = None;
             let mut stack: Vec<&egui::Shape> =
