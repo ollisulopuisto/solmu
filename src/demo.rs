@@ -18119,7 +18119,7 @@ mod tests {
             render(&mut app, &ctx);
             app.open_message_menu = Some("ada-reply".into());
             render(&mut app, &ctx);
-            let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+            let nodes = open_more(&mut app, &ctx);
             assert!(nodes.iter().any(|(label, _, _)| label == "Copy message ID"));
             for action in ["Select", "Forward"] {
                 assert_eq!(
@@ -18516,6 +18516,27 @@ mod tests {
         }
     }
 
+    /// The accessible nodes with the message menu's More submenu opened.
+    fn open_more(
+        app: &mut App,
+        ctx: &egui::Context,
+    ) -> Vec<(String, egui::accesskit::Role, egui::Pos2)> {
+        let nodes = accessible_nodes(app, ctx, Vec::new());
+        let (_, _, pos) = nodes
+            .into_iter()
+            .find(|(label, _, _)| label == "More…")
+            .expect("the menu has a More entry");
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        accessible_nodes(app, ctx, vec![egui::Event::PointerMoved(pos), press(true)]);
+        accessible_nodes(app, ctx, vec![press(false)]);
+        accessible_nodes(app, ctx, Vec::new())
+    }
+
     /// One frame with AccessKit on; returns (label, role, centre) per node.
     fn accessible_nodes(
         app: &mut App,
@@ -18559,6 +18580,61 @@ mod tests {
             .unwrap_or_default()
     }
 
+    /// The message menu is ordered by how often its entries are used: respond,
+    /// keep, react, use the content. The rare ones (info, reload, copy id,
+    /// hide) wait inside More. The reactions entry goes: the hover bar and the
+    /// grid already react.
+    #[test]
+    fn the_message_menu_groups_its_entries_and_keeps_the_rare_ones_in_more() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = app();
+        apply_flags(&mut app, Some("react-menu"));
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        // Exact labels, in the menu's own column: the chat list, the header
+        // and the bubbles carry labels that start the same way.
+        let column = nodes
+            .iter()
+            .find(|(label, _, _)| label == "Reply")
+            .map(|(_, _, pos)| pos.x)
+            .expect("the menu has a Reply entry");
+        let y = |label: &str| {
+            nodes
+                .iter()
+                .find(|(found, _, pos)| found == label && (pos.x - column).abs() < 40.0)
+                .map(|(_, _, pos)| pos.y)
+        };
+        // Translate locally needs a bridged account; the demo has none.
+        let order = [
+            "Reply",
+            "Forward",
+            "Quick Replies",
+            "Save for later",
+            "Star",
+            "React…",
+            "Select",
+            "Copy text",
+            "More…",
+        ];
+        let mut last = f32::MIN;
+        for label in order {
+            let at = y(label).unwrap_or_else(|| panic!("the menu has a {label} entry"));
+            assert!(at > last, "{label} follows the entries before it");
+            last = at;
+        }
+        for rare in [
+            "Reactions",
+            "Message info",
+            "Reload earlier messages",
+            "Copy message ID",
+            "Hide in Solmu",
+        ] {
+            assert!(y(rare).is_none(), "{rare} waits inside More");
+        }
+    }
+
     /// The menu lists actions only: sent, delivery, and read times open from
     /// "Message info", and the message id is copied by a row that says so.
     #[test]
@@ -18570,7 +18646,7 @@ mod tests {
         apply_flags(&mut app, Some("react-menu"));
         app.attach(&ctx);
         render(&mut app, &ctx);
-        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let nodes = open_more(&mut app, &ctx);
         let find = |prefix: &str| {
             nodes
                 .iter()
@@ -18971,7 +19047,7 @@ mod tests {
         app.attach(&ctx);
         app.backend.record_demo_commands();
         render(&mut app, &ctx);
-        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let nodes = open_more(&mut app, &ctx);
         let (_, _, pos) = nodes
             .into_iter()
             .find(|(label, _, _)| label == "Reload earlier messages")
@@ -25229,6 +25305,43 @@ mod tests {
         assert!(
             drafts_gap <= rhythm + 8.0,
             "the Drafts icon sits {drafts_gap} before attach, the other icons {rhythm} apart: button {button:?}, attach {attach:?}"
+        );
+    }
+
+    /// The chat header keeps the buttons a reader reaches for while reading;
+    /// Archive and the favourite star are not among them (Archive lives in the
+    /// More menu, the star sits beside the name).
+    #[test]
+    fn the_chat_header_has_no_archive_or_star_button() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut shapes = Vec::new();
+        for _ in 0..4 {
+            shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        fn count(shape: &egui::Shape, out: &mut usize) {
+            match shape {
+                egui::Shape::Rect(rect)
+                    if (rect.rect.width() - 30.0).abs() < 0.5
+                        && (rect.rect.height() - 30.0).abs() < 0.5
+                        && rect.rect.top() < 80.0
+                        && rect.rect.left() > 400.0 =>
+                {
+                    *out += 1
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| count(shape, out)),
+                _ => {}
+            }
+        }
+        let mut buttons = 0;
+        for clipped in &shapes {
+            count(&clipped.shape, &mut buttons);
+        }
+        // Read later, Reply later, Search and Info; More is not a framed button.
+        assert_eq!(
+            buttons, 4,
+            "the header's framed buttons: read later, reply later, search, info"
         );
     }
 
