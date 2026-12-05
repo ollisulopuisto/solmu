@@ -5661,8 +5661,8 @@ pub(crate) fn hover_grid_keyboard(app: &mut App, ctx: &egui::Context) -> bool {
                         | egui::Event::Paste(_)
                         | egui::Event::Copy
                         | egui::Event::Cut
-                        | egui::Event::Key { pressed: true, .. }
-                )
+                ) || matches!(event, egui::Event::Key { key, pressed: true, .. }
+                        if !super::hover_actions::is_modifier_key(*key))
             })
         })
     {
@@ -5685,11 +5685,9 @@ pub(crate) fn hover_grid_keyboard(app: &mut App, ctx: &egui::Context) -> bool {
             || i.events.iter().any(|e| {
                 matches!(
                     e,
-                    egui::Event::Copy
-                        | egui::Event::Cut
-                        | egui::Event::Paste(_)
-                        | egui::Event::Key { pressed: true, .. }
-                )
+                    egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)
+                ) || matches!(e, egui::Event::Key { key, pressed: true, .. }
+                        if !super::hover_actions::is_modifier_key(*key))
             })
     });
     if native_command && !grid_chord && command_acts {
