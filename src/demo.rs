@@ -25826,6 +25826,8 @@ mod tests {
             let mut app = app();
             app.backend.record_demo_commands();
             app.composer = "A synthetic draft".into();
+            // The shelves are loaded, as they are in a running app.
+            app.draft_shelves_loaded = true;
             let chat = app.open_chat.clone().unwrap();
             let ctx = egui::Context::default();
             app.attach(&ctx);
@@ -25845,11 +25847,18 @@ mod tests {
             });
             assert_eq!(sent, sends, "{entry:?}: sent {sent}, commands {commands:?}");
             if !sends {
-                let kept = app
-                    .draft_states
-                    .get(&chat)
-                    .is_some_and(|state| state.shelf.iter().any(|d| d.text == "A synthetic draft"));
-                assert!(kept, "Save as draft keeps the text on the shelf");
+                // A saved draft is staged until the backend acknowledges it, so
+                // it is on the shelf, staged for it, or marked to clear the
+                // composer once saved.
+                let kept = app.draft_states.get(&chat).is_some_and(|state| {
+                    let holds = |shelf: &[crate::draft_state::Parked]| {
+                        shelf.iter().any(|d| d.text == "A synthetic draft")
+                    };
+                    holds(&state.shelf)
+                        || state.staged_shelf.as_deref().is_some_and(holds)
+                        || state.clear_after_save.as_deref() == Some("A synthetic draft")
+                });
+                assert!(kept, "Save as draft keeps the text as a draft");
             }
         }
     }

@@ -1899,7 +1899,18 @@ pub(crate) fn composer_with_capabilities(
                 app.pending_view_once,
             );
             let view_once_width = if view_once { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
-            let schedule_kind = schedule_indicator(app, chat).filter(|_| super::send_later::queue_mode(app));
+            // Cancel sits beside Save while a sent message is edited.
+            let cancel_label = crate::i18n::gettext(app.locale, "Cancel").into_owned();
+            let cancel_width = if app.editing.is_some() {
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let text_width = ui.painter().layout_no_wrap(cancel_label.clone(), font, palette.text).size().x;
+                (text_width + 2.0 * ui.spacing().button_padding.x).max(72.0) + ui.spacing().item_spacing.x
+            } else { 0.0 };
+            // How many messages wait in this chat shows beside Send whatever
+            // the field holds, except while a sent message is edited.
+            let scheduled_here = schedule_indicator(app, chat);
+            let scheduled_count = scheduled_here.map_or(0, |(_, count)| count);
+            let schedule_kind = scheduled_here.filter(|_| app.editing.is_none());
             let schedule_width = if schedule_kind.is_some() { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
             // Send options sit against Send and exist only for a message that
             // could be sent: an empty field has nothing to delay. The first
@@ -2250,6 +2261,7 @@ pub(crate) fn composer_with_capabilities(
                 let right_width = button_width
                     + SEND_BUTTON_GAP
                     + view_once_width
+                    + cancel_width
                     + schedule_width
                     + extras_width
                     + later_width
@@ -2285,7 +2297,22 @@ pub(crate) fn composer_with_capabilities(
                     app.actions.push(Action::ShowDialog(Dialog::ScheduledList));
                 }
                 if app.editing.is_none() {
-                    last_line(ui, line, |ui| super::send_later::button(app, ui, chat, schedule_key));
+                    match last_line(ui, line, |ui| super::send_later::button(app, ui, chat, schedule_key, scheduled_count)) {
+                        super::send_later::Pick::SendNow => send_click = true,
+                        super::send_later::Pick::SaveDraft => save_composer_draft(app, &chat.id),
+                        super::send_later::Pick::Nothing => {}
+                    }
+                } else if last_line(ui, line, |ui| {
+                    ui.add_sized(
+                        vec2(cancel_width - ui.spacing().item_spacing.x, line - 2.0 * SEND_BUTTON_GAP),
+                        egui::Button::new(cancel_label.as_str()),
+                    )
+                })
+                .tab_stop(Stop::CancelEdit)
+                .clicked()
+                {
+                    app.actions.push(Action::CancelEdit);
+                    app.focus_composer = true;
                 }
                 let ready = !app.composer.trim().is_empty()
                     || !app.pending.is_empty()
