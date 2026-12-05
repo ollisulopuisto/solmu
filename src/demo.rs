@@ -24076,6 +24076,222 @@ mod tests {
         );
     }
 
+    /// Every piece a reply or source stub paints: its solid 8 px segment and
+    /// the fading dots after it.
+    fn stub_parts(
+        shapes: &[egui::epaint::ClippedShape],
+    ) -> (Vec<[egui::Pos2; 2]>, Vec<egui::Pos2>) {
+        fn walk(
+            shape: &egui::Shape,
+            solids: &mut Vec<[egui::Pos2; 2]>,
+            dots: &mut Vec<egui::Pos2>,
+        ) {
+            match shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if (stroke.width - 1.8).abs() < 0.01 =>
+                {
+                    let vertical = points[0].x == points[1].x
+                        && (points[0].y - points[1].y - 8.0).abs() < 0.01;
+                    let horizontal = points[0].y == points[1].y
+                        && (points[1].x - points[0].x - 8.0).abs() < 0.01;
+                    if vertical || horizontal {
+                        solids.push(*points);
+                    }
+                }
+                egui::Shape::Circle(circle) if (circle.radius - 1.2).abs() < 0.01 => {
+                    dots.push(circle.center)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, solids, dots)),
+                _ => {}
+            }
+        }
+        let (mut solids, mut dots) = (Vec::new(), Vec::new());
+        for clipped in shapes {
+            walk(&clipped.shape, &mut solids, &mut dots);
+        }
+        (solids, dots)
+    }
+
+    /// A frame of the demo at an arbitrary window width.
+    fn frame_wide(
+        app: &mut App,
+        ctx: &egui::Context,
+        width: f32,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 780.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        output.shapes
+    }
+
+    /// The thread view is its own reading surface: it draws neither stubs nor
+    /// connector lines, however narrow the window.
+    #[test]
+    fn the_thread_view_paints_no_stubs() {
+        // Narrow: the full thread view. Wide: the modal over the dimmed list.
+        for width in [760.0, 1180.0] {
+            let mut app = app();
+            apply_flags(&mut app, Some("quotes"));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            for _ in 0..3 {
+                frame_wide(&mut app, &ctx, width, Vec::new());
+            }
+            let chat = app.open_chat.clone().unwrap();
+            let (_, dots_before) = stub_parts(&frame_wide(&mut app, &ctx, width, Vec::new()));
+            assert!(!dots_before.is_empty(), "the conversation paints stubs");
+            let source = app.conversations[&chat]
+                .messages
+                .iter()
+                .find(|row| row.id == "group-reply")
+                .and_then(|row| row.quoted.as_ref())
+                .map(|quote| quote.id.clone())
+                .expect("the reply quotes a source");
+            let scope = crate::ui::reply_threads::scope(&app, std::slice::from_ref(&chat));
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    scope,
+                    crate::ui::reply_threads::Key {
+                        chat: chat.clone(),
+                        id: source,
+                    },
+                )
+            });
+            let mut shapes = Vec::new();
+            for _ in 0..4 {
+                shapes = frame_wide(&mut app, &ctx, width, Vec::new());
+            }
+            assert!(crate::ui::reply_threads::active(&ctx), "the thread is open");
+            let (solids, dots) = stub_parts(&shapes);
+            assert!(
+                solids.is_empty(),
+                "the thread paints stub lines at width {width}: {solids:?}"
+            );
+            assert!(
+                dots.is_empty(),
+                "the thread paints stub dots at width {width}: {dots:?}"
+            );
+        }
+    }
+
+    /// While a line joins a source to its reply, the stubs at both ends are
+    /// gone, solid piece and dots, so the line starts at the bubble edge and
+    /// the chain icon with nothing beside it; other messages keep theirs.
+    /// This holds for incoming and own bubbles alike, in the frame the line
+    /// first appears.
+    #[test]
+    fn a_drawn_connector_leaves_no_dots_at_either_end() {
+        for reply_id in ["group-reply", "quote-own"] {
+            let mut app = app();
+            apply_flags(&mut app, Some("quotes"));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            for _ in 0..3 {
+                frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            }
+            let chat = app.open_chat.clone().unwrap();
+            let rows = &app.conversations[&chat].messages;
+            let reply = rows.iter().find(|row| row.id == reply_id).unwrap();
+            let source = reply.quoted.as_ref().unwrap().id.clone();
+            let own = reply.from_me;
+            let rect = |id: &str, key: &str| {
+                ctx.data(|d| {
+                    d.get_temp::<egui::Rect>(
+                        crate::ui::conversation::bubble_id(&chat, id).with(key),
+                    )
+                })
+                .unwrap_or_else(|| panic!("{id} {key} is drawn"))
+            };
+            let reply_stub = crate::ui::reply_tail::reply_stub(rect(reply_id, "rect"), own);
+            let source_stub = crate::ui::reply_tail::source_stub(rect(&source, "rect"));
+            let ends: Vec<egui::Pos2> = reply_stub
+                .dots
+                .iter()
+                .chain(source_stub.dots.iter())
+                .map(|(at, _)| *at)
+                .collect();
+            let starts: Vec<egui::Pos2> = [reply_stub.solid[0], source_stub.solid[0]].to_vec();
+            let near = |dots: &[egui::Pos2]| {
+                ends.iter()
+                    .filter(|end| dots.iter().any(|dot| dot.distance(**end) < 0.5))
+                    .count()
+            };
+            let near_solids = |solids: &[[egui::Pos2; 2]]| {
+                starts
+                    .iter()
+                    .filter(|start| solids.iter().any(|solid| solid[0].distance(**start) < 0.5))
+                    .count()
+            };
+            let resting = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            let (resting_solids, resting_dots) = stub_parts(&resting);
+            assert_eq!(
+                near(&resting_dots),
+                ends.len(),
+                "at rest both stubs of {reply_id} keep their dots"
+            );
+            assert_eq!(near_solids(&resting_solids), 2, "and their solid pieces");
+            let chain = rect(reply_id, "quote");
+            // The very frame the line appears in already has no stubs there.
+            let lines = |shapes: &[egui::epaint::ClippedShape]| {
+                shapes
+                    .iter()
+                    .filter(|clipped| {
+                        matches!(
+                            clipped.shape,
+                            egui::Shape::CubicBezier(_) | egui::Shape::LineSegment { .. }
+                        )
+                    })
+                    .count()
+            };
+            let before = lines(&resting);
+            let mut shapes = Vec::new();
+            for i in 0..4 {
+                let events = if i == 0 {
+                    vec![egui::Event::PointerMoved(chain.center())]
+                } else {
+                    Vec::new()
+                };
+                shapes = frame_sized(&mut app, &ctx, 780.0, events);
+                if lines(&shapes) > before {
+                    break;
+                }
+            }
+            assert!(
+                lines(&shapes) > before,
+                "hovering {reply_id}'s chain draws its line"
+            );
+            let (solids, dots) = stub_parts(&shapes);
+            assert_eq!(
+                near(&dots),
+                0,
+                "no dots at either end of the line for {reply_id} (own: {own})"
+            );
+            assert_eq!(
+                near_solids(&solids),
+                0,
+                "no solid stub at either end of the line for {reply_id} (own: {own})"
+            );
+            assert!(
+                !solids.is_empty(),
+                "other messages keep their resting stubs"
+            );
+        }
+    }
+
     #[test]
     fn a_message_reached_from_a_quote_flashes_across_the_view_then_fades() {
         fn rects(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
