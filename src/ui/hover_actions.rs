@@ -35,6 +35,11 @@ pub fn click_feedback(age: f64, reduced: bool) -> f32 {
     (1.0 - (age / 0.16).clamp(0.0, 1.0)) as f32
 }
 pub const CELL: f32 = 44.0;
+/// Room the backdrop panel leaves round the cells, its corner radius and
+/// its opacity (a little see-through).
+const BACKDROP_PAD: f32 = 6.0;
+const BACKDROP_RADIUS: f32 = 14.0;
+const BACKDROP_OPACITY: f32 = 0.85;
 pub const OPEN_DELAY: f64 = 0.15;
 pub const CLOSE_DELAY: f64 = 0.25;
 pub const HIT_PADDING: f32 = 12.0;
@@ -357,6 +362,17 @@ impl Geometry {
     }
 }
 pub fn paint(p: &egui::Painter, g: Geometry, rear: Color32, front: Color32, outline: Color32) {
+    // A panel behind the cells, so the grid reads when it floats over a
+    // bubble: see-through enough that the bubble shows faintly, dense enough
+    // that the grid takes the eye.
+    let panel = g.reactions.union(g.vertical).expand(BACKDROP_PAD);
+    p.rect(
+        panel,
+        BACKDROP_RADIUS,
+        rear.gamma_multiply(BACKDROP_OPACITY),
+        Stroke::new(1.0, outline),
+        egui::StrokeKind::Inside,
+    );
     for i in 0..9 {
         let rect = match i {
             6 => g.cell(6),
@@ -632,5 +648,50 @@ mod tests {
             }
         }
         assert!(g.vertical.top() - g.reactions.bottom() >= SECTION_GAP);
+    }
+
+    /// The grid paints a panel behind its cells: slightly see-through, so a
+    /// bubble beneath shows faintly, but dense enough that the grid reads.
+    #[test]
+    fn the_grid_sits_on_a_slightly_transparent_backdrop() {
+        let bounds = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0));
+        let bubble = Rect::from_min_size(pos2(300.0, 300.0), vec2(200.0, 40.0));
+        let g = Geometry::beside_pointer(bubble, bounds, 7, pos2(520.0, 320.0)).unwrap();
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                ..Default::default()
+            },
+            |ui| {
+                paint(
+                    ui.painter(),
+                    g,
+                    Color32::from_rgb(40, 50, 60),
+                    Color32::from_rgb(50, 70, 80),
+                    Color32::from_rgb(70, 90, 100),
+                );
+            },
+        );
+        out.textures_delta.clear();
+        let first = out
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Rect(rect) => Some(rect.clone()),
+                _ => None,
+            })
+            .expect("the grid paints rectangles");
+        let cells = g.reactions.union(g.vertical);
+        assert!(
+            first.rect.contains_rect(cells),
+            "the first shape is a backdrop that holds every cell: {:?} vs {cells:?}",
+            first.rect
+        );
+        let alpha = first.fill.a();
+        assert!(
+            (150..=235).contains(&alpha),
+            "the backdrop is see-through but dense, alpha {alpha}"
+        );
     }
 }
