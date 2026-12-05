@@ -868,6 +868,23 @@ pub fn controls(app: &mut App, ui: &mut egui::Ui) {
             if response.changed() {
                 app.actions.push(crate::model::Action::ToggleListLayout);
             }
+            // The open chat, when it has scrolled out of sight, is one click
+            // away: the list reveals it and unfolds its section.
+            if let Some(open) = app.open_chat.clone() {
+                let show = crate::i18n::gettext(app.locale, "Show the open chat in the list");
+                if crate::theme::icon_button(
+                    ui,
+                    crate::theme::Icon::MapPin,
+                    18.0,
+                    app.palette.secondary,
+                    app.palette.text,
+                    &show,
+                )
+                .clicked()
+                {
+                    app.scroll_chat_into_view = Some(open);
+                }
+            }
             // Reserve both controls before sizing the label. A longer translation
             // truncates on one line rather than pushing + outside the sidebar.
             let label_response = ui
