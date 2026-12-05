@@ -31,7 +31,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      # DEBUG BUILD ONLY (#640/#641): this branch's manual runs may build a
+      # commit that is not on main. Never merge this to main.
       - name: Require the release commit on main
+        if: ${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/claude/sleep-debug' }}
         run: |
           git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
@@ -265,6 +268,10 @@ jobs:
             # Keep the descriptive manual suffix for the download filename.
             package_version="$version-alpha.${{ github.run_number }}"
             version="$version-manual.${{ github.run_number }}"
+            # DEBUG BUILD ONLY: name the DMG so it cannot pass for a normal manual build.
+            if [ "${GITHUB_REF:-}" = "refs/heads/claude/sleep-debug" ]; then
+              version="$version-sleep-debug.${{ github.run_number }}"
+            fi
           else
             version="${GITHUB_REF_NAME#v}"
             package_version="$version"
