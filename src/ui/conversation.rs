@@ -15747,11 +15747,6 @@ mod tests {
                     egui::RawInput {
                         time: Some(ctx.input(|input| input.time) + 0.2),
                         screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(640., 640.))),
-                        modifiers: if step >= 3 {
-                            held
-                        } else {
-                            egui::Modifiers::NONE
-                        },
                         events,
                         ..Default::default()
                     },
