@@ -25394,48 +25394,6 @@ mod tests {
         );
     }
 
-    /// The strip under the list has a button that scrolls the list to the
-    /// open chat, unfolding its section, so a chat scrolled out of sight is
-    /// one click away.
-    #[test]
-    fn the_list_strip_has_a_button_that_shows_the_open_chat() {
-        let mut app = app();
-        let open = app.open_chat.clone().unwrap();
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        for _ in 0..4 {
-            frame_sized(&mut app, &ctx, 780.0, Vec::new());
-        }
-        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
-        let pos = nodes
-            .iter()
-            .find(|(label, _, _)| label == "Show the open chat in the list")
-            .map(|(_, _, pos)| *pos)
-            .expect("the strip has a button for the open chat");
-        app.scroll_chat_into_view = None;
-        frame_sized(&mut app, &ctx, 780.0, vec![egui::Event::PointerMoved(pos)]);
-        let mut revealed = None;
-        for pressed in [true, false] {
-            frame_sized(
-                &mut app,
-                &ctx,
-                780.0,
-                vec![egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed,
-                    modifiers: egui::Modifiers::NONE,
-                }],
-            );
-            revealed = revealed.or(app.scroll_chat_into_view.clone());
-        }
-        assert_eq!(
-            revealed.as_deref(),
-            Some(open.as_str()),
-            "clicking asks the list to show the open chat"
-        );
-    }
-
     /// The Send Later queue keeps one height whatever it holds, with its own
     /// scroll area inside, instead of growing and shrinking with the list.
     #[test]

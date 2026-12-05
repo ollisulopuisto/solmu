@@ -1264,6 +1264,71 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
+    /// The strip under the list has a button that asks the list to show the
+    /// open chat, unfolding its section: a chat scrolled out of sight is one
+    /// click away.
+    #[test]
+    fn the_strip_has_a_button_that_shows_the_open_chat() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        crate::demo::populate(&mut app);
+        let open = app.open_chat.clone().unwrap();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(420.0, 640.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| controls(app, ui),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let output = frame(&mut app, Vec::new());
+        let scale = f64::from(ctx.pixels_per_point());
+        let tree = output.platform_output.accesskit_update.unwrap();
+        let pos = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some("Show the open chat in the list"))
+            .map(|(_, node)| node.bounds().unwrap())
+            .map(|bounds| {
+                egui::pos2(
+                    ((bounds.x0 + bounds.x1) / 2.0 / scale) as f32,
+                    ((bounds.y0 + bounds.y1) / 2.0 / scale) as f32,
+                )
+            })
+            .expect("the strip has a button for the open chat");
+        app.scroll_chat_into_view = None;
+        frame(&mut app, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        assert_eq!(
+            app.scroll_chat_into_view.as_deref(),
+            Some(open.as_str()),
+            "clicking asks the list to show the open chat"
+        );
+    }
+
     use super::*;
     #[test]
     fn jump_target_wraps_and_starts_at_the_edges() {
