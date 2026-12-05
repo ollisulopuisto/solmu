@@ -1977,6 +1977,8 @@ pub(crate) fn composer_with_capabilities(
                 ui.add_space((line / 2.0 - PLUS_EDGE / 2.0).max(0.0));
                 if app.editing.is_none() {
                     if draft_button_visible(app, &chat.id) {
+                        // The icon keeps its own inset from the pill's end.
+                        ui.add_space(DRAFT_ICON_INSET);
                         last_line(ui, line, |ui| draft_button(app, ui, &chat.id));
                     }
                     if attachments {
@@ -2790,6 +2792,8 @@ pub(crate) fn draft_button_id(chat: &str) -> egui::Id {
 pub(crate) fn draft_row_id(chat: &str, draft: u64) -> egui::Id {
     egui::Id::new(("composer-drafts-row", chat, draft))
 }
+/// Room between the pill's rounded end and the Drafts icon.
+const DRAFT_ICON_INSET: f32 = 4.0;
 fn draft_button(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     let palette = app.conversation_palette();
     let open = app.draft_states.get(chat).is_some_and(|s| s.shelf_open);
@@ -2808,7 +2812,10 @@ fn draft_button(app: &mut App, ui: &mut egui::Ui, chat: &str) {
             } else {
                 palette.secondary
             };
-            let (rect, response) = ui.allocate_exact_size(vec2(42.0, 28.0), Sense::click());
+            // The count's room is reserved only when a count is drawn;
+            // without one the button ends with its icon.
+            let width = if count > 0 { 42.0 } else { 24.0 };
+            let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
             theme::paint_icon(
                 ui,
                 Icon::Copy,

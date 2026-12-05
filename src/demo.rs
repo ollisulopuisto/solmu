@@ -25238,6 +25238,76 @@ mod tests {
         );
     }
 
+    /// The Drafts icon keeps the inset the other composer icons have from
+    /// the pill's edge, and without a count it leaves no dead space before
+    /// the attach icon.
+    #[test]
+    fn the_drafts_icon_is_inset_from_the_pill_and_leaves_no_gap_without_a_count() {
+        use crate::ui::focus::Stop;
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let chat = app.open_chat.clone().unwrap();
+        app.draft_states.entry(chat.clone()).or_default().shelf =
+            vec![crate::draft_state::Parked {
+                id: 1,
+                text: "A synthetic retained draft".into(),
+                auto: true,
+                seen: true,
+            }];
+        app.composer = "A synthetic composer text".into();
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let pill = ctx
+            .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
+            .expect("the composer pill");
+        let button = ctx
+            .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::draft_button_id(&chat)))
+            .expect("the Drafts button (an auto-draft waits, no count)");
+        let attach = ctx
+            .read_response(
+                crate::ui::focus::stops(&ctx)
+                    .into_iter()
+                    .find(|(found, _)| *found == Stop::Attach)
+                    .map(|(_, id)| id)
+                    .expect("attach is drawn"),
+            )
+            .unwrap()
+            .rect;
+        // The icon is 22 points wide, drawn 13 points from the button's left.
+        let icon_left = button.left() + 13.0 - 11.0;
+        let inset = icon_left - pill.left();
+        let emoji = ctx
+            .read_response(
+                crate::ui::focus::stops(&ctx)
+                    .into_iter()
+                    .find(|(found, _)| *found == Stop::Emoji)
+                    .map(|(_, id)| id)
+                    .expect("emoji is drawn"),
+            )
+            .unwrap()
+            .rect;
+        // Glyphs are 22 points wide, centred in their controls: the gap the
+        // Drafts icon leaves before the attach icon follows the rhythm the
+        // other icons keep between each other (attach to emoji), plus a little.
+        let glyph_gap = |left: egui::Rect, right: egui::Rect| {
+            (right.left() + (right.width() - 22.0) / 2.0)
+                - (left.right() - (left.width() - 22.0) / 2.0)
+        };
+        let drafts_gap =
+            (attach.left() + (attach.width() - 22.0) / 2.0) - (button.left() + 13.0 + 11.0);
+        let rhythm = glyph_gap(attach, emoji);
+        assert!(
+            inset >= 8.0,
+            "the Drafts icon is inset {inset} from the pill edge: pill {pill:?}, button {button:?}"
+        );
+        assert!(
+            drafts_gap <= rhythm + 8.0,
+            "the Drafts icon sits {drafts_gap} before attach, the other icons {rhythm} apart: button {button:?}, attach {attach:?}"
+        );
+    }
+
     /// The chat header keeps the buttons a reader reaches for while reading;
     /// Archive and the favourite star are not among them (Archive lives in the
     /// More menu, the star sits beside the name).
@@ -25616,7 +25686,7 @@ mod tests {
             "send's centre is {} off the field's centre line",
             send.center().y - field_middle
         );
-        // Drafts now owns the left border; attach and emoji remain paired.
+        // Drafts owns the left end; attach and emoji remain paired.
         let rect = |stop| {
             let id = crate::ui::focus::stops(&ctx)
                 .into_iter()
@@ -25633,9 +25703,11 @@ mod tests {
             .unwrap();
         assert!(pill.contains_rect(drafts), "drafts stays inside composer");
         assert!(drafts.right() < plus.left(), "drafts precedes Attach");
+        // The icon keeps a small inset from the pill's rounded end instead of
+        // hugging the border (#645); it still belongs to the left end.
         assert!(
-            drafts.left() - pill.left() <= 6.0,
-            "drafts is at left border"
+            drafts.left() - pill.left() <= 10.0,
+            "drafts is at the left end"
         );
         let apart = emoji.center().x - plus.center().x;
         assert!(apart <= 32.0, "plus and emoji are {apart} apart");
