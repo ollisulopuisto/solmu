@@ -25,6 +25,19 @@ struct Frame {
     chains: HashMap<Key, egui::Rect>,
     active: bool,
     included: HashSet<Key>,
+    /// Resting stubs, painted by `finish` once it knows which pairs a line
+    /// joins: those stubs are left out in the very frame the line appears.
+    stubs: Vec<DeferredStub>,
+}
+/// One resting stub waiting for `finish`.
+#[derive(Clone)]
+struct DeferredStub {
+    key: Key,
+    reply: bool,
+    body: egui::Rect,
+    own: bool,
+    ink: egui::Color32,
+    clip: egui::Rect,
 }
 impl Default for Frame {
     fn default() -> Self {
@@ -40,6 +53,7 @@ impl Default for Frame {
             chains: HashMap::new(),
             active: false,
             included: HashSet::new(),
+            stubs: Vec::new(),
         }
     }
 }
@@ -779,6 +793,7 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
     } else {
         Vec::new()
     };
+    let mut drawn: (Vec<&Key>, Vec<&Key>) = (Vec::new(), Vec::new());
     for (parent, child) in pairs {
         let (Some(a), Some(b)) = (f.rects.get(parent), f.rects.get(child)) else {
             continue;
@@ -810,6 +825,8 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         ) else {
             continue;
         };
+        drawn.0.push(parent);
+        drawn.1.push(child);
         let points: Vec<_> = points.iter().map(|p| egui::pos2(p.x, p.y)).collect();
         let color = ui
             .ctx()
@@ -847,6 +864,61 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         }
         ui.painter()
             .line_segment([previous, *points.last().unwrap()], stroke);
+    }
+    // The resting stubs: every one except the ends of a line just drawn.
+    for stub in &f.stubs {
+        let hidden = if stub.reply {
+            drawn.1.contains(&&stub.key)
+        } else {
+            drawn.0.contains(&&stub.key)
+        };
+        if hidden {
+            continue;
+        }
+        let painter = ui.painter().with_clip_rect(stub.clip);
+        if stub.reply {
+            super::reply_tail::paint_resting_stub(&painter, stub.body, stub.own, stub.ink);
+        } else {
+            super::reply_tail::paint_source_stub(&painter, stub.body, stub.ink);
+        }
+    }
+}
+
+/// A reply's resting stub. The thread view has none, and a line drawn to the
+/// reply's chain icon starts there with nothing beside it, so the stub waits
+/// for `finish` instead of painting at once.
+pub fn reply_stub(ui: &egui::Ui, m: &Message, body: egui::Rect, ink: egui::Color32) {
+    defer_stub(ui, m, true, body, m.from_me, ink);
+}
+
+/// A source's resting stub, under the same rules.
+pub fn source_stub(ui: &egui::Ui, m: &Message, body: egui::Rect, ink: egui::Color32) {
+    defer_stub(ui, m, false, body, m.from_me, ink);
+}
+
+fn defer_stub(
+    ui: &egui::Ui,
+    m: &Message,
+    reply: bool,
+    body: egui::Rect,
+    own: bool,
+    ink: egui::Color32,
+) {
+    match frame(ui.ctx()) {
+        Some(shared) => shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stubs
+            .push(DeferredStub {
+                key: Key::of(m),
+                reply,
+                body,
+                own,
+                ink,
+                clip: ui.clip_rect(),
+            }),
+        None if reply => super::reply_tail::paint_resting_stub(ui.painter(), body, own, ink),
+        None => super::reply_tail::paint_source_stub(ui.painter(), body, ink),
     }
 }
 pub fn ordinary(app: &mut App, ui: &mut egui::Ui, chat: &crate::model::Chat) -> bool {
