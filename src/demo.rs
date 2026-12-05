@@ -18611,7 +18611,7 @@ mod tests {
             "Reply",
             "Forward",
             "Quick Replies",
-            "Save for later",
+            "Needs me",
             "Star",
             "React…",
             "Select",
@@ -25268,11 +25268,9 @@ mod tests {
         for clipped in &shapes {
             count(&clipped.shape, &mut buttons);
         }
-        // Read later, Reply later, Search and Info; More is not a framed button.
-        assert_eq!(
-            buttons, 4,
-            "the header's framed buttons: read later, reply later, search, info"
-        );
+        // Search and Info; More is not a framed button. Needs me belongs to
+        // messages, so the header has no read-later or reply-later button.
+        assert_eq!(buttons, 2, "the header's framed buttons: search and info");
     }
 
     /// The Send Later queue lists what is still waiting first. Missed and

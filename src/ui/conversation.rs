@@ -21046,12 +21046,17 @@ mod reaction_tests {
         for row in menu_fixtures(&file) {
             let spanish = drawn_menu_words(crate::i18n::Locale::Spanish, &row);
             for english in drawn_menu_words(crate::i18n::Locale::English, &row) {
-                // "Save for later" and "Quick Replies" await catalog extraction:
+                // "Needs me" and "Quick Replies" await catalog extraction:
                 // until the maintainer regenerates them, every locale draws them
                 // in English, so they cannot count as untranslated here.
                 if matches!(
                     english.as_str(),
-                    "Save for later" | "Hide in Solmu" | "Quick Replies" | "React…" | "More…"
+                    "Needs me"
+                        | "Clear Needs me"
+                        | "Hide in Solmu"
+                        | "Quick Replies"
+                        | "React…"
+                        | "More…"
                 ) {
                     continue;
                 }
@@ -21085,7 +21090,8 @@ mod reaction_tests {
                 // maintainer. These new gettext keys await that extraction;
                 // keep testing every existing catalogued menu item meanwhile.
                 || text == "Copy URL to clipboard"
-                || text == "Save for later"
+                || text == "Needs me"
+                || text == "Clear Needs me"
                 || text == "Remove from Saved"
                 || text == "Hide in Solmu"
                 || text == "Quick Replies"
@@ -21131,13 +21137,11 @@ mod reaction_tests {
         };
         let saved_labels = drawn_menu_words(crate::i18n::Locale::English, &saved_row);
         assert!(
-            saved_labels
-                .iter()
-                .any(|label| label == "Remove from Saved"),
+            saved_labels.iter().any(|label| label == "Clear Needs me"),
             "{saved_labels:?}"
         );
         assert!(
-            !saved_labels.iter().any(|label| label == "Save for later"),
+            !saved_labels.iter().any(|label| label == "Needs me"),
             "{saved_labels:?}"
         );
         labels.extend(saved_labels);
