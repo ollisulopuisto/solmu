@@ -29340,3 +29340,417 @@ pub(crate) fn reply_thread() -> bool {
             )
     })
 }
+
+/// The Contact info sidebar on one 8 px grid: a hero with a badge and an
+/// in-place name, four equal action tiles, labelled 40 px rows, linked chats
+/// as network icons, and explanations in tooltips instead of paragraphs.
+#[cfg(test)]
+mod info_grid_tests {
+    use super::tests::app;
+    use super::*;
+    use egui::accesskit::{Role, Toggled};
+    use egui::epaint::Shape;
+
+    const WIDTH: f32 = 1180.0;
+    const PANEL: f32 = 340.0;
+
+    struct Node {
+        label: String,
+        role: Role,
+        toggled: Option<Toggled>,
+        rect: egui::Rect,
+    }
+
+    struct Bench {
+        app: App,
+        ctx: egui::Context,
+        time: f64,
+    }
+
+    impl Bench {
+        fn new(flags: &str) -> Self {
+            let mut app = app();
+            app.settings.info_pane_width = PANEL;
+            apply_flags(&mut app, Some(flags));
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            ctx.all_styles_mut(|style| {
+                style.interaction.tooltip_delay = 0.0;
+                style.interaction.show_tooltips_only_when_still = false;
+                style.animation_time = 0.0;
+            });
+            // The sample chat starts as a favourite; these tests start from none.
+            if let Some(chat) = app.open_chat.clone() {
+                for known in app.chats.iter_mut().filter(|c| c.id == chat) {
+                    known.favorite = false;
+                }
+            }
+            app.attach(&ctx);
+            let mut bench = Self {
+                app,
+                ctx,
+                time: 10.0,
+            };
+            for _ in 0..4 {
+                bench.frame(Vec::new());
+            }
+            bench
+        }
+
+        /// One frame: the nodes and the painted shapes.
+        fn frame(
+            &mut self,
+            events: Vec<egui::Event>,
+        ) -> (Vec<Node>, Vec<egui::epaint::ClippedShape>) {
+            self.time += 0.1;
+            let mut output = self.ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(WIDTH, 900.0),
+                    )),
+                    time: Some(self.time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    self.app.background_frame(&ctx);
+                    self.app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            let scale = self.ctx.pixels_per_point() as f64;
+            let nodes = output
+                .platform_output
+                .accesskit_update
+                .map(|tree| {
+                    tree.nodes
+                        .iter()
+                        .filter_map(|(_, node)| {
+                            let label = node.label().or_else(|| node.value())?.to_owned();
+                            let b = node.bounds()?;
+                            Some(Node {
+                                label,
+                                role: node.role(),
+                                toggled: node.toggled(),
+                                rect: egui::Rect::from_min_max(
+                                    egui::pos2((b.x0 / scale) as f32, (b.y0 / scale) as f32),
+                                    egui::pos2((b.x1 / scale) as f32, (b.y1 / scale) as f32),
+                                ),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            (nodes, output.shapes)
+        }
+
+        /// The panel's nodes after a settling frame.
+        fn nodes(&mut self) -> Vec<Node> {
+            self.frame(Vec::new());
+            self.frame(Vec::new())
+                .0
+                .into_iter()
+                .filter(|node| node.rect.left() >= WIDTH - PANEL - 10.0)
+                .collect()
+        }
+
+        fn texts(&mut self) -> Vec<String> {
+            self.frame(Vec::new());
+            let mut found = Vec::new();
+            for clipped in self.frame(Vec::new()).1 {
+                let mut out = Vec::new();
+                painted_texts(&clipped.shape, &mut out);
+                found.extend(out.into_iter().map(|(text, _)| text));
+            }
+            found
+        }
+
+        fn click(&mut self, at: egui::Pos2) {
+            let press = |down| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: down,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(vec![egui::Event::PointerMoved(at)]);
+            self.frame(vec![press(true)]);
+            self.frame(vec![press(false)]);
+            self.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+        }
+    }
+
+    fn painted_texts(shape: &Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            Shape::Text(text) => out.push((
+                text.galley.text().to_owned(),
+                text.galley.rect.translate(text.pos.to_vec2()),
+            )),
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| painted_texts(shape, out)),
+            _ => {}
+        }
+    }
+
+    fn find<'a>(nodes: &'a [Node], role: Role, label: &str) -> Option<&'a Node> {
+        nodes
+            .iter()
+            .find(|node| node.role == role && node.label == label)
+    }
+
+    fn labels(nodes: &[Node]) -> Vec<String> {
+        nodes
+            .iter()
+            .map(|n| format!("{:?} {}", n.role, n.label))
+            .collect()
+    }
+
+    const LINKED: &str = "chat,linked,linked-primary,info";
+
+    /// Message, Mute, Favorite and Archive are four equal tiles in one row,
+    /// 8 px apart, inside 16 px gutters.
+    #[test]
+    fn four_action_tiles_share_one_row_at_equal_width() {
+        let mut bench = Bench::new(LINKED);
+        let nodes = bench.nodes();
+        let tiles: Vec<&Node> = ["Message", "Mute", "Favorite", "Archive"]
+            .iter()
+            .map(|label| {
+                find(&nodes, Role::Button, label)
+                    .unwrap_or_else(|| panic!("no {label} tile among {:?}", labels(&nodes)))
+            })
+            .collect();
+        let first = tiles[0].rect;
+        for tile in &tiles {
+            assert!((tile.rect.top() - first.top()).abs() < 0.5, "one row");
+            assert!(
+                (tile.rect.width() - first.width()).abs() < 0.5,
+                "equal width"
+            );
+            assert!(
+                (tile.rect.height() - first.height()).abs() < 0.5,
+                "equal height"
+            );
+        }
+        for pair in tiles.windows(2) {
+            let gap = pair[1].rect.left() - pair[0].rect.right();
+            assert!((gap - 8.0).abs() < 0.5, "tiles are 8 px apart, not {gap}");
+        }
+        // The gutter is 16 px on the right, and the tiles start where the
+        // header's own content does.
+        let close = find(&nodes, Role::Button, "Close").expect("the header's Close");
+        let right = WIDTH - tiles[3].rect.right();
+        assert!((right - 16.0).abs() < 0.5, "right gutter {right}");
+        assert!(
+            (first.left() - close.rect.left()).abs() < 0.5,
+            "tiles start at the header's gutter: {} vs {}",
+            first.left(),
+            close.rect.left()
+        );
+    }
+
+    /// A favourite shows an on-state on its tile.
+    #[test]
+    fn favorite_tile_shows_an_on_state() {
+        let mut bench = Bench::new(LINKED);
+        let nodes = bench.nodes();
+        let off = find(&nodes, Role::Button, "Favorite").expect("Favorite tile");
+        assert_eq!(off.toggled, Some(Toggled::False));
+        let chat = bench.app.open_chat.clone().unwrap();
+        for known in bench.app.chats.iter_mut().filter(|c| c.id == chat) {
+            known.favorite = true;
+        }
+        let nodes = bench.nodes();
+        let on = find(&nodes, Role::Button, "Unfavorite").expect("Unfavorite tile");
+        assert_eq!(on.toggled, Some(Toggled::True), "the tile is lit");
+    }
+
+    /// The Customize avatar pill and the Display name field are gone: the
+    /// avatar carries a pencil badge and the name is edited in place.
+    #[test]
+    fn the_avatar_has_a_badge_and_the_name_is_edited_in_place() {
+        let mut bench = Bench::new(LINKED);
+        let nodes = bench.nodes();
+        assert!(
+            find(&nodes, Role::Button, "Customize avatar…").is_none(),
+            "the pill is gone: {:?}",
+            labels(&nodes)
+        );
+        let badge = find(&nodes, Role::Button, "Customize avatar").expect("the badge");
+        assert!(
+            badge.rect.width() <= 32.0,
+            "a badge, not a pill: {:?}",
+            badge.rect
+        );
+        let texts = bench.texts();
+        assert!(
+            !texts.iter().any(|text| text == "Display name"),
+            "no Display name label: {texts:?}"
+        );
+        assert!(
+            !nodes.iter().any(|node| node.role == Role::TextInput),
+            "no field at rest: {:?}",
+            labels(&nodes)
+        );
+        let edit = find(&nodes, Role::Button, "Edit name").expect("edit the name in place");
+        bench.click(edit.rect.center());
+        let nodes = bench.nodes();
+        assert!(
+            nodes.iter().any(|node| node.role == Role::TextInput),
+            "the name becomes a field: {:?}",
+            labels(&nodes)
+        );
+    }
+
+    /// Section, linked chats and the media row are full-width 40 px rows on
+    /// the tiles' own edges.
+    #[test]
+    fn section_linked_and_media_rows_are_forty_px_on_the_tile_edges() {
+        let mut bench = Bench::new(LINKED);
+        let nodes = bench.nodes();
+        let mute = find(&nodes, Role::Button, "Mute").expect("tile");
+        let message = find(&nodes, Role::Button, "Message").expect("tile");
+        let archive = find(&nodes, Role::Button, "Archive").expect("tile");
+        let (left, right) = (message.rect.left(), archive.rect.right());
+        let rows: Vec<&Node> = nodes
+            .iter()
+            .filter(|node| {
+                node.role == Role::Button
+                    && (node.rect.left() - left).abs() < 0.5
+                    && (node.rect.right() - right).abs() < 0.5
+                    && node.rect.top() > mute.rect.bottom()
+            })
+            .collect();
+        assert!(
+            rows.len() >= 3,
+            "section, linked chats, media: {:?}",
+            labels(&nodes)
+        );
+        for row in rows {
+            assert!(
+                (row.rect.height() - 40.0).abs() < 0.5,
+                "{} is {} px tall",
+                row.label,
+                row.rect.height()
+            );
+        }
+    }
+
+    /// The paragraphs are gone from the page; an info icon carries them as
+    /// a tooltip.
+    #[test]
+    fn linked_chats_explain_themselves_in_a_tooltip_not_in_body_text() {
+        let mut bench = Bench::new(LINKED);
+        let texts = bench.texts();
+        let joined = texts.join("\n");
+        for sentence in [
+            "One timeline",
+            "Reply keeps its source",
+            "Text sends only in linked view",
+            "typing indicators",
+            "Local name only",
+            "Linked person",
+        ] {
+            assert!(
+                !joined.contains(sentence),
+                "{sentence:?} is body text: {texts:?}"
+            );
+        }
+        assert!(texts.iter().any(|text| text == "Linked chats"), "{texts:?}");
+        let nodes = bench.nodes();
+        let info = nodes
+            .iter()
+            .find(|n| n.label == "About linked chats")
+            .unwrap_or_else(|| panic!("the info icon: {:?}", labels(&nodes)));
+        let at = info.rect.center();
+        bench.frame(vec![egui::Event::PointerMoved(at)]);
+        bench.frame(Vec::new());
+        let hovered = bench.texts().join("\n");
+        for sentence in [
+            "One timeline",
+            "Reply keeps its source",
+            "Text sends only in linked view",
+            "typing indicators",
+        ] {
+            assert!(
+                hovered.contains(sentence),
+                "the tooltip says {sentence:?}: {hovered:?}"
+            );
+        }
+    }
+
+    /// Linked chats are network icons with the default ringed; an "N chats"
+    /// expander reveals the picker, Add chats and Unlink.
+    #[test]
+    fn linked_chats_are_icons_and_expanding_reveals_the_controls() {
+        let mut bench = Bench::new(LINKED);
+        let nodes = bench.nodes();
+        let icons: Vec<&Node> = nodes.iter().filter(|n| n.role == Role::Image).collect();
+        let whatsapp = icons
+            .iter()
+            .find(|n| n.label == "WhatsApp")
+            .unwrap_or_else(|| panic!("a WhatsApp icon: {:?}", labels(&nodes)));
+        let signal = icons
+            .iter()
+            .find(|n| n.label == "Signal, default for new messages")
+            .unwrap_or_else(|| panic!("the default icon: {:?}", labels(&nodes)));
+        // Exactly one ring, round the default.
+        let (_, shapes) = bench.frame(Vec::new());
+        let ringed = |node: &Node| {
+            fn walk(shape: &Shape, around: egui::Rect, hits: &mut usize) {
+                match shape {
+                    Shape::Rect(rect) => {
+                        if rect.stroke.width >= 1.5
+                            && rect.rect.contains_rect(around)
+                            && rect.rect.width() < around.width() + 16.0
+                        {
+                            *hits += 1;
+                        }
+                    }
+                    Shape::Circle(circle) => {
+                        if circle.stroke.width >= 1.5
+                            && circle.radius >= around.width() / 2.0
+                            && (circle.center - around.center()).length() < 1.0
+                            && circle.radius < around.width() / 2.0 + 8.0
+                        {
+                            *hits += 1;
+                        }
+                    }
+                    Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, around, hits)),
+                    _ => {}
+                }
+            }
+            let mut hits = 0;
+            for clipped in &shapes {
+                walk(&clipped.shape, node.rect, &mut hits);
+            }
+            hits
+        };
+        assert!(ringed(signal) >= 1, "the default is ringed");
+        assert_eq!(ringed(whatsapp), 0, "the others are not");
+        for hidden in ["Unlink", "Add chats"] {
+            assert!(
+                find(&nodes, Role::Button, hidden).is_none(),
+                "{hidden} waits behind the expander: {:?}",
+                labels(&nodes)
+            );
+        }
+        let expander = find(&nodes, Role::Button, "2 chats").expect("the N chats expander");
+        bench.click(expander.rect.center());
+        let nodes = bench.nodes();
+        for shown in ["Unlink", "Add chats"] {
+            assert!(
+                find(&nodes, Role::Button, shown).is_some(),
+                "{shown} is revealed: {:?}",
+                labels(&nodes)
+            );
+        }
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n.label.starts_with("Default for new messages")),
+            "the default picker is revealed: {:?}",
+            labels(&nodes)
+        );
+    }
+}
