@@ -981,13 +981,8 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
             });
             ui.ctx()
                 .data_mut(|data| data.insert_temp(header_row_id(), row.response.rect));
-            // Slim sub-row under the title: the chat's section, one click to
-            // move it (S2). The same quick list as the menu and the Info panel.
-            let label = super::flat_groups::section_chip_label(app, chat);
-            ui.horizontal(|ui| {
-                ui.add_space(room.left);
-                super::flat_groups::assign_menu_labeled(app, ui, chat, &label);
-            });
+            // The chat's section is the Info panel's control, not the
+            // header's: the header stays the chat's name.
         })
         .response
         .rect
