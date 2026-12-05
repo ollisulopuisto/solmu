@@ -2404,6 +2404,27 @@ mod tests {
         assert!(help_rows().any(|(keys, _)| keys == "Ctrl+Alt+Shift+R"));
     }
 
+    /// Needs me belongs to messages: the chat-level Cmd+U and Cmd+I no
+    /// longer mark the open chat.
+    #[test]
+    fn cmd_u_and_cmd_i_no_longer_mark_the_open_chat() {
+        let (_root, mut app, ids) = app_with_chats(1);
+        app.open_chat = Some(ids[0].clone());
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for key in [Key::U, Key::I] {
+            app.actions.clear();
+            press(&mut app, &ctx, key, Modifiers::COMMAND);
+            assert!(
+                !app.actions
+                    .iter()
+                    .any(|action| matches!(action, Action::ToggleDealLater(_))),
+                "{key:?} must not queue the chat: {:?}",
+                app.actions
+            );
+        }
+    }
+
     #[test]
     fn the_help_rows_stay_exactly_as_written() {
         let expected: Vec<(&str, &str)> = vec![
@@ -2475,8 +2496,6 @@ mod tests {
             ),
             ("Ctrl+N", "New chat or message yourself"),
             ("Ctrl+Shift+E", "Archive or unarchive the open chat"),
-            ("Ctrl+U", "Mark the open chat to deal with later"),
-            ("Ctrl+I", "Mark the open chat to deal with later"),
             (
                 "Ctrl+Alt+\u{2192} / Ctrl+Alt+\u{2190}",
                 "Switch to the next / previous linked number",
@@ -3716,7 +3735,6 @@ mod tests {
             INFO_SIDEBAR.keys,
             &[(Modifiers::COMMAND | Modifiers::ALT, Key::I)]
         );
-        assert_eq!(REPLY_LATER.keys, &[(Modifiers::COMMAND, Key::I)]);
         assert_eq!(SIDEBAR.keys, &[(Modifiers::COMMAND, Key::B)]);
         // Bookmarks takes Cmd+Shift+B because plain Cmd+B collapses the list.
         app.actions.clear();

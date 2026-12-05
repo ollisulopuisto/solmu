@@ -5269,11 +5269,7 @@ mod context_menu_key_tests {
             .clone();
         let ctx = egui::Context::default();
         app.attach(&ctx);
-        for (key, alt, shift) in [
-            (egui::Key::E, false, true),
-            (egui::Key::I, false, false),
-            (egui::Key::I, true, false),
-        ] {
+        for (key, alt, shift) in [(egui::Key::E, false, true), (egui::Key::I, true, false)] {
             app.actions.clear();
             let modifiers = egui::Modifiers {
                 command: true,
@@ -5299,7 +5295,6 @@ mod context_menu_key_tests {
             output.textures_delta.clear();
             assert!(app.actions.iter().any(|action| match action {
                 Action::SetArchived(id, _) => key == egui::Key::E && id == &target.id,
-                Action::ToggleDealLater(id) => key == egui::Key::I && !alt && id == &target.id,
                 Action::OpenInfo(id) => key == egui::Key::I && alt && id == &target.id,
                 _ => false,
             }));
@@ -5424,6 +5419,47 @@ mod context_menu_key_tests {
         assert!(
             pinned >= 44.0,
             "the pin covers the first listed row: first row top {pinned}, pin bottom 44"
+        );
+    }
+
+    /// Needs me belongs to messages, so the chat menu offers no way to mark
+    /// a whole chat; a chat that already carries an older mark can still
+    /// be cleared.
+    #[test]
+    fn the_chat_menu_marks_nothing_but_clears_an_older_mark() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        crate::demo::populate(&mut app);
+        let chat = app.chats[0].clone();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let palette = app.palette;
+        let mut menu = |app: &mut App| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 1400.0))),
+                    ..Default::default()
+                },
+                |ui| context_menu(app, ui, &chat, &palette),
+            );
+            output.textures_delta.clear();
+            painted_texts(&output.shapes)
+        };
+        let before = menu(&mut app);
+        assert!(
+            !before.iter().any(|text| text.contains("eal with later")),
+            "an unmarked chat offers no chat-level mark: {before:?}"
+        );
+        app.apply(Action::ToggleDealLater(chat.id.clone()), &ctx);
+        let after = menu(&mut app);
+        assert!(
+            after
+                .iter()
+                .any(|text| text.contains("Clear deal with later")),
+            "an older mark can be cleared: {after:?}"
         );
     }
 
