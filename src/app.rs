@@ -13775,6 +13775,27 @@ impl App {
                 self.show_archived = false;
                 self.remember_list_filter();
             }
+            Action::ShowOpenChatInList => {
+                if let Some(open) = self.open_chat.clone() {
+                    if !self.open_chat_is_listed() {
+                        let archived = self.chat(&open).is_some_and(|chat| chat.archived);
+                        self.list_mode = crate::model::ListMode::Recent;
+                        self.clear_chat_scope();
+                        self.unread_kept.clear();
+                        self.later_kept.clear();
+                        self.show_archived = archived;
+                        self.remember_list_filter();
+                    }
+                    // A chat no tab lists (hidden, say) has no row to show.
+                    if self.open_chat_is_listed() {
+                        self.chat_flash = Some(crate::account::ChatFlash {
+                            chat: open.clone(),
+                            started: None,
+                        });
+                        self.scroll_chat_into_view = Some(open);
+                    }
+                }
+            }
             Action::ToggleListLayout => {
                 let flat = !self.list_is_flat();
                 let key = self.list_mode.key().to_owned();

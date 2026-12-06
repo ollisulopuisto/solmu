@@ -25,6 +25,14 @@ pub struct SchedulingDraft {
     pub quoting: Option<String>,
 }
 
+/// A chat row that lights up briefly (`ui::chats::row` paints and expires it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChatFlash {
+    pub chat: ChatId,
+    /// The UI clock when the row was first painted; `None` until then.
+    pub started: Option<f64>,
+}
+
 /// One WhatsApp account's runtime state.
 pub struct Account {
     /// Pending mutations and outcomes stay with their owning account.
@@ -63,6 +71,9 @@ pub struct Account {
     /// switch and the chat on screen.
     pub(crate) prefetch_sent: Option<(bool, Option<ChatId>)>,
     pub scroll_chat_into_view: Option<ChatId>,
+    /// The chat row to light up for a moment, after the pinned open-chat row
+    /// brought it into view. `started` is the UI clock at its first paint.
+    pub chat_flash: Option<ChatFlash>,
     pub drafts: HashMap<ChatId, String>,
     pub draft_shelves_loaded: bool,
     pub draft_states: HashMap<ChatId, crate::draft_state::State>,
@@ -249,6 +260,7 @@ impl Account {
             open_tabs,
             prefetch_sent: None,
             scroll_chat_into_view: None,
+            chat_flash: None,
             drafts: HashMap::new(),
             draft_shelves_loaded: false,
             draft_states: HashMap::new(),
