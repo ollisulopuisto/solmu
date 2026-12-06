@@ -313,18 +313,22 @@ fn drop_on_other(groups: &mut crate::flat_groups::Groups, target: &Member, sourc
     groups.assign_linked(target, sources, &[]);
 }
 
-/// "Section: Work" for the chat's home group, "Section: Other" when it has none.
-/// One label for the header chip and the Info panel button (S2, S5).
-pub fn section_chip_label(app: &App, chat: &Chat) -> String {
+/// The name of the chat's home group, or "Other" when it has none.
+pub fn section_name(app: &App, chat: &Chat) -> String {
     let targets = identities(app, chat);
-    let name = app
-        .settings
+    app.settings
         .flat_groups
         .items
         .iter()
         .find(|group| belongs(group, &targets))
         .map(|group| group.name.clone())
-        .unwrap_or_else(|| crate::i18n::gettext(app.locale, "Other").into_owned());
+        .unwrap_or_else(|| crate::i18n::gettext(app.locale, "Other").into_owned())
+}
+
+/// "Section: Work" for the chat's home group, "Section: Other" when it has none.
+/// One label for the header chip and the pinned open-chat row (S2, S5).
+pub fn section_chip_label(app: &App, chat: &Chat) -> String {
+    let name = section_name(app, chat);
     crate::i18n::gettext(app.locale, "Section: {name}").replace("{name}", &name)
 }
 
@@ -339,6 +343,12 @@ pub fn assign_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
 /// The section picker with a caller-chosen button label, so the context menu
 /// and the pinned open-chat row share one menu builder.
 pub fn assign_menu_labeled(app: &mut App, ui: &mut egui::Ui, chat: &Chat, label: &str) {
+    assign_menu_button(app, ui, chat, egui::Button::new(label));
+}
+
+/// The same menu behind a caller-built button, so Contact info can draw it
+/// as a full-width row.
+pub fn assign_menu_button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, button: egui::Button<'_>) {
     let locale = app.locale;
     let targets = identities(app, chat);
     let current = app
@@ -355,7 +365,7 @@ pub fn assign_menu_labeled(app: &mut App, ui: &mut egui::Ui, chat: &Chat, label:
         .iter()
         .map(|group| (group.id, group.name.clone()))
         .collect();
-    ui.menu_button(label, |ui| {
+    egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
         let mut choice: Option<Option<u64>> = None;
         for (id, name) in &groups {
             if ui.selectable_label(current == Some(*id), name).clicked() {
