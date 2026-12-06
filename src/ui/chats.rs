@@ -5752,6 +5752,218 @@ mod context_menu_key_tests {
         assert_eq!(app.open_chat.as_deref(), Some(ids[0].as_str()));
     }
 
+    /// One frame of the list pane at an explicit time, with the actions it
+    /// queued applied as the app loop would. Returns what it painted.
+    fn show_frame(
+        app: &mut App,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        time: f64,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let ids: Vec<_> = app.chats.iter().map(|chat| chat.id.clone()).collect();
+        ctx.data_mut(|data| {
+            for id in &ids {
+                data.remove::<Rect>(chat_row_id(id));
+            }
+        });
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(420.0, 600.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |ui| body(app, ui),
+        );
+        output.textures_delta.clear();
+        for action in std::mem::take(&mut app.actions) {
+            app.apply(action, ctx);
+        }
+        output.shapes
+    }
+
+    fn pinned_now(ctx: &egui::Context) -> bool {
+        ctx.data(|data| data.get_temp::<PinState>(pin_state_id()))
+            .expect("the list recorded its state")
+            .pinned
+    }
+
+    /// A press and release on the pinned row, at `time` and just after.
+    fn click_pinned_row(app: &mut App, ctx: &egui::Context, time: f64) {
+        let on_title = egui::pos2(60.0, 22.0);
+        let click = |pressed| egui::Event::PointerButton {
+            pos: on_title,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        show_frame(app, ctx, vec![egui::Event::PointerMoved(on_title)], time);
+        show_frame(app, ctx, vec![click(true)], time + 0.016);
+        show_frame(app, ctx, vec![click(false)], time + 0.032);
+    }
+
+    /// The fills wider than most of `row` that a frame painted over it.
+    fn fills_over(shapes: &[egui::epaint::ClippedShape], row: Rect) -> Vec<egui::Color32> {
+        fn walk(shape: &egui::epaint::Shape, row: Rect, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::epaint::Shape::Rect(rect)
+                    if rect.fill.a() > 0
+                        && rect.rect.width() > row.width() * 0.8
+                        && rect.rect.intersects(row) =>
+                {
+                    out.push(rect.fill);
+                }
+                egui::epaint::Shape::Vec(inner) => {
+                    inner.iter().for_each(|shape| walk(shape, row, out));
+                }
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, row, &mut found);
+        }
+        found
+    }
+
+    /// The open chat is far down the Recent list, and the list shows the
+    /// Needs me tab, which does not hold it: the pinned row is shown.
+    fn needs_me_fixture() -> (
+        crate::util::fixed_clock::Guard,
+        tempfile::TempDir,
+        App,
+        Vec<String>,
+        egui::Context,
+    ) {
+        let (clock, directory, mut app, ids, ctx) = pin_fixture(40);
+        app.open_chat = Some(ids[30].clone());
+        app.list_mode = crate::model::ListMode::NeedsMe;
+        for step in 0..4 {
+            show_frame(&mut app, &ctx, vec![], f64::from(step) * 0.1);
+        }
+        assert!(pinned_now(&ctx), "not in the Needs me tab: pinned");
+        assert!(row_rect(&ctx, &ids[30]).is_none());
+        (clock, directory, app, ids, ctx)
+    }
+
+    #[test]
+    fn clicking_the_pinned_row_of_an_unlisted_chat_switches_to_recent_and_shows_it() {
+        let (_clock, _directory, mut app, ids, ctx) = needs_me_fixture();
+        click_pinned_row(&mut app, &ctx, 1.0);
+        for step in 0..8 {
+            show_frame(&mut app, &ctx, vec![], 2.0 + f64::from(step) * 0.1);
+        }
+        assert_eq!(
+            app.list_mode,
+            crate::model::ListMode::Recent,
+            "the list switched to the tab that holds the chat"
+        );
+        assert!(
+            app.scroll_chat_into_view.is_none(),
+            "the list took the request"
+        );
+        let row = row_rect(&ctx, &ids[30]).expect("the chat's row is painted");
+        assert!(row.top() >= 0.0 && row.bottom() <= 600.0, "{row:?}");
+        assert!(!pinned_now(&ctx), "the pin is released once the row shows");
+        assert_eq!(app.open_chat.as_deref(), Some(ids[30].as_str()));
+    }
+
+    #[test]
+    fn the_pinned_row_answers_enter_when_it_has_the_keyboard_focus() {
+        let (_clock, _directory, mut app, ids, ctx) = needs_me_fixture();
+        let key = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // Tab lands on the first control in the pane: the pinned row.
+        show_frame(&mut app, &ctx, vec![key(egui::Key::Tab, true)], 1.0);
+        show_frame(&mut app, &ctx, vec![key(egui::Key::Tab, false)], 1.1);
+        show_frame(&mut app, &ctx, vec![key(egui::Key::Enter, true)], 1.2);
+        show_frame(&mut app, &ctx, vec![key(egui::Key::Enter, false)], 1.3);
+        for step in 0..8 {
+            show_frame(&mut app, &ctx, vec![], 2.0 + f64::from(step) * 0.1);
+        }
+        assert_eq!(
+            app.list_mode,
+            crate::model::ListMode::Recent,
+            "Enter on the focused pinned row shows the chat in the list"
+        );
+        assert!(row_rect(&ctx, &ids[30]).is_some());
+    }
+
+    /// The row the click brought into view lights up for a moment, so the eye
+    /// finds it, and then goes back to being an ordinary selected row.
+    #[test]
+    fn the_row_shown_from_the_pinned_row_is_highlighted_for_a_moment() {
+        let (_clock, _directory, mut app, ids, ctx) = pin_fixture(40);
+        for step in 0..3 {
+            show_frame(&mut app, &ctx, vec![], f64::from(step) * 0.1);
+        }
+        app.scroll_chat_into_view = Some(ids[39].clone());
+        for step in 0..6 {
+            show_frame(&mut app, &ctx, vec![], 1.0 + f64::from(step) * 0.1);
+        }
+        assert!(pinned_now(&ctx), "pinned at the end");
+        click_pinned_row(&mut app, &ctx, 2.0);
+        let mut early = Vec::new();
+        let mut early_row = None;
+        for step in 0..6 {
+            let events = vec![egui::Event::PointerGone];
+            let shapes = show_frame(&mut app, &ctx, events, 2.1 + f64::from(step) * 0.05);
+            if let Some(row) = row_rect(&ctx, &ids[0]) {
+                early = fills_over(&shapes, row);
+                early_row = Some(row);
+            }
+        }
+        let row = early_row.expect("the chat's row is on screen");
+        assert!(!pinned_now(&ctx));
+        let mut late = Vec::new();
+        for step in 0..4 {
+            let events = vec![egui::Event::PointerGone];
+            let shapes = show_frame(&mut app, &ctx, events, 60.0 + f64::from(step) * 0.1);
+            late = fills_over(&shapes, row_rect(&ctx, &ids[0]).unwrap_or(row));
+        }
+        assert!(!late.is_empty(), "the selected row keeps its own fill");
+        assert!(
+            early.iter().any(|fill| !late.contains(fill)),
+            "no highlight beyond the selected fill: early {early:?}, late {late:?}"
+        );
+    }
+
+    #[test]
+    fn the_pinned_row_is_named_for_what_it_does() {
+        let (_clock, _directory, mut app, _ids, ctx) = needs_me_fixture();
+        ctx.enable_accesskit();
+        let title = app.chat_title(&app.chats[30].clone());
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(420.0, 600.0))),
+                time: Some(1.0),
+                ..Default::default()
+            },
+            |ui| body(&mut app, ui),
+        );
+        output.textures_delta.clear();
+        let labels: Vec<String> = output
+            .platform_output
+            .accesskit_update
+            .expect("accessibility is on")
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == egui::accesskit::Role::Button)
+            .filter_map(|(_, node)| node.label().map(str::to_owned))
+            .collect();
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.contains(&title) && label.contains("in the list")),
+            "no button says it shows {title:?} in the list: {labels:?}"
+        );
+    }
+
     #[test]
     fn a_locked_open_chat_is_never_pinned_with_its_name() {
         let (_clock, _directory, mut app, ids, ctx) = pin_fixture(10);
