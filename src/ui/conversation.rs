@@ -9071,29 +9071,37 @@ fn quote_chip(
         // The chain link icon appears only on hover or focus.
         super::reply_tail::paint(ui.painter(), body, message.from_me, ink);
     }
-    if quoted.is_some() && (response.hovered() || focused) {
-        if album_tail {
-            ui.painter().line_segment(
-                super::reply_tail::album_connector(body, message.from_me),
-                egui::Stroke::new(1.8, connector),
-            );
+    if quoted.is_some() {
+        // The solid piece joining the chain icon to the bubble. It is kept
+        // for `reply_threads::finish`, which paints it (with the icon) at the
+        // end of a line drawn from the parent's side too.
+        let lines: Vec<[egui::Pos2; 2]> = if album_tail {
+            vec![super::reply_tail::album_connector(body, message.from_me)]
         } else {
             let tail = super::reply_tail::geometry(body, message.from_me);
             let x = rect.center().x;
-            ui.painter().line_segment(
-                [egui::pos2(x, rect.bottom()), egui::pos2(x, tail.top())],
-                egui::Stroke::new(1.8, connector),
-            );
             let tip = if message.from_me {
                 tail.right()
             } else {
                 tail.left()
             };
-            ui.painter().line_segment(
+            vec![
+                [egui::pos2(x, rect.bottom()), egui::pos2(x, tail.top())],
                 [egui::pos2(x, tail.top()), egui::pos2(tip, tail.top())],
-                egui::Stroke::new(1.8, connector),
-            );
+            ]
+        };
+        if response.hovered() || focused {
+            for line in &lines {
+                ui.painter()
+                    .line_segment(*line, egui::Stroke::new(1.8, connector));
+            }
         }
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(
+                bubble_id(&message.chat, &message.id).with("connector-end"),
+                lines,
+            )
+        });
     }
     ui.ctx().data_mut(|data| {
         let id = bubble_id(&message.chat, &message.id);

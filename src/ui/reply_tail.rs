@@ -100,6 +100,12 @@ pub fn paint(painter: &Painter, body: Rect, own: bool, ink: Color32) {
     paint_chain(painter, centre, ink);
 }
 
+/// The chain icon in a reply's chain slot, for a line that arrives from the
+/// parent's side while the pointer is not on the icon itself.
+pub fn paint_chain_in(painter: &Painter, chain: Rect, ink: Color32) {
+    paint_chain(painter, chain.center(), ink);
+}
+
 /// How far the parent-end chain icon pushes a drawn line's start out of the
 /// source's right edge: a short solid piece, the icon, then the line.
 pub const PARENT_ICON_REACH: f32 = 22.0;
