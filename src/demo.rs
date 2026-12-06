@@ -24344,6 +24344,156 @@ mod tests {
         }
     }
 
+    /// A chat with a reply and its source both on screen (an incoming reply
+    /// when `own` is false), settled over a few frames: the app, its context,
+    /// the chat id, the reply id and the source id.
+    fn connector_scene(own: bool) -> (App, egui::Context, String, String, String) {
+        let mut app = app();
+        apply_flags(&mut app, Some("quotes"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for _ in 0..3 {
+            frame_sized(&mut app, &ctx, 1600.0, Vec::new());
+        }
+        let chat = app.open_chat.clone().unwrap();
+        let on_screen = |id: &str| {
+            ctx.data(|d| {
+                d.get_temp::<egui::Rect>(crate::ui::conversation::bubble_id(&chat, id).with("rect"))
+            })
+            .is_some_and(|rect| rect.top() > 60.0 && rect.bottom() < 1500.0)
+        };
+        let reply = app.conversations[&chat]
+            .messages
+            .iter()
+            .find(|row| {
+                row.from_me == own
+                    && row
+                        .quoted
+                        .as_ref()
+                        .is_some_and(|quote| quote.chat.is_none() && on_screen(&quote.id))
+                    && on_screen(&row.id)
+            })
+            .expect("a reply and its source are in view");
+        let (reply_id, source_id) = (reply.id.clone(), reply.quoted.as_ref().unwrap().id.clone());
+        (app, ctx, chat, reply_id, source_id)
+    }
+
+    /// The line shows from either end: over the body of a reply, or of its
+    /// source, not only over their stubs or the chain icon. A message with
+    /// no loaded reply and no loaded original shows nothing, and a line
+    /// drawn this way leaves no stub at the two ends it joins.
+    #[test]
+    fn hovering_a_bubble_body_draws_the_line_from_either_end() {
+        let _clock = connector_clock();
+        let lines = |shapes: &[egui::epaint::ClippedShape]| {
+            shapes
+                .iter()
+                .filter(|clipped| {
+                    matches!(
+                        clipped.shape,
+                        egui::Shape::CubicBezier(_) | egui::Shape::LineSegment { .. }
+                    )
+                })
+                .count()
+        };
+        for own in [false, true] {
+            for from_reply in [true, false] {
+                let (mut app, ctx, chat, reply_id, source_id) = connector_scene(own);
+                let rect = |id: &str, key: &str| {
+                    ctx.data(|d| {
+                        d.get_temp::<egui::Rect>(
+                            crate::ui::conversation::bubble_id(&chat, id).with(key),
+                        )
+                    })
+                };
+                let hovered = if from_reply { &reply_id } else { &source_id };
+                let body = rect(hovered, "rect").unwrap();
+                let point = egui::pos2(body.center().x, body.bottom() - 4.0);
+                for key in ["quote", "source-stub"] {
+                    assert!(
+                        !rect(hovered, key).is_some_and(|target| target.contains(point)),
+                        "the pointer is on the body, not on the {key} target"
+                    );
+                }
+                let resting = frame_sized(&mut app, &ctx, 1600.0, Vec::new());
+                let before = lines(&resting);
+                let mut shapes = Vec::new();
+                for i in 0..4 {
+                    let events = if i == 0 {
+                        vec![egui::Event::PointerMoved(point)]
+                    } else {
+                        Vec::new()
+                    };
+                    shapes = frame_sized(&mut app, &ctx, 1600.0, events);
+                    if lines(&shapes) > before {
+                        break;
+                    }
+                }
+                assert!(
+                    lines(&shapes) > before,
+                    "hovering the body of the {} (own: {own}) draws the line",
+                    if from_reply { "reply" } else { "source" }
+                );
+                let reply_stub =
+                    crate::ui::reply_tail::reply_stub(rect(&reply_id, "rect").unwrap(), own);
+                let source_stub =
+                    crate::ui::reply_tail::source_stub(rect(&source_id, "rect").unwrap());
+                let (solids, _) = stub_parts(&shapes);
+                for start in [reply_stub.solid[0], source_stub.solid[0]] {
+                    assert!(
+                        !solids.iter().any(|solid| solid[0].distance(start) < 4.0),
+                        "no resting stub where the line ends"
+                    );
+                }
+            }
+        }
+        // A message that quotes nothing and is quoted by nothing.
+        let (mut app, ctx, chat, _, _) = connector_scene(false);
+        let plain = {
+            let rows = &app.conversations[&chat].messages;
+            let linked = |id: &str| {
+                rows.iter().any(|row| {
+                    (row.id == id && row.quoted.is_some())
+                        || row.quoted.as_ref().is_some_and(|quote| quote.id == id)
+                })
+            };
+            rows.iter()
+                .find(|row| {
+                    !linked(&row.id)
+                        && ctx
+                            .data(|d| {
+                                d.get_temp::<egui::Rect>(
+                                    crate::ui::conversation::bubble_id(&chat, &row.id).with("rect"),
+                                )
+                            })
+                            .is_some_and(|rect| rect.top() > 60.0 && rect.bottom() < 1500.0)
+                })
+                .map(|row| row.id.clone())
+                .expect("an unlinked message is in view")
+        };
+        let body = ctx
+            .data(|d| {
+                d.get_temp::<egui::Rect>(
+                    crate::ui::conversation::bubble_id(&chat, &plain).with("rect"),
+                )
+            })
+            .unwrap();
+        let before = lines(&frame_sized(&mut app, &ctx, 1600.0, Vec::new()));
+        let mut after = before;
+        for i in 0..4 {
+            let events = if i == 0 {
+                vec![egui::Event::PointerMoved(egui::pos2(
+                    body.center().x,
+                    body.bottom() - 4.0,
+                ))]
+            } else {
+                Vec::new()
+            };
+            after = lines(&frame_sized(&mut app, &ctx, 1600.0, events));
+        }
+        assert_eq!(after, before, "an unlinked message draws no line");
+    }
+
     /// The centres of the chain icons (two stroked 9x13 links, the glyph the
     /// reply end draws) among these shapes.
     fn chain_glyphs(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Pos2> {
