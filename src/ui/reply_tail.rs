@@ -100,6 +100,35 @@ pub fn paint(painter: &Painter, body: Rect, own: bool, ink: Color32) {
     paint_chain(painter, centre, ink);
 }
 
+/// How far the parent-end chain icon pushes a drawn line's start out of the
+/// source's right edge: a short solid piece, the icon, then the line.
+pub const PARENT_ICON_REACH: f32 = 22.0;
+/// The solid piece between the source's edge and the parent-end icon.
+const PARENT_ICON_LEAD: f32 = 6.0;
+
+/// Centre of the chain icon at a source's end of a drawn line: level with
+/// its stub, just beyond its right edge.
+pub fn parent_icon_centre(body: Rect) -> egui::Pos2 {
+    pos2(
+        body.right() + PARENT_ICON_REACH - 8.0,
+        source_stub(body).solid[0].y,
+    )
+}
+
+/// The reply end's chain icon at the source's end of a drawn line, with the
+/// short solid piece joining it to the source's edge.
+pub fn paint_parent_icon(painter: &Painter, body: Rect, ink: Color32, line: Color32) {
+    let centre = parent_icon_centre(body);
+    painter.line_segment(
+        [
+            pos2(body.right(), centre.y),
+            pos2(body.right() + PARENT_ICON_LEAD, centre.y),
+        ],
+        Stroke::new(1.8, line),
+    );
+    paint_chain(painter, centre, ink);
+}
+
 fn paint_chain(painter: &Painter, centre: egui::Pos2, ink: Color32) {
     paint_chain_scaled(painter, centre, ink.gamma_multiply(0.85), 1.0, 1.6);
 }

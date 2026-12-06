@@ -28,6 +28,18 @@ struct Frame {
     /// Resting stubs, painted by `finish` once it knows which pairs a line
     /// joins: those stubs are left out in the very frame the line appears.
     stubs: Vec<DeferredStub>,
+    /// Replies whose quoted original is not among the loaded messages.
+    originals: HashMap<Key, Original>,
+}
+/// Where a reply's original stands when it has no loaded parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Original {
+    /// Older history may hold it; the chain icon offers to load it.
+    Unloaded,
+    /// Older history is on its way.
+    Loading,
+    /// History is complete, or the original is hidden or revoked.
+    Unavailable,
 }
 /// One resting stub waiting for `finish`.
 #[derive(Clone)]
@@ -54,6 +66,7 @@ impl Default for Frame {
             active: false,
             included: HashSet::new(),
             stubs: Vec::new(),
+            originals: HashMap::new(),
         }
     }
 }
@@ -93,6 +106,45 @@ fn index(messages: &[&Message]) -> (HashMap<Key, Vec<Key>>, HashMap<Key, Key>) {
         )
     }))
 }
+/// The replies in this chat whose quoted original is not a loaded parent.
+/// Only a quote in the reply's own chat can be loaded from here.
+fn originals(
+    app: &App,
+    messages: &[&Message],
+    parents: &HashMap<Key, Key>,
+) -> HashMap<Key, Original> {
+    let mut out = HashMap::new();
+    for m in messages {
+        let Some(quoted) = &m.quoted else { continue };
+        if quoted.chat.as_ref().is_some_and(|chat| chat != &m.chat) {
+            continue;
+        }
+        let key = Key::of(m);
+        if parents.contains_key(&key) {
+            continue;
+        }
+        let Some(conversation) = app.conversations.get(&m.chat) else {
+            continue;
+        };
+        out.insert(
+            key,
+            if conversation.message(&quoted.id).is_some() || conversation.complete {
+                Original::Unavailable
+            } else if conversation.loading_older {
+                Original::Loading
+            } else {
+                Original::Unloaded
+            },
+        );
+    }
+    out
+}
+/// Whether this reply's original is missing, and what can be done about it.
+pub fn original(ctx: &egui::Context, m: &Message) -> Option<Original> {
+    let shared = frame(ctx)?;
+    let f = shared.lock().unwrap_or_else(|e| e.into_inner());
+    f.originals.get(&Key::of(m)).copied()
+}
 fn hidden(app: &App, chat: &str, id: &str) -> bool {
     app.chat(chat).is_none_or(|c| {
         crate::hidden_messages::ids_in(&app.settings.beeper.hidden_messages, &app.later_key(c))
@@ -113,6 +165,7 @@ pub fn begin(app: &App, ui: &egui::Ui, ids: &[String]) {
         })
         .collect();
     let (replies, parents) = index(&messages);
+    let originals = originals(app, &messages, &parents);
     let scope = scope(app, ids);
     #[cfg(feature = "demo")]
     if crate::demo::reply_thread() {
@@ -157,6 +210,7 @@ pub fn begin(app: &App, ui: &egui::Ui, ids: &[String]) {
                 parents,
                 active,
                 included,
+                originals,
                 ..Default::default()
             })),
         )
@@ -763,6 +817,32 @@ pub fn open_for_message(ctx: &egui::Context, message: &Message) {
     }
 }
 
+/// Length over which a line to an unseen parent fades out at the edge.
+const FADE: f32 = 120.0;
+
+/// A straight line from `from` up to `edge`, solid at first and fading to
+/// nothing over its last stretch.
+fn fade_up(painter: &egui::Painter, from: egui::Pos2, edge: f32, color: egui::Color32) {
+    let stroke = |factor: f32| egui::Stroke::new(1.8, color.gamma_multiply(factor));
+    let solid = (from.y - edge - FADE).max(0.0);
+    let mut y = from.y;
+    if solid > 0.0 {
+        painter.line_segment([from, egui::pos2(from.x, from.y - solid)], stroke(1.0));
+        y -= solid;
+    }
+    let fade = y - edge;
+    let steps = 12;
+    for step in 0..steps {
+        let near = y - fade * step as f32 / steps as f32;
+        let far = y - fade * (step + 1) as f32 / steps as f32;
+        let factor = 1.0 - (step + 1) as f32 / steps as f32;
+        painter.line_segment(
+            [egui::pos2(from.x, near), egui::pos2(from.x, far)],
+            stroke(factor),
+        );
+    }
+}
+
 pub fn finish(ui: &egui::Ui, color: egui::Color32) {
     if active(ui.ctx()) {
         return;
@@ -816,8 +896,11 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         let Some(chain) = f.chains.get(child) else {
             continue;
         };
+        // The line starts beyond the parent-end icon, not at the bubble edge.
+        let mut start = rect(a);
+        start.r += super::reply_tail::PARENT_ICON_REACH;
         let Some(points) = crate::reply_router::route_to_chain(
-            rect(a),
+            start,
             rect(b),
             rect(chain),
             &obstacles,
@@ -864,6 +947,38 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         }
         ui.painter()
             .line_segment([previous, *points.last().unwrap()], stroke);
+        // The parent end carries the same chain icon as the reply end.
+        let ink = ui
+            .ctx()
+            .data(|data| {
+                data.get_temp::<egui::Color32>(
+                    super::conversation::bubble_id(&child.chat, &child.id).with("chain-ink"),
+                )
+            })
+            .unwrap_or(color);
+        super::reply_tail::paint_parent_icon(ui.painter(), *a, ink, color);
+    }
+    // A reply hovered while its parent is not loaded or not in view: the
+    // line runs straight up to the edge of the view and fades out.
+    if let Some(hover) = f.hover.as_ref().filter(|_| !f.hover_source)
+        && (f.parents.contains_key(hover) || f.originals.contains_key(hover))
+        && !drawn.1.contains(&hover)
+        && let Some(chain) = f.chains.get(hover)
+    {
+        let clip = ui.clip_rect();
+        if chain.top() - clip.top() > 12.0 && chain.bottom() < clip.bottom() {
+            let color = ui
+                .ctx()
+                .data(|data| {
+                    data.get_temp::<egui::Color32>(
+                        super::conversation::bubble_id(&hover.chat, &hover.id)
+                            .with("connector-color"),
+                    )
+                })
+                .unwrap_or(color);
+            fade_up(ui.painter(), chain.center_top(), clip.top(), color);
+            drawn.1.push(hover);
+        }
     }
     // The resting stubs: every one except the ends of a line just drawn.
     for stub in &f.stubs {
