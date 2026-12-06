@@ -22,6 +22,9 @@ struct Frame {
     hover: Option<Key>,
     /// The hover came from a source's stub: draw its replies, not its parent.
     hover_source: bool,
+    /// The hover came from the body of a message, not a stub: draw the line
+    /// to its parent and to every loaded reply.
+    hover_body: bool,
     chains: HashMap<Key, egui::Rect>,
     active: bool,
     included: HashSet<Key>,
@@ -62,6 +65,7 @@ impl Default for Frame {
             rects: HashMap::new(),
             hover: None,
             hover_source: false,
+            hover_body: false,
             chains: HashMap::new(),
             active: false,
             included: HashSet::new(),
@@ -729,6 +733,11 @@ pub fn bar(ui: &mut egui::Ui, locale: crate::i18n::Locale) -> bool {
 pub fn marker_hovered(pointer: Option<egui::Pos2>, focused: bool, targets: &[egui::Rect]) -> bool {
     focused || pointer.is_some_and(|p| targets.iter().any(|rect| rect.contains(p)))
 }
+/// Whether the pointer is over a message body that is actually visible, not
+/// the part of it scrolled under the header or composer.
+fn body_hovered(ui: &egui::Ui, pointer: Option<egui::Pos2>, body: egui::Rect) -> bool {
+    pointer.is_some_and(|p| body.contains(p) && ui.clip_rect().contains(p))
+}
 pub fn row(
     ui: &mut egui::Ui,
     m: &Message,
@@ -782,6 +791,19 @@ pub fn row(
     if marker_active || source_active {
         f.hover = Some(key.clone());
         f.hover_source = source_active && !marker_active;
+        f.hover_body = false;
+    } else if f.hover.is_none() && body_hovered(ui, pointer, body) {
+        // The line shows from either end: over the body of any message with a
+        // loaded parent or loaded replies, a stub or the chain icon not needed.
+        let linked = f.parents.contains_key(&key)
+            || f.replies
+                .get(&key)
+                .is_some_and(|replies| !replies.is_empty());
+        if linked {
+            f.hover = Some(key.clone());
+            f.hover_source = false;
+            f.hover_body = true;
+        }
     }
 }
 /// Loaded history determines whether thread navigation is available, never a count label.
@@ -853,7 +875,7 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
     let f = shared.lock().unwrap_or_else(|e| e.into_inner());
     // A reply's hover draws its own line up to its parent. A source's hover
     // (on its stub, or on a message that only has replies) draws a line to
-    // every loaded reply.
+    // every loaded reply. Over a body, both.
     let pairs: Vec<_> = if let Some(hover) = f.hover.as_ref() {
         let to_parent = f.parents.get(hover).map(|parent| vec![(parent, hover)]);
         let to_replies = || {
@@ -864,7 +886,12 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
                     .collect::<Vec<_>>()
             })
         };
-        if f.hover_source {
+        if f.hover_body {
+            // Over a body: the line up to its parent and down to every reply.
+            let mut both = to_parent.unwrap_or_default();
+            both.extend(to_replies().unwrap_or_default());
+            Some(both)
+        } else if f.hover_source {
             to_replies().or(to_parent)
         } else {
             to_parent.or_else(to_replies)

@@ -1,3 +1,20 @@
+## 2026-12-06: Reply line on hover from the body of either end (PR #556)
+
+Revived the old #556 branch on top of main's #669 to #673 reply-line code. Main
+already draws a source's line to every loaded reply and a reply's line to its
+parent when the pointer or focus is on a stub or the chain icon; the branch's
+own drawing change and test are dropped as superseded (its old test also failed
+CI on an undrained TexturesDelta, and its code failed rustfmt). What stays is
+the missing trigger: hovering the body of any message with a loaded parent or
+loaded replies now shows the line, up to its parent and down to every loaded
+reply (a stub or chain hover keeps its single-direction behaviour and wins).
+Rows under the header or composer do not trigger it. Stubs, dots, the parent
+chain icon and Load original are untouched: the line still hides the stubs at
+its two ends. Test: demo::tests::hovering_a_bubble_body_draws_the_line_from_either_end
+(clock pinned; red on main's behaviour, first in CI, then green). Hover cannot
+be captured headlessly; native hand check on macOS not done. No merge without
+owner yes.
+
 ## 2026-11-29: Push-feed payloads update chats instantly
 
 The Beeper WebSocket feed no longer only wakes the poller: message.upserted
