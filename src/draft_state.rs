@@ -45,6 +45,11 @@ impl State {
     pub fn visible_shelf(&self) -> &[Parked] {
         self.staged_shelf.as_deref().unwrap_or(&self.shelf)
     }
+    /// The number drawn on the Drafts icon: saved drafts only. The autosaved last
+    /// one still sits on the shelf, but alone it adds no count.
+    pub fn badge_count(&self) -> usize {
+        self.visible_shelf().iter().filter(|d| !d.auto).count()
+    }
     pub fn auto_draft(&self) -> Option<&Parked> {
         self.visible_shelf().iter().find(|d| d.auto)
     }
@@ -358,6 +363,20 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn badge_ignores_the_autosaved_draft() {
+        let mut s = State::default();
+        assert_eq!(s.badge_count(), 0);
+        s.capture_auto("only the autosave");
+        assert_eq!(s.visible_shelf().len(), 1);
+        assert_eq!(s.badge_count(), 0, "autosave alone draws no count");
+        s.loaded = true;
+        assert!(s.pin_auto());
+        assert_eq!(s.badge_count(), 1, "a pinned draft counts");
+        s.capture_auto("newer autosave");
+        assert_eq!(s.visible_shelf().len(), 2);
+        assert_eq!(s.badge_count(), 1, "autosave never adds to the count");
+    }
     #[test]
     fn composer_undo_cancels_recovery_and_automatic_draft_even_during_save() {
         let mut state = State {

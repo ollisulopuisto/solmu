@@ -219,8 +219,6 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     let editing_text = ctx.text_edit_focused();
     let find = find_action(app);
     let archive = archive_action(app);
-    let read_later = read_later_action(app);
-    let reply_later = reply_later_action(app);
     let next_account = account_switch_action(app, true);
     let prev_account = account_switch_action(app, false);
     let composer_focused = ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text")));
@@ -286,19 +284,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         key(modifiers, key_code, Action::ShowDialog(Dialog::JumpToChat));
         let (modifiers, key_code) = PALETTE.keys[0];
         key(modifiers, key_code, Action::ShowDialog(Dialog::Palette));
-        if let Some(read_later) = read_later {
-            let (modifiers, key_code) = READ_LATER.keys[0];
-            key(modifiers, key_code, read_later);
-        }
-        // Cmd+Alt+I is consumed before plain Cmd+I: consume_key also matches
-        // when the event carries extra modifiers, so Reply later would
-        // otherwise swallow the info-sidebar chord.
         let (modifiers, key_code) = INFO_SIDEBAR.keys[0];
         key(modifiers, key_code, Action::ToggleInfoSidebar);
-        if let Some(reply_later) = reply_later {
-            let (modifiers, key_code) = REPLY_LATER.keys[0];
-            key(modifiers, key_code, reply_later);
-        }
         if let Some(next_account) = next_account {
             let (modifiers, key_code) = NEXT_ACCOUNT.keys[0];
             key(modifiers, key_code, next_account);
@@ -1321,31 +1308,6 @@ fn archive_action(app: &App) -> Option<Action> {
     Some(Action::SetArchived(chat.id.clone(), !chat.archived))
 }
 
-/// Cmd+U queues the open chat for reading later, as the chat menus do.
-fn read_later_action(app: &App) -> Option<Action> {
-    Some(Action::ToggleDealLater(later_queue_target(app)?))
-}
-
-/// Cmd+I queues the open chat for replying later, as the chat menus do.
-fn reply_later_action(app: &App) -> Option<Action> {
-    Some(Action::ToggleDealLater(later_queue_target(app)?))
-}
-
-/// The open chat a later-queue key would mark, when no overlay owns keys.
-fn later_queue_target(app: &App) -> Option<crate::model::ChatId> {
-    if !app.chat_view()
-        || app.dialog.is_some()
-        || app.show_update
-        || app.picker.is_some()
-        || app.reaction_target.is_some()
-        || app.recording.is_some()
-    {
-        return None;
-    }
-    let chat = app.chat(app.open_chat.as_deref()?)?;
-    Some(chat.id.clone())
-}
-
 /// Ctrl+Alt+Right shows the next linked number, Ctrl+Alt+Left the
 /// previous, in the switcher's order and wrapping around. An account
 /// still being added is left through its own Cancel, not by these keys.
@@ -1585,14 +1547,14 @@ const GROUP_CYCLE: Shortcut = Shortcut {
     id: "group-cycle",
     keys: &[(Modifiers::ALT, Key::Tab), (ALT_SHIFT, Key::Tab)],
     label: Some("Alt+Tab / Alt+Shift+Tab"),
-    description: Some("Jump to the next group in the sidebar (Shift: previous)"),
+    description: Some("Jump to the next section in the sidebar (Shift: previous)"),
     menu: None,
 };
 const FOLD_TOGGLE: Shortcut = Shortcut {
     id: "fold-toggle",
     keys: &[(COMMAND_SHIFT, Key::G)],
     label: Some("Ctrl+Shift+G"),
-    description: Some("Collapse all groups in the sidebar (again: expand)"),
+    description: Some("Collapse all sections in the sidebar (again: expand)"),
     menu: None,
 };
 const RAIL_CHATS: Shortcut = Shortcut {
@@ -1667,10 +1629,10 @@ const LIST_LAYOUT: Shortcut = Shortcut {
     id: "list-layout",
     keys: &[(Modifiers::COMMAND, Key::G)],
     label: Some("Ctrl+G"),
-    description: Some("Show the chat list as group sections or as one flat list"),
+    description: Some("Show the chat list as sections or as one flat list"),
     menu: Some(MenuItem {
         id: "view-layout",
-        text: "Group Sections or Flat List",
+        text: "Sections or Flat List",
         accelerator: "Super+KeyG",
     }),
 };
@@ -1761,28 +1723,6 @@ const CLOSE_CHAT: Shortcut = Shortcut {
     label: None,
     description: None,
     menu: None,
-};
-const READ_LATER: Shortcut = Shortcut {
-    id: "read-later",
-    keys: &[(Modifiers::COMMAND, Key::U)],
-    label: Some("Ctrl+U"),
-    description: Some("Mark the open chat to deal with later"),
-    menu: Some(MenuItem {
-        id: "chat-read-later",
-        text: "Read Later",
-        accelerator: "Super+KeyU",
-    }),
-};
-const REPLY_LATER: Shortcut = Shortcut {
-    id: "reply-later",
-    keys: &[(Modifiers::COMMAND, Key::I)],
-    label: Some("Ctrl+I"),
-    description: Some("Mark the open chat to deal with later"),
-    menu: Some(MenuItem {
-        id: "chat-reply-later",
-        text: "Reply Later",
-        accelerator: "Super+KeyI",
-    }),
 };
 /// Menu accelerators that edit text natively rather than through `handle`:
 /// winit's view is no NSTextView, so the menu sends the events itself.
@@ -1919,8 +1859,6 @@ pub static REGISTRY: &[Row] = &[
     ),
     Row::Binding(&NEW_CHAT),
     Row::Binding(&ARCHIVE),
-    Row::Binding(&READ_LATER),
-    Row::Binding(&REPLY_LATER),
     Row::Binding(&NEXT_ACCOUNT),
     Row::Help(
         "Ctrl+V",
@@ -2010,8 +1948,6 @@ pub const MENU_COMMANDS: &[&str] = &[
     "view-layout",
     "chat-archive",
     "chat-favorite",
-    "chat-reply-later",
-    "chat-read-later",
     "chat-quote-reply",
     "chat-react-menu",
     "chat-template-menu",
@@ -2043,7 +1979,6 @@ pub(crate) fn route_native_actions(ctx: &egui::Context, actions: Vec<Action>) ->
             let binding = match &action {
                 Action::MenuCommand(id) => match id.as_str() {
                     "chat-archive" => "archive",
-                    "chat-reply-later" => "reply-later",
                     "chat-quote-reply" => "incoming-bridge",
                     "chat-forward" => "forward-message",
                     "chat-react-menu" => "message-react-menu",
@@ -2142,8 +2077,6 @@ pub fn menu_actions(app: &App, id: &str) -> Vec<Action> {
         "view-layout" => Some(Action::ToggleListLayout),
         "chat-archive" => archive_action(app),
         "chat-favorite" => chat.map(|chat| Action::SetFavorite(chat.id.clone(), !chat.favorite)),
-        "chat-reply-later" => reply_later_action(app),
-        "chat-read-later" => read_later_action(app),
         "chat-quote-reply" => {
             // As Cmd+R: leave selection mode first, or the toolbar hides the composer.
             let mut actions = Vec::new();
@@ -2404,6 +2337,27 @@ mod tests {
         assert!(help_rows().any(|(keys, _)| keys == "Ctrl+Alt+Shift+R"));
     }
 
+    /// Needs me belongs to messages: the chat-level Cmd+U and Cmd+I no
+    /// longer mark the open chat.
+    #[test]
+    fn cmd_u_and_cmd_i_no_longer_mark_the_open_chat() {
+        let (_root, mut app, ids) = app_with_chats(1);
+        app.open_chat = Some(ids[0].clone());
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for key in [Key::U, Key::I] {
+            app.actions.clear();
+            press(&mut app, &ctx, key, Modifiers::COMMAND);
+            assert!(
+                !app.actions
+                    .iter()
+                    .any(|action| matches!(action, Action::ToggleDealLater(_))),
+                "{key:?} must not queue the chat: {:?}",
+                app.actions
+            );
+        }
+    }
+
     #[test]
     fn the_help_rows_stay_exactly_as_written() {
         let expected: Vec<(&str, &str)> = vec![
@@ -2437,11 +2391,11 @@ mod tests {
             ("Ctrl+\u{2191}", "Jump to the oldest loaded message"),
             (
                 "Alt+Tab / Alt+Shift+Tab",
-                "Jump to the next group in the sidebar (Shift: previous)",
+                "Jump to the next section in the sidebar (Shift: previous)",
             ),
             (
                 "Ctrl+Shift+G",
-                "Collapse all groups in the sidebar (again: expand)",
+                "Collapse all sections in the sidebar (again: expand)",
             ),
             ("Alt+\u{2191} / Alt+\u{2193}", "Previous / next chat"),
             ("Ctrl+Shift+[ / ]", "Previous / next chat, as in WhatsApp"),
@@ -2475,8 +2429,6 @@ mod tests {
             ),
             ("Ctrl+N", "New chat or message yourself"),
             ("Ctrl+Shift+E", "Archive or unarchive the open chat"),
-            ("Ctrl+U", "Mark the open chat to deal with later"),
-            ("Ctrl+I", "Mark the open chat to deal with later"),
             (
                 "Ctrl+Alt+\u{2192} / Ctrl+Alt+\u{2190}",
                 "Switch to the next / previous linked number",
@@ -2493,7 +2445,7 @@ mod tests {
             ),
             (
                 "Ctrl+G",
-                "Show the chat list as group sections or as one flat list",
+                "Show the chat list as sections or as one flat list",
             ),
             ("Ctrl+Shift+B", "Open or close Bookmarks"),
             ("Ctrl+Alt+I", "Show or hide the info sidebar"),
@@ -3716,7 +3668,6 @@ mod tests {
             INFO_SIDEBAR.keys,
             &[(Modifiers::COMMAND | Modifiers::ALT, Key::I)]
         );
-        assert_eq!(REPLY_LATER.keys, &[(Modifiers::COMMAND, Key::I)]);
         assert_eq!(SIDEBAR.keys, &[(Modifiers::COMMAND, Key::B)]);
         // Bookmarks takes Cmd+Shift+B because plain Cmd+B collapses the list.
         app.actions.clear();

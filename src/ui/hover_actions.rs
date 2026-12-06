@@ -2,23 +2,24 @@
 use egui::{Color32, Rect, Stroke, pos2, vec2};
 /// One registry owns both visible corner hints and modified-key dispatch.
 pub const GRID_KEYS: [(egui::Key, &str); 9] = [
-    (egui::Key::Num1, "⌃⌘1"),
-    (egui::Key::Num2, "⌃⌘2"),
-    (egui::Key::Num3, "⌃⌘3"),
-    (egui::Key::Num4, "⌃⌘4"),
-    (egui::Key::Num5, "⌃⌘5"),
-    (egui::Key::Num6, "⌃⌘6"),
-    (egui::Key::Num7, "⌃⌘7"),
+    (egui::Key::Num1, "⌥1"),
+    (egui::Key::Num2, "⌥2"),
+    (egui::Key::Num3, "⌥3"),
+    (egui::Key::Num4, "⌥4"),
+    (egui::Key::Num5, "⌥5"),
+    (egui::Key::Num6, "⌥6"),
+    (egui::Key::Num7, "⌥7"),
     (egui::Key::Num8, "⌘R"),
-    (egui::Key::Num9, "⌃⌘9"),
+    (egui::Key::Num9, "⌥9"),
 ];
 pub fn grid_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<usize> {
-    // mac_cmd distinguishes this from the existing Ctrl-digit favourites
-    // accelerator on Linux/Windows. Exact physical modifiers reject Option/Shift.
-    if !modifiers.ctrl
-        || !modifiers.mac_cmd
-        || !modifiers.command
-        || modifiers.alt
+    // The grid opens by hover, so one hand is on the pointer: Option/Alt plus
+    // the digit, nothing else. Cmd/Ctrl+digit stays the favourites bar's and
+    // a plain digit stays the reader's.
+    if !modifiers.alt
+        || modifiers.ctrl
+        || modifiers.command
+        || modifiers.mac_cmd
         || modifiers.shift
         || key == egui::Key::Num8
     {
@@ -28,6 +29,23 @@ pub fn grid_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<usize> {
         .iter()
         .position(|(candidate, _)| *candidate == key)
 }
+/// A modifier pressed on its own. egui-winit reports it as a key event next
+/// to `ModifiersChanged`, but it only starts a chord: it must not end the grid
+/// or count as the key that does.
+pub fn is_modifier_key(key: egui::Key) -> bool {
+    use egui::Key;
+    matches!(
+        key,
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::SuperLeft
+            | Key::SuperRight
+    )
+}
 pub fn click_feedback(age: f64, reduced: bool) -> f32 {
     if reduced {
         return 0.0;
@@ -35,6 +53,11 @@ pub fn click_feedback(age: f64, reduced: bool) -> f32 {
     (1.0 - (age / 0.16).clamp(0.0, 1.0)) as f32
 }
 pub const CELL: f32 = 44.0;
+/// Room the backdrop panel leaves round the cells, its corner radius and
+/// its opacity (a little see-through).
+const BACKDROP_PAD: f32 = 6.0;
+const BACKDROP_RADIUS: f32 = 14.0;
+const BACKDROP_OPACITY: f32 = 0.85;
 pub const OPEN_DELAY: f64 = 0.15;
 pub const CLOSE_DELAY: f64 = 0.25;
 pub const HIT_PADDING: f32 = 12.0;
@@ -357,6 +380,17 @@ impl Geometry {
     }
 }
 pub fn paint(p: &egui::Painter, g: Geometry, rear: Color32, front: Color32, outline: Color32) {
+    // A panel behind the cells, so the grid reads when it floats over a
+    // bubble: see-through enough that the bubble shows faintly, dense enough
+    // that the grid takes the eye.
+    let panel = g.reactions.union(g.vertical).expand(BACKDROP_PAD);
+    p.rect(
+        panel,
+        BACKDROP_RADIUS,
+        rear.gamma_multiply(BACKDROP_OPACITY),
+        Stroke::new(1.0, outline),
+        egui::StrokeKind::Inside,
+    );
     for i in 0..9 {
         let rect = match i {
             6 => g.cell(6),
@@ -454,20 +488,17 @@ mod tests {
                 if cell == 7 {
                     "⌘R".to_owned()
                 } else {
-                    format!("⌃⌘{}", cell + 1)
+                    format!("⌥{}", cell + 1)
                 }
             );
             let chord = egui::Modifiers {
-                ctrl: true,
-                mac_cmd: true,
-                command: true,
+                alt: true,
                 ..egui::Modifiers::NONE
             };
             assert_eq!(grid_key(*key, chord), (cell != 7).then_some(cell));
             assert_eq!(grid_key(*key, egui::Modifiers::NONE), None);
             assert_eq!(grid_key(*key, egui::Modifiers::CTRL), None);
             assert_eq!(grid_key(*key, chord | egui::Modifiers::SHIFT), None);
-            assert_eq!(grid_key(*key, chord | egui::Modifiers::ALT), None);
             assert_eq!(grid_key(*key, egui::Modifiers::COMMAND), None);
         }
         assert!(click_feedback(0., false) > click_feedback(0.1, false));
@@ -632,5 +663,103 @@ mod tests {
             }
         }
         assert!(g.vertical.top() - g.reactions.bottom() >= SECTION_GAP);
+    }
+
+    /// The grid is opened by hover, so one hand is on the pointer: its keys
+    /// are Option/Alt plus the digit, reachable with the other hand alone.
+    #[test]
+    fn lone_modifier_keys_are_not_grid_keys_and_ordinary_keys_are() {
+        for key in [
+            egui::Key::ShiftLeft,
+            egui::Key::ShiftRight,
+            egui::Key::ControlLeft,
+            egui::Key::ControlRight,
+            egui::Key::AltLeft,
+            egui::Key::AltRight,
+            egui::Key::SuperLeft,
+            egui::Key::SuperRight,
+        ] {
+            assert!(is_modifier_key(key), "{key:?} is a modifier");
+        }
+        for key in [
+            egui::Key::Num1,
+            egui::Key::A,
+            egui::Key::Enter,
+            egui::Key::Escape,
+        ] {
+            assert!(!is_modifier_key(key), "{key:?} is not a modifier");
+        }
+    }
+    #[test]
+    fn grid_keys_are_option_plus_digit_and_nothing_else() {
+        let alt = egui::Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        assert_eq!(grid_key(egui::Key::Num1, alt), Some(0));
+        assert_eq!(grid_key(egui::Key::Num6, alt), Some(5));
+        assert_eq!(grid_key(egui::Key::Num9, alt), Some(8));
+        assert_eq!(
+            grid_key(egui::Key::Num1, egui::Modifiers::NONE),
+            None,
+            "a plain digit stays the reader's"
+        );
+        assert_eq!(
+            grid_key(egui::Key::Num1, egui::Modifiers::COMMAND),
+            None,
+            "Cmd+digit belongs to the favourites bar"
+        );
+        let alt_shift = egui::Modifiers {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(grid_key(egui::Key::Num1, alt_shift), None);
+        assert_eq!(GRID_KEYS[0].1, "\u{2325}1", "the cell label shows Option+1");
+    }
+
+    /// The grid paints a panel behind its cells: slightly see-through, so a
+    /// bubble beneath shows faintly, but dense enough that the grid reads.
+    #[test]
+    fn the_grid_sits_on_a_slightly_transparent_backdrop() {
+        let bounds = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0));
+        let bubble = Rect::from_min_size(pos2(300.0, 300.0), vec2(200.0, 40.0));
+        let g = Geometry::beside_pointer(bubble, bounds, 7, pos2(520.0, 320.0)).unwrap();
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                ..Default::default()
+            },
+            |ui| {
+                paint(
+                    ui.painter(),
+                    g,
+                    Color32::from_rgb(40, 50, 60),
+                    Color32::from_rgb(50, 70, 80),
+                    Color32::from_rgb(70, 90, 100),
+                );
+            },
+        );
+        out.textures_delta.clear();
+        let first = out
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Rect(rect) => Some(rect.clone()),
+                _ => None,
+            })
+            .expect("the grid paints rectangles");
+        let cells = g.reactions.union(g.vertical);
+        assert!(
+            first.rect.contains_rect(cells),
+            "the first shape is a backdrop that holds every cell: {:?} vs {cells:?}",
+            first.rect
+        );
+        let alpha = first.fill.a();
+        assert!(
+            (150..=235).contains(&alpha),
+            "the backdrop is see-through but dense, alpha {alpha}"
+        );
     }
 }

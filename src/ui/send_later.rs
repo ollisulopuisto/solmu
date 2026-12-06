@@ -85,19 +85,13 @@ pub fn keyboard(ctx: &egui::Context) -> bool {
     true
 }
 
-pub fn width(ctx: &egui::Context) -> f32 {
-    if egui::Popup::is_id_open(ctx, popup_id()) {
-        104.0
-    } else {
-        SEND_OPTIONS_EDGE
-    }
+pub fn width(_ctx: &egui::Context) -> f32 {
+    SEND_OPTIONS_EDGE
 }
 
 /// The send-options arrow: its 16-point icon and `icon_button`'s padding.
 const SEND_OPTIONS_EDGE: f32 = 16.0 + theme::ICON_BUTTON_PAD;
 
-/// Whether the composer holds something to send, so Send options are offered.
-/// An empty field has nothing to delay, and the arrow is not drawn.
 pub fn enabled(app: &App) -> bool {
     app.scheduling_draft.is_none()
         && app.editing.is_none()
@@ -122,8 +116,24 @@ pub fn open(ctx: &egui::Context, app: &App, chat: &Chat) {
     egui::Popup::open_id(ctx, popup_id());
 }
 
-/// Used by both the ordinary and linked composers, inside their source route.
-pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool) {
+/// What the Send caret menu asked the composer to do besides scheduling.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pick {
+    #[default]
+    Nothing,
+    SendNow,
+    SaveDraft,
+}
+
+/// Menu rows after the four presets: they are reached with the pointer or
+/// Tab, so the preset keys (1-4, arrows, Enter) keep their meaning.
+const SEND_NOW: usize = 4;
+const SAVE_DRAFT: usize = 5;
+
+/// The Send caret and its menu: Send now, Send later (the presets below its
+/// heading) and Save as draft. `scheduled` is how many messages already wait
+/// in this chat.
+pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool, scheduled: usize) -> Pick {
     let enabled = self::enabled(app);
     let owner = (app.account().id.clone(), chat.id.clone());
     let menu = ui
@@ -141,31 +151,29 @@ pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool) {
         self::open(ui.ctx(), app, chat);
     }
     if !enabled {
-        return;
+        return Pick::Nothing;
     }
     let expanded = egui::Popup::is_id_open(ui.ctx(), popup_id());
     let palette = app.conversation_palette();
+    // The caret keeps its size open or closed: it is Send's other half.
     let response = ui
         .add_enabled_ui(enabled, |ui| {
-            if expanded {
-                ui.add_sized(
-                    [104.0, 30.0],
-                    egui::Button::new(crate::i18n::gettext(app.locale, "Send later")),
+            theme::icon_button(
+                ui,
+                Icon::ChevronDown,
+                16.0,
+                if expanded {
+                    palette.accent
+                } else {
+                    palette.secondary
+                },
+                palette.text,
+                crate::i18n::gettext(
+                    app.locale,
+                    "Send options: send now, send later, save as draft (Cmd/Ctrl+Shift+Enter)",
                 )
-            } else {
-                theme::icon_button(
-                    ui,
-                    Icon::ChevronUp,
-                    16.0,
-                    palette.secondary,
-                    palette.text,
-                    crate::i18n::gettext(
-                        app.locale,
-                        "Send options: send later (Cmd/Ctrl+Shift+Enter)",
-                    )
-                    .as_ref(),
-                )
-            }
+                .as_ref(),
+            )
         })
         .inner
         .tab_stop(Stop::SendLater);
@@ -210,6 +218,19 @@ pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool) {
                 app.locale,
                 "Parsed time: most recent matching text in this destination chat.",
             ));
+            // Send later: the heading counts what already waits here.
+            ui.horizontal(|ui| {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                theme::paint_icon(ui, Icon::Clock, rect, 16.0, palette.secondary);
+                let heading = if scheduled == 0 {
+                    crate::i18n::gettext(app.locale, "Send later").into_owned()
+                } else {
+                    crate::i18n::gettext(app.locale, "Send later · {count} scheduled")
+                        .replace("{count}", &scheduled.to_string())
+                };
+                ui.label(egui::RichText::new(heading).strong());
+            });
             // Upward menu: the fastest preset is nearest the anchor.
             for index in (0..4).rev() {
                 let label = match index {
@@ -261,12 +282,33 @@ pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool) {
                     chosen = Some(index);
                 }
             }
+            for (index, label) in [
+                (
+                    SAVE_DRAFT,
+                    crate::i18n::gettext(app.locale, "Save as draft"),
+                ),
+                (SEND_NOW, crate::i18n::gettext(app.locale, "Send now")),
+            ] {
+                ui.separator();
+                let row = ui.add_enabled(enabled, egui::Button::new(label.as_ref()));
+                ui.ctx().data_mut(|data| {
+                    data.get_temp_mut_or_default::<Menu>(popup_id())
+                        .focus_ids
+                        .push(row.id);
+                });
+                if row.clicked() {
+                    chosen = Some(index);
+                }
+            }
             if chosen.is_some() {
                 ui.close();
             }
         });
+    let mut pick = Pick::Nothing;
     if let Some(index) = chosen.filter(|_| enabled && snapshot.owner.as_ref() == Some(&owner)) {
         match index {
+            SEND_NOW => pick = Pick::SendNow,
+            SAVE_DRAFT => pick = Pick::SaveDraft,
             0 | 1 => {
                 if let Some(due) = if index == 0 { morning } else { parsed } {
                     if due.timestamp().as_second() <= crate::util::now() + 30 {
@@ -277,7 +319,7 @@ pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool) {
                             )
                             .into_owned(),
                         );
-                        return;
+                        return Pick::Nothing;
                     }
                     {
                         let chat = chat.id.clone();
@@ -301,6 +343,7 @@ pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool) {
     } else if expanded && !still_open {
         app.focus_composer = true;
     }
+    pick
 }
 
 /// Reject DST gaps/overlaps rather than silently moving the chosen wall time.
@@ -585,6 +628,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn empty_composer_offers_no_send_options_but_drafts_keep_scheduling() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        assert!(!enabled(&app));
+        app.composer = "Synthetic draft".into();
+        assert!(enabled(&app));
+        app.composer = "  ".into();
+        assert!(!enabled(&app));
+    }
+
+    #[test]
     fn morning_is_next_eight_and_never_less_than_thirty_seconds_away() {
         for (now, expected) in [
             (
@@ -791,8 +848,9 @@ mod tests {
             let ctx = egui::Context::default();
             open(&ctx, &app, &chat);
             ctx.data_mut(|d| d.get_temp_mut_or_default::<Menu>(popup_id()).chosen = Some(0));
-            let mut output =
-                ctx.run_ui(Default::default(), |ui| button(&mut app, ui, &chat, false));
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let _ = button(&mut app, ui, &chat, false, 0);
+            });
             output.textures_delta.clear();
             assert!(app.actions.iter().any(|action| matches!(action,
                 Action::ScheduleSend { chat, text, repeat: None, .. }
@@ -801,8 +859,9 @@ mod tests {
             app.actions.clear();
             open(&ctx, &app, &chat);
             ctx.data_mut(|d| d.get_temp_mut_or_default::<Menu>(popup_id()).chosen = Some(3));
-            let mut output =
-                ctx.run_ui(Default::default(), |ui| button(&mut app, ui, &chat, false));
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let _ = button(&mut app, ui, &chat, false, 0);
+            });
             output.textures_delta.clear();
             assert!(app.actions.contains(&Action::OpenSendLater {
                 chat: "destination".into(),
@@ -825,7 +884,7 @@ mod tests {
             open(&ctx, &app, &first);
             ctx.data_mut(|d| d.get_temp_mut_or_default::<Menu>(popup_id()).chosen = Some(0));
             let mut output = ctx.run_ui(Default::default(), |ui| {
-                button(&mut app, ui, &second, false)
+                let _ = button(&mut app, ui, &second, false, 0);
             });
             output.textures_delta.clear();
             assert!(app.actions.is_empty());

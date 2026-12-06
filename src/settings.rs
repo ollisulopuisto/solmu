@@ -541,6 +541,11 @@ pub struct Settings {
     pub recent_emoji: Vec<String>,
     /// Emoji reaction usage on this device, most-used first (recent breaks ties).
     pub reaction_emoji: Vec<(String, u32)>,
+    /// Emoji the user pinned to the six quick-reaction slots, by position.
+    /// An empty entry, or a slot past the end, stays automatic and is filled
+    /// from `reaction_emoji`.
+    #[serde(default)]
+    pub pinned_reactions: Vec<String>,
     /// User GIPHY API key. Empty uses the optional built-in key.
     pub giphy_key: String,
     /// Keep the app linked in the tray when the window closes.
@@ -724,6 +729,7 @@ impl Default for Settings {
             reduce_motion: false,
             recent_emoji: Vec::new(),
             reaction_emoji: Vec::new(),
+            pinned_reactions: Vec::new(),
             giphy_key: String::new(),
             keep_running_in_background: true,
             notifications: true,
@@ -776,6 +782,52 @@ pub const BUILT_IN_GIPHY_KEY: Option<&str> = match option_env!("SOLMU_GIPHY_KEY"
 };
 
 impl Settings {
+    /// Number of quick-reaction slots.
+    pub const QUICK_REACTION_SLOTS: usize = 6;
+
+    /// Pins an emoji to a quick-reaction slot, or frees the slot when `emoji`
+    /// is empty. An emoji lives in one slot, so pinning it again moves it.
+    pub fn pin_quick_reaction(&mut self, slot: usize, emoji: &str) {
+        if slot >= Self::QUICK_REACTION_SLOTS {
+            return;
+        }
+        if !emoji.is_empty() && emojis::get(emoji).is_none() {
+            return;
+        }
+        self.pinned_reactions
+            .resize(Self::QUICK_REACTION_SLOTS, String::new());
+        if !emoji.is_empty() {
+            for other in &mut self.pinned_reactions {
+                if other == emoji {
+                    other.clear();
+                }
+            }
+        }
+        self.pinned_reactions[slot] = emoji.to_owned();
+        self.trim_pinned_reactions();
+    }
+
+    /// Swaps a quick-reaction slot with the one above or below it.
+    pub fn move_quick_reaction(&mut self, slot: usize, down: bool) {
+        if slot >= Self::QUICK_REACTION_SLOTS {
+            return;
+        }
+        let target = if down { slot + 1 } else { slot.wrapping_sub(1) };
+        if target >= Self::QUICK_REACTION_SLOTS {
+            return;
+        }
+        self.pinned_reactions
+            .resize(Self::QUICK_REACTION_SLOTS, String::new());
+        self.pinned_reactions.swap(slot, target);
+        self.trim_pinned_reactions();
+    }
+
+    fn trim_pinned_reactions(&mut self) {
+        while self.pinned_reactions.last().is_some_and(String::is_empty) {
+            self.pinned_reactions.pop();
+        }
+    }
+
     pub fn wallpaper_color_for(&self, dark: bool) -> WallpaperColor {
         if dark {
             self.dark_wallpaper_color
@@ -1176,6 +1228,35 @@ impl AccountRoster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_quick_reactions_keep_one_slot_per_emoji_and_reorder() {
+        let mut settings = Settings::default();
+        settings.pin_quick_reaction(2, "🦀");
+        settings.pin_quick_reaction(0, "🎉");
+        assert_eq!(settings.pinned_reactions, ["🎉", "", "🦀"]);
+        // Pinning the same emoji again moves it instead of repeating it.
+        settings.pin_quick_reaction(5, "🎉");
+        assert_eq!(settings.pinned_reactions, ["", "", "🦀", "", "", "🎉"]);
+        settings.move_quick_reaction(2, false);
+        assert_eq!(settings.pinned_reactions, ["", "🦀", "", "", "", "🎉"]);
+        settings.move_quick_reaction(5, true);
+        settings.move_quick_reaction(0, false);
+        assert_eq!(settings.pinned_reactions, ["", "🦀", "", "", "", "🎉"]);
+        // Non-emoji text and out-of-range slots change nothing.
+        settings.pin_quick_reaction(3, "not an emoji");
+        settings.pin_quick_reaction(6, "🔥");
+        assert_eq!(settings.pinned_reactions, ["", "🦀", "", "", "", "🎉"]);
+        settings.pin_quick_reaction(5, "");
+        settings.pin_quick_reaction(1, "");
+        assert!(settings.pinned_reactions.is_empty());
+    }
+
+    #[test]
+    fn old_settings_without_pinned_reactions_load_automatic() {
+        let loaded: Settings = serde_json::from_str("{}").unwrap();
+        assert!(loaded.pinned_reactions.is_empty());
+    }
 
     #[test]
     fn beeper_preferences_are_durable_and_accounts_are_isolated() {

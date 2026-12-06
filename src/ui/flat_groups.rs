@@ -313,10 +313,42 @@ fn drop_on_other(groups: &mut crate::flat_groups::Groups, target: &Member, sourc
     groups.assign_linked(target, sources, &[]);
 }
 
-/// The chat menu's "Assign groups" submenu: every group at once, one click to
+/// The name of the chat's home group, or "Other" when it has none.
+pub fn section_name(app: &App, chat: &Chat) -> String {
+    let targets = identities(app, chat);
+    app.settings
+        .flat_groups
+        .items
+        .iter()
+        .find(|group| belongs(group, &targets))
+        .map(|group| group.name.clone())
+        .unwrap_or_else(|| crate::i18n::gettext(app.locale, "Other").into_owned())
+}
+
+/// "Section: Work" for the chat's home group, "Section: Other" when it has none.
+/// One label for the header chip and the pinned open-chat row (S2, S5).
+pub fn section_chip_label(app: &App, chat: &Chat) -> String {
+    let name = section_name(app, chat);
+    crate::i18n::gettext(app.locale, "Section: {name}").replace("{name}", &name)
+}
+
+/// The chat menu's "Assign section" submenu: every group at once, one click to
 /// pick (it opens on hover). A chat has one home group, so this replaces the
 /// current one; "Other" removes it. Same effect as the assign window.
 pub fn assign_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
+    let label = crate::i18n::gettext(app.locale, "Assign section");
+    assign_menu_labeled(app, ui, chat, &label);
+}
+
+/// The section picker with a caller-chosen button label, so the context menu
+/// and the pinned open-chat row share one menu builder.
+pub fn assign_menu_labeled(app: &mut App, ui: &mut egui::Ui, chat: &Chat, label: &str) {
+    assign_menu_button(app, ui, chat, egui::Button::new(label));
+}
+
+/// The same menu behind a caller-built button, so Contact info can draw it
+/// as a full-width row.
+pub fn assign_menu_button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, button: egui::Button<'_>) {
     let locale = app.locale;
     let targets = identities(app, chat);
     let current = app
@@ -333,7 +365,7 @@ pub fn assign_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
         .iter()
         .map(|group| (group.id, group.name.clone()))
         .collect();
-    ui.menu_button(crate::i18n::gettext(locale, "Assign groups"), |ui| {
+    egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
         let mut choice: Option<Option<u64>> = None;
         for (id, name) in &groups {
             if ui.selectable_label(current == Some(*id), name).clicked() {
@@ -341,10 +373,7 @@ pub fn assign_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
             }
         }
         if groups.is_empty() {
-            ui.label(crate::i18n::gettext(
-                locale,
-                "Create a group in the Groups list first.",
-            ));
+            ui.label(crate::i18n::gettext(locale, "Create a section first."));
         } else {
             ui.separator();
         }
@@ -481,12 +510,14 @@ const EXPANDER_H: f32 = 28.0;
 /// fold it back to the unread rows.
 fn expander_row(app: &mut App, ui: &mut egui::Ui, section: &Section) {
     let label = match section.expander {
-        Some(Expander::ShowAll) => crate::i18n::gettext(app.locale, "Show all {count} in {group}")
-            .replace("{count}", &section.all.len().to_string())
-            .replace("{group}", &section.name),
+        Some(Expander::ShowAll) => {
+            crate::i18n::gettext(app.locale, "Show all {count} in {section}")
+                .replace("{count}", &section.all.len().to_string())
+                .replace("{section}", &section.name)
+        }
         Some(Expander::UnreadOnly) => {
-            crate::i18n::gettext(app.locale, "Show unread only in {group}")
-                .replace("{group}", &section.name)
+            crate::i18n::gettext(app.locale, "Show unread only in {section}")
+                .replace("{section}", &section.name)
         }
         None => return,
     };
@@ -722,14 +753,14 @@ fn fold_all(app: &mut App, groups: &[crate::flat_groups::Group], fold: bool) {
 /// the same as the entry that applies.
 fn fold_menu(app: &mut App, ui: &mut egui::Ui, groups: &[crate::flat_groups::Group]) {
     if ui
-        .button(crate::i18n::gettext(app.locale, "Collapse all groups"))
+        .button(crate::i18n::gettext(app.locale, "Collapse all sections"))
         .clicked()
     {
         fold_all(app, groups, true);
         ui.close();
     }
     if ui
-        .button(crate::i18n::gettext(app.locale, "Expand all groups"))
+        .button(crate::i18n::gettext(app.locale, "Expand all sections"))
         .clicked()
     {
         fold_all(app, groups, false);
@@ -765,7 +796,7 @@ pub fn controls(app: &mut App, ui: &mut egui::Ui) {
                         18.0,
                         app.palette.secondary,
                         app.palette.text,
-                        &crate::i18n::gettext(app.locale, "New local group"),
+                        &crate::i18n::gettext(app.locale, "New section"),
                     )
                 })
                 .inner
@@ -783,11 +814,11 @@ pub fn controls(app: &mut App, ui: &mut egui::Ui) {
                 .show(|ui| {
                     // TextEdit may consume Escape; capture it before the field.
                     let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                    ui.label(crate::i18n::gettext(app.locale, "New local group"));
+                    ui.label(crate::i18n::gettext(app.locale, "New section"));
                     let name = ui.add(
                         egui::TextEdit::singleline(&mut app.flat_group_ui.name)
                             .id(egui::Id::new("new-local-group-name"))
-                            .hint_text(crate::i18n::gettext(app.locale, "Group name"))
+                            .hint_text(crate::i18n::gettext(app.locale, "Section name"))
                             .char_limit(80)
                             .desired_width(200.0),
                     );
@@ -846,6 +877,23 @@ pub fn controls(app: &mut App, ui: &mut egui::Ui) {
             });
             if response.changed() {
                 app.actions.push(crate::model::Action::ToggleListLayout);
+            }
+            // The open chat, when it has scrolled out of sight, is one click
+            // away: the list reveals it and unfolds its section.
+            if let Some(open) = app.open_chat.clone() {
+                let show = crate::i18n::gettext(app.locale, "Show the open chat in the list");
+                if crate::theme::icon_button(
+                    ui,
+                    crate::theme::Icon::MapPin,
+                    18.0,
+                    app.palette.secondary,
+                    app.palette.text,
+                    &show,
+                )
+                .clicked()
+                {
+                    app.scroll_chat_into_view = Some(open);
+                }
             }
             // Reserve both controls before sizing the label. A longer translation
             // truncates on one line rather than pushing + outside the sidebar.
@@ -1107,10 +1155,10 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
             response.context_menu(|ui| {
                 ui.label(crate::i18n::gettext(
                     app.locale,
-                    "Deleting a group never deletes chats or messages.",
+                    "Deleting a section never deletes chats or messages.",
                 ));
                 if ui
-                    .button(crate::i18n::gettext(app.locale, "Delete group"))
+                    .button(crate::i18n::gettext(app.locale, "Delete section"))
                     .clicked()
                 {
                     app.settings.flat_groups.delete(id);
@@ -1203,10 +1251,10 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
     let mut apply = false;
     egui::Modal::new(egui::Id::new("assign-flat-groups")).show(ctx, |ui| {
         ui.set_width(360.0);
-        ui.heading(crate::i18n::gettext(app.locale, "Assign groups"));
+        ui.heading(crate::i18n::gettext(app.locale, "Assign section"));
         ui.label(crate::i18n::gettext(
             app.locale,
-            "Choose one group. Chat history stays where it is.",
+            "Choose one section. Chat history stays where it is.",
         ));
         let mut home = selected.first().copied();
         ui.radio_value(&mut home, None, crate::i18n::gettext(app.locale, "Other"));
@@ -1215,10 +1263,7 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
         }
         selected = home.into_iter().collect();
         if app.settings.flat_groups.items.is_empty() {
-            ui.label(crate::i18n::gettext(
-                app.locale,
-                "Create a group in the Groups list first.",
-            ));
+            ui.label(crate::i18n::gettext(app.locale, "Create a section first."));
         }
         ui.horizontal(|ui| {
             apply = ui
@@ -1246,6 +1291,71 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
+    /// The strip under the list has a button that asks the list to show the
+    /// open chat, unfolding its section: a chat scrolled out of sight is one
+    /// click away.
+    #[test]
+    fn the_strip_has_a_button_that_shows_the_open_chat() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        crate::demo::populate(&mut app);
+        let open = app.open_chat.clone().unwrap();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(420.0, 640.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| controls(app, ui),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let output = frame(&mut app, Vec::new());
+        let scale = f64::from(ctx.pixels_per_point());
+        let tree = output.platform_output.accesskit_update.unwrap();
+        let pos = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some("Show the open chat in the list"))
+            .map(|(_, node)| node.bounds().unwrap())
+            .map(|bounds| {
+                egui::pos2(
+                    ((bounds.x0 + bounds.x1) / 2.0 / scale) as f32,
+                    ((bounds.y0 + bounds.y1) / 2.0 / scale) as f32,
+                )
+            })
+            .expect("the strip has a button for the open chat");
+        app.scroll_chat_into_view = None;
+        frame(&mut app, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        assert_eq!(
+            app.scroll_chat_into_view.as_deref(),
+            Some(open.as_str()),
+            "clicking asks the list to show the open chat"
+        );
+    }
+
     use super::*;
     #[test]
     fn jump_target_wraps_and_starts_at_the_edges() {
@@ -1440,6 +1550,59 @@ mod tests {
         (app, root, a, b)
     }
 
+    /// The assign dialog speaks of sections, like the chip and the switch
+    /// (#615): one word for the sidebar groupings.
+    #[test]
+    fn the_assign_dialog_calls_the_groupings_sections() {
+        let (mut app, _root, a, _b) = linked_pair();
+        assign(&mut app, &a);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        // A window is sized on its first pass and painted on the next.
+        let mut output = egui::FullOutput::default();
+        for _ in 0..3 {
+            let mut pass = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| dialogs(&mut app, &ui.ctx().clone()),
+            );
+            // Every pass carries texture deltas that must be handled before
+            // the output is dropped.
+            pass.textures_delta.clear();
+            output = pass;
+        }
+        fn texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::epaint::Shape::Vec(inner) => inner.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let mut painted = Vec::new();
+        for clipped in &output.shapes {
+            texts(&clipped.shape, &mut painted);
+        }
+        for expected in [
+            "Assign section",
+            "Choose one section",
+            "Create a section first.",
+        ] {
+            assert!(
+                painted.iter().any(|text| text.contains(expected)),
+                "{expected:?} missing from {painted:?}"
+            );
+        }
+        assert!(
+            !painted.iter().any(|text| text.contains("Assign group")),
+            "the old label is gone: {painted:?}"
+        );
+    }
+
     #[test]
     fn menu_choice_moves_a_chat_and_its_alias_between_groups() {
         let (mut app, _root, a, b) = linked_pair();
@@ -1453,6 +1616,20 @@ mod tests {
         let refs: Vec<&Chat> = app.chats.iter().collect();
         assert_eq!(membership_rows(&app, &refs), vec![vec![], vec![0, 1]]);
         assert!(matches!(app.actions.last(), Some(Action::SettingsChanged)));
+    }
+
+    #[test]
+    fn section_chip_label_names_the_home_group_or_other() {
+        let (mut app, _root, a, b) = linked_pair();
+        // Ungrouped chats read "Other".
+        assert_eq!(section_chip_label(&app, &a), "Section: Other");
+        let work = app.settings.flat_groups.create("Work").unwrap();
+        set_home(&mut app, &a, Some(work));
+        assert_eq!(section_chip_label(&app, &a), "Section: Work");
+        // The linked alias shares the home, as the menu does.
+        assert_eq!(section_chip_label(&app, &b), "Section: Work");
+        set_home(&mut app, &a, None);
+        assert_eq!(section_chip_label(&app, &b), "Section: Other");
     }
 
     #[test]

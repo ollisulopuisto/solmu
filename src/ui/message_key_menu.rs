@@ -117,6 +117,7 @@ pub(crate) fn open_target(
         super::conversation::quick_reactions(
             app.conversations[&chat].message(&message).unwrap(),
             &app.settings.reaction_emoji,
+            &app.settings.pinned_reactions,
         )
         .into_iter()
         .take(6)

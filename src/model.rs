@@ -3394,7 +3394,7 @@ pub enum Action {
     SetChatFilter(ChatFilter),
     /// Picks the chat list's mode (All, Unread or Needs me).
     SetListMode(ListMode),
-    /// Cmd+G: the current list mode switches between group sections and one
+    /// Cmd+G: the current list mode switches between sections and one
     /// flat list. The choice is remembered per mode.
     ToggleListLayout,
     /// Jumps the sidebar to the next (true) or previous (false) group
@@ -3505,6 +3505,12 @@ pub enum Action {
     FocusMessages,
     /// Scrolls the open chat to a message.
     ScrollTo(String),
+    /// Loads older history until a reply's original arrives, leaving the
+    /// view where it is.
+    LoadOriginal {
+        chat: ChatId,
+        id: String,
+    },
     /// Updates chat-list search text.
     Search(String),
     SearchMore,
@@ -3523,6 +3529,16 @@ pub enum Action {
     /// made, so the window is replaced.
     SetCustomTitlebar(bool),
     SetInterfaceLanguage(Option<crate::i18n::Locale>),
+    /// Pins an emoji to a quick-reaction slot; an empty emoji frees the slot.
+    SetQuickReaction {
+        slot: usize,
+        emoji: String,
+    },
+    /// Swaps a quick-reaction slot with its neighbour above or below.
+    MoveQuickReaction {
+        slot: usize,
+        down: bool,
+    },
     SetCustomTheme(String),
     SetWallpaperColor(crate::settings::WallpaperColor),
     SetWallpaperDoodles(bool),

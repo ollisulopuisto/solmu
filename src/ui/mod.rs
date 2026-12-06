@@ -32,7 +32,7 @@ pub(crate) mod pending_picture_preview;
 pub mod picker;
 pub mod polls;
 pub mod rail;
-mod reply_tail;
+pub(crate) mod reply_tail;
 pub(crate) mod reply_threads;
 pub(crate) mod send_later;
 pub mod settings;
@@ -594,10 +594,41 @@ fn drop_target(app: &mut App, ctx: &egui::Context) {
 /// and a button.
 const BANNER_MIN_CONTENT: f32 = 320.0;
 
+/// The banner over the saved startup view: one line, no button.
+fn saved_view_line(app: &App, ui: &mut egui::Ui, text: String) {
+    let palette = app.palette;
+    let icon = if matches!(app.link, LinkStatus::Disconnected { .. }) {
+        Icon::WifiOff
+    } else {
+        Icon::Refresh
+    };
+    egui::Panel::top("banner")
+        .show_separator_line(false)
+        .frame(
+            Frame::new()
+                .fill(palette.panel)
+                .inner_margin(Margin::symmetric(14, 6)),
+        )
+        .show(ui, |ui| {
+            let room = caption_room(ui.ctx(), ui.max_rect(), BANNER_MIN_CONTENT);
+            caption_drag(ui, ui.max_rect().with_max_y(ui.max_rect().top() + room.top));
+            ui.add_space(room.top);
+            ui.horizontal(|ui| {
+                ui.add_space(room.left);
+                theme::icon(ui, icon, 15.0, palette.secondary);
+                theme::text(ui, text, theme::medium(13.0), palette.text);
+            });
+        });
+}
+
 fn banner(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let update = app.update.clone();
     let beeper = crate::backend::beeper::BeeperConfig::from_env().is_some();
+    if let Some(text) = app.saved_view_banner() {
+        saved_view_line(app, ui, text);
+        return;
+    }
     let (icon, text, color, retry, download) = match &app.link {
         LinkStatus::Connected if app.syncing => (
             Icon::Refresh,

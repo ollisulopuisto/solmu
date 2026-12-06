@@ -129,6 +129,30 @@ Owner asked Nov25 15:40 for cursor placement,15:45 for target highlight,15:48 fo
 
 Approved Lokikirja sketch (item solmu-quick-replies-sketch-20261123: sketch seq272, owner "Looks good, build" seq287). The message menu gains a Quick Replies submenu (Yes / No / Later) between Reply privately and Star. A choice reuses the existing Action::PrefillComposer path: the text lands in the composer marked as an untouched prefill with the composer focused, an already written draft is never overwritten (the reader gets the existing keep-or-clear toast), and nothing is sent. From the starred list the chat opens at the message first, the same as Reply. The composer text follows the interface language, so the new gettext keys ("Quick Replies", "Yes", "No", "Later") await the maintainer's catalog extraction; the two menu-language tests exempt "Quick Replies" meanwhile (the submenu rows are not drawn closed, so they are outside those fixtures). Demo tests: hovering the row opens the submenu with Yes/No/Later (found as one column, so a Yes elsewhere on screen is never clicked); clicking Yes fills and focuses the composer, closes the menu and records no SendText; a written draft is never overwritten (keep-or-clear toast); a second choice while the first sits untouched is refused the same way, matching the share-link prefill rule; from the starred list the choice opens the message's chat first and lands in its composer. No version bump: Unreleased collects the bullet until the next release. Not compiled locally (no Rust toolchain in this checkout), CI is the check. A deterministic capture scene ships with it: the quick-replies-menu demo page opens the message menu while the shot harness holds a synthetic pointer on the Quick Replies row, whose rect the submenu records under its label (the same mechanism as the link menu's web-link-hits), so the shot shows the open Yes/No/Later column. No merge by the author.
 
+## 2026-11-25: Review PR #478 resumed-draft send cleanup
+
+Reviewed current head `11ca523d` and the six-file diff. No verified code
+findings: the shelf identity travels with the accepted Beeper pending-send ID,
+only explicit send confirmation emits its removal, stale write acknowledgments
+reapply it, and park/clear/media paths detach it. Devin Review status is
+successful with no open inline threads; Policy passed. Exact-head CI run 2186
+is still in progress (run 2184 was cancelled after the head advanced). No local
+tests run and no code or remote PR changes made.
+
+## 2026-11-25: Adversarial review of open PRs #456, #460, #464 and #477
+
+Reviewed the current PR heads and source diffs. #464 has a verified shortcut
+mismatch: its documented Cmd-Shift-Y Quick Replies chord is registered as
+Cmd-Y (`src/ui/keys.rs`), including the native menu accelerator. #477 and #460
+still have exact-head CI running; #460 advanced to 3b6bf43 during review, so the
+older 2691a03 CI result does not gate the current head. #456 and #464 CI passed
+on their current heads, but GitHub reports both branches merge-conflicted with
+main. Devin Review status is success and there are no open inline review threads
+on the four heads. Synthetic before/after UI evidence is still outstanding per
+the PR descriptions/review notes. No PR was merged: the shortcut finding,
+unresolved UI evidence, incomplete CI, and merge conflicts leave the repo's
+current-head merge gate unmet. No code or remote PR changes made.
+
 ## 2026-11-25: Keep earlier album files during small downloads
 
 Branch fix/album-cache-eviction. Manual downloads reserved the entire maximum transfer allowance before writing, making the default256MiB cache empty itself on each tiny image. Reserve each received chunk against the actual cache size instead, exclude the active partial and staged uploads, fail closed if protected bytes exhaust the budget. Per-file64/500MiB limits and the account budget remain. Added three-image HTTP regression and partial-budget test; existing unknown-length oversize test retained. Local extracted std-only reservation harness fails under the old eviction model and passes the new helper (2tests), but full HTTP/native regressions not run locally because no cached dependency build and209MiB free. Native CI must run those before merge. Traced cache_files, trim_cache callers (unchanged), temporary cleanup, media limits and download completion. No auto-download policy, workflow, DB, credentials or version change; PR only.
@@ -2350,3 +2374,239 @@ The owner's 15:50 reaction approved one launch capturing several scenes; this PR
 ## Source reply handle, option C (#534)
 
 Owner picked sketch C (WhatsApp 23:55, relayed by the coordinator): a dotted stem into a round accent badge holding the chain, with a small chevron pointing at the next message. Checked main d97c426 and open PRs (only draft #521, a version bump) first: nothing else touches the source handle. Fixes the light-theme stem, which was pale green on cream and almost invisible. Paint only, in reply_tail::paint_source: the 30 px hit target, loaded-reply semantics, tooltip, accessibility label and the 48 px slot are unchanged. Badge colour is the palette accent kept at 3:1 on the window; chain in on_accent. New geometry test keeps badge and chevron inside the target and slot. No cargo locally, so compile, tests and native captures come from CI. No version bump.
+
+## 2026-12-01: scheduler control responsiveness (#548)
+
+Regression-first CI on b80de73 reproduced an idle scheduler HTTP timeout on macOS after its first delivery tick (run 46589644117, test scheduler_http). Keep the delivery deadline separate from a 50ms listener poll. Authentication, serialization, queue durability and send cadence remain unchanged. Blocking upstream API calls and slow clients still serialize; no live service or queue changed. Fresh CI required after this fix.
+## 2026-12-01: delivered scheduled mark (#552)
+
+Owner approved a clock beside the timestamp for sent scheduled messages. Match queue Sent state, acknowledged message ID, chat and local account; never infer from text/time. Thread/ordinary views share the marker. Reserve a metadata slot and preserve ticks. Identity-negative regression and demo fixture added. No DB/schema change, no queue writes. Missing queue history or pending/final ID mismatch means no mark; no heuristic backfill. Own adversarial source review before push; native/format/compile pending CI.
+## 2026-12-01: Send Later layout (#550)
+
+Owner approved compact scheduling form, one-line snippet, empty-composer queue badge and queue hierarchy sketches. Keep calendar behind Choose date, align date/time, make the primary action distinct, group queue by local date with time/status and recipient/snippet columns, and enlarge/wrap actions. A draft uses the same clock position for scheduling; empty composer uses it for the pending queue, eliminating duplicate clocks. No queue or send semantics changed. Added snippet, render-without-send, and queue-mode tests plus demo fixtures for pending badge and queue. Own adversarial source review ran before push; native pixels and Rust execution await CI, no local toolchain. Toast and delivered marker are separate.
+
+## 2026-12-02: startup snapshot paint (#585, part 2 of #583)
+
+Owner approved the snapshot design (#583), option A banner, an active message box with queued sends, the same encrypted drafts.db, and a merge without before/after screenshots (owner's word in chat, to be stated in the PR). Store and rules landed in #584. This PR: the Beeper worker offers the stored view at startup (Event::Snapshot), the app paints it marked by a banner, saves it at most once a minute and when the window closes, and removes it on unlink, account removal and start-over. While the saved view shows: no delivery or read state on own messages, no read receipts or unread clearing, nothing painted or saved with the app lock on. First live page of a chat replaces its saved copy. Tests were seen failing in CI before each implementation commit. Not verified: delivery of a message sent from the saved view past the worker's connect step (only that the command is queued), saving at the moment the window closes, and the banner's look (no screenshots). No schema change beyond #584's table.
+
+## 2026-12-02: solmu-scheduler --version (#586)
+
+Small piece of the scheduler-update plan (host-side updater, attested releases; the workflow change is a separate PR that needs the owner's explicit yes). `solmu-scheduler --version` / `-V` prints `solmu-scheduler <crate version>` and exits 0 before reading the environment, binding the port or touching the queue, so an updater can smoke-test a downloaded binary. Test fails in CI on ubuntu before the fix (tests/scheduler_version.rs:22). Finding while checking the Cube's deployment: the repo's contrib/send-later/zapfast-scheduler.service still sets ZAPFAST_QUEUE_PATH and ZAPFAST_CONTROL_TOKEN_FILE, which the current binary ignores (it reads SOLMU_*); it works there only because the defaults point at the same files. Not fixed here.
+
+## 2026-12-03: Reconcile stale thread docs (docs only)
+
+docs/reply-threads.md: a thread draws no routes, chain button, connector or slot
+(src/ui/conversation.rs in_thread early return; test
+thread_has_no_routes_even_for_non_root_replies_and_hover in src/ui/reply_threads.rs);
+fixed the run-together "reserve48points". docs/refined-reply-tail.md: plain click
+opens the thread, Cmd/Ctrl-click jumps to the original (conversation.rs
+`open_for_message` vs the source_jump branch), and the tail has a resting stub
+(`paint_resting_stub`). Left as questions: see the PR. Not verified: no build or
+run; read from code only.
+
+## 2026-12-03: Flaky call-entry test waits for its titles (T4a)
+
+demo::tests::a_call_entry_centres_its_glyph_with_an_external_clock painted a
+fixed four frames and then asserted every call's title. It failed once on ubuntu
+CI ("solmu-call-bubble-5's title is painted"). It now paints up to 60 frames
+with 10 ms sleeps until every call's title is painted, then runs the same
+assertions, and fails with the ids that were still unpainted. No assertion was
+removed or loosened. Not verified: a build, and the 20-run loop (no build possible
+here), and the failure itself was never reproduced.
+
+## 2026-12-03: Untrack Python bytecode
+
+Two committed .pyc files under scripts/__pycache__ were removed from the index
+and `__pycache__/` and `*.pyc` added to .gitignore. No script reads them
+(grep found no references). Housekeeping, no test. Not verified: CI beyond
+the policy checks.
+
+## 2026-12-03: Scheduler unit sets only variables the binary reads
+
+contrib/send-later/zapfast-scheduler.service set ZAPFAST_CONTROL_TOKEN_FILE and
+ZAPFAST_QUEUE_PATH, which solmu-scheduler ignores (it reads SOLMU_*). They now
+use the SOLMU_ names with the binary's default paths. New tests/send_later_unit.rs
+checks every app variable in the unit appears as a string in the binary's source.
+Not verified: the unit on a real host, and the test locally (no build possible
+here), so CI is the check. Installers and README were searched; they do not
+use the old names.
+
+## 2026-12-03: Flaky markup layout test: font generation per test thread (T4b)
+
+markup::tests::a_balanced_layout_is_prepared_once_per_input_set failed once on
+macOS CI at src/markup.rs:3205 ("the font generation kept changing under the
+test"). The prepared-layout cache key includes crate::theme::font_generation(),
+a process-wide counter that every theme::install bumps, and tests run in
+parallel. First commit adds a theme test that fails today: a reinstall on
+another thread must not change this thread's generation. Not verified: local
+runs (no build possible here); the failure was never reproduced.
+
+## 2026-12-03: Call-entry test waits until each title is inside its bubble
+
+#595 waited until every call's title was painted somewhere. The test still failed
+on ubuntu (PR #599, "solmu-call-bubble-5's title is painted", the later find
+inside the bubble rect), so the wait checked the wrong condition. It now waits
+until each call's title centre lies inside that call's bubble rect for two frames
+running, and fails naming the bubble rect and where titles were painted. No
+assertion was removed. Not verified: no build here; the failure was never
+reproduced, so this is a better-aimed wait, not a proven cause.
+
+## 2026-12-03: Upload file part carries the type of its extension (#604)
+
+Since #574 every upload without an explicit mime sent its file part as
+application/octet-stream, which a friend's WhatsApp showed as an unopenable
+image. First commit adds tests for the part header of .png, .jpg and unknown
+names. Not verified: a real send through Beeper to WhatsApp (the server's use of
+the part type is unconfirmed), and local runs (no build possible here).
+
+## 2026-12-03: Flaky transcript retry test clicks like a hand
+
+demo::tests::the_transcript_states_render_and_retry_requeues failed on macOS
+twice (PR #589 all-features run, PR #597) with "the stub was told about
+transcribe ada-voice: []" after the 5 s poll. The stub worker's recorder is a
+plain channel thread, and an empty list after 5 s means no Transcribe command
+ever arrived, i.e. the Retry click did not land, not that the thread was slow.
+The test sent pointer move, press and release in one frame; egui hit-tests
+against the previous frame's widgets. The click now takes three frames (move,
+press, release). This is a hypothesis from reading the code: the failure was not
+reproduced, no red-first test is possible, and nothing was run locally. The 5 s
+poll is unchanged.
+
+## 2026-12-03: safe_to_swap.py, a read-only check before swapping the scheduler (T3)
+
+contrib/send-later/safe_to_swap.py QUEUE.json [--within-minutes N]: exit 0 only
+when no item is Sending and no Scheduled item is due within N minutes (default
+10) or overdue; exit 1 with one line naming the reason and item id; exit 2 for a
+missing or unreadable queue. Never prints message text; an unknown state or due
+time fails closed. State names and the unit of due_at (Unix seconds, i64) were
+read from src/scheduler.rs. Tests: .github/scripts/test-safe-to-swap.py, red on
+the skeleton first. NOT wired into CI: that needs an edit to .github/workflows/ci.yml
+(owner's word). Not verified: on a real host or with a real queue file.
+
+## 2026-12-03: safe_to_swap tests run in CI (T3, owner's yes for this PR)
+
+Adds one line, `python3 .github/scripts/test-safe-to-swap.py`, to the existing
+"Selection regression tests" step in .github/workflows/ci.yml. Nothing else in
+the workflow changes. No red-first run: this wires an existing passing test, and
+a red run would only prove the line is missing. Verified locally: the test, and
+the existing workflow and scope tests, pass. Not verified: the step on CI.
+
+## 2026-12-03: Stored startup view is cleared when nothing is left to store (#602)
+
+Test commit first: removing the last stored chat, an empty live list replacing the
+saved view, and startup before the saved view or histories load (must not clear).
+Not verified: no build here, so CI is the check; the tests have not been seen red
+yet when this entry was written.
+
+## 2026-12-02: attested solmu-scheduler in tag releases (#587)
+
+Owner confirmed in chat: tagged releases (`v*`) publish an attested, versioned `solmu-scheduler` Linux binary (x86_64 and aarch64, built in the existing Debian 12 container); no rolling `edge` release on every push to main. The Package step copies the binary to `dist/solmu-scheduler-<tag>-<target>`, requires `--version` (from #586) to print the tag's version, and the existing attest and upload steps take the new path. Test in test-ci-workflows.py failed on ubuntu in CI before the change. Not verified: whether the shared attest action records a GitHub attestation for a bare binary (I could not read crmne/native-packages from this session), and the release job end to end, which only a real tag run exercises (suggest an -rc tag first). Depends on #586.
+
+## 2026-12-03: Wipe-path audit for the stored startup view (T7b rest)
+
+Audited every place `src/app.rs` removes or resets account data: `LinkStatus::LoggedOut`, `Action::Unlink`, `Action::StartOverArchive`, `remove_account`, `Action::UnlinkLockedApp`, and the chat-level `DeleteChat`/`ClearChat`. All account-level paths already send `Command::ClearSnapshot`. `UnlinkLockedApp` relies on the confirmed `LoggedOut` event to clear it; that path had no test, so this adds one (`unlinking_from_the_lock_screen_removes_the_stored_snapshot_once_logged_out`). It is a characterization test and passes on current main, so there was no red phase; removing the `ClearSnapshot` send from the `LoggedOut` handler makes it fail on its own assertion (mutation check run locally). `DeleteChat` and `ClearChat` need no clear: the snapshot is rebuilt from current state on the next save. Not verified: a real unlink on a device, and a crash between `Unlink` and the logout event.
+
+## 2026-12-03: Release workflow accepts -rc.N trial tags
+
+`release.yml` required the tag to equal `v<Cargo version>`, and the scheduler check compared `--version` with the tag, so an `-rc` tag stopped before the Package step that #587 needs exercised. The Cargo check now accepts `v<version>` and `v<version>-rc.N` only; the scheduler check strips `-rc.N` before comparing. Test first (CI log: only the new test failed, on its own assertion, both checks). The fix commit also changes how the test extracts the scheduler snippet (it now spans three lines); a loosened `case` arm makes the test fail. Not verified: whether `native-packages` builds Windows and macOS packages from a `-rc` version, and the release job end to end; only a real `-rc` tag shows it. Workflow change: needs the owner's yes before merge.
+
+## 2026-12-03: Chat context menu in three groups (#607, #608)
+
+Test commit first: the menu paints the section list first, Select for archive in the second group and Clear/Delete chat last; red on ubuntu and macOS (run 47172497060) on its own assertion. Fix: the menu is regrouped (section list, read/unread, Deal with later, Favorite, Archive, Move to / Mute, Hide and mute, sound, voice, labels, lock, Rename, Info, Select for archive / Leave, Clear, Delete); no item added or removed. Not verified: no local build, CI is the check; the real look in the app, Mac, and Beeper accounts.
+
+## 2026-12-03: Open chat pinned in the list pane (S3, #607, #608)
+
+Test commit first (1b75f5c): with the open chat archived, its title is painted once in the list pane (a positive control checks a listed open chat is painted once, not twice); red on ubuntu (job 144538883361) and macOS (job 144538883596), run 47185974067, on its own assertion at src/ui/chats.rs:5287. Fix: row() records the pass in which the open chat's row was visible; body() draws a compact pinned row (title and section chip) over the top of the list when it was not, except in the search, starred, saved and locked views. The chip opens the shared section picker (assign_menu_labeled in src/ui/flat_groups.rs). The overlay does not move the rows below. Not verified: no local build, CI is the check (it may not even compile until CI says so); the real look and click behaviour in the app, Mac, Beeper accounts; the sketch's "open" subtitle and avatar are not drawn, and clicking the title does not scroll to the real row.
+
+## 2026-12-03 Header More menu merged with the row menu groups (S4, #608)
+
+The header More menu now carries Assign groups, Mute or Unmute and Labels (Labels only for non-Beeper chats), in the order of sketch S4: Info, Select messages | Assign groups, favorites, Archive | Mute, Labels, Copy number, Close chat | Leave, Clear chat. The row-menu builders are reused (`mute_menu` is now pub(crate)). Menu width list updated. Test `header_menu_merges_with_the_context_menu_groups` failed on ubuntu CI on its own assertion ("Assign groups missing") before this change. Not verified: cargo check and cargo test cannot run in this session (libpipewire missing), so CI only; the look of the menu on macOS; the width with long translated labels; keyboard navigation through the new submenus.
+
+## 2026-12-04 Section control in the chat header and the Info panel (S2, S5, #607)
+
+A slim sub-row under the chat title shows `Section: <group or Other>` and opens the same quick list as the context menu's Assign groups (pick a group, Other, Choose in a window). The Info panel has the same control on its own row under the action buttons, for chats that exist. The label comes from one function, `flat_groups::section_chip_label`, which follows the linked-person alias like the menu does. Two tests failed on ubuntu CI on their own assertions before the change (the label was empty; no Section control was painted). Not verified: how the sub-row looks and sizes on macOS, whether the taller header breaks an existing header layout test (CI is the only check, cargo cannot run here), the narrow-window layout (no icon-only fallback built), keyboard navigation to the control, and the Info panel row in a narrow window.
+
+## 2026-12-04: Reaction chip inset from the bubble's right border (#613)
+
+Branch `reaction-inset-613`. Olli asked for reactions slightly offset from the
+bubble's right border, overlapping the bottom edge like WhatsApp. The reaction row
+now ends `GIVEN_REACTION_INSET` (8 px) inside the bubble's right edge instead of
+flush with it; the 12 px bottom tuck, the bubble padding and the footer sharing
+logic are unchanged. The existing tuck test's right-edge assertion became the red
+test (the chip must sit 4 to 12 px inside the border, both directions).
+Assumption: "offset" means inset inwards, not pushed outside the border.
+Not verified: the look on a Mac, a narrow window with wrapped chips, a tail
+overlap on a received bubble at other text sizes.
+
+## 2026-12-04: One word for sidebar groupings, section (#615)
+
+First audit favoured "group" (about 13 labels against 4), but Olli chose "Section is fine" and "keep group where it means a WhatsApp group chat". Renamed the English sources: Assign section, New section, Delete section, Section name (the new-section field only; the WhatsApp Group name field is unchanged), Collapse/Expand all sections, Show all/unread in {section}, Create a section first, the Delete and Assign dialog sentences, shortcut texts. The chip and the Group by section switch already said section. Placeholders {group} became {section}. Left alone: Groups (the WhatsApp groups filter), New group and Group name (WhatsApp), ghost groups, identifiers. Translation catalogs untouched per AGENTS.md, so other languages show English for the changed strings until the catalog update. Not verified: the look on a Mac.
+
+## 2026-12-04: Network badges smaller, translucent disc
+
+Owner picked "A + B" from test renders (synthetic demo content): the network mark on an avatar is `0.30 * avatar width`, clamped to 12-15 px (was `0.38`, 14-18 px), and its disc is the surface colour at about 60 percent alpha (was opaque). Tests first (CI log: ubuntu and macOS fail only the two new tests, on their own assertions), then the fix. The overflow plus mark shares the geometry and fill. The disappearing-messages badge keeps its own size on purpose (separate function, not part of the request). Not verified: contrast of the mark over a busy avatar (judged by eye, not measured), light theme before/after, other platforms' rendering.
+
+## 2026-12-04 Long collapsed messages lay out a bounded prefix (#609)
+
+A pasted 180 KB message made the chat lag because the collapse decided after laying out and hashing the whole text every frame. A body over 16,000 bytes now lays out only its first 60 lines (or 8,000 bytes, cut at a line or character boundary) while it is collapsed. The label count adds the lines left out. Show more lays out the full text. The expansion key of such a body samples the text (length plus three 4 KB windows) instead of hashing all of it, so an edit that keeps the length and the sampled windows would keep the body expanded. Ordinary bodies are unchanged. Three tests failed on ubuntu CI on their own assertions before the change (PR #612). Not verified: real frame time on a Mac with a 180 KB paste, macOS CI, Show more on a real long message, and that a drag-selection or multi-message copy of a collapsed long message copies only the laid-out part until it is expanded (the transcript row is registered from the laid-out text). cargo check and cargo test cannot run in this session, so CI only.
+
+## 2026-12-04: Section rename (#615): assign-dialog test fixed
+
+The assign-dialog test (`the_assign_dialog_calls_the_groupings_sections`) kept only the last of three paint passes and dropped the earlier outputs with their texture deltas unapplied, which panics in egui; and its last assertion checked that "Assign section" was absent right after requiring it. Each pass now clears its deltas, and the old-label check looks for "Assign group". Not verified: how the new wording looks on a Mac.
+## 2026-12-04: macOS screenshot gallery runs four launches at a time
+
+The gallery has 97 scenes and every launch waits 8 s (`--demo-shot-delay 8000`), so two at a time is about 390 s of waiting in the macOS smoke test. Both loops in `ci.yml` now use `xargs -n1 -P4`. Test first (CI log of the test-only head: only the new test failed, on its own assertion). Not verified: stability of four parallel launches on the macOS runner (a flaky scene would show as a failed capture) and the time actually saved. Workflow change: needs the owner's yes before merge.
+
+## 2026-12-04: CI no longer cancels a push run before it saves the build cache
+
+`cancel-in-progress` was `true` for every event, so each merge to main cancelled the previous main run before its post-step saved the mbx cache. Evidence from logs: two main runs at 09:25 were cancelled, the first successful save was about 11:07, and a PR job that then restored it ran `Tests (default features)` in 333 s instead of about 1200 s. Now only non-push events cancel (`github.event_name != 'push'`). Test first (CI log of the test-only head: only the new test failed, on its own assertion). Not verified: that main runs then finish and save more often (needs a few merges), and how GitHub queues consecutive pushes (one running, one pending). Workflow change: needs the owner's yes before merge.
+
+## 2026-12-04 Devin review removed from the merge gate (AGENTS.md)
+The owner no longer has access to Devin and asked for the gate to go. `AGENTS.md` now says a PR merges when the required CI checks are green on the current head and the owner has said so for that PR. Old mentions in `CHECKPOINT.md` and this log are history and stay. One code comment (`src/markup.rs`, "Devin finding on db154ed") is also history and was not touched. Not done: other repositories (this session may only touch ollisulopuisto/solmu), and no branch protection or workflow referenced Devin in this repo (grep found none).
+
+## 2026-12-04 macOS gallery moved off the PR gate (nightly and beside the DMG build)
+The 97-scene macOS gallery and the About check now live in `.github/scripts/macos-gallery.sh`. The PR gate (`mac-test`) keeps default and all-features tests, the demo build and one startup launch. Tags, merge queues and manual full runs still run the whole gallery in the test matrix. New `mac-gallery` job in `ci.yml` runs it nightly (schedule), and a `macos-gallery` job in `release.yml` runs it beside every manual DMG build without delaying it (the `macos` job does not need it). Test `test_gallery_runs_nightly_and_beside_the_dmg_build_not_on_every_pull_request` failed in CI on its own assertion (script missing) before this change; three older tests that counted the inline gallery now read the script, with the same strictness. `ci-scope.py`'s registry contract now checks the shared script, and the script is a full-coverage trigger. Not verified: a real nightly run, a real DMG dispatch, the cache hit of `mac-test-v1` in the new jobs, the macOS runner time without the gallery, and `bash` on the runner's default macOS bash (3.2) for `set -euo pipefail` and the `hover=()` array (the loop's inner `bash -c` is unchanged from before; the script itself was only syntax-checked with `bash -n` on Linux).
+
+## 2026-12-04 The pinned open-chat row no longer covers the first list row (#624, #625)
+The pin (#607) is drawn as a 44 px overlay at the top of the list pane and set aside no space, so when the open chat was not listed (archived, or filtered out by the list mode) it hid the first heading or row for good. Now `body` reserves the pin's height first when the pin applies and `App::open_chat_is_listed` is false. A listed chat that only scrolled away keeps the overlay, so rows do not jump. Test `the_pinned_open_chat_does_not_cover_the_first_listed_row` failed in CI (macOS leg) on its own assertion ("first row top 16, pin bottom 44") before the fix, with a passing positive control; full lib tests pass locally (2952). Not verified: how it looks on macOS (no demo scene for the archived-open-chat state, so no before/after render), the flat list (same overlay, covered by the same reservation but not separately tested), a folded section with the open chat in it (overlay kept on purpose).
+
+## 2026-12-04 Resting reply stubs (part of #555, #626)
+Owner's decision from the case sketches: at rest every reply link is a stub, a short solid line that turns into fading dots; the chain ring and the source chip appear only on hover or focus (their click targets and tooltips are unchanged). A reply's stub rises from its top edge in the chain column; a source's leaves its right edge level with its first line. Both take the quoted sender's colour. New `Stub`, `reply_stub`, `source_stub` in `src/ui/reply_tail.rs`; the old `resting_stub` and its test are gone, and `reply_tail_links_take_the_quoted_senders_colour` became `reply_stubs_take_the_quoted_senders_colour` (checks the stub's solid segment instead of the ring). The two new tests failed in CI (macOS leg) on their own assertions (left `[0 0]`, right `[95 100]`; left 0, right 120) before the fix; the Ubuntu quality job failed separately on `dead_code` for the empty placeholders, which the wiring removes. Local: fmt, clippy (both feature sets) and the reply tests pass. Not verified: the hover look on macOS (the hover icon is the plain link icon in the old place, a cursor-following icon is a later PR), the stub in dark/light galleries beyond one demo render, stubs next to albums and tucked runs (cases 3-5 hover lines are not part of this PR).
+
+## 2026-12-04 Hovering a source's stub draws its reply lines (#555, #627)
+Owner's report on DMG manual.106: no line appeared when the mouse was over the right-pointing stubs. Cause: a source's stub had no target of its own (the only source target was the old chip below the bubble, which `row` did not listen to), and `finish` drew a source's line to the first reply only. Now `source_stub_target` gives the stub a hover and click target (hover draws the lines, click opens the thread, same tooltip), `marker_hovered` decides hover from the pointer or focus over any of a message's targets, and a source's hover draws a line to every loaded reply while a reply's hover still draws only its own line to its parent (`Frame::hover_source` tells them apart for a message that is both). The three new tests failed in CI on both legs on their own assertions before the fix. One of them (`a_source_hover_draws_a_line_to_every_loaded_reply_and_a_reply_hover_only_its_own`) needed its fixture spacing widened (90 to 160 px): its second reply's approach to the chain ran through the first reply's padding, so the router rightly refused it; the assertion is unchanged. Local: fmt, clippy (both feature sets) and the whole lib test run pass. Not verified: a real native hover on macOS (no capture), the chip still appears on hover of its old target below the bubble, and the line still ends at the reply's chain target. The line leaving the parent's right side (owner's request, case 6) is a separate PR.
+
+## 2026-12-05 Chat header chrome: Section and Archive out, star beside the name (#654, #659)
+Owner's sketch A. The Section sub-row left the chat header (it is an info-sidebar matter; linked chats never showed it). The favourite star now sits beside the name; Archive left the title bar for the More menu; the header's framed buttons are search and the info sidebar, grouped with the linked clock where it applies. Tests first: the section control is asserted in the Info panel and not in the header (`the_section_control_lives_in_the_info_panel_and_not_in_the_chat_header`), and the header's framed buttons are counted (`the_chat_header_has_no_archive_or_star_button`, 4 before Needs me removed two more). Not verified on macOS. Linked-chat header sharing the same chrome (#643, #651) is still open.
+
+## 2026-12-05 Message menu reorganised (#660) and Needs me as the one message-level mark (#661, #662, #664)
+Owner's sketch B: Reply, Forward, Quick Replies | Needs me, Star | React… | Select, Copy text, Translate locally… | More… (Message info, Reload earlier messages, Copy message ID, Hide in Solmu). The emoji row and the Reactions entry are gone (the reaction chord stays). Reply later, Read later and Save for later are one mark, Needs me, and it belongs to a message: a chat holding a saved message counts as Needs me (no data migration, the saved list already holds per-message marks); the message menu entry is "Needs me" / "Clear Needs me"; the header's Read later and Reply later buttons, the Ctrl+U / Ctrl+I shortcuts (and their native Chat menu items) and the chat row's "Deal with later" item are removed. A chat that already carries an older chat-level mark still offers "Clear deal with later". Every PR went tests first with the red run confirmed on CI. #660 needed five existing menu tests, two context-dock tests and the what's-new tour updated. The new label "Needs me" (and "Clear Needs me") await catalog extraction. Not verified on macOS: the native menu change in macos.rs (two lines removed) and how the new menu looks.
+
+## 2026-12-05 Reaction grid: backdrop and Option+digit (#655, #657)
+The 3x3 grid now sits on a panel (about 85 percent opaque) so it reads over another bubble; its chords moved from Ctrl/Cmd+digit to Option/Alt+digit because the grid opens by hover and one hand is on the pointer (the old chord also closed the menu when the composer took the modifier). Tests: backdrop alpha and coverage, and `grid_keys_are_option_plus_digit_and_nothing_else`. #655's test left the textures delta uncleared and panicked on that first; fixed with `textures_delta.clear()`. Not verified on macOS: typing Option+digit symbols into the composer while the grid is open (#646).
+
+## 2026-12-05 Send Later queue order (#658) and Drafts icon spacing (#656)
+Send Later: upcoming items first, missed and failed in their own "Needs a decision" group, sent history not listed. The dialog's fixed height and viewport shape (#647) are still open. Drafts icon: inset from the pill edge and no dead space before the attach icon when there is no count; the old send-button inset test bound was relaxed from 6 to 10 points and the second assertion rewritten glyph-to-glyph (both disclosed in the PR).
+
+## 2026-12-05 The reaction target's outline follows the bubble's tail (#652, #663)
+The outline round a bubble targeted by the reaction grid was a plain rounded rectangle; it is now a closed path built from the bubble's silhouette (`widgets::bubble_outline_points`), tail included, for incoming, outgoing, tailless and avatar-aligned tails. The tail side and tip are kept in the hover snapshot. The red CI run showed the leftmost outline point at the bubble edge (no tail) on the test's own assertion. A unit test for the avatar-aligned tail was added with the fix, not before it. Not verified on macOS; before/after demo screenshots are still owed.
+
+## 2026-12-05 Two-tier composer
+The composer is two rows in one rounded field: the text field takes the whole width on top; every control sits in a row beneath it (Drafts, Attach, emoji on the left; More, schedule count, Send options, Send or record on the right), as tall as a one-line field, so the tools keep their place as the draft grows. Layout only: no shortcut, menu or behaviour changed. Controls reused as they were: `draft_button` (icon with count), `schedule_button` (clock with count, opens the Send Later queue), `send_later::button` (the clock that opens the presets). The sketch's Send split button with a caret menu is NOT built: the existing Send options clock and its presets menu stand in for it, and view-once stays its own toggle. Edit mode shows only Save edit (Esc still cancels; no Cancel button was added). Tests first: the red CI run failed only on the three new layout tests. Existing tests updated deliberately because they asserted the one-row geometry: `the_composers_text_follows_the_emoji_button_closely` (replaced by the field-above-tools test), `composer_controls_share_the_fields_vertical_centre` (replaced by the tool-row tests), `the_composers_text_centres_on_its_controls_at_every_scale` (the ink now centres in the field row), the send-inset test (top inset check dropped; the tool row owns the top) and the view-once caption test (the caption is above the toggle, not beside it). `COMPOSER_TEXT_GAP` is removed. Not verified on macOS.
+
+## 2026-12-05 No stubs in the thread view; no stubs at the ends of a drawn line (#670)
+Resting reply and source stubs now wait in the reply frame and are painted by `reply_threads::finish`, once it knows which pairs a hover line joins. The thread view (full-bleed and the modal's list underneath) paints none, and the stubs at both ends of a drawn line (the parent's source stub and the reply's stub, solid piece and dots) are left out in the same frame the line appears. An earlier attempt that hid them from the previous frame's state used `request_discard`; egui delivers input events only in a frame's first pass, so the discarded pass lost Cmd+Enter in `refined_tail_clicks_and_keyboard_jump_to_each_exact_original`. Not done here: the parent-end chain icon and the "Load original message" case. Not verified on macOS by hand, no before/after screenshots yet (hover state is not reachable from `--demo-shot`).
+
+## 2026-12-05 Option alone no longer closes the reaction grid (#671)
+Owner report (macOS): the 3x3 reaction grid could not be used, because pressing Option dismissed it (#646). egui-winit reports a lone modifier press as a key event (`AltLeft`, `SuperLeft`, ...) next to `ModifiersChanged`; with the composer focused, `hover_grid_keyboard` ended the grid on any pressed key that was not a grid chord, and the command branch did the same for a lone Cmd or Ctrl press. Lone modifier keys (`hover_actions::is_modifier_key`) no longer count as the key that ends the grid; the digit still ends it and still reacts. Test-first: two tests (left and right Option) were red on the CI run. Not verified on macOS.
+
+## 2026-12-05 Parent-end chain icon; load an unloaded original from the reply chain (#673)
+Owner decisions after #670. (1) While a hover line is drawn, the parent end carries the same chain icon as the reply end (same glyph, size and ink), level with the source stub, with a short solid piece to the bubble edge; the line now starts beyond the icon (`reply_tail::PARENT_ICON_REACH`). The icon sits inside the existing source-stub target, so it keeps that target's tooltip ("Open thread · known loaded replies only") and its click opens the thread. (2) A reply with no loaded parent (`reply_threads::Original`: `Unloaded`, `Loading`, `Unavailable`, derived from the conversation's `complete` and `loading_older`, or from the original being hidden or revoked) now draws, on hover, a straight line up from its chain icon to the viewport edge, solid then fading out over the last 120 pt (`fade_up`); the same line is drawn when the parent is loaded but off screen. The reply's stub gives way to it. The chain icon's tooltip and accessible label read "Load original message" (Unloaded, Loading) or "Original message not available" (Unavailable). A plain click on an Unloaded one sends the new `Action::LoadOriginal`, which marks the conversation as loading and sends `Command::LoadUntil` (the same backend paging `OpenMessage` and `ScrollTo` use), without jumping or changing the view; a click while loading, or when unavailable, asks nothing. Cmd/Ctrl-click still jumps as before. Limits: only a quote in the reply's own chat is handled (cross-chat quotes keep the old behaviour); when loading ends without the original, the state is read from `complete`, so a failed request that leaves `complete` false offers the load again. Tests first, in `src/demo.rs` (4 tests); the fixture for the unloaded cases was corrected in the fix commit (short window so the transcript is not at its top, which otherwise auto-loads older pages and sets `Loading`; candidate chosen after the original is removed). Not verified by eye: no before/after screenshots, because the hover line is not reachable from `--demo-shot`; not verified on macOS.
+
+## 2026-12-05 Composer: Send split button with a caret menu (#672)
+Follow-up to the two-tier composer (#669), owner-approved sketch v2. The Send options clock beside Send is now a caret (chevron) on the Send button; its menu offers Send now, Send later (clock icon, "Send later - N scheduled" when something is queued), the existing 1-4 presets and Save as draft. Menu rows for Send now and Save as draft are reached by pointer or Tab; the 1-4 keys, arrows and Cmd/Ctrl+Shift+Enter keep their old meaning. Right-click or long-press on Send still schedules, and the clock with the scheduled count stays beside Send (the owner confirmed the duplicate is fine); it now shows while there is text too, not only when the field is empty. Removed: `send_later::queue_mode` (nothing used it any more) and the standalone clock-with-presets button (the caret replaces it). Kept: the view-once toggle, because the menu is hidden while media is pending, so the menu does not replace it. Editing a sent message now shows Cancel beside Save (Esc still cancels; new Stop::CancelEdit between SendLater and Send). Drafts already is a quiet icon with a small count and no text chip, so it is unchanged. Tests first: four new tests in demo.rs were red on their own assertions on the CI run. Existing test changed: `empty_composer_uses_queue_but_drafts_keep_scheduling` became `empty_composer_offers_no_send_options_but_drafts_keep_scheduling` (queue_mode is gone). Two send_later unit tests only had their `button(...)` call updated for the new signature. Not verified on macOS.
+
+## 2026-12-05 Contact info on one grid, far less text (#675)
+Owner-approved sketch v3. One 8 px unit: 16 px gutters (panel margin 14 to 16), 8 px between tiles and rows, 16 px between sections, rows 40 px. Hero: 104 px picture with a pencil badge (label "Customize avatar") instead of the pill; the name is edited in place with a pencil ("Edit name"; Enter or leaving the field saves, Esc cancels, the chat menu's Rename... still opens it ready to type) and the Display name field and its sentence are gone, the local-name-only note is the tooltip; a small "N linked chats" sub line. Message, Mute, Favorite, Archive are four equal tiles, Favorite lit when on; a group (no Message) splits the row three ways; Rename/Add to contacts and Copy number, offered to phone contacts, follow as 40 px rows. Section is a label over a row that opens the same picker. Linked chats: label with an info icon whose tooltip holds the explanations; the row shows network icons (default for new messages ringed) and an "N chats" expander; expanded it lists the chats, the default picker, Add chats and Unlink (two equal buttons) and the picker. Nothing was removed functionally. The media row is 40 px. Tests first in `demo::info_grid_tests`: the first push filtered out the panel's own nodes (red for the wrong reason), the second fixed that and failed on the layout itself; the old section-control test now expects the "Section" label and no "Section: name" chip. Not verified: macOS rendering, narrow overlay mode and other locales (longer tile labels truncate), keyboard Tab order across the new tiles (stops kept in order, the new pencils and info icon have none), screen-reader wording. The translation template is untouched; new strings: Customize avatar, Edit name, Section, Linked chats, About linked chats, N chat(s), Add chats, Link person..., default for new messages, tile labels. The two explanation tooltips are still plain literals as before.
+## 2026-12-06 Connector tests no longer depend on the wall clock
+`a_drawn_connector_leaves_no_dots_at_either_end` and `a_drawn_connector_shows_a_chain_icon_at_the_parent_end_too` started failing on main after 00:00 UTC (green at 23:45, red at 00:37 on the same code). Cause: the sample group's messages are timestamped relative to now (last line 25 min ago, 7 min apart), so within roughly the first 45 minutes after local midnight they straddle two days and a day separator sits mid-list. The list then needs a fourth frame to settle (first message top 135, 95, 49, then 92 px) while a single leading separator settles at once, and the tests read bubble rects after three frames, so the expected stub positions were 43 px (one separator) above where the stubs were painted. Both tests now run on a fixed clock (14:00 UTC, 6 Dec 2026, `connector_clock`, built on `util::fixed_clock`). Evidence, same code, clock pinned: 14:00 UTC pass, 23:30 UTC pass, 00:39 UTC fail with `left: 0 right: 8`. No product change. Not touched: the multi-frame settling itself when a separator sits mid-list.

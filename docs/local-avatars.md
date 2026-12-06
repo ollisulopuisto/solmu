@@ -1,6 +1,7 @@
 # Local avatars
 
-Open Contact info or Group info, then choose **Customize avatar…**.
+Open Contact info or Group info, then choose the pencil badge on the picture
+(**Customize avatar**).
 Choose a local image, or use up to three letters/numbers and a colour. The
 editor previews the result. Save applies it to all of this identity's avatar
 surfaces in Solmu, including favourites and the compact sidebar. Cancel or

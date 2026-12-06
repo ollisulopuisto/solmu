@@ -15,6 +15,11 @@ this is the whole scheme. Older releases (`v0.24.21` and before) keep their numb
 
 ## Unreleased
 
+- Contact info on one grid with far less text: a pencil badge on the picture replaces the Customize avatar button; the local name is edited in place (the Display name field is gone, the tooltip says it changes nothing for other people); Message, Mute, Favorite and Archive are four equal tiles; Section is a labelled row; Linked chats show network icons (the default for new messages ringed) with an N chats expander for the chats, the default picker, Add chats and Unlink, and an info icon carries the explanations.
+- Sidebar groupings are called "sections" everywhere: Assign section, New section, Delete section, Collapse all sections, and the shortcuts, so the menu matches the "Section: Work" control and the "Group by section" switch. "Group" now means only a WhatsApp group chat.
+- Message action grid: holding Ctrl or Cmd no longer closes it, so the Ctrl+Cmd+digit shortcuts work.
+- Drafts icon: when the only draft is the autosaved last one, draw no count (the icon stays).
+
 ## 26.11.18
 
 - Attach given reactions to the bubble's lower-right edge as quiet same-tone chips ringed with the chat background; your own reaction keeps a tinted chip, and long rows wrap without covering the next message.

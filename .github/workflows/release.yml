@@ -99,7 +99,12 @@ jobs:
         shell: bash
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          test "$GITHUB_REF_NAME" = "v$version"
+          # A trial tag `v<version>-rc.N` is allowed so the release job can be
+          # exercised before the real tag; any other suffix is refused.
+          case "$GITHUB_REF_NAME" in
+            "v$version" | "v$version"-rc.[0-9]*) ;;
+            *) exit 1 ;;
+          esac
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -148,6 +153,15 @@ jobs:
           if [ "${{ runner.os }}" = "Linux" ]; then
             # Desktop integration for package builds and hand-installs.
             cp --parents packaging/applications/zapfast.desktop packaging/icons/zapfast.svg contrib/omarchy/zapfast.json.tpl contrib/omarchy/zapfast-theme "dist/$name/"
+            # The Send Later scheduler, as its own versioned asset for a
+            # host-side updater. It must report the tag's version before it
+            # is attested, so a wrong or broken binary stops the release.
+            scheduler="dist/solmu-scheduler-${GITHUB_REF_NAME}-${{ matrix.target }}"
+            cp "target/${{ matrix.target }}/release/solmu-scheduler" "$scheduler"
+            # The binary reports the Cargo version, which a trial tag extends.
+            expected="${GITHUB_REF_NAME#v}"
+            expected="${expected%%-rc.*}"
+            test "$("$scheduler" --version)" = "solmu-scheduler $expected"
           fi
           cd dist
           if [ "${{ runner.os }}" = "Windows" ]; then
@@ -187,6 +201,7 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/*.msi
+            dist/solmu-scheduler-*
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
@@ -194,7 +209,29 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/*.msi
+            dist/solmu-scheduler-*
           if-no-files-found: error
+
+  # Manual builds only: the whole macOS window gallery and the About check run
+  # beside the DMG build and never delay it. A failure here is a regression to
+  # fix, not a reason to withhold the DMG. Tag releases get the same check from
+  # the CI test matrix on the exact release commit.
+  macos-gallery:
+    name: macOS gallery
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: mac-test-v1
+      - name: Build macOS demo
+        run: mbx build --locked --features demo
+      - name: macOS window gallery
+        timeout-minutes: 30
+        run: bash .github/scripts/macos-gallery.sh
 
   macos:
     name: macOS app

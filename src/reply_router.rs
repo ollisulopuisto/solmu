@@ -23,6 +23,8 @@ impl Box2 {
     }
 }
 const PAD: f32 = 7.0;
+/// How far below a source's top its stub (and so its line) sits.
+const STUB_DROP: f32 = 22.0;
 fn blocked(a: Point, b: Point, obstacles: &[Box2]) -> bool {
     obstacles.iter().any(|r| {
         if (a.x - b.x).abs() < 0.01 {
@@ -79,13 +81,14 @@ pub fn route_to_chain(
         x: (chain.l + chain.r) / 2.0,
         y: chain.t,
     };
-    let right = end.x >= (source.l + source.r) / 2.0;
+    // Always the right edge, level with the source's stub: the stub says
+    // "there are replies" there, and the line grows out of it.
     let start = Point {
-        x: if right { source.r } else { source.l },
-        y: (source.t + source.b) / 2.0,
+        x: source.r,
+        y: (source.t + STUB_DROP).min((source.t + source.b) / 2.0),
     };
     let a = Point {
-        x: start.x + if right { PAD + 1.0 } else { -PAD - 1.0 },
+        x: start.x + PAD + 1.0,
         y: start.y,
     };
     let b = Point {
@@ -235,6 +238,50 @@ mod tests {
         assert_eq!(*p.last().unwrap(), Point { x: 75., y: 264. });
         assert!(p.windows(2).all(|p| p[0].x == p[1].x || p[0].y == p[1].y));
         assert!(p.windows(2).all(|p| !blocked(p[0], p[1], &[target])));
+    }
+    #[test]
+    fn a_line_always_leaves_the_right_edge_even_when_both_ends_are_on_the_left() {
+        // Both bubbles on the left, the reply's chain at its left edge.
+        let source = r(70., 100., 320., 200.);
+        let target = r(70., 260., 320., 340.);
+        let chain = r(70., 224., 100., 254.);
+        let path = route_to_chain(source, target, chain, &[], view()).expect("a route");
+        assert_eq!(path[0].x, source.r, "leaves the source's right edge");
+        assert_eq!(path.last(), Some(&Point { x: 85., y: 224. }));
+        assert!(
+            path.windows(2)
+                .all(|p| p[0].x == p[1].x || p[0].y == p[1].y)
+        );
+        assert!(
+            path.windows(2)
+                .all(|p| !blocked(p[0], p[1], &[source, target]))
+        );
+    }
+    #[test]
+    fn a_right_side_parent_with_a_left_side_reply_also_leaves_its_right_edge() {
+        let source = r(350., 20., 600., 90.);
+        let target = r(90., 300., 400., 410.);
+        let chain = r(60., 264., 90., 294.);
+        let path = route_to_chain(source, target, chain, &[], view()).expect("a route");
+        assert_eq!(path[0].x, source.r);
+    }
+    #[test]
+    fn the_line_starts_level_with_the_stub_not_at_the_middle() {
+        // Level with the stub: 22 px below the top, or the middle of a short bubble.
+        let tall = r(70., 100., 320., 300.);
+        let short = r(70., 100., 320., 130.);
+        let target = r(70., 400., 320., 480.);
+        let chain = r(70., 364., 100., 394.);
+        let from_tall = route_to_chain(tall, target, chain, &[], view()).unwrap();
+        let from_short = route_to_chain(short, target, chain, &[], view()).unwrap();
+        assert_eq!(from_tall[0], Point { x: tall.r, y: 122. });
+        assert_eq!(
+            from_short[0],
+            Point {
+                x: short.r,
+                y: 115.
+            }
+        );
     }
     #[test]
     fn tight_reply_stack_can_reach_the_chain_without_extra_approach_space() {

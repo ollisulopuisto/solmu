@@ -13,6 +13,10 @@ def workflow(name):
     return (ROOT / '.github' / 'workflows' / name).read_text()
 
 
+def gallery_script():
+    return (ROOT / '.github' / 'scripts' / 'macos-gallery.sh').read_text()
+
+
 def run_block(text, marker):
     block = text.split(marker, 1)[1]
     lines = []
@@ -26,10 +30,15 @@ def run_block(text, marker):
 class WorkflowTests(unittest.TestCase):
     def test_baseline_mode_skips_only_gallery_and_keeps_startup_and_about(self):
         text = workflow('ci.yml')
-        self.assertEqual(text.count('if [ "$scenes" = baseline ]; then scenes=""; fi'), 2)
-        self.assertEqual(text.count('python3 .github/scripts/ci-scope.py --gallery'), 2)
-        self.assertNotIn("all_scenes='", text)
-        self.assertEqual(text.count('--demo-shot-delay 8000'), 6)
+        script_text = gallery_script()
+        # The gallery and About check live once, in the shared script.
+        self.assertEqual(script_text.count('if [ "$scenes" = baseline ]; then scenes=""; fi'), 1)
+        self.assertEqual(script_text.count('python3 .github/scripts/ci-scope.py --gallery'), 1)
+        self.assertNotIn("all_scenes='", text + script_text)
+        # Startup launch in the PR gate and the test matrix; gallery launch
+        # and About launch in the script.
+        self.assertEqual(text.count('--demo-shot-delay 8000'), 2)
+        self.assertEqual(script_text.count('--demo-shot-delay 8000'), 2)
         self.assertIn('[ "$REF_TYPE" = tag ]', text)
         for selected in ['full', 'baseline', 'refined-thread,dark']:
             script = 'scenes="all-one all-two"; SELECTED_SCENES="$1"; if [ -n "$SELECTED_SCENES" ] && [ "$SELECTED_SCENES" != full ]; then scenes="$SELECTED_SCENES"; fi; if [ "$scenes" = baseline ]; then scenes=""; fi; for page in $scenes; do echo "$page"; done'
@@ -240,9 +249,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn('needs: [changes, portable, mac-test]', text)
         self.assertNotIn('needs.mac-test.result', text)
         self.assertEqual(text.count('save-on-pull-request: true'), 3)
-        self.assertEqual(text.count('SELECTED_SCENES: ${{ needs.changes.outputs.scenes }}'), 2)
-        self.assertEqual(text.count("printf '%s\\n' $scenes | xargs -n1 -P2 bash -c"), 2)
-        self.assertIn('"$SELECTED_SCENES" != full', text)
+        # Only the test matrix passes the selected scenes now; the PR gate
+        # runs no gallery.
+        self.assertEqual(text.count('SELECTED_SCENES: ${{ needs.changes.outputs.scenes }}'), 1)
+        self.assertEqual(gallery_script().count("printf '%s\\n' $scenes | xargs -n1 -P4 bash -c"), 1)
+        self.assertIn('"$SELECTED_SCENES" != full', gallery_script())
         self.assertIn('!cancelled() && !failure()', text)
 
     def test_macos_leg_gates_pull_requests_and_keeps_tag_coverage(self):
@@ -259,6 +270,120 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("vars.FAST_BEEPER_UPLOAD_ARTIFACTS == 'true'", text)
         self.assertIn('cancel-in-progress: true', workflow('flatpak.yml'))
         self.assertIn("upload-artifact: ${{ vars.FAST_BEEPER_UPLOAD_ARTIFACTS == 'true' }}", workflow('flatpak.yml'))
+
+
+    def test_linux_tag_releases_publish_an_attested_scheduler_binary(self):
+        text = workflow('release.yml')
+        package = text.split('      - name: Package\n', 1)[1].split('name: Windows Installer package', 1)[0]
+        attest = text.split('name: Attest release packages', 1)[1].split('uses: actions/upload-artifact', 1)[0]
+        upload = text.split('          name: ${{ matrix.target }}\n', 1)[1].split('if-no-files-found', 1)[0]
+        # Existing packages keep their attestation and upload.
+        self.assertIn('dist/*.tar.gz', attest)
+        self.assertIn('dist/*.tar.gz', upload)
+        # The scheduler is a separate, versioned, per-target Linux asset...
+        self.assertIn('solmu-scheduler-${GITHUB_REF_NAME}-${{ matrix.target }}', package)
+        self.assertIn('release/solmu-scheduler', package)
+        # ...attested like the packages, and uploaded with them.
+        self.assertIn('dist/solmu-scheduler-*', attest)
+        self.assertIn('dist/solmu-scheduler-*', upload)
+        # A broken or mislabelled binary stops the release: it must answer
+        # --version with the tag's version before it is attested.
+        self.assertIn('--version', package)
+        self.assertIn('${GITHUB_REF_NAME#v}', package)
+
+    def test_release_candidate_tags_pass_the_version_checks(self):
+        text = workflow('release.yml')
+        check = run_block(text, '      - name: Check release version\n        shell: bash\n        run: |\n')
+        lines = [line.strip() for line in text.splitlines()]
+        start = lines.index('expected="${GITHUB_REF_NAME#v}"')
+        end = next(i for i in range(start, len(lines)) if lines[i].startswith('test "$("$scheduler" --version)"'))
+        expect = '\n'.join(lines[start:end + 1])
+        # The scheduler's --version always prints the Cargo version; a
+        # candidate tag must still be accepted against it.
+        with tempfile.TemporaryDirectory() as work:
+            Path(work, 'Cargo.toml').write_text('[package]\nversion = "26.11.18"\n')
+            fake = Path(work, 'scheduler')
+            fake.write_text('#!/bin/sh\necho "solmu-scheduler 26.11.18"\n')
+            fake.chmod(0o755)
+
+            def passes(script, tag):
+                env = dict(os.environ, GITHUB_REF_NAME=tag)
+                body = f'scheduler=./scheduler\n{script}\n'
+                return subprocess.run(['bash', '-eu', '-c', body], cwd=work, env=env,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+            for name, script in [('Cargo version check', check), ('scheduler version check', expect)]:
+                with self.subTest(name):
+                    # Positive control: the exact release tag is accepted.
+                    self.assertTrue(passes(script, 'v26.11.18'), 'the plain release tag must pass')
+                    self.assertTrue(passes(script, 'v26.11.18-rc.1'), 'a release candidate must pass')
+                    self.assertTrue(passes(script, 'v26.11.18-rc.12'))
+                    # Anything else is still refused.
+                    for bad in ['v26.11.19', 'v26.11.19-rc.1', 'v26.11.18-beta.1', 'v26.11.18-rc', 'v26.11.18rc.1', 'v26.11.18-']:
+                        self.assertFalse(passes(script, bad), f'{bad} must be refused')
+
+    def test_screenshot_gallery_runs_four_launches_at_a_time(self):
+        text = workflow('ci.yml')
+        # The one shared gallery loop. Each launch waits 8 seconds, so the
+        # width sets the gallery's time.
+        script_text = gallery_script()
+        self.assertEqual(script_text.count('xargs -n1 -P4 bash -c'), 1, 'gallery launches four at a time')
+        self.assertNotIn('xargs -n1 -P2 bash -c', text + script_text)
+        self.assertEqual(text.count('xargs'), 0, 'no inline gallery loop is left in ci.yml')
+        # Positive control: the loop is still found by its launch line.
+        self.assertEqual(script_text.count('--demo-shot-delay 8000'), 2)
+
+    def test_main_pushes_are_not_cancelled_before_they_save_the_build_cache(self):
+        text = workflow('ci.yml')
+        line = next(l.strip() for l in text.splitlines() if l.strip().startswith('cancel-in-progress:'))
+        # Positive control: the line is the concurrency setting, not another key.
+        self.assertIn('ci-${{ github.workflow }}', text.split('cancel-in-progress:', 1)[0].rsplit('concurrency:', 1)[1])
+        # A push to main saves the cache that pull requests restore. A later
+        # push must not cancel it first, or the cache is never written and
+        # every pull request builds cold.
+        self.assertIn('github.event_name', line, f'cancellation must depend on the event: {line}')
+        self.assertIn("'push'", line, f'pushes must not be cancelled: {line}')
+
+    def test_gallery_runs_nightly_and_beside_the_dmg_build_not_on_every_pull_request(self):
+        ci = workflow('ci.yml')
+        release = workflow('release.yml')
+        script = ROOT / '.github' / 'scripts' / 'macos-gallery.sh'
+        # One shared script holds the 97-scene gallery and the About check.
+        self.assertTrue(script.exists(), 'the gallery must live in .github/scripts/macos-gallery.sh')
+        body = script.read_text()
+        for needle in ['ci-scope.py --gallery', 'xargs -n1', 'about-review']:
+            self.assertIn(needle, body)
+
+        def job_block(text, name):
+            marker = f'\n  {name}:\n'
+            self.assertIn(marker, text, f'job {name} must exist')
+            lines = []
+            for line in text.split(marker, 1)[1].splitlines():
+                if line and not line.startswith('   '):
+                    break
+                lines.append(line)
+            return '\n'.join(lines)
+
+        # The pull-request gate keeps the tests, the demo build and one launch.
+        gate = job_block(ci, 'mac-test')
+        for needle in ['xargs', '--gallery', 'about-review', 'macos-gallery.sh']:
+            self.assertNotIn(needle, gate, f'the PR gate must not run the gallery ({needle})')
+        self.assertIn('Build macOS demo', gate)
+        self.assertIn('--demo-shot "$RUNNER_TEMP/solmu-content.png"', gate)
+        # Tags, merge queues and manual full runs keep the whole gallery.
+        matrix = job_block(ci, 'test')
+        self.assertIn('bash .github/scripts/macos-gallery.sh', matrix)
+        # Nightly on main.
+        nightly = job_block(ci, 'mac-gallery')
+        self.assertIn("github.event_name == 'schedule'", nightly)
+        self.assertIn('runs-on: macos-latest', nightly)
+        self.assertIn('bash .github/scripts/macos-gallery.sh', nightly)
+        # Beside the DMG build, without delaying it.
+        beside = job_block(release, 'macos-gallery')
+        self.assertIn("github.event_name == 'workflow_dispatch'", beside)
+        self.assertIn('runs-on: macos-latest', beside)
+        self.assertIn('bash .github/scripts/macos-gallery.sh', beside)
+        self.assertNotIn('macos-gallery', job_block(release, 'macos'), 'the DMG must not wait for the gallery')
 
 
 if __name__ == '__main__':

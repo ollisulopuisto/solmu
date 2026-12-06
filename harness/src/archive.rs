@@ -30,6 +30,8 @@ impl Archive {
     pub fn write_draft_state(&self,_:&str,_:&str,_:&str,_:&str,_:i64)->Result<(),String>{Err("archive stub".into())}
 
     pub fn open_drafts(path: &std::path::Path) -> Result<Self, String> { Self::open(path) }
+    pub fn apply_snapshot_command(&self, _: &str, _: crate::backend::Command) -> Result<(), String> { Err("archive stub".into()) }
+    pub fn startup_snapshot_event(&self, _: &str, _: i64) -> Option<crate::backend::Event> { None }
     pub fn open(_: &std::path::Path) -> Result<Self, String> { Err("OS-keyring archive unavailable in adapter-only harness".into()) }
     pub fn drafts(&self) -> Result<Vec<(String,String)>, String> { Err("archive stub".into()) }
     pub fn set_draft(&self, _: &str, _: &str, _: i64) -> Result<(),String> { Err("archive stub".into()) }
