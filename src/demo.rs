@@ -28439,6 +28439,10 @@ mod long_chat_tests {
             list(&ctx) > before + 50.0,
             "a swipe over the list scrolls it"
         );
+        // The open chat's row has scrolled away: its pinned row takes its
+        // place above the list once the glide ends, and the list shifts by
+        // the pin's height to keep its rows where they are. Wait for that.
+        settle(&mut app);
 
         // Up the messages, then over the list with the fingers still down.
         let list_before = list(&ctx);
