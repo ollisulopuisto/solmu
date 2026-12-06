@@ -3394,6 +3394,11 @@ pub enum Action {
     SetChatFilter(ChatFilter),
     /// Picks the chat list's mode (All, Unread or Needs me).
     SetListMode(ListMode),
+    /// The pinned open-chat row was clicked: show the chat in the list. When
+    /// the list as filtered does not hold it, the list switches to the
+    /// unfiltered Recent tab (or the Archived view for an archived chat);
+    /// then the row is scrolled into view and highlighted for a moment.
+    ShowOpenChatInList,
     /// Cmd+G: the current list mode switches between sections and one
     /// flat list. The choice is remembered per mode.
     ToggleListLayout,
