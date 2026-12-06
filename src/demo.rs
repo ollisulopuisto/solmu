@@ -24829,8 +24829,8 @@ mod tests {
     }
 
     /// A reply whose original is not loaded still draws its line on hover:
-    /// straight up from the chain icon to the edge of the view, fading out,
-    /// with no dotted stub left at the reply.
+    /// up from the chain icon to the edge of the view, fading out, with no
+    /// dotted stub left at the reply.
     #[test]
     fn an_unloaded_original_fades_the_line_out_at_the_viewport_edge() {
         let mut t = Unloaded::new();
@@ -24844,6 +24844,7 @@ mod tests {
             })
             .unwrap();
         let reply_stub = crate::ui::reply_tail::reply_stub(body, false);
+        let rest = connector_pieces(&frame_labels(&mut t.app, &t.ctx, Vec::new()).0);
         let mut shapes = Vec::new();
         for i in 0..4 {
             let events = if i == 0 {
@@ -24853,34 +24854,23 @@ mod tests {
             };
             shapes = frame_labels(&mut t.app, &t.ctx, events).0;
         }
-        // (y, alpha, top of the clip it is drawn in) of the line's ends.
-        fn walk(shape: &egui::Shape, clip: f32, x: f32, below: f32, out: &mut Vec<(f32, u8, f32)>) {
-            match shape {
-                egui::Shape::LineSegment { points, stroke }
-                    if points
-                        .iter()
-                        .all(|p| (p.x - x).abs() < 1.0 && p.y <= below + 1.0)
-                        && (points[0].distance(points[1]) - 8.0).abs() > 0.01 =>
-                {
-                    for p in points {
-                        out.push((p.y, stroke.color.a(), clip));
-                    }
-                }
-                egui::Shape::Vec(shapes) => {
-                    shapes.iter().for_each(|s| walk(s, clip, x, below, out))
-                }
-                _ => {}
-            }
-        }
+        // (y, alpha, top of the clip) of the ends of the line's pieces at or
+        // above the chain icon: the line climbs the free gutter, which is
+        // straight up only when nothing is in the way.
+        let clip_top = shapes
+            .iter()
+            .map(|clipped| clipped.clip_rect.top())
+            .fold(f32::INFINITY, f32::min);
         let mut ends = Vec::new();
-        for clipped in &shapes {
-            walk(
-                &clipped.shape,
-                clipped.clip_rect.top(),
-                chain.center().x,
-                chain.top(),
-                &mut ends,
-            );
+        for (points, alpha) in connector_pieces(&shapes) {
+            if rest.iter().any(|old| old.0 == points)
+                || points.iter().any(|p| p.y > chain.top() + 1.0)
+            {
+                continue;
+            }
+            for p in points {
+                ends.push((p.y, alpha, clip_top));
+            }
         }
         assert!(
             !ends.is_empty(),
@@ -24999,7 +24989,7 @@ mod tests {
             let ctx = egui::Context::default();
             app.attach(&ctx);
             let size = egui::vec2(width, 1600.0);
-            for _ in 0..3 {
+            for _ in 0..8 {
                 frame_box(&mut app, &ctx, size, Vec::new());
             }
             let chat = app.open_chat.clone().unwrap();

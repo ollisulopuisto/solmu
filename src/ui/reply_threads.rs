@@ -842,26 +842,41 @@ pub fn open_for_message(ctx: &egui::Context, message: &Message) {
 /// Length over which a line to an unseen parent fades out at the edge.
 const FADE: f32 = 120.0;
 
-/// A straight line from `from` up to `edge`, solid at first and fading to
-/// nothing over its last stretch.
-fn fade_up(painter: &egui::Painter, from: egui::Pos2, edge: f32, color: egui::Color32) {
-    let stroke = |factor: f32| egui::Stroke::new(1.8, color.gamma_multiply(factor));
-    let solid = (from.y - edge - FADE).max(0.0);
-    let mut y = from.y;
-    if solid > 0.0 {
-        painter.line_segment([from, egui::pos2(from.x, from.y - solid)], stroke(1.0));
-        y -= solid;
+/// A line along `points` that is solid at first and fades to nothing over
+/// its last stretch (at most `FADE` long, and never more than the second
+/// half of a short line).
+fn fade_path(painter: &egui::Painter, points: &[egui::Pos2], color: egui::Color32) {
+    let total: f32 = points.windows(2).map(|p| p[0].distance(p[1])).sum();
+    let fade = FADE.min(total / 2.0);
+    let solid = total - fade;
+    let mut walked = 0.0;
+    for pair in points.windows(2) {
+        let len = pair[0].distance(pair[1]);
+        let steps = (len / 10.0).ceil().max(1.0) as usize;
+        for step in 0..steps {
+            let near = pair[0].lerp(pair[1], step as f32 / steps as f32);
+            let far = pair[0].lerp(pair[1], (step + 1) as f32 / steps as f32);
+            let reached = walked + len * (step + 1) as f32 / steps as f32;
+            let factor = if reached <= solid {
+                1.0
+            } else {
+                (1.0 - (reached - solid) / fade).max(0.0)
+            };
+            painter.line_segment(
+                [near, far],
+                egui::Stroke::new(1.8, color.gamma_multiply(factor)),
+            );
+        }
+        walked += len;
     }
-    let fade = y - edge;
-    let steps = 12;
-    for step in 0..steps {
-        let near = y - fade * step as f32 / steps as f32;
-        let far = y - fade * (step + 1) as f32 / steps as f32;
-        let factor = 1.0 - (step + 1) as f32 / steps as f32;
-        painter.line_segment(
-            [egui::pos2(from.x, near), egui::pos2(from.x, far)],
-            stroke(factor),
-        );
+}
+
+fn box2(r: &egui::Rect) -> crate::reply_router::Box2 {
+    crate::reply_router::Box2 {
+        l: r.left(),
+        t: r.top(),
+        r: r.right(),
+        b: r.bottom(),
     }
 }
 
@@ -908,12 +923,7 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         if !a.intersects(ui.clip_rect()) || !b.intersects(ui.clip_rect()) {
             continue;
         }
-        let rect = |r: &egui::Rect| crate::reply_router::Box2 {
-            l: r.left(),
-            t: r.top(),
-            r: r.right(),
-            b: r.bottom(),
-        };
+        let rect = box2;
         let obstacles: Vec<_> = f
             .rects
             .iter()
@@ -984,6 +994,19 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
             })
             .unwrap_or(color);
         super::reply_tail::paint_parent_icon(ui.painter(), *a, ink, color);
+        // The reply end: the chain icon and the solid piece down to the
+        // bubble. Over the icon itself the bubble has painted them already.
+        if !(f.hover.as_ref() == Some(child) && !f.hover_source && !f.hover_body) {
+            let lines = ui.ctx().data(|data| {
+                data.get_temp::<Vec<[egui::Pos2; 2]>>(
+                    super::conversation::bubble_id(&child.chat, &child.id).with("connector-end"),
+                )
+            });
+            for line in lines.into_iter().flatten() {
+                ui.painter().line_segment(line, stroke);
+            }
+            super::reply_tail::paint_chain_in(ui.painter(), *chain, ink);
+        }
     }
     // A reply hovered while its parent is not loaded or not in view: the
     // line runs straight up to the edge of the view and fades out.
@@ -1003,8 +1026,20 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
                     )
                 })
                 .unwrap_or(color);
-            fade_up(ui.painter(), chain.center_top(), clip.top(), color);
-            drawn.1.push(hover);
+            // Up the free gutter, never across another bubble.
+            let obstacles: Vec<_> = f
+                .rects
+                .iter()
+                .filter(|(key, _)| *key != hover)
+                .map(|(_, r)| box2(r))
+                .collect();
+            if let Some(path) =
+                crate::reply_router::route_to_edge(box2(chain), &obstacles, box2(&clip))
+            {
+                let path: Vec<_> = path.iter().map(|p| egui::pos2(p.x, p.y)).collect();
+                fade_path(ui.painter(), &path, color);
+                drawn.1.push(hover);
+            }
         }
     }
     // The resting stubs: every one except the ends of a line just drawn.

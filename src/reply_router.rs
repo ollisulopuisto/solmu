@@ -87,8 +87,11 @@ pub fn route_to_chain(
         x: source.r,
         y: (source.t + STUB_DROP).min((source.t + source.b) / 2.0),
     };
+    // A source in the right-hand column leaves only a narrow margin to its
+    // right: the first corridor then runs just inside the viewport instead
+    // of giving up, or nothing would be drawn from such a source at all.
     let a = Point {
-        x: start.x + PAD + 1.0,
+        x: (start.x + PAD + 1.0).min(viewport.r - 2.0).max(start.x),
         y: start.y,
     };
     let b = Point {
@@ -101,12 +104,72 @@ pub fn route_to_chain(
     {
         return None;
     }
+    // The box the line must keep clear of ends a padding short of its first
+    // corridor, which a narrow margin may have squeezed against the edge.
+    let source = Box2 {
+        r: source.r.min(a.x - PAD - 1.0),
+        ..source
+    };
     route_ports(source, target, others, viewport, start, end, a, b).or_else(|| {
         // A nearby bubble may leave room for the chain but not for the
         // extra eight-pixel approach above it. End at the same visible
         // chain port rather than silently dropping an otherwise safe route.
         route_ports(source, target, others, viewport, start, end, a, end)
     })
+}
+
+/// Clearance kept between the line up to the edge and the bubbles it passes.
+const EDGE_PAD: f32 = 6.0;
+
+/// A line from the top of a reply's chain icon up to the top of the view that
+/// touches no other bubble: straight up when that is clear, otherwise a short
+/// step sideways and up the nearest free column (the gutter beside the
+/// bubbles). When no column is free it climbs only as far as the first bubble
+/// in its way, and `None` means not even a few points are free. The result
+/// starts at the chain and ends at the top of the view or just below the
+/// bubble that stops it.
+pub fn route_to_edge(chain: Box2, others: &[Box2], viewport: Box2) -> Option<Vec<Point>> {
+    let end = Point {
+        x: (chain.l + chain.r) / 2.0,
+        y: chain.t,
+    };
+    let top = viewport.t;
+    if end.y - top < 4.0 || end.x < viewport.l || end.x > viewport.r {
+        return None;
+    }
+    let obs: Vec<_> = others
+        .iter()
+        .copied()
+        .map(|r| r.inflate(EDGE_PAD))
+        .collect();
+    let level = Point {
+        x: end.x,
+        y: end.y - 2.0,
+    };
+    let mut columns = vec![end.x, viewport.l + 2.0, viewport.r - 2.0];
+    for r in &obs {
+        columns.extend([r.l - 1.0, r.r + 1.0]);
+    }
+    columns.retain(|x| *x >= viewport.l && *x <= viewport.r);
+    columns.sort_by(|a, b| (a - end.x).abs().total_cmp(&(b - end.x).abs()));
+    for x in columns {
+        let mut path = vec![end];
+        if (x - end.x).abs() > 0.01 {
+            path.extend([level, Point { x, y: level.y }]);
+        }
+        path.push(Point { x, y: top });
+        if path.windows(2).all(|s| !blocked(s[0], s[1], &obs)) {
+            path.dedup();
+            return Some(path);
+        }
+    }
+    // No free column: climb to the first bubble above and stop there.
+    let stop = obs
+        .iter()
+        .filter(|r| end.x > r.l && end.x < r.r && r.t < end.y)
+        .map(|r| r.b)
+        .fold(top, f32::max);
+    (end.y - stop >= 4.0).then(|| vec![end, Point { x: end.x, y: stop }])
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -310,6 +373,50 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn a_source_in_the_right_margin_still_routes_down_to_its_reply() {
+        // The parent-end icon leaves only 4 px before the edge of the view.
+        let source = r(1000., 200., 1176., 260.);
+        let target = r(414., 500., 700., 560.);
+        let chain = r(414., 464., 444., 494.);
+        let path = route_to_chain(source, target, chain, &[], r(0., 0., 1180., 800.))
+            .expect("a route through the margin");
+        assert_eq!(path.last(), Some(&Point { x: 429., y: 464. }));
+        assert!(path.iter().all(|p| p.x <= 1180.));
+    }
+
+    #[test]
+    fn the_line_to_the_edge_goes_up_the_gutter_past_bubbles() {
+        let chain = r(414., 500., 444., 530.);
+        let above = r(414., 300., 760., 400.);
+        let path = route_to_edge(chain, &[above], view()).expect("a gutter");
+        assert_eq!(path[0], Point { x: 429., y: 500. });
+        assert_eq!(path.last().unwrap().y, 0.);
+        assert!(
+            path.windows(2)
+                .all(|p| p[0].x == p[1].x || p[0].y == p[1].y)
+        );
+        assert!(path.windows(2).all(|p| !blocked(p[0], p[1], &[above])));
+    }
+
+    #[test]
+    fn the_line_to_the_edge_is_straight_when_nothing_is_in_the_way() {
+        let path = route_to_edge(r(414., 500., 444., 530.), &[], view()).unwrap();
+        assert_eq!(
+            path,
+            vec![Point { x: 429., y: 500. }, Point { x: 429., y: 0. }]
+        );
+    }
+
+    #[test]
+    fn with_no_free_column_the_line_stops_below_the_bubble_in_its_way() {
+        let wall = r(0., 300., 800., 400.);
+        let path = route_to_edge(r(414., 500., 444., 530.), &[wall], view()).unwrap();
+        assert!(path.iter().all(|p| p.y >= wall.b));
+        assert!(path.windows(2).all(|p| !blocked(p[0], p[1], &[wall])));
+        assert!(route_to_edge(r(414., 402., 444., 432.), &[wall], view()).is_none());
     }
 
     #[test]
