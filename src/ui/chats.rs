@@ -1997,7 +1997,13 @@ fn pin_applies(app: &App) -> bool {
         || app.show_starred
         || app.show_saved
         || !app.search.trim().is_empty())
-        && app.open_chat.is_some()
+        // A locked chat is listed as "Unavailable chat" until the folder is
+        // unlocked; its name must not show on a row of its own either.
+        && app
+            .open_chat
+            .as_ref()
+            .and_then(|id| app.chat(id))
+            .is_some_and(|chat| !chat.locked)
 }
 
 /// What the list pane showed last frame about the open chat's row: whether
@@ -5744,6 +5750,29 @@ mod context_menu_key_tests {
         assert!(row.top() >= 0.0 && row.bottom() <= 600.0, "{row:?}");
         assert!(!pinned, "the pin is released once the row shows");
         assert_eq!(app.open_chat.as_deref(), Some(ids[0].as_str()));
+    }
+
+    #[test]
+    fn a_locked_open_chat_is_never_pinned_with_its_name() {
+        let (_clock, _directory, mut app, ids, ctx) = pin_fixture(10);
+        let name = app.chat_title(&app.chats[0].clone());
+        app.chats[0].locked = true;
+        for _ in 0..4 {
+            assert!(
+                !pin_frame(&mut app, &ctx, vec![]),
+                "the locked chat's name stays off the pinned row"
+            );
+        }
+        let texts = pane_texts(&mut app, &ctx);
+        assert!(
+            !texts.iter().any(|text| text.contains(&name)),
+            "{name:?} was painted: {texts:?}"
+        );
+        // Positive control: unlocked and archived (not listed), it is pinned.
+        app.chats[0].locked = false;
+        app.chats[0].archived = true;
+        assert!(pin_frame(&mut app, &ctx, vec![]));
+        let _ = &ids;
     }
 
     #[test]
