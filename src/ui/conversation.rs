@@ -827,6 +827,50 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                 if block.clicked() {
                     app.actions.push(Action::OpenInfo(chat.id.clone()));
                 }
+                // The favourite star sits beside the name.
+                if !chat.is_channel() {
+                    let y = if subtitle.is_empty() {
+                        text.center().y
+                    } else {
+                        text.top() + 10.0
+                    };
+                    let star_rect =
+                        Rect::from_center_size(pos2(text.right() + 16.0, y), vec2(24.0, 24.0));
+                    let label = if chat.favorite {
+                        crate::i18n::gettext(app.locale, "Remove from favorites")
+                    } else {
+                        crate::i18n::gettext(app.locale, "Add to favorites")
+                    };
+                    let star = ui
+                        .interact(
+                            star_rect,
+                            ui.id().with("chat-header-favorite"),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(label.as_ref());
+                    theme::paint_icon(
+                        ui,
+                        if chat.favorite {
+                            Icon::StarFill
+                        } else {
+                            Icon::Star
+                        },
+                        star_rect,
+                        16.0,
+                        if chat.favorite {
+                            palette.accent
+                        } else if star.hovered() {
+                            palette.text
+                        } else {
+                            palette.secondary
+                        },
+                    );
+                    if star.clicked() {
+                        app.actions
+                            .push(Action::SetFavorite(chat.id.clone(), !chat.favorite));
+                    }
+                }
                 // The item and the width that has to hold it are measured from
                 // the same localized label: a translation wider than the
                 // English one would otherwise be clipped.
@@ -948,7 +992,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             Action::OpenChatSearch
                         });
                     }
-                    chat_actions_toolbar(app, ui, chat);
+                    chat_actions_toolbar(app, ui, chat, false);
                     connection_status(app, ui, &[&chat.id]);
                     // A narrow window shows the list or the chat, not both;
                     // this is the way back to the list.
@@ -981,60 +1025,22 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
             });
             ui.ctx()
                 .data_mut(|data| data.insert_temp(header_row_id(), row.response.rect));
-            // Slim sub-row under the title: the chat's section, one click to
-            // move it (S2). The same quick list as the menu and the Info panel.
-            let label = super::flat_groups::section_chip_label(app, chat);
-            ui.horizontal(|ui| {
-                ui.add_space(room.left);
-                super::flat_groups::assign_menu_labeled(app, ui, chat, &label);
-            });
+            // The chat's section is the Info panel's control, not the
+            // header's: the header stays the chat's name.
         })
         .response
         .rect
 }
 
 /// Chat-level controls use the open chat's exact existing actions, not list selection.
-pub(crate) fn chat_actions_toolbar(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
+/// `with_star` keeps the favourite star among the buttons; the chat header
+/// puts it beside the name instead.
+pub(crate) fn chat_actions_toolbar(app: &mut App, ui: &mut egui::Ui, chat: &Chat, with_star: bool) {
     let palette = app.conversation_palette();
-    // Parent uses right-to-left layout: these appear read, reply, favorite,
-    // archive, search in the same header row, with no extra toolbar line.
-    let read = app.read_later_contains(chat);
-    let reply = app.reply_later_contains(chat);
-    let read_label = format!(
-        "{} ({})",
-        if read {
-            "Clear read later"
-        } else {
-            "Read later"
-        },
-        super::keys::label("Ctrl+U")
-    );
-    let reply_label = format!(
-        "{} ({})",
-        if reply {
-            "Clear reply later"
-        } else {
-            "Reply later"
-        },
-        super::keys::label("Ctrl+I")
-    );
-    if header_icon(
-        ui,
-        &palette,
-        Icon::Archive,
-        chat.archived,
-        if chat.archived {
-            "Unarchive"
-        } else {
-            "Archive"
-        },
-    )
-    .clicked()
-    {
-        app.actions
-            .push(Action::SetArchived(chat.id.clone(), !chat.archived));
-    }
-    if !chat.is_channel()
+    // Needs me is a mark on a message, so the header carries no chat-level
+    // read-later or reply-later button.
+    if with_star
+        && !chat.is_channel()
         && header_icon(
             ui,
             &palette,
@@ -1050,12 +1056,6 @@ pub(crate) fn chat_actions_toolbar(app: &mut App, ui: &mut egui::Ui, chat: &Chat
     {
         app.actions
             .push(Action::SetFavorite(chat.id.clone(), !chat.favorite));
-    }
-    if header_icon(ui, &palette, Icon::QueueReply, reply, &reply_label).clicked() {
-        app.actions.push(Action::ToggleReplyLater(chat.id.clone()));
-    }
-    if header_icon(ui, &palette, Icon::QueueRead, read, &read_label).clicked() {
-        app.actions.push(Action::ToggleReadLater(chat.id.clone()));
     }
 }
 
@@ -1899,7 +1899,18 @@ pub(crate) fn composer_with_capabilities(
                 app.pending_view_once,
             );
             let view_once_width = if view_once { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
-            let schedule_kind = schedule_indicator(app, chat).filter(|_| super::send_later::queue_mode(app));
+            // Cancel sits beside Save while a sent message is edited.
+            let cancel_label = crate::i18n::gettext(app.locale, "Cancel").into_owned();
+            let cancel_width = if app.editing.is_some() {
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let text_width = ui.painter().layout_no_wrap(cancel_label.clone(), font, palette.text).size().x;
+                (text_width + 2.0 * ui.spacing().button_padding.x).max(72.0) + ui.spacing().item_spacing.x
+            } else { 0.0 };
+            // How many messages wait in this chat shows beside Send whatever
+            // the field holds, except while a sent message is edited.
+            let scheduled_here = schedule_indicator(app, chat);
+            let scheduled_count = scheduled_here.map_or(0, |(_, count)| count);
+            let schedule_kind = scheduled_here.filter(|_| app.editing.is_none());
             let schedule_width = if schedule_kind.is_some() { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
             // Send options sit against Send and exist only for a message that
             // could be sent: an empty field has nothing to delay. The first
@@ -1942,63 +1953,15 @@ pub(crate) fn composer_with_capabilities(
             let composer_overflows = measured_height > line_height * 6.0 + 0.5;
             let row_height = (text_height + 2.0 * field_margin).max(line);
             let pill = widgets::raised(ui, &palette, composer_pill(&palette), |ui| {
+            ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // The field takes the pill's whole width on its own row.
             ui.allocate_ui_with_layout(
                 vec2(ui.available_width(), row_height),
-                Layout::left_to_right(Align::Max),
+                Layout::left_to_right(Align::Min),
                 |ui| {
-                // The plus sits in the field's rounded left end, centred as
-                // the send button is in the right one.
-                ui.add_space((line / 2.0 - PLUS_EDGE / 2.0).max(0.0));
-                if app.editing.is_none() {
-                    if draft_button_visible(app, &chat.id) {
-                        last_line(ui, line, |ui| draft_button(app, ui, &chat.id));
-                    }
-                    if attachments {
-                    let tools = last_line(ui, line, |ui| theme::icon_button(
-                        ui,
-                        Icon::Paperclip,
-                        22.0,
-                        if app.composer_tools_open {
-                            palette.accent
-                        } else {
-                            palette.secondary
-                        },
-                        palette.text,
-                        &crate::i18n::gettext(app.locale, "Attach"),
-                    ))
-                    .tab_stop(Stop::Attach);
-                    composer_tools_menu(app, chat, &tools);
-                    // Plus and emoji sit close together, as a pair.
-                    ui.add_space(COMPOSER_PAIR_GAP - ui.spacing().item_spacing.x);
-                    }
-                    let smile = last_line(ui, line, |ui| theme::icon_button(
-                        ui,
-                        Icon::Smile,
-                        22.0,
-                        if app.picker.is_some() {
-                            palette.accent
-                        } else {
-                            palette.secondary
-                        },
-                        palette.text,
-                        if attachments { "Emoji, GIFs, and stickers" } else { "Emoji (text only)" },
-                    )).tab_stop(Stop::Emoji);
-                    app.picker_anchor = Some(smile.rect);
-                    if smile.clicked() {
-                        if app.composer_tools_open {
-                            app.actions.push(Action::SetComposerTools(false));
-                        }
-                        app.actions.push(Action::TogglePicker(PickerTab::Emoji));
-                    }
-                    // The text follows the pair as closely as the emoji
-                    // follows the plus (the field's own left margin included).
-                    ui.add_space(COMPOSER_TEXT_GAP - ui.spacing().item_spacing.x - 8.0);
-                }
-                // The send button closes the row, flush with the field's end.
-                let field_width =
-                    (ui.available_width() - button_width - SEND_BUTTON_GAP - view_once_width - schedule_width - extras_width - later_width - more_width - ui.spacing().item_spacing.x).max(0.0);
-
-                // The ink is centred on the controls, not the line box: the
+                let field_width = ui.available_width();
+                // The ink is centred on the field row, not the line box: the
                 // span from a capital's top to a descender's bottom sits as far
                 // from the field's top as from its bottom. Inter's box leaves
                 // more room above the capitals than below the descenders, and
@@ -2006,7 +1969,7 @@ pub(crate) fn composer_with_capabilities(
                 // centre in it. Measured at this scale, snapped to a pixel.
                 let ink_middle = ink_middle(ui, line_height);
                 let top = fastframe_text::snap_to_pixels(
-                    row_height - line / 2.0 - (text_height - line_height) - ink_middle,
+                    line / 2.0 - ink_middle,
                     ui.ctx().pixels_per_point(),
                 )
                 .max(0.0);
@@ -2014,13 +1977,13 @@ pub(crate) fn composer_with_capabilities(
                 Frame::new()
                     .fill(Color32::TRANSPARENT)
                     .inner_margin(Margin {
-                        left: 8,
-                        right: 8,
+                        left: 12,
+                        right: 12,
                         top: 0,
                         bottom: 0,
                     })
                     .show(ui, |ui| {
-                        ui.set_width((field_width - 16.0).max(0.0));
+                        ui.set_width((field_width - 24.0).max(0.0));
                         ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         ui.add_space(top);
@@ -2239,6 +2202,71 @@ pub(crate) fn composer_with_capabilities(
                         ui.add_space(bottom);
                         });
                     });
+                },
+            );
+            // Every control sits in a row beneath it, as tall as a one-line
+            // field, so the controls keep their place as the draft grows.
+            let tools_row = ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), line),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                // The plus sits in the field's rounded left end, centred as
+                // the send button is in the right one.
+                ui.add_space((line / 2.0 - PLUS_EDGE / 2.0).max(0.0));
+                if app.editing.is_none() {
+                    if draft_button_visible(app, &chat.id) {
+                        // The icon keeps its own inset from the pill's end.
+                        ui.add_space(DRAFT_ICON_INSET);
+                        last_line(ui, line, |ui| draft_button(app, ui, &chat.id));
+                    }
+                    if attachments {
+                    let tools = last_line(ui, line, |ui| theme::icon_button(
+                        ui,
+                        Icon::Paperclip,
+                        22.0,
+                        if app.composer_tools_open {
+                            palette.accent
+                        } else {
+                            palette.secondary
+                        },
+                        palette.text,
+                        &crate::i18n::gettext(app.locale, "Attach"),
+                    ))
+                    .tab_stop(Stop::Attach);
+                    composer_tools_menu(app, chat, &tools);
+                    // Plus and emoji sit close together, as a pair.
+                    ui.add_space(COMPOSER_PAIR_GAP - ui.spacing().item_spacing.x);
+                    }
+                    let smile = last_line(ui, line, |ui| theme::icon_button(
+                        ui,
+                        Icon::Smile,
+                        22.0,
+                        if app.picker.is_some() {
+                            palette.accent
+                        } else {
+                            palette.secondary
+                        },
+                        palette.text,
+                        if attachments { "Emoji, GIFs, and stickers" } else { "Emoji (text only)" },
+                    )).tab_stop(Stop::Emoji);
+                    app.picker_anchor = Some(smile.rect);
+                    if smile.clicked() {
+                        if app.composer_tools_open {
+                            app.actions.push(Action::SetComposerTools(false));
+                        }
+                        app.actions.push(Action::TogglePicker(PickerTab::Emoji));
+                    }
+                }
+                // Send and its companions close the row, flush with its end.
+                let right_width = button_width
+                    + SEND_BUTTON_GAP
+                    + view_once_width
+                    + cancel_width
+                    + schedule_width
+                    + extras_width
+                    + later_width
+                    + more_width;
+                ui.add_space((ui.available_width() - right_width).max(0.0));
                 if more_visible {
                     let more = last_line(ui, line, |ui| theme::icon_button(
                         ui,
@@ -2269,7 +2297,22 @@ pub(crate) fn composer_with_capabilities(
                     app.actions.push(Action::ShowDialog(Dialog::ScheduledList));
                 }
                 if app.editing.is_none() {
-                    last_line(ui, line, |ui| super::send_later::button(app, ui, chat, schedule_key));
+                    match last_line(ui, line, |ui| super::send_later::button(app, ui, chat, schedule_key, scheduled_count)) {
+                        super::send_later::Pick::SendNow => send_click = true,
+                        super::send_later::Pick::SaveDraft => save_composer_draft(app, &chat.id),
+                        super::send_later::Pick::Nothing => {}
+                    }
+                } else if last_line(ui, line, |ui| {
+                    ui.add_sized(
+                        vec2(cancel_width - ui.spacing().item_spacing.x, line - 2.0 * SEND_BUTTON_GAP),
+                        egui::Button::new(cancel_label.as_str()),
+                    )
+                })
+                .tab_stop(Stop::CancelEdit)
+                .clicked()
+                {
+                    app.actions.push(Action::CancelEdit);
+                    app.focus_composer = true;
                 }
                 let ready = !app.composer.trim().is_empty()
                     || !app.pending.is_empty()
@@ -2325,9 +2368,11 @@ pub(crate) fn composer_with_capabilities(
                     }
                     ui.add_space(SEND_BUTTON_GAP);
                 });
-            },
-                    );
-                });
+                },
+            );
+            ui.ctx().data_mut(|data| data.insert_temp(composer_tools_id(), tools_row.response.rect));
+            });
+            });
             theme::focus_outline(ui, id, pill.response.rect, f32::from(COMPOSER_RADIUS));
             ui.ctx()
                 .data_mut(|data| data.insert_temp(composer_pill_id(), pill.response.rect));
@@ -2416,11 +2461,6 @@ const SEND_BUTTON_GAP: f32 = 3.0;
 /// 22-point icon by six points a side, so this leaves eight between the
 /// icons, a pair.
 const COMPOSER_PAIR_GAP: f32 = -4.0;
-/// From the emoji button's edge to the text. The plus's glyph leaves more of
-/// its box empty than the round emoji's, so this is wider than the pair's
-/// gap: at it, the text starts as far from the emoji's ink as the emoji
-/// starts from the plus's.
-pub(crate) const COMPOSER_TEXT_GAP: f32 = 6.0;
 /// Width of the plus button: its 22-point icon and `icon_button`'s padding.
 const PLUS_EDGE: f32 = 34.0;
 
@@ -2428,6 +2468,11 @@ const PLUS_EDGE: f32 = 34.0;
 /// layout tests.
 pub(crate) fn composer_text_id() -> egui::Id {
     egui::Id::new("composer-text-rect")
+}
+
+/// Where the composer's row of tools was drawn, for layout tests.
+pub(crate) fn composer_tools_id() -> egui::Id {
+    egui::Id::new("composer-tools-row")
 }
 
 /// Where the composer's rounded field was drawn, for layout tests.
@@ -2764,6 +2809,8 @@ pub(crate) fn draft_button_id(chat: &str) -> egui::Id {
 pub(crate) fn draft_row_id(chat: &str, draft: u64) -> egui::Id {
     egui::Id::new(("composer-drafts-row", chat, draft))
 }
+/// Room between the pill's rounded end and the Drafts icon.
+const DRAFT_ICON_INSET: f32 = 4.0;
 fn draft_button(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     let palette = app.conversation_palette();
     let open = app.draft_states.get(chat).is_some_and(|s| s.shelf_open);
@@ -2782,7 +2829,10 @@ fn draft_button(app: &mut App, ui: &mut egui::Ui, chat: &str) {
             } else {
                 palette.secondary
             };
-            let (rect, response) = ui.allocate_exact_size(vec2(42.0, 28.0), Sense::click());
+            // The count's room is reserved only when a count is drawn;
+            // without one the button ends with its icon.
+            let width = if count > 0 { 42.0 } else { 24.0 };
+            let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
             theme::paint_icon(
                 ui,
                 Icon::Copy,
@@ -5315,6 +5365,10 @@ struct HoverSnapshot {
     geometry: super::hover_actions::Geometry,
     bounds: Rect,
     bubble_rect: Rect,
+    /// Which side the bubble's tail points to, and where an avatar-aligned
+    /// tail's tip sits, for the outline round the target.
+    tail: Option<widgets::Side>,
+    tail_tip_y: Option<f32>,
     palette: Palette,
     locale: crate::i18n::Locale,
     quick: Vec<String>,
@@ -5422,6 +5476,12 @@ fn finish_hover_grid(ctx: &egui::Context, actions: &mut Vec<Action>) {
     }
     if rendered {
         let outline = snapshot.bubble_rect.expand(2.0);
+        let silhouette = widgets::bubble_outline_points(
+            &snapshot.palette,
+            snapshot.bubble_rect.expand(1.0),
+            snapshot.tail,
+            snapshot.tail_tip_y,
+        );
         let stroke = Stroke::new(
             2.0,
             theme::readable_on(
@@ -5447,12 +5507,9 @@ fn finish_hover_grid(ctx: &egui::Context, actions: &mut Vec<Action>) {
             .collect();
         let painter = ctx.layer_painter(hover_actions::target_outline_layer(snapshot.bubble_id));
         for piece in outline_clip_pieces(snapshot.bounds, outline, &chips) {
-            painter.with_clip_rect(piece).rect_stroke(
-                outline,
-                10.0,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
+            painter
+                .with_clip_rect(piece)
+                .add(egui::Shape::closed_line(silhouette.clone(), stroke));
         }
     }
     let before = actions.len();
@@ -5647,8 +5704,8 @@ pub(crate) fn hover_grid_keyboard(app: &mut App, ctx: &egui::Context) -> bool {
                         | egui::Event::Paste(_)
                         | egui::Event::Copy
                         | egui::Event::Cut
-                        | egui::Event::Key { pressed: true, .. }
-                )
+                ) || matches!(event, egui::Event::Key { key, pressed: true, .. }
+                        if !super::hover_actions::is_modifier_key(*key))
             })
         })
     {
@@ -5671,11 +5728,9 @@ pub(crate) fn hover_grid_keyboard(app: &mut App, ctx: &egui::Context) -> bool {
             || i.events.iter().any(|e| {
                 matches!(
                     e,
-                    egui::Event::Copy
-                        | egui::Event::Cut
-                        | egui::Event::Paste(_)
-                        | egui::Event::Key { pressed: true, .. }
-                )
+                    egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)
+                ) || matches!(e, egui::Event::Key { key, pressed: true, .. }
+                        if !super::hover_actions::is_modifier_key(*key))
             })
     });
     if native_command && !grid_chord && command_acts {
@@ -6223,6 +6278,13 @@ fn grouped_hover_actions(
         geometry: g,
         bounds,
         bubble_rect: bubble.rect,
+        tail: ui
+            .ctx()
+            .data(|d| d.get_temp::<Option<widgets::Side>>(bubble.id.with("tail")))
+            .flatten(),
+        tail_tip_y: ui
+            .ctx()
+            .data(|d| d.get_temp::<f32>(bubble.id.with("avatar-tail-y"))),
         palette: view.palette,
         locale: view.locale,
         quick: quick.iter().map(|emoji| (*emoji).to_owned()).collect(),
@@ -7780,6 +7842,8 @@ fn bubble_frame(
         } else {
             widgets::Side::Left
         });
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(bubble_id.with("tail"), tail));
     let mut tiles: Vec<(Rect, String)> = Vec::new();
     let mut margin = bubble_margin(&palette, message, false);
     ui.ctx().data_mut(|d| {
@@ -8831,6 +8895,18 @@ fn quoted_sender_name(view: &View<'_>, quoted: &crate::model::Quoted, you: &str)
     }
 }
 
+/// The colour of a reply or source stub: the bubble it leaves, so a
+/// network-tinted bubble keeps its tint, nudged toward the text colour only
+/// when the bubble is too close to the chat background to be seen.
+fn stub_ink(view: &View<'_>, from_me: bool) -> Color32 {
+    let fill = if from_me {
+        view.palette.bubble_out
+    } else {
+        view.palette.bubble_in
+    };
+    theme::readable_on(view.chat_background, fill, view.palette.text, 1.6)
+}
+
 /// An exact loaded source, not a reply count or a promise about unloaded history.
 fn source_reply_chip(
     ui: &mut egui::Ui,
@@ -8846,10 +8922,11 @@ fn source_reply_chip(
         view.palette.text,
         3.0,
     );
+    let stub = stub_ink(view, message.from_me);
     let mut anchor = body;
     anchor.max.y = body.bottom().max(bottom);
     let rect = super::reply_tail::source_chain_geometry(anchor);
-    super::reply_tail::paint_source_stub(ui.painter(), body, badge);
+    super::reply_threads::source_stub(ui, message, body, stub);
     let id = bubble_id(&message.chat, &message.id);
     ui.ctx().data_mut(|d| {
         d.insert_temp(id.with("source-quote"), rect);
@@ -8871,13 +8948,31 @@ fn source_reply_chip(
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_ref())
     });
+    // The stub on the right edge is a target of its own: hovering it draws the
+    // lines to the replies, clicking it opens the thread.
+    let stub_rect = super::reply_tail::source_stub_target(body);
+    let stub = super::reply_tail::interact(ui, stub_rect, id.with("source-stub-open-thread"))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label.as_ref());
+    stub.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_ref())
+    });
+    let pass = ui.ctx().cumulative_pass_nr();
+    let stub_focused = stub.has_focus();
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(id.with("source-stub"), stub_rect);
+        d.insert_temp(id.with("source-stub-pass"), pass);
+        d.insert_temp(id.with("source-stub-focus"), stub_focused);
+    });
+    theme::reveal_focus(&stub);
+    theme::focus_outline(ui, stub.id, stub_rect, 6.0);
     if response.hovered() || response.has_focus() {
         // The chip, with its chain and chevron, appears only on hover or focus.
         super::reply_tail::paint_source(ui.painter(), anchor, badge, view.palette.on_accent);
     }
     theme::reveal_focus(&response);
     theme::focus_outline(ui, response.id, rect, 6.0);
-    if response.clicked() {
+    if response.clicked() || stub.clicked() {
         super::reply_threads::open_for_message(ui.ctx(), message);
     }
 }
@@ -8919,6 +9014,9 @@ fn quote_chip(
         })
     };
     let ink = theme::readable_on(fill, ink, palette.text, 3.0);
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(bubble_id(&message.chat, &message.id).with("chain-ink"), ink)
+    });
     let in_thread = super::reply_threads::active(ui.ctx()) && in_thread_pass();
     if in_thread {
         // The thread has no chain glyph, connector or reserved slot. Its
@@ -8927,18 +9025,24 @@ fn quote_chip(
         return;
     }
     if quoted.is_some() {
-        // The stub carries the quoted sender's colour, like the link icon does.
-        super::reply_tail::paint_resting_stub(
-            ui.painter(),
-            body,
-            message.from_me,
-            ink.gamma_multiply(0.85),
-        );
+        // The stub is the bubble's own tail: it leaves in the bubble's colour.
+        super::reply_threads::reply_stub(ui, message, body, stub_ink(view, message.from_me));
     }
     ui.ctx().data_mut(|data| {
         data.insert_temp(bubble_id(&view.chat.id, &message.id).with("quote"), rect);
     });
-    let hint = if let Some(quoted) = quoted {
+    let original = quoted.and_then(|_| super::reply_threads::original(ui.ctx(), message));
+    let hint = if let Some(original) = original {
+        use super::reply_threads::Original;
+        crate::i18n::gettext(
+            view.locale,
+            match original {
+                Original::Unloaded | Original::Loading => "Load original message",
+                Original::Unavailable => "Original message not available",
+            },
+        )
+        .into_owned()
+    } else if let Some(quoted) = quoted {
         let sender = quoted_sender_name(view, quoted, &crate::i18n::gettext(view.locale, "You"));
         crate::i18n::gettext(
             view.locale,
@@ -9011,6 +9115,19 @@ fn quote_chip(
         let source_jump = modified_keyboard_jump
             || ui
                 .input(|i| i.modifiers.command || (!cfg!(target_os = "macos") && i.modifiers.ctrl));
+        if !source_jump && let Some(original) = original {
+            // The original is not here: a click loads it, once, and says
+            // nothing further when history holds no more.
+            if original == super::reply_threads::Original::Unloaded
+                && let Some(quoted) = quoted
+            {
+                actions.push(Action::LoadOriginal {
+                    chat: message.chat.clone(),
+                    id: quoted.id.clone(),
+                });
+            }
+            return;
+        }
         if !source_jump || quoted.is_none() {
             super::reply_threads::open_for_message(ui.ctx(), message);
             return;
@@ -9859,15 +9976,16 @@ pub(crate) fn menu_width(
 fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
     use crate::i18n::gettext;
     [
-        gettext(locale, "Reactions"),
+        gettext(locale, "React…"),
+        gettext(locale, "More…"),
         gettext(locale, "Reply"),
         gettext(locale, "Reply privately"),
         gettext(locale, "Quick Replies"),
         gettext(locale, "Star"),
         gettext(locale, "Unstar"),
         gettext(locale, "Forward"),
-        gettext(locale, "Save for later"),
-        gettext(locale, "Remove from Saved"),
+        gettext(locale, "Needs me"),
+        gettext(locale, "Clear Needs me"),
         gettext(locale, "Open in the viewer"),
         gettext(locale, "Transcription language…"),
         gettext(locale, "Playback speed 1x"),
@@ -10363,111 +10481,6 @@ fn context_menu(
 ) {
     let palette = view.palette;
     let chat = &view.chat.id;
-    let mine = own_reaction(message);
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), 34.0),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for emoji in quick_reactions(message, view.reaction_emoji, view.pinned_reactions) {
-                let chosen = mine == Some(emoji);
-                let line = widgets::line(ui, emoji, theme::regular(20.0), palette.text, 40.0, 1);
-                let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-                theme::focus_outline(ui, response.id, rect, 17.0);
-                if chosen {
-                    ui.painter()
-                        .circle_filled(rect.center(), 17.0, palette.surface_active);
-                    ui.painter().circle_stroke(
-                        rect.center(),
-                        16.0,
-                        Stroke::new(1.5, palette.accent),
-                    );
-                } else if response.hovered() {
-                    ui.painter()
-                        .circle_filled(rect.center(), 17.0, palette.surface_hover);
-                }
-                line.paint(ui, rect.center() - line.size() / 2.0, palette.text);
-                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                let response = if chosen {
-                    response.on_hover_text(
-                        crate::i18n::gettext(view.locale, "Remove your reaction").into_owned(),
-                    )
-                } else {
-                    response
-                };
-                if response.clicked() {
-                    // Selecting our current reaction removes it.
-                    actions.push(Action::React {
-                        chat: chat.clone(),
-                        message: message.id.clone(),
-                        emoji: reaction_choice(mine, emoji),
-                    });
-                    ui.close();
-                }
-            }
-            let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-            theme::focus_outline(ui, response.id, rect, 17.0);
-            if ui.is_rect_visible(rect) {
-                let hovered = response.hovered();
-                ui.painter().circle_filled(
-                    rect.center(),
-                    17.0,
-                    if hovered {
-                        palette.surface_hover
-                    } else {
-                        palette.surface
-                    },
-                );
-                ui.painter()
-                    .circle_stroke(rect.center(), 16.0, Stroke::new(1.0, palette.outline));
-                theme::paint_icon(ui, Icon::Plus, rect, 16.0, palette.secondary);
-            }
-            if response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(
-                    crate::i18n::gettext(view.locale, "React with any emoji").into_owned(),
-                )
-                .clicked()
-            {
-                actions.push(Action::OpenReactionPicker {
-                    chat: chat.clone(),
-                    message: message.id.clone(),
-                    beside_menu: true,
-                    from_thread: in_thread_pass(),
-                });
-            }
-        },
-    );
-    if !message.from_me
-        && !matches!(message.content, Content::Revoked | Content::Call { .. })
-        && matches!(origin, MenuOrigin::Chat)
-    {
-        for (templates, label, icon, binding) in [
-            (false, "Reactions", Icon::Smile, "message-react-menu"),
-            (
-                true,
-                "Quick Replies",
-                Icon::MessageCircle,
-                "message-template-menu",
-            ),
-        ] {
-            if widgets::menu_item_bound(
-                ui,
-                &palette,
-                Some(icon),
-                &crate::i18n::gettext(view.locale, label),
-                binding,
-            ) {
-                actions.push(Action::OpenMessageKeyMenu {
-                    chat: chat.clone(),
-                    message: message.id.clone(),
-                    templates,
-                });
-                ui.close();
-            }
-        }
-    }
-    widgets::menu_separator(ui, &palette);
     if !matches!(message.content, Content::Revoked)
         && widgets::menu_item_bound(
             ui,
@@ -10501,6 +10514,40 @@ fn context_menu(
             message: message.id.clone(),
         });
     }
+    if crate::app::can_select(&message.content)
+        && widgets::menu_item_bound(
+            ui,
+            &palette,
+            Some(Icon::Forward),
+            &crate::i18n::gettext(view.locale, "Forward"),
+            "forward-message",
+        )
+    {
+        actions.push(Action::ShowDialog(Dialog::Forward {
+            chat: chat.clone(),
+            messages: vec![message.id.clone()],
+        }));
+    }
+    // Choosing a quick reply on someone else's message opens the keyboard
+    // menu on it.
+    if !message.from_me
+        && !matches!(message.content, Content::Revoked | Content::Call { .. })
+        && matches!(origin, MenuOrigin::Chat)
+        && widgets::menu_item_bound(
+            ui,
+            &palette,
+            Some(Icon::MessageCircle),
+            &crate::i18n::gettext(view.locale, "Quick Replies"),
+            "message-template-menu",
+        )
+    {
+        actions.push(Action::OpenMessageKeyMenu {
+            chat: chat.clone(),
+            message: message.id.clone(),
+            templates: true,
+        });
+        ui.close();
+    }
     // Choosing a quick reply sends it now, quoting this exact message.
     // It never borrows or consumes an unrelated composer draft.
     if !matches!(message.content, Content::Revoked)
@@ -10530,6 +10577,32 @@ fn context_menu(
                 }
             }
         });
+    }
+    widgets::menu_separator(ui, &palette);
+    let saved = view.saved.is_some_and(|ids| ids.contains(&message.id));
+    let saved_label = if saved {
+        crate::i18n::gettext(view.locale, "Clear Needs me")
+    } else {
+        crate::i18n::gettext(view.locale, "Needs me")
+    };
+    // A local bookmark: the message stays put, nothing is starred or pinned
+    // on the account, and saving never marks the chat read.
+    if !matches!(message.content, Content::Revoked)
+        && view.saved.is_some()
+        && widgets::menu_item_bound(
+            ui,
+            &palette,
+            Some(Icon::Bookmark),
+            &saved_label,
+            "message-save",
+        )
+    {
+        actions.push(Action::SetSaved {
+            chat: chat.clone(),
+            message: message.id.clone(),
+            saved: !saved,
+        });
+        ui.close();
     }
     let starred = view.starred.is_some_and(|ids| ids.contains(&message.id));
     let star_label = if starred {
@@ -10563,42 +10636,21 @@ fn context_menu(
             pinned: !pinned,
         });
     }
-    if crate::app::can_select(&message.content)
-        && widgets::menu_item_bound(
-            ui,
-            &palette,
-            Some(Icon::Forward),
-            &crate::i18n::gettext(view.locale, "Forward"),
-            "forward-message",
-        )
-    {
-        actions.push(Action::ShowDialog(Dialog::Forward {
-            chat: chat.clone(),
-            messages: vec![message.id.clone()],
-        }));
-    }
-    let saved = view.saved.is_some_and(|ids| ids.contains(&message.id));
-    let saved_label = if saved {
-        crate::i18n::gettext(view.locale, "Remove from Saved")
-    } else {
-        crate::i18n::gettext(view.locale, "Save for later")
-    };
-    // A local bookmark: the message stays put, nothing is starred or pinned
-    // on the account, and saving never marks the chat read.
+    widgets::menu_separator(ui, &palette);
+    // The full picker; the quick six react from the hover bar and the grid.
     if !matches!(message.content, Content::Revoked)
-        && view.saved.is_some()
-        && widgets::menu_item_bound(
+        && widgets::menu_item(
             ui,
             &palette,
-            Some(Icon::Bookmark),
-            &saved_label,
-            "message-save",
+            Some(Icon::Smile),
+            &crate::i18n::gettext(view.locale, "React…"),
         )
     {
-        actions.push(Action::SetSaved {
+        actions.push(Action::OpenReactionPicker {
             chat: chat.clone(),
             message: message.id.clone(),
-            saved: !saved,
+            beside_menu: true,
+            from_thread: in_thread_pass(),
         });
         ui.close();
     }
@@ -10708,18 +10760,6 @@ fn context_menu(
         && widgets::menu_item(ui, &palette, Some(Icon::Copy), "Translate locally...")
     {
         actions.push(Action::TranslateLocally(text.clone()));
-    }
-    if widgets::menu_item(
-        ui,
-        &palette,
-        Some(Icon::EyeOff),
-        &crate::i18n::gettext(view.locale, "Hide in Solmu"),
-    ) {
-        actions.push(Action::SetMessageHidden {
-            chat: chat.clone(),
-            message: message.id.clone(),
-            hidden: true,
-        });
     }
     let age = view.now - message.timestamp;
     let can_edit =
@@ -10866,43 +10906,75 @@ fn context_menu(
     {
         speed_menu_row(ui, view, message, actions);
     }
+    // The Reactions entry is gone, but its chord still opens the reaction
+    // keys on this menu's message, not on the latest one.
+    if !message.from_me
+        && !matches!(message.content, Content::Revoked | Content::Call { .. })
+        && matches!(origin, MenuOrigin::Chat)
+        && super::keys::shortcut("message-react-menu")
+            .keys
+            .iter()
+            .any(|(modifiers, key)| super::keys::take_exact(ui.ctx(), *modifiers, *key))
+    {
+        actions.push(Action::OpenMessageKeyMenu {
+            chat: chat.clone(),
+            message: message.id.clone(),
+            templates: false,
+        });
+        ui.close();
+    }
+    // The rare entries wait in More.
     widgets::menu_separator(ui, &palette);
-    // The menu holds actions only. Sent, delivery, and read times, per member
-    // in a group, live in "Message info".
-    if has_message_info(message)
-        && widgets::menu_item(
+    let info_label = crate::i18n::gettext(view.locale, "Message info");
+    let reload_label = crate::i18n::gettext(view.locale, "Reload earlier messages");
+    let id_label = crate::i18n::gettext(view.locale, "Copy message ID");
+    let hide_label = crate::i18n::gettext(view.locale, "Hide in Solmu");
+    let more_label = crate::i18n::gettext(view.locale, "More…");
+    let rare = [
+        info_label.as_ref(),
+        reload_label.as_ref(),
+        id_label.as_ref(),
+        hide_label.as_ref(),
+    ];
+    widgets::submenu(ui, &palette, Icon::Ellipsis, &more_label, &rare, |ui| {
+        // The menu holds actions only. Sent, delivery, and read times, per
+        // member in a group, live in "Message info".
+        if has_message_info(message)
+            && widgets::menu_item(ui, &palette, Some(Icon::Info), info_label.as_ref())
+        {
+            actions.push(Action::ShowDialog(Dialog::MessageInfo {
+                chat: chat.clone(),
+                message: message.id.clone(),
+            }));
+            ui.close();
+        }
+        if widgets::menu_item_enabled(
             ui,
             &palette,
-            Some(Icon::Info),
-            &crate::i18n::gettext(view.locale, "Message info"),
-        )
-    {
-        actions.push(Action::ShowDialog(Dialog::MessageInfo {
-            chat: chat.clone(),
-            message: message.id.clone(),
-        }));
-    }
-    if widgets::menu_item_enabled(
-        ui,
-        &palette,
-        Some(Icon::Refresh),
-        &crate::i18n::gettext(view.locale, "Reload earlier messages"),
-        view.connected && !matches!(message.status, Delivery::Pending | Delivery::Failed),
-    ) {
-        actions.push(Action::ReloadHistory {
-            chat: chat.clone(),
-            message: message.id.clone(),
-        });
-    }
-    // The id helps when looking a message up for a bug report.
-    if widgets::menu_item(
-        ui,
-        &palette,
-        Some(Icon::Copy),
-        &crate::i18n::gettext(view.locale, "Copy message ID"),
-    ) {
-        actions.push(Action::CopyText(message.id.clone()));
-    }
+            Some(Icon::Refresh),
+            reload_label.as_ref(),
+            view.connected && !matches!(message.status, Delivery::Pending | Delivery::Failed),
+        ) {
+            actions.push(Action::ReloadHistory {
+                chat: chat.clone(),
+                message: message.id.clone(),
+            });
+            ui.close();
+        }
+        // The id helps when looking a message up for a bug report.
+        if widgets::menu_item(ui, &palette, Some(Icon::Copy), id_label.as_ref()) {
+            actions.push(Action::CopyText(message.id.clone()));
+            ui.close();
+        }
+        if widgets::menu_item(ui, &palette, Some(Icon::EyeOff), hide_label.as_ref()) {
+            actions.push(Action::SetMessageHidden {
+                chat: chat.clone(),
+                message: message.id.clone(),
+                hidden: true,
+            });
+            ui.close();
+        }
+    });
 }
 
 fn mentions_of(view: &View<'_>, message: &Message) -> Vec<markup::Mention> {
@@ -15642,9 +15714,7 @@ mod tests {
                             pressed: true,
                             repeat: false,
                             modifiers: egui::Modifiers {
-                                ctrl: true,
-                                mac_cmd: true,
-                                command: true,
+                                alt: true,
                                 ..egui::Modifiers::NONE
                             },
                         },
@@ -15696,6 +15766,117 @@ mod tests {
             );
         });
     }
+    /// egui-winit reports a lone modifier press as a key (`AltLeft`,
+    /// `SuperLeft`...) next to `ModifiersChanged`, so pressing Option to start
+    /// a chord must not count as a key that ends the grid, even while the
+    /// composer has focus.
+    fn lone_modifier_press_keeps_the_grid_open(modifier_key: Key, held: egui::Modifiers) {
+        with_still_view(|view| {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut app, _events) =
+                App::headless(crate::paths::AppDirs::under(dir.path()), Default::default());
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let id = egui::Id::new("lone-modifier-grid");
+            let editor = egui::Id::new("composer-text");
+            let mut text = String::new();
+            let message = crate::archive::tests::message(&view.chat.id, "lone-modifier", 0, false);
+            for step in 0..5 {
+                let events = match step {
+                    3 => vec![
+                        egui::Event::ModifiersChanged(held),
+                        egui::Event::Key {
+                            key: modifier_key,
+                            physical_key: Some(modifier_key),
+                            pressed: true,
+                            repeat: false,
+                            modifiers: held,
+                        },
+                    ],
+                    // Option+1 types the character the layout gives it.
+                    4 => vec![
+                        egui::Event::Key {
+                            key: Key::Num1,
+                            physical_key: Some(Key::Num1),
+                            pressed: true,
+                            repeat: false,
+                            modifiers: held,
+                        },
+                        egui::Event::Text("\u{a1}".into()),
+                    ],
+                    _ => vec![egui::Event::PointerMoved(pos2(120., 110.))],
+                };
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        time: Some(ctx.input(|input| input.time) + 0.2),
+                        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(640., 640.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        if step >= 3 {
+                            assert!(hover_grid_open(&ctx), "open at step {step} before keys");
+                            assert!(ctx.text_edit_focused());
+                            assert!(
+                                hover_grid_keyboard(&mut app, &ctx),
+                                "the grid still owns the keys at step {step}"
+                            );
+                            assert_eq!(
+                                hover_grid_open(&ctx),
+                                step < 4,
+                                "a lone modifier keeps the grid, the digit ends it"
+                            );
+                        } else {
+                            let bubble = ui.interact(
+                                Rect::from_min_size(pos2(80., 80.), vec2(160., 70.)),
+                                id,
+                                Sense::click(),
+                            );
+                            grouped_hover_actions(ui, view, &message, &bubble, &mut Vec::new());
+                            finish_hover_grid(&ctx, &mut Vec::new());
+                            ctx.data_mut(|d| {
+                                if let Some(mut snap) =
+                                    d.get_temp::<HoverSnapshot>(hover_snapshot_id())
+                                {
+                                    snap.open_chat = app.open_chat.clone();
+                                    snap.account = app.account().id.0.clone();
+                                    d.insert_temp(hover_snapshot_id(), snap);
+                                }
+                            });
+                        }
+                        let response = ui.add(egui::TextEdit::singleline(&mut text).id(editor));
+                        response.request_focus();
+                    },
+                );
+                out.textures_delta.clear();
+            }
+            assert_eq!(text, "", "no character reached the composer");
+            assert!(
+                matches!(app.actions.as_slice(), [Action::React { message, .. }] if message == "lone-modifier"),
+                "Option+1 reacted after Option was pressed on its own"
+            );
+        });
+    }
+    #[test]
+    fn pressing_option_alone_does_not_dismiss_the_grid_while_the_composer_has_focus() {
+        lone_modifier_press_keeps_the_grid_open(
+            Key::AltLeft,
+            egui::Modifiers {
+                alt: true,
+                ..egui::Modifiers::NONE
+            },
+        );
+    }
+    #[test]
+    fn pressing_the_right_option_key_alone_does_not_dismiss_the_grid_either() {
+        lone_modifier_press_keeps_the_grid_open(
+            Key::AltRight,
+            egui::Modifiers {
+                alt: true,
+                ..egui::Modifiers::NONE
+            },
+        );
+    }
     #[test]
     fn pressing_the_grid_modifiers_before_the_digit_keeps_the_grid_open() {
         with_still_view(|view| {
@@ -15707,9 +15888,7 @@ mod tests {
             let id = egui::Id::new("modifier-grid");
             let message = crate::archive::tests::message(&view.chat.id, "modifier-grid", 0, false);
             let chord = egui::Modifiers {
-                ctrl: true,
-                mac_cmd: true,
-                command: true,
+                alt: true,
                 ..egui::Modifiers::NONE
             };
             for step in 0..6 {
@@ -15721,7 +15900,7 @@ mod tests {
                         repeat: false,
                         modifiers: chord,
                     }],
-                    // Ctrl and Cmd go down first, with no other key yet.
+                    // Option goes down first, with no other key yet.
                     3 => vec![egui::Event::ModifiersChanged(chord)],
                     4 => Vec::new(),
                     _ => vec![egui::Event::PointerMoved(pos2(120., 110.))],
@@ -17624,6 +17803,109 @@ mod tests {
         });
     }
 
+    /// The outline round the target is the bubble's own silhouette: a tail
+    /// that points out of the bubble is outlined too, not cut off by a
+    /// plain rounded rectangle.
+    #[test]
+    fn the_target_outline_follows_the_bubbles_tail() {
+        for tail in [Some(widgets::Side::Left), Some(widgets::Side::Right), None] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut app, _) = App::headless(
+                crate::paths::AppDirs::under(root.path()),
+                crate::settings::Settings::default(),
+            );
+            crate::demo::populate(&mut app);
+            let chat = app.current_chat().unwrap().clone();
+            let message = app.conversations[&chat.id].messages[0].clone();
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let rect = Rect::from_min_size(pos2(300.0, 180.0), vec2(200.0, 50.0));
+            let mut actions = Vec::new();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))),
+                    events: vec![egui::Event::PointerMoved(rect.center())],
+                    ..Default::default()
+                },
+                |ui| {
+                    let snapshot = HoverSnapshot {
+                        area_id: egui::Id::new("test-hover"),
+                        open_chat: app.open_chat.clone(),
+                        account: app.account().id.0.clone(),
+                        counts: Default::default(),
+                        bubble_id: egui::Id::new("test-bubble"),
+                        chat: chat.clone(),
+                        message: message.clone(),
+                        geometry: super::super::hover_actions::Geometry::beside_pointer(
+                            rect,
+                            Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0)),
+                            7,
+                            rect.center(),
+                        )
+                        .unwrap(),
+                        bounds: Rect::EVERYTHING,
+                        bubble_rect: rect,
+                        tail,
+                        tail_tip_y: None,
+                        palette: Palette::dark(),
+                        locale: app.locale,
+                        quick: vec![],
+                        mine: None,
+                        starred: false,
+                        can_reply: true,
+                        can_star: true,
+                        label: String::new(),
+                        from_thread: false,
+                        frame: ui.ctx().cumulative_frame_nr(),
+                        pointer: None,
+                        transit_origin: rect.center(),
+                        exit: Default::default(),
+                        last_focus: None,
+                        visited_grid: false,
+                    };
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(hover_snapshot_id(), snapshot));
+                    finish_hover_grid(ui.ctx(), &mut actions);
+                },
+            );
+            output.textures_delta.clear();
+            fn collect(shape: &egui::Shape, out: &mut Vec<egui::epaint::PathShape>) {
+                match shape {
+                    egui::Shape::Path(path) if path.closed && path.stroke.width == 2.0 => {
+                        out.push(path.clone())
+                    }
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, out)),
+                    _ => {}
+                }
+            }
+            let mut paths = Vec::new();
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &mut paths);
+            }
+            assert!(!paths.is_empty(), "the target is outlined ({tail:?})");
+            let xs: Vec<f32> = paths
+                .iter()
+                .flat_map(|path| path.points.iter().map(|point| point.x))
+                .collect();
+            let left = xs.iter().copied().fold(f32::MAX, f32::min);
+            let right = xs.iter().copied().fold(f32::MIN, f32::max);
+            match tail {
+                Some(widgets::Side::Left) => assert!(
+                    left < rect.left() - 4.0,
+                    "an incoming tail is outlined: leftmost {left}, bubble {rect:?}"
+                ),
+                Some(widgets::Side::Right) => assert!(
+                    right > rect.right() + 4.0,
+                    "an outgoing tail is outlined: rightmost {right}, bubble {rect:?}"
+                ),
+                None => assert!(
+                    left >= rect.left() - 2.0 && right <= rect.right() + 2.0,
+                    "a tailless bubble keeps a plain outline: {left}..{right}, bubble {rect:?}"
+                ),
+            }
+        }
+    }
+
     #[test]
     fn command_r_and_native_menu_reply_to_hover_highlight_not_latest() {
         for (native, revoked) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -17654,6 +17936,8 @@ mod tests {
                 .unwrap(),
                 bounds: Rect::EVERYTHING,
                 bubble_rect: rect,
+                tail: None,
+                tail_tip_y: None,
                 palette: Palette::dark(),
                 locale: app.locale,
                 quick: vec![],
@@ -19407,7 +19691,9 @@ mod tests {
         with_still_view(|view| {
             let message =
                 crate::archive::tests::message("1@s.whatsapp.net", "older-menu-target", 0, false);
-            for (label, templates) in [("Reactions", false), ("Quick Replies", true)] {
+            // The Reactions entry is gone (the quick six react from the hover bar and
+            // the grid); its chord still acts on this menu's message, below.
+            for (label, templates) in [("Quick Replies", true)] {
                 let ctx = egui::Context::default();
                 crate::theme::install(&ctx);
                 let mut actions = Vec::new();
@@ -21049,12 +21335,17 @@ mod reaction_tests {
         for row in menu_fixtures(&file) {
             let spanish = drawn_menu_words(crate::i18n::Locale::Spanish, &row);
             for english in drawn_menu_words(crate::i18n::Locale::English, &row) {
-                // "Save for later" and "Quick Replies" await catalog extraction:
+                // "Needs me" and "Quick Replies" await catalog extraction:
                 // until the maintainer regenerates them, every locale draws them
                 // in English, so they cannot count as untranslated here.
                 if matches!(
                     english.as_str(),
-                    "Save for later" | "Hide in Solmu" | "Quick Replies" | "Reactions"
+                    "Needs me"
+                        | "Clear Needs me"
+                        | "Hide in Solmu"
+                        | "Quick Replies"
+                        | "React…"
+                        | "More…"
                 ) {
                     continue;
                 }
@@ -21088,11 +21379,13 @@ mod reaction_tests {
                 // maintainer. These new gettext keys await that extraction;
                 // keep testing every existing catalogued menu item meanwhile.
                 || text == "Copy URL to clipboard"
-                || text == "Save for later"
+                || text == "Needs me"
+                || text == "Clear Needs me"
                 || text == "Remove from Saved"
                 || text == "Hide in Solmu"
                 || text == "Quick Replies"
-                || text == "Reactions"
+                || text == "React…"
+                || text == "More…"
         };
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("photo.jpg");
@@ -21133,13 +21426,11 @@ mod reaction_tests {
         };
         let saved_labels = drawn_menu_words(crate::i18n::Locale::English, &saved_row);
         assert!(
-            saved_labels
-                .iter()
-                .any(|label| label == "Remove from Saved"),
+            saved_labels.iter().any(|label| label == "Clear Needs me"),
             "{saved_labels:?}"
         );
         assert!(
-            !saved_labels.iter().any(|label| label == "Save for later"),
+            !saved_labels.iter().any(|label| label == "Needs me"),
             "{saved_labels:?}"
         );
         labels.extend(saved_labels);
@@ -21150,7 +21441,18 @@ mod reaction_tests {
             .collect();
         // Single-message fixture has no album export. Dedicated album menu
         // tests below exercise Save all and its exact displayed-member paths.
-        assert_eq!(undrawn, ["Reactions", "Reply privately", "Save all…"]);
+        // The rare entries wait inside the More submenu, which is closed here.
+        assert_eq!(
+            undrawn,
+            [
+                "Reply privately",
+                "Hide in Solmu",
+                "Save all…",
+                "Message info",
+                "Reload earlier messages",
+                "Copy message ID"
+            ]
+        );
         // Hover texts are not in the accessibility tree.
         labels.extend(["React with any emoji".into(), "Remove your reaction".into()]);
         labels.sort();

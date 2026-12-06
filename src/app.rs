@@ -4100,12 +4100,24 @@ impl App {
         }
     }
 
-    /// One merged later mark; old read/reply marks remain readable.
+    /// One merged later mark. The mark belongs to a message (the saved
+    /// list); old chat-level read/reply marks remain readable.
     pub fn needs_me_at(&self, chat: &Chat, now: i64) -> bool {
         !chat.muted(now)
             && (chat.looks_unread()
                 || self.reply_later_contains(chat)
-                || self.read_later_contains(chat))
+                || self.read_later_contains(chat)
+                || self.has_saved_message(chat))
+    }
+
+    /// Whether any message of this chat carries the Needs me mark.
+    pub fn has_saved_message(&self, chat: &Chat) -> bool {
+        let member = self.later_key(chat);
+        self.settings
+            .beeper
+            .saved
+            .iter()
+            .any(|saved| saved.member == member)
     }
 
     /// Whether the chat list shows one flat list (with a group tag on each
@@ -14076,6 +14088,26 @@ impl App {
                 self.follow_message(&chat, &id);
                 self.jump_highlight = Some(JumpHighlight::new(chat, id.clone()));
                 self.scroll_anchor = Some(id);
+            }
+            Action::LoadOriginal { chat, id } => {
+                // The same paging a jump uses, without the jump: the reply's
+                // line and chain icon change once the page arrives.
+                let before = self.conversations.get_mut(&chat).and_then(|conversation| {
+                    if conversation.message(&id).is_none()
+                        && !conversation.loading_older
+                        && !conversation.complete
+                    {
+                        conversation.messages.first().map(|oldest| {
+                            conversation.loading_older = true;
+                            (oldest.timestamp, oldest.id.clone())
+                        })
+                    } else {
+                        None
+                    }
+                });
+                if let Some(before) = before {
+                    self.backend.send(Command::LoadUntil { chat, id, before });
+                }
             }
             Action::SwitcherSearch(_) => self.jump_hits.clear(),
             Action::SearchMore => {
@@ -35081,6 +35113,51 @@ mod conversation_palette_tests {
         assert!(!app.mode_matches_at(&app.chats[0], ListMode::NeedsMe, 101));
         app.apply(Action::ToggleDealLater("chat-1".into()), &ctx);
         assert!(app.mode_matches_at(&app.chats[0], ListMode::NeedsMe, 101));
+    }
+
+    #[test]
+    fn a_saved_message_puts_its_chat_in_needs_me_until_the_mark_is_removed() {
+        use crate::model::ListMode;
+        let mut app = app();
+        let chat = later_chat("chat-1", 10);
+        app.chats = vec![chat.clone()];
+        assert!(!app.mode_matches_at(&chat, ListMode::NeedsMe, 101));
+        let message = Message {
+            id: "m1".into(),
+            chat: "chat-1".into(),
+            sender: "chat-1".into(),
+            sender_name: None,
+            from_me: false,
+            timestamp: 1,
+            content: Content::text("hi"),
+            status: Delivery::None,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            history_order: None,
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        };
+        app.settings
+            .beeper
+            .saved
+            .push(crate::saved::SavedMessage::new(
+                app.later_key(&chat),
+                &message,
+                "Ada".into(),
+                "Ada".into(),
+                "hi".into(),
+            ));
+        assert!(app.mode_matches_at(&chat, ListMode::NeedsMe, 101));
+        // A muted chat still stays out, as it does for every other mark.
+        let mut muted = chat.clone();
+        muted.muted_until = Some(1_000);
+        assert!(!app.mode_matches_at(&muted, ListMode::NeedsMe, 101));
+        app.settings.beeper.saved.clear();
+        assert!(!app.mode_matches_at(&chat, ListMode::NeedsMe, 101));
     }
 
     #[test]

@@ -10,6 +10,8 @@ pub enum Stop {
     ViewOnce,
     Schedule,
     SendLater,
+    /// Cancel beside Save while a sent message is edited.
+    CancelEdit,
     Send,
     Attach,
     Emoji,

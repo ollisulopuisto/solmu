@@ -16,8 +16,20 @@ use super::focus::{Stop, TabStop};
 use super::pane::{self, Docking};
 use super::widgets;
 
-/// The panel's side margin.
-const MARGIN: f32 = 14.0;
+/// The panel's side margin: two units, the gutter of the one grid.
+const MARGIN: f32 = 16.0;
+/// The grid's one unit: tiles, rows and fields sit 8 px apart, sections 16.
+pub(super) const UNIT: f32 = 8.0;
+/// A labelled row's height: five units.
+pub(super) const ROW: f32 = 40.0;
+/// The corner radius shared by tiles and rows.
+const TILE_RADIUS: u8 = 10;
+/// The height of an action tile.
+const TILE_HEIGHT: f32 = 56.0;
+/// The hero picture's edge.
+const HERO_AVATAR: f32 = 104.0;
+/// The pencil badge on the picture.
+const BADGE: f32 = 28.0;
 /// Space between the cells of the picture grid and strip.
 const GAP: f32 = 4.0;
 /// A document or link row.
@@ -304,6 +316,14 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     let mut editing = app.contact_edit.take().filter(|_| editable);
     let mut saved = None;
     let mut leave = false;
+    // A Beeper direct chat keeps a local name and may be linked to others.
+    let local_chat = app
+        .chat(id)
+        .filter(|chat| super::merged::linkable(app, chat))
+        .cloned();
+    let linked = local_chat
+        .as_ref()
+        .map(|chat| super::merged::linked_count(app, chat));
     // A group's name and photo, when WhatsApp lets us change them. Nothing is
     // offered while a change is on its way.
     let saving = app.group_saving.contains(id);
@@ -311,25 +331,58 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     let mut renaming = app.group_name_edit.take().filter(|_| group_editable);
     let mut group_action = None;
     ui.vertical_centered(|ui| {
+        let top = ui.cursor().top();
         if group_editable {
-            group_action = group_photo(app, ui, name, id, photo, picture.as_deref());
+            group_action = group_photo(app, ui, name, id, HERO_AVATAR, picture.as_deref());
             ui.small(crate::i18n::gettext(
                 app.locale,
                 "Click photo to change it for everyone",
             ));
         } else {
-            widgets::avatar(ui, &palette, name, id, photo, picture.as_deref());
+            widgets::avatar(ui, &palette, name, id, HERO_AVATAR, picture.as_deref());
         }
+        // The pencil badge replaces the Customize avatar pill: it sits on the
+        // picture's lower right, where the picture's circle meets its corner.
+        let picture_rect = Rect::from_center_size(
+            pos2(ui.max_rect().center().x, top + HERO_AVATAR / 2.0),
+            Vec2::splat(HERO_AVATAR),
+        );
+        let badge_centre = picture_rect.center() + Vec2::splat(HERO_AVATAR * 0.354);
+        let badge_rect = Rect::from_center_size(badge_centre, Vec2::splat(BADGE));
+        let customize_label = crate::i18n::gettext(app.locale, "Customize avatar");
         let customize = ui
-            .button(crate::i18n::gettext(app.locale, "Customize avatar…"))
+            .interact(
+                badge_rect,
+                egui::Id::new(("avatar-badge", id)),
+                Sense::click(),
+            )
             .tab_stop(Stop::InfoControl(1));
+        theme::reveal_focus(&customize);
+        customize.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, customize_label.as_ref())
+        });
+        if ui.is_rect_visible(badge_rect) {
+            let fill = if customize.hovered() {
+                palette.surface_hover
+            } else {
+                palette.surface
+            };
+            let painter = ui.painter();
+            painter.circle_filled(badge_centre, BADGE / 2.0, fill);
+            painter.circle_stroke(badge_centre, BADGE / 2.0, Stroke::new(2.0, palette.panel));
+            theme::paint_icon(ui, Icon::Pencil, badge_rect, 14.0, palette.text);
+        }
+        theme::focus_outline(ui, customize.id, badge_rect, BADGE / 2.0);
         #[cfg(test)]
         ui.ctx()
             .data_mut(|data| data.insert_temp(egui::Id::new("local-avatar-open"), customize.rect));
+        let customize = customize
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(customize_label.as_ref());
         if customize.clicked() {
             super::local_avatars::open(app, id, name);
         }
-        ui.add_space(6.0);
+        ui.add_space(UNIT - 2.0);
         if let Some(draft) = renaming.as_mut() {
             match group_name_field(app, ui, draft) {
                 Some(true) => {
@@ -461,8 +514,25 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             if submit && !(first.trim().is_empty() && last.trim().is_empty()) {
                 saved = Some((first.trim().to_owned(), last.trim().to_owned()));
             }
+        } else if let Some(chat) = local_chat.as_ref() {
+            // A local name, edited where it is shown.
+            super::merged::hero_name(app, ui, chat, name);
         } else {
             widgets::selectable_rich_text(ui, name, theme::bold(19.0), palette.text);
+        }
+        if let Some(count) = linked.filter(|count| *count > 1) {
+            theme::text(
+                ui,
+                crate::i18n::ngettext(
+                    app.locale,
+                    "{} linked chat",
+                    "{} linked chats",
+                    count as u32,
+                )
+                .replace("{}", &count.to_string()),
+                theme::regular(12.0),
+                palette.dim,
+            );
         }
         if let Some(phone) = &shown.phone {
             theme::selectable_text(
@@ -614,16 +684,119 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     }
 }
 
-/// The actions the chat offers, as many per row as fit, centred.
+/// One action tile: an icon over a label, lit when it names a state that is on.
+struct Tile {
+    icon: Icon,
+    label: String,
+    /// `Some(on)` for a tile that is a switch.
+    on: Option<bool>,
+    actions: Vec<Action>,
+}
+
+/// The tiles in one row of equal width, 8 px apart.
+fn tile_row(app: &App, ui: &mut egui::Ui, tiles: &[Tile]) -> Option<Vec<Action>> {
+    let palette = app.palette;
+    let count = tiles.len().max(1) as f32;
+    let width = (ui.available_width() - UNIT * (count - 1.0)) / count;
+    let mut fired = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = UNIT;
+        for (index, tile) in tiles.iter().enumerate() {
+            let label = tile.label.as_str();
+            let (rect, response) = ui.allocate_exact_size(vec2(width, TILE_HEIGHT), Sense::click());
+            let response = response.tab_stop(Stop::InfoControl(ACTION_STOP + index as u8));
+            theme::reveal_focus(&response);
+            theme::focus_outline(ui, response.id, rect, f32::from(TILE_RADIUS));
+            response.widget_info(|| match tile.on {
+                Some(on) => {
+                    egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), on, label)
+                }
+                None => egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label),
+            });
+            if ui.is_rect_visible(rect) {
+                let lit = tile.on == Some(true);
+                let fill = if lit {
+                    palette.accent.gamma_multiply(0.18)
+                } else if response.hovered() {
+                    palette.surface_hover
+                } else {
+                    palette.surface
+                };
+                let ink = if lit { palette.accent } else { palette.text };
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(TILE_RADIUS), fill);
+                let icon = Rect::from_center_size(
+                    pos2(rect.center().x, rect.top() + UNIT + 11.0),
+                    Vec2::splat(22.0),
+                );
+                theme::paint_icon(ui, tile.icon, icon, 18.0, ink);
+                let line =
+                    widgets::line(ui, label, theme::medium(12.0), ink, rect.width() - UNIT, 1);
+                line.paint(
+                    ui,
+                    pos2(
+                        rect.center().x - line.size().x / 2.0,
+                        rect.bottom() - UNIT / 2.0 - 2.0 - line.size().y,
+                    ),
+                    ink,
+                );
+            }
+            if response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                fired = Some(tile.actions.clone());
+            }
+        }
+    });
+    fired
+}
+
+/// A full-width labelled row of the one grid: a field label above a 40 px
+/// surface row. The caller paints inside the returned rect.
+pub(super) fn field_label(ui: &mut egui::Ui, palette: &theme::Palette, text: &str) {
+    theme::text(ui, text, theme::medium(12.0), palette.secondary);
+}
+
+/// A 40 px surface row that acts as one button.
+pub(super) fn row_button(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    width: f32,
+    label: &str,
+) -> (Rect, egui::Response) {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW), Sense::click());
+    theme::reveal_focus(&response);
+    theme::focus_outline(ui, response.id, rect, f32::from(TILE_RADIUS));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    if ui.is_rect_visible(rect) {
+        let fill = if response.hovered() {
+            palette.surface_hover
+        } else {
+            palette.surface
+        };
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(TILE_RADIUS), fill);
+    }
+    (
+        rect,
+        response.on_hover_cursor(egui::CursorIcon::PointingHand),
+    )
+}
+
+/// The actions the chat offers: Message, Mute, Favorite and Archive as four
+/// equal tiles in one row, then the Section row. Renaming and copying a
+/// number, offered to phone contacts only, follow as rows of the same grid.
 fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable: bool) {
     let palette = app.palette;
     let id = shown.id.as_str();
-    let mut buttons: Vec<(Icon, &str, Vec<Action>)> = Vec::new();
+    let mut tiles: Vec<Tile> = Vec::new();
     if !shown.group && !mine {
-        buttons.push((
-            Icon::MessageCircle,
-            "Message",
-            vec![
+        tiles.push(Tile {
+            icon: Icon::MessageCircle,
+            label: crate::i18n::gettext(app.locale, "Message").into_owned(),
+            on: None,
+            actions: vec![
                 Action::StartChat {
                     id: id.to_owned(),
                     name: shown.name.clone(),
@@ -632,17 +805,59 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
                 },
                 Action::CloseInfo,
             ],
-        ));
+        });
     }
+    if shown.has_chat {
+        tiles.push(if shown.muted {
+            Tile {
+                icon: Icon::Bell,
+                label: crate::i18n::gettext(app.locale, "Unmute").into_owned(),
+                on: None,
+                actions: vec![Action::SetMuted(id.to_owned(), None)],
+            }
+        } else {
+            Tile {
+                icon: Icon::BellOff,
+                label: crate::i18n::gettext(app.locale, "Mute").into_owned(),
+                on: None,
+                actions: vec![Action::SetMuted(id.to_owned(), Some(0))],
+            }
+        });
+        tiles.push(Tile {
+            icon: Icon::Heart,
+            label: if shown.favorite {
+                crate::i18n::gettext(app.locale, "Unfavorite").into_owned()
+            } else {
+                crate::i18n::gettext(app.locale, "Favorite").into_owned()
+            },
+            on: Some(shown.favorite),
+            actions: vec![Action::SetFavorite(id.to_owned(), !shown.favorite)],
+        });
+        tiles.push(Tile {
+            icon: Icon::Archive,
+            label: if shown.archived {
+                crate::i18n::gettext(app.locale, "Unarchive").into_owned()
+            } else {
+                crate::i18n::gettext(app.locale, "Archive").into_owned()
+            },
+            on: None,
+            actions: vec![
+                Action::SetArchived(id.to_owned(), !shown.archived),
+                Action::CloseInfo,
+            ],
+        });
+    }
+    let mut fired = tile_row(app, ui, &tiles);
+    let mut extras: Vec<(Icon, String, Vec<Action>)> = Vec::new();
     if editable {
         let known = app
             .contacts
             .get(id)
             .and_then(|contact| contact.full_name.as_deref())
             .is_some_and(|full| !full.is_empty());
-        buttons.push((
+        extras.push((
             Icon::User,
-            if known { "Rename" } else { "Add to contacts" },
+            if known { "Rename" } else { "Add to contacts" }.to_owned(),
             vec![Action::EditContact {
                 id: id.to_owned(),
                 name: shown.name.trim_start_matches('~').to_owned(),
@@ -650,90 +865,51 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
         ));
     }
     if let Some(phone) = &shown.phone {
-        buttons.push((
+        extras.push((
             Icon::Copy,
-            "Copy number",
+            "Copy number".to_owned(),
             vec![Action::CopyText(format!("+{phone}"))],
         ));
     }
-    if shown.has_chat {
-        buttons.push(if shown.muted {
-            (
-                Icon::Bell,
-                "Unmute",
-                vec![Action::SetMuted(id.to_owned(), None)],
-            )
-        } else {
-            (
-                Icon::BellOff,
-                "Mute",
-                vec![Action::SetMuted(id.to_owned(), Some(0))],
-            )
-        });
-        buttons.push((
-            Icon::Heart,
-            if shown.favorite {
-                "Unfavorite"
-            } else {
-                "Favorite"
-            },
-            vec![Action::SetFavorite(id.to_owned(), !shown.favorite)],
-        ));
-        buttons.push((
-            Icon::Archive,
-            if shown.archived {
-                "Unarchive"
-            } else {
-                "Archive"
-            },
-            vec![
-                Action::SetArchived(id.to_owned(), !shown.archived),
-                Action::CloseInfo,
-            ],
-        ));
-    }
-    let spacing = ui.spacing().item_spacing.x;
-    let available = ui.available_width();
-    let mut fired: Option<Vec<Action>> = None;
-    let mut start = 0;
-    while start < buttons.len() {
-        // Fit and center as many buttons as each row allows.
-        let mut end = start;
-        let mut total = 0.0;
-        while end < buttons.len() {
-            let width = theme::soft_button_width(ui, buttons[end].1, true);
-            let grown = if end == start {
-                width
-            } else {
-                total + spacing + width
-            };
-            if end > start && grown > available {
-                break;
-            }
-            total = grown;
-            end += 1;
-        }
-        ui.horizontal(|ui| {
-            ui.add_space((available - total).max(0.0) / 2.0);
-            for (index, (icon, label, actions)) in buttons[start..end].iter().enumerate() {
-                if theme::soft_button(ui, &palette, Some(*icon), label, false)
-                    .tab_stop(Stop::InfoControl(ACTION_STOP + (start + index) as u8))
-                    .clicked()
-                {
-                    fired = Some(actions.clone());
-                }
-            }
-        });
-        start = end;
-    }
-    // The Section control: the same quick list as the header chip and the menu.
+    // The Section control: the same quick list as the header chip and the
+    // menu, as a labelled row that opens it.
     if shown.has_chat
         && let Some(chat) = app.chat(id).cloned()
     {
-        let label = super::flat_groups::section_chip_label(app, &chat);
-        ui.horizontal(|ui| {
-            super::flat_groups::assign_menu_labeled(app, ui, &chat, &label);
-        });
+        ui.add_space(UNIT);
+        field_label(ui, &palette, &crate::i18n::gettext(app.locale, "Section"));
+        let name = super::flat_groups::section_name(app, &chat);
+        let button = egui::Button::new(egui::RichText::new(name).color(palette.text))
+            .right_text(egui::RichText::new("›").color(palette.dim))
+            .fill(palette.surface)
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::same(TILE_RADIUS))
+            .min_size(vec2(ui.available_width(), ROW));
+        super::flat_groups::assign_menu_button(app, ui, &chat, button);
+    }
+    for (index, (icon, label, actions)) in extras.iter().enumerate() {
+        if index == 0 {
+            ui.add_space(UNIT);
+        }
+        let (rect, response) = row_button(ui, &palette, ui.available_width(), label);
+        let response = response.tab_stop(Stop::InfoControl(ACTION_STOP + 4 + index as u8));
+        if ui.is_rect_visible(rect) {
+            let tile = Rect::from_center_size(
+                pos2(rect.left() + UNIT + 11.0, rect.center().y),
+                Vec2::splat(22.0),
+            );
+            theme::paint_icon(ui, *icon, tile, 17.0, palette.accent);
+            ui.painter().text(
+                pos2(tile.right() + UNIT, rect.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                theme::medium(13.0),
+                palette.text,
+            );
+        }
+        if response.clicked() {
+            fired = Some(actions.clone());
+        }
     }
     if let Some(actions) = fired {
         app.actions.extend(actions);
@@ -961,7 +1137,7 @@ fn media_row(app: &mut App, ui: &mut egui::Ui, chat: &str, overlay: bool) {
     let uris = std::mem::take(&mut app.info_uris);
     let shown = listing.as_ref().filter(|media| media.chat == chat);
     let count = shown.map(|media| (media.listed_count(), media.truncated()));
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     let response = response.tab_stop(Stop::InfoControl(MEDIA_ROW_STOP));
     if app.info_focus == Some(InfoFocus::MediaRow) {
         app.info_focus = None;
@@ -2433,19 +2609,19 @@ mod section_control_tests {
     }
 
     #[test]
-    fn the_info_panel_and_the_chat_header_both_show_the_section_control() {
+    fn the_section_control_lives_in_the_info_panel_and_not_in_the_chat_header() {
         let open = frame_texts(Some("info"));
-        let count = |texts: &[String]| {
-            texts
-                .iter()
-                .filter(|text| text.starts_with("Section: "))
-                .count()
-        };
-        // Header chip plus the Info panel button.
+        // The Info panel's labelled row only: it reads "Section" over the
+        // name, and no "Section: name" chip is drawn in the header.
+        let count = |texts: &[String]| texts.iter().filter(|text| *text == "Section").count();
         assert_eq!(
             count(&open),
-            2,
-            "Section control on both surfaces: {open:?}"
+            1,
+            "Section control belongs to the Info panel alone: {open:?}"
+        );
+        assert!(
+            !open.iter().any(|text| text.starts_with("Section: ")),
+            "no Section chip: {open:?}"
         );
     }
 }

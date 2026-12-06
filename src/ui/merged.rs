@@ -294,25 +294,6 @@ fn incoming_reply(app: &App, valid: &[Member]) -> Option<(Member, String)> {
         .map(|member| (member, latest.id.clone()))
 }
 
-fn bounded_note(ui: &mut egui::Ui, palette: &crate::theme::Palette, text: &str, small: bool) {
-    let width = (ui.clip_rect().right() - ui.cursor().left())
-        .min(ui.available_width())
-        .max(20.0);
-    let font = if small {
-        egui::TextStyle::Small
-    } else {
-        egui::TextStyle::Body
-    }
-    .resolve(ui.style());
-    let galley = ui
-        .painter()
-        .layout(text.to_owned(), font, palette.text, width);
-    let (rect, response) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), text));
-    ui.painter().galley(rect.min, galley, palette.text);
-}
-
 /// Saved exact membership, independent of whether the timeline can render.
 fn saved_person_for_view<'a>(app: &'a App, chat: &Chat) -> Option<&'a Person> {
     if chat.backend_account.is_none()
@@ -542,7 +523,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     actions(ui, app, &mut state);
-                    super::conversation::chat_actions_toolbar(app, ui, chat);
+                    super::conversation::chat_actions_toolbar(app, ui, chat, true);
                     super::conversation::connection_status(
                         app,
                         ui,
@@ -1853,17 +1834,33 @@ fn picker(
     Vec::new()
 }
 
+/// Whether this is a Beeper direct chat: one that keeps a local name and may
+/// be linked to the same person's other chats.
+pub(crate) fn linkable(app: &App, chat: &Chat) -> bool {
+    chat.backend_account.is_some()
+        && chat.kind == ChatKind::Direct
+        && app.chats.iter().filter(|c| c.id == chat.id).count() == 1
+}
+
+/// The saved person this chat belongs to, if any.
+fn person_of(app: &App, chat: &Chat) -> Option<Person> {
+    let current = Member::of(chat)?;
+    app.settings
+        .beeper
+        .people
+        .iter()
+        .find(|p| p.members.contains(&current))
+        .cloned()
+}
+
+/// How many of the person's chats can be shown together (0 when unlinked).
+pub(crate) fn linked_count(app: &App, chat: &Chat) -> usize {
+    person_of(app, chat).map_or(0, |person| valid_members(app, &person, chat).len())
+}
+
 /// The local display name: the linked person's name, or this chat's own.
-/// Nothing is sent to the network or to other people.
-fn rename_field(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    chat: &Chat,
-    person: Option<&Person>,
-    palette: &crate::theme::Palette,
-) {
-    ui.label(egui::RichText::new("Display name").strong());
-    let mut name = match person {
+fn local_name(app: &App, chat: &Chat, person: Option<&Person>) -> String {
+    match person {
         Some(person) => person.name.clone(),
         None => app
             .settings
@@ -1872,50 +1869,135 @@ fn rename_field(
             .get(&chat.id)
             .cloned()
             .unwrap_or_default(),
-    };
-    let before = name.clone();
-    let response = ui.add(
-        egui::TextEdit::singleline(&mut name)
-            .hint_text(chat.name.as_str())
-            .desired_width(f32::INFINITY),
-    );
-    let focus = egui::Id::new("rename-focus");
-    let wanted = ui
-        .ctx()
-        .data(|d| d.get_temp::<String>(focus))
-        .is_some_and(|id| id == chat.id);
-    if wanted {
-        response.request_focus();
-        ui.ctx().data_mut(|d| d.remove::<String>(focus));
     }
-    if name != before {
-        match person {
-            Some(person) => {
-                if let Some(stored) = app
-                    .settings
-                    .beeper
-                    .people
-                    .iter_mut()
-                    .find(|p| p.members == person.members)
-                {
-                    stored.name = name;
-                }
-            }
-            None if name.trim().is_empty() => {
-                app.settings.beeper.chat_names.remove(&chat.id);
-            }
-            None => {
-                app.settings.beeper.chat_names.insert(chat.id.clone(), name);
+}
+
+/// Saves the local display name. Nothing is sent to the network or to other
+/// people.
+fn store_local_name(app: &mut App, chat: &Chat, person: Option<&Person>, name: String) {
+    if name == local_name(app, chat, person) {
+        return;
+    }
+    match person {
+        Some(person) => {
+            if let Some(stored) = app
+                .settings
+                .beeper
+                .people
+                .iter_mut()
+                .find(|p| p.members == person.members)
+            {
+                stored.name = name;
             }
         }
-        app.mark_settings_dirty();
+        None if name.trim().is_empty() => {
+            app.settings.beeper.chat_names.remove(&chat.id);
+        }
+        None => {
+            app.settings.beeper.chat_names.insert(chat.id.clone(), name);
+        }
     }
-    bounded_note(
-        ui,
-        palette,
+    app.mark_settings_dirty();
+}
+
+/// The name in Contact info's hero, edited in place with a pencil. It is a
+/// local name only: nothing changes for other people or on the network, and
+/// the tooltip says so.
+pub(crate) fn hero_name(app: &mut App, ui: &mut egui::Ui, chat: &Chat, shown: &str) {
+    let palette = app.palette;
+    let person = person_of(app, chat);
+    let key = egui::Id::new(("hero-name-edit", &chat.id));
+    let field = egui::Id::new(("hero-name-field", &chat.id));
+    let explain = crate::i18n::gettext(
+        app.locale,
         "Local name only. Nothing changes for other people or on the network.",
-        false,
     );
+    let mut draft: Option<(String, bool)> = ui.ctx().data(|d| d.get_temp(key));
+    // The chat menu's Rename… opens Contact info with the name ready to type.
+    let asked = egui::Id::new("rename-focus");
+    if ui
+        .ctx()
+        .data(|d| d.get_temp::<String>(asked))
+        .is_some_and(|id| id == chat.id)
+    {
+        ui.ctx().data_mut(|d| d.remove::<String>(asked));
+        draft = Some((local_name(app, chat, person.as_ref()), true));
+    }
+    if let Some((text, fresh)) = draft.as_mut() {
+        let response = ui.add(
+            egui::TextEdit::singleline(text)
+                .id(field)
+                .font(crate::theme::bold(19.0))
+                .hint_text(chat.name.as_str())
+                .horizontal_align(egui::Align::Center)
+                .desired_width(ui.available_width()),
+        );
+        if std::mem::take(fresh) {
+            response.request_focus();
+        }
+        let response = response.on_hover_text(explain.as_ref());
+        let cancelled = ui.input(|input| input.key_pressed(egui::Key::Escape));
+        if cancelled || response.lost_focus() {
+            if !cancelled {
+                let typed = text.trim().to_owned();
+                store_local_name(app, chat, person.as_ref(), typed);
+            }
+            draft = None;
+        }
+    } else {
+        let pencil = 24.0;
+        let spacing = ui.spacing().item_spacing.x;
+        let available = ui.available_width();
+        let text_width = super::widgets::line(
+            ui,
+            shown,
+            crate::theme::bold(19.0),
+            palette.text,
+            (available - pencil - spacing).max(40.0),
+            1,
+        )
+        .size()
+        .x;
+        ui.horizontal(|ui| {
+            ui.add_space(((available - text_width - spacing - pencil) / 2.0).max(0.0));
+            ui.allocate_ui(egui::vec2(text_width + 1.0, 30.0), |ui| {
+                super::widgets::selectable_rich_text(
+                    ui,
+                    shown,
+                    crate::theme::bold(19.0),
+                    palette.text,
+                )
+                .on_hover_text(explain.as_ref());
+            });
+            let (rect, response) =
+                ui.allocate_exact_size(egui::Vec2::splat(pencil), egui::Sense::click());
+            crate::theme::reveal_focus(&response);
+            let label = crate::i18n::gettext(app.locale, "Edit name");
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.as_ref())
+            });
+            if ui.is_rect_visible(rect) {
+                let tint = if response.hovered() || response.has_focus() {
+                    palette.text
+                } else {
+                    palette.secondary
+                };
+                crate::theme::paint_icon(ui, crate::theme::Icon::Pencil, rect, 15.0, tint);
+            }
+            let response = response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(explain.as_ref());
+            if response.clicked() {
+                draft = Some((local_name(app, chat, person.as_ref()), true));
+            }
+        });
+    }
+    ui.ctx().data_mut(|d| match draft {
+        Some(draft) => {
+            d.insert_temp(key, draft);
+        }
+        None => d.remove::<(String, bool)>(key),
+    });
 }
 
 fn reason_text(reason: &crate::suggest::Reason) -> &'static str {
@@ -1969,30 +2051,110 @@ fn suggestion_cards(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
     }
 }
 
-/// The Contact info section owning person links: the explanation, primary
-/// destination, unlinking, and the searchable picker. Returns false when
-/// the chat is not a linkable Beeper direct chat.
+/// "Linked chats" over a row, with an info icon whose tooltip carries what
+/// used to be paragraphs.
+fn linked_label(app: &App, ui: &mut egui::Ui, tooltip: &str) {
+    let palette = app.palette;
+    ui.horizontal(|ui| {
+        super::info::field_label(
+            ui,
+            &palette,
+            &crate::i18n::gettext(app.locale, "Linked chats"),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (rect, response) =
+                ui.allocate_exact_size(egui::Vec2::splat(18.0), egui::Sense::click());
+            crate::theme::reveal_focus(&response);
+            let label = crate::i18n::gettext(app.locale, "About linked chats");
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.as_ref())
+            });
+            if ui.is_rect_visible(rect) {
+                let tint = if response.hovered() || response.has_focus() {
+                    palette.text
+                } else {
+                    palette.dim
+                };
+                crate::theme::paint_icon(ui, crate::theme::Icon::Info, rect, 16.0, tint);
+            }
+            response
+                .on_hover_cursor(egui::CursorIcon::Help)
+                .on_hover_text(tooltip);
+        });
+    });
+}
+
+/// The row's network icons, left to right. The default for new messages is
+/// ringed. Each icon is its own hover target so it can be named.
+fn network_icons(
+    app: &App,
+    ui: &mut egui::Ui,
+    row: egui::Rect,
+    valid: &[Member],
+    primary: Option<&Member>,
+    interactive: bool,
+) {
+    let palette = app.palette;
+    let size = 20.0;
+    let mut x = row.left() + 16.0;
+    for (index, member) in valid.iter().enumerate() {
+        let Some(chat) = app.chat(&member.chat) else {
+            continue;
+        };
+        let network = network_label(chat);
+        let rect = egui::Rect::from_center_size(
+            egui::pos2(x + size / 2.0, row.center().y),
+            egui::Vec2::splat(size),
+        );
+        let default = primary == Some(member);
+        let name = source_label(app, valid, member);
+        let label = if default {
+            format!(
+                "{name}, {}",
+                crate::i18n::gettext(app.locale, "default for new messages")
+            )
+        } else {
+            name
+        };
+        if default {
+            ui.painter().rect_stroke(
+                rect.expand(3.0),
+                egui::CornerRadius::same(8),
+                egui::Stroke::new(2.0, palette.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let tint = crate::theme::network_tint(network).unwrap_or(palette.secondary);
+        crate::theme::paint_network_mark(ui, crate::theme::network_icon(network), rect, size, tint);
+        if interactive {
+            let response = ui.interact(
+                rect.expand(3.0),
+                egui::Id::new(("linked-icon", &chat.id, index)),
+                egui::Sense::hover(),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Image, true, label.as_str())
+            });
+            response.on_hover_text(label.as_str());
+        }
+        x += size + 8.0;
+    }
+}
+
+/// The Contact info section owning person links: the Linked chats row and,
+/// behind its "N chats" expander, the chats with the default for new
+/// messages, Add chats and Unlink, and the searchable picker. Returns false
+/// when the chat is not a linkable Beeper direct chat.
 pub(crate) fn sidebar(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
-    if chat.backend_account.is_none()
-        || chat.kind != ChatKind::Direct
-        || app.chats.iter().filter(|c| c.id == chat.id).count() != 1
-    {
+    if !linkable(app, chat) {
         return false;
     }
     let current = Member::of(chat);
-    let person = app
-        .settings
-        .beeper
-        .people
-        .iter()
-        .find(|p| p.members.iter().any(|m| Some(m) == current.as_ref()))
-        .cloned();
+    let person = person_of(app, chat);
     let palette = app.palette;
-    ui.add_space(4.0);
-    rename_field(app, ui, chat, person.as_ref(), &palette);
+    let locale = app.locale;
     suggestion_cards(app, ui, chat);
-    ui.add_space(4.0);
-    ui.label(egui::RichText::new("Linked person").strong());
+    ui.add_space(super::info::UNIT);
     let key = egui::Id::new(("link-picker", &chat.id));
     let mut state = ui
         .ctx()
@@ -2009,60 +2171,204 @@ pub(crate) fn sidebar(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
             Picker::default()
         });
     if let Some(person) = &person {
-        if valid_members(app, person, chat).len() < 2 {
+        let valid = valid_members(app, person, chat);
+        if valid.len() < 2 {
             // Keep recovery local and quiet. Never guess replacement identities
             // after a bridge re-link; removing the link enables the normal picker.
-            if ui
-                .small_button(crate::i18n::gettext(app.locale, "Remove local link"))
-                .clicked()
-            {
+            let label = crate::i18n::gettext(locale, "Remove local link");
+            let (rect, response) =
+                super::info::row_button(ui, &palette, ui.available_width(), label.as_ref());
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label.as_ref(),
+                crate::theme::medium(13.0),
+                palette.text,
+            );
+            if response.clicked() {
                 app.ensure_person_loaded(&[]);
                 app.unlink_person(person);
                 ui.ctx().data_mut(|d| d.insert_temp(key, Picker::default()));
             }
             return true;
         }
-        bounded_note(
+        linked_label(
+            app,
             ui,
-            &palette,
-            "One timeline. Reply keeps its source. Choosing another destination sends a new message.",
-            false,
+            "One timeline. Reply keeps its source. Choosing another destination sends a new message.\nText sends only in linked view. Attachments and typing indicators are disabled here until source routing is verified.",
         );
-        bounded_note(
-            ui,
-            &palette,
-            "Text sends only in linked view. Attachments and typing indicators are disabled here until source routing is verified.",
-            true,
-        );
-        // The primary destination new messages fall back to.
-        let valid: Vec<_> = person
-            .members
-            .iter()
-            .filter(|m| {
-                app.chats.iter().any(|c| {
-                    m.matches(c)
-                        && !c.locked
-                        && c.kind == ChatKind::Direct
-                        && c.backend_origin == chat.backend_origin
-                        && app.chats.iter().filter(|known| known.id == c.id).count() == 1
-                })
-            })
-            .cloned()
-            .collect();
-        let state_key = egui::Id::new(("linked-person-state", &person.members));
-        let mut linked = ui
-            .ctx()
-            .data_mut(|d| d.get_temp::<State>(state_key).unwrap_or_default());
+        let width = ui.available_width();
+        let open_key = egui::Id::new(("linked-expanded", &person.members));
+        let mut expanded =
+            ui.ctx().data(|d| d.get_temp::<bool>(open_key)) == Some(true) || state.open;
+        let count = crate::i18n::ngettext(locale, "{} chat", "{} chats", valid.len() as u32)
+            .replace("{}", &valid.len().to_string());
         let primary = person
             .primary
             .as_ref()
-            .and_then(|m| app.chat(&m.chat).filter(|c| m.matches(c)))
-            .map(|c| format!("{}{}", network_label(c), account_name(app, c)))
-            .unwrap_or_else(|| "none, choose each time".to_owned());
-        egui::ComboBox::from_id_salt("person-primary")
-            .selected_text(format!("Default for new messages: {primary}"))
-            .show_ui(ui, |ui| {
-                let mut set = |app: &mut App, primary: Option<Member>| {
+            .filter(|m| valid.contains(m))
+            .cloned();
+        let (rect, response) = super::info::row_button(ui, &palette, width, &count);
+        network_icons(app, ui, rect, &valid, primary.as_ref(), true);
+        let chevron = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - 16.0, rect.center().y),
+            egui::Vec2::splat(16.0),
+        );
+        crate::theme::paint_icon(
+            ui,
+            if expanded {
+                crate::theme::Icon::ChevronUp
+            } else {
+                crate::theme::Icon::ChevronDown
+            },
+            chevron,
+            16.0,
+            palette.dim,
+        );
+        ui.painter().text(
+            egui::pos2(chevron.left() - 4.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            &count,
+            crate::theme::regular(12.5),
+            palette.secondary,
+        );
+        if response.clicked() {
+            expanded = !expanded;
+            if !expanded {
+                state.open = false;
+            }
+        }
+        if expanded {
+            // The chats, one row each.
+            for member in &valid {
+                let Some(source) = app.chat(&member.chat) else {
+                    continue;
+                };
+                let label = format!("{} · {}", source.name, source_label(app, &valid, member));
+                let network = network_label(source);
+                let (rect, _) = ui
+                    .allocate_exact_size(egui::vec2(width, super::info::ROW), egui::Sense::hover());
+                if ui.is_rect_visible(rect) {
+                    let tint = crate::theme::network_tint(network).unwrap_or(palette.secondary);
+                    crate::theme::paint_network_mark(
+                        ui,
+                        crate::theme::network_icon(network),
+                        egui::Rect::from_center_size(
+                            egui::pos2(rect.left() + 16.0, rect.center().y),
+                            egui::Vec2::splat(20.0),
+                        ),
+                        20.0,
+                        tint,
+                    );
+                    let line = super::widgets::line(
+                        ui,
+                        &label,
+                        crate::theme::regular(13.0),
+                        palette.text,
+                        rect.width() - 56.0,
+                        1,
+                    );
+                    line.paint(
+                        ui,
+                        egui::pos2(rect.left() + 40.0, rect.center().y - line.size().y / 2.0),
+                        palette.text,
+                    );
+                }
+            }
+            // The primary destination new messages fall back to.
+            let state_key = egui::Id::new(("linked-person-state", &person.members));
+            let mut linked = ui
+                .ctx()
+                .data_mut(|d| d.get_temp::<State>(state_key).unwrap_or_default());
+            let primary_label = person
+                .primary
+                .as_ref()
+                .and_then(|m| app.chat(&m.chat).filter(|c| m.matches(c)))
+                .map(|c| format!("{}{}", network_label(c), account_name(app, c)))
+                .unwrap_or_else(|| "none, choose each time".to_owned());
+            ui.scope(|ui| {
+                ui.spacing_mut().interact_size.y = super::info::ROW;
+                egui::ComboBox::from_id_salt("person-primary")
+                    .width(width)
+                    .selected_text(format!("Default for new messages: {primary_label}"))
+                    .show_ui(ui, |ui| {
+                        let mut set = |app: &mut App, primary: Option<Member>| {
+                            if let Some(link) = app
+                                .settings
+                                .beeper
+                                .people
+                                .iter_mut()
+                                .find(|p| **p == *person)
+                            {
+                                link.primary = primary;
+                            }
+                            if !linked.explicit && linked.reply.is_none() {
+                                linked.destination = None;
+                            }
+                            app.mark_settings_dirty();
+                        };
+                        if ui
+                            .selectable_label(
+                                person.primary.is_none(),
+                                "No default (choose each time)",
+                            )
+                            .clicked()
+                        {
+                            set(app, None);
+                        }
+                        for member in &valid {
+                            let c = app.chat(&member.chat).unwrap();
+                            if ui
+                                .selectable_label(
+                                    person.primary.as_ref() == Some(member),
+                                    format!("{} · {}", c.name, source_label(app, &valid, member)),
+                                )
+                                .clicked()
+                            {
+                                set(app, Some(member.clone()));
+                            }
+                        }
+                    });
+            });
+            ui.ctx().data_mut(|d| d.insert_temp(state_key, linked));
+            // Add chats and Unlink: two equal buttons on the grid.
+            let half = (width - super::info::UNIT) / 2.0;
+            let mut unlink = false;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = super::info::UNIT;
+                for (label, danger) in [
+                    (crate::i18n::gettext(locale, "Add chats"), false),
+                    (crate::i18n::gettext(locale, "Unlink"), true),
+                ] {
+                    let (rect, response) =
+                        super::info::row_button(ui, &palette, half, label.as_ref());
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        label.as_ref(),
+                        crate::theme::medium(13.0),
+                        if danger { palette.danger } else { palette.text },
+                    );
+                    if response.clicked() {
+                        if danger {
+                            unlink = true;
+                        } else {
+                            state.open = !state.open;
+                        }
+                    }
+                }
+            });
+            if unlink {
+                app.ensure_person_loaded(&[]);
+                app.unlink_person(person);
+                ui.ctx().data_mut(|d| d.insert_temp(key, Picker::default()));
+                return true;
+            }
+            if state.open {
+                let base = person.name.clone();
+                let already = person.members.len();
+                let chosen = picker(app, ui, chat, &base, &mut state, already);
+                if !chosen.is_empty() {
                     if let Some(link) = app
                         .settings
                         .beeper
@@ -2070,68 +2376,31 @@ pub(crate) fn sidebar(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                         .iter_mut()
                         .find(|p| **p == *person)
                     {
-                        link.primary = primary;
-                    }
-                    if !linked.explicit && linked.reply.is_none() {
-                        linked.destination = None;
+                        link.members.extend(chosen);
                     }
                     app.mark_settings_dirty();
-                };
-                if ui
-                    .selectable_label(person.primary.is_none(), "No default (choose each time)")
-                    .clicked()
-                {
-                    set(app, None);
+                    state = Picker::default();
                 }
-                for member in &valid {
-                    let c = app.chat(&member.chat).unwrap();
-                    if ui
-                        .selectable_label(
-                            person.primary.as_ref() == Some(member),
-                            format!("{} · {}", c.name, source_label(app, &valid, member)),
-                        )
-                        .clicked()
-                    {
-                        set(app, Some(member.clone()));
-                    }
-                }
-            });
-        ui.ctx().data_mut(|d| d.insert_temp(state_key, linked));
-        if ui.button("Unlink").clicked() {
-            app.ensure_person_loaded(&[]);
-            app.unlink_person(person);
-            ui.ctx().data_mut(|d| d.insert_temp(key, Picker::default()));
-            return true;
-        }
-        let base = person.name.clone();
-        let already = person.members.len();
-        if crate::theme::pill_button(ui, &palette, "Add chats to this person…", false).clicked() {
-            state.open = !state.open;
-        }
-        if state.open {
-            let chosen = picker(app, ui, chat, &base, &mut state, already);
-            if !chosen.is_empty() {
-                if let Some(link) = app
-                    .settings
-                    .beeper
-                    .people
-                    .iter_mut()
-                    .find(|p| **p == *person)
-                {
-                    link.members.extend(chosen);
-                }
-                app.mark_settings_dirty();
-                state = Picker::default();
             }
         }
+        ui.ctx().data_mut(|d| d.insert_temp(open_key, expanded));
     } else {
-        bounded_note(
+        linked_label(
+            app,
             ui,
-            &palette,
             "Local link only: combine this chat with the same person's other chats on this Beeper server.",
-            true,
         );
-        if crate::theme::pill_button(ui, &palette, "Link person…", false).clicked() {
+        let label = crate::i18n::gettext(locale, "Link person…");
+        let (rect, response) =
+            super::info::row_button(ui, &palette, ui.available_width(), label.as_ref());
+        ui.painter().text(
+            egui::pos2(rect.left() + 16.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label.as_ref(),
+            crate::theme::medium(13.0),
+            palette.text,
+        );
+        if response.clicked() {
             state.open = !state.open;
         }
         if state.open {

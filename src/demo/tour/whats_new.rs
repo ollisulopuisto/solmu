@@ -214,8 +214,10 @@ pub(super) fn script() -> Vec<Cue> {
     add(41.4, Click(left));
     add(42.2, Move(Bubble("group-poll")));
     add(42.6, Click(right));
-    add(43.3, Move(Label("Message info")));
-    add(43.7, Click(left));
+    add(43.2, Move(Label("More…")));
+    add(43.5, Click(left));
+    add(43.9, Move(Label("Message info")));
+    add(44.3, Click(left));
     add(46.8, esc("Esc · Close message info"));
 
     // The primary modes replace the retired Filters menu.

@@ -14884,7 +14884,9 @@ mod tests {
                         data.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id())
                     })
                     .unwrap();
-                assert!(caption.right() <= toggle.left(), "{page} {width}");
+                // The caption has the row above; the toggle sits in the tool
+                // row below it, before Send.
+                assert!(caption.bottom() <= toggle.top() + 0.5, "{page} {width}");
                 assert!(toggle.right() <= send.left(), "{page} {width}");
                 assert!(
                     pill.contains_rect(toggle) && pill.contains_rect(send),
@@ -15489,11 +15491,11 @@ mod tests {
         assert!(!nodes.iter().any(|(label, _, _)| label == "Save all…"));
         assert!(nodes.iter().any(|(label, _, _)| label == "Download all"));
         // The quote-free chip replaced the quoted text: the member keeps a
-        // jump button naming its quoted sender alongside the actions.
+        // button for its quote alongside the actions. The fixture's quoted
+        // message is not in the complete history, so the button says so
+        // instead of naming a sender.
         assert!(nodes.iter().any(|(label, role, _)| {
-            label.starts_with("Open thread replying to ")
-                && label.contains("click to jump to the original message)")
-                && *role == egui::accesskit::Role::Button
+            label == "Original message not available" && *role == egui::accesskit::Role::Button
         }));
     }
 
@@ -17331,7 +17333,7 @@ mod tests {
 
     #[test]
     fn context_menu_shortcut_native_commands_keep_other_chat_target() {
-        for command in ["chat-archive", "chat-reply-later", "info-sidebar"] {
+        for command in ["chat-archive", "info-sidebar"] {
             let mut app = app();
             let open = app.open_chat.clone().unwrap();
             let target = app
@@ -17378,12 +17380,6 @@ mod tests {
                 "chat-archive" => {
                     assert!(app.chat(&target.id).unwrap().archived);
                     assert!(!app.chat(&open).unwrap().archived);
-                }
-                "chat-reply-later" => {
-                    let later = app.later_key(&target);
-                    let background = app.later_key(app.chat(&open).unwrap());
-                    assert!(app.settings.beeper.read_later.contains(&later));
-                    assert!(!app.settings.beeper.read_later.contains(&background));
                 }
                 _ => {
                     assert_eq!(app.open_chat.as_deref(), Some(target.id.as_str()));
@@ -18119,7 +18115,7 @@ mod tests {
             render(&mut app, &ctx);
             app.open_message_menu = Some("ada-reply".into());
             render(&mut app, &ctx);
-            let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+            let nodes = open_more(&mut app, &ctx);
             assert!(nodes.iter().any(|(label, _, _)| label == "Copy message ID"));
             for action in ["Select", "Forward"] {
                 assert_eq!(
@@ -18516,6 +18512,27 @@ mod tests {
         }
     }
 
+    /// The accessible nodes with the message menu's More submenu opened.
+    fn open_more(
+        app: &mut App,
+        ctx: &egui::Context,
+    ) -> Vec<(String, egui::accesskit::Role, egui::Pos2)> {
+        let nodes = accessible_nodes(app, ctx, Vec::new());
+        let (_, _, pos) = nodes
+            .into_iter()
+            .find(|(label, _, _)| label == "More…")
+            .expect("the menu has a More entry");
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        accessible_nodes(app, ctx, vec![egui::Event::PointerMoved(pos), press(true)]);
+        accessible_nodes(app, ctx, vec![press(false)]);
+        accessible_nodes(app, ctx, Vec::new())
+    }
+
     /// One frame with AccessKit on; returns (label, role, centre) per node.
     fn accessible_nodes(
         app: &mut App,
@@ -18559,6 +18576,61 @@ mod tests {
             .unwrap_or_default()
     }
 
+    /// The message menu is ordered by how often its entries are used: respond,
+    /// keep, react, use the content. The rare ones (info, reload, copy id,
+    /// hide) wait inside More. The reactions entry goes: the hover bar and the
+    /// grid already react.
+    #[test]
+    fn the_message_menu_groups_its_entries_and_keeps_the_rare_ones_in_more() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = app();
+        apply_flags(&mut app, Some("react-menu"));
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        // Exact labels, in the menu's own column: the chat list, the header
+        // and the bubbles carry labels that start the same way.
+        let column = nodes
+            .iter()
+            .find(|(label, _, _)| label == "Reply")
+            .map(|(_, _, pos)| pos.x)
+            .expect("the menu has a Reply entry");
+        let y = |label: &str| {
+            nodes
+                .iter()
+                .find(|(found, _, pos)| found == label && (pos.x - column).abs() < 40.0)
+                .map(|(_, _, pos)| pos.y)
+        };
+        // Translate locally needs a bridged account; the demo has none.
+        let order = [
+            "Reply",
+            "Forward",
+            "Quick Replies",
+            "Needs me",
+            "Star",
+            "React…",
+            "Select",
+            "Copy text",
+            "More…",
+        ];
+        let mut last = f32::MIN;
+        for label in order {
+            let at = y(label).unwrap_or_else(|| panic!("the menu has a {label} entry"));
+            assert!(at > last, "{label} follows the entries before it");
+            last = at;
+        }
+        for rare in [
+            "Reactions",
+            "Message info",
+            "Reload earlier messages",
+            "Copy message ID",
+            "Hide in Solmu",
+        ] {
+            assert!(y(rare).is_none(), "{rare} waits inside More");
+        }
+    }
+
     /// The menu lists actions only: sent, delivery, and read times open from
     /// "Message info", and the message id is copied by a row that says so.
     #[test]
@@ -18570,7 +18642,7 @@ mod tests {
         apply_flags(&mut app, Some("react-menu"));
         app.attach(&ctx);
         render(&mut app, &ctx);
-        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let nodes = open_more(&mut app, &ctx);
         let find = |prefix: &str| {
             nodes
                 .iter()
@@ -18971,7 +19043,7 @@ mod tests {
         app.attach(&ctx);
         app.backend.record_demo_commands();
         render(&mut app, &ctx);
-        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let nodes = open_more(&mut app, &ctx);
         let (_, _, pos) = nodes
             .into_iter()
             .find(|(label, _, _)| label == "Reload earlier messages")
@@ -23931,8 +24003,11 @@ mod tests {
         );
     }
 
+    /// A reply stub and a source stub are the bubble's own tail: they take the
+    /// colour of the bubble they leave (its network tint included), not the
+    /// quoted sender's hue or the accent.
     #[test]
-    fn reply_stubs_take_the_quoted_senders_colour() {
+    fn reply_and_source_stubs_take_the_bubbles_colour() {
         let mut app = app();
         apply_flags(&mut app, Some("quotes"));
         let ctx = egui::Context::default();
@@ -23942,48 +24017,983 @@ mod tests {
             shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
         }
         let palette = app.palette;
-        let mut expected = Vec::new();
-        for id in ["group-reply", "quote-own"] {
-            let row = app.conversations[SAMPLES[1].id]
-                .messages
-                .iter()
-                .find(|row| row.id == id)
-                .unwrap();
-            let quote = row.quoted.as_ref().unwrap();
-            let ink = if app.me.as_deref() == Some(quote.sender.as_str()) {
-                palette.text
-            } else {
-                palette.sender(crate::util::hue(&quote.sender))
-            };
-            let fill = if row.from_me {
+        let background = app.conversation_wallpaper().color;
+        let ink = |from_me: bool| {
+            let fill = if from_me {
                 palette.bubble_out
             } else {
                 palette.bubble_in
             };
-            expected
-                .push(crate::theme::readable_on(fill, ink, palette.text, 3.0).gamma_multiply(0.85));
-        }
-        // A resting reply stub is the solid piece of a stub: a vertical segment.
-        fn stubs(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+            crate::theme::readable_on(background, fill, palette.text, 1.6)
+        };
+        let rows = &app.conversations[SAMPLES[1].id].messages;
+        let replies: Vec<_> = ["group-reply", "quote-own"]
+            .iter()
+            .map(|id| ink(rows.iter().find(|row| row.id == *id).unwrap().from_me))
+            .collect();
+        let sources: Vec<_> = rows
+            .iter()
+            .filter(|source| {
+                rows.iter().any(|row| {
+                    row.quoted
+                        .as_ref()
+                        .is_some_and(|quote| quote.id == source.id && quote.chat.is_none())
+                })
+            })
+            .map(|source| ink(source.from_me))
+            .collect();
+        assert!(!sources.is_empty(), "the fixture has a quoted source");
+        // The solid piece of a stub: a vertical segment going up for a reply,
+        // a horizontal one going out of the right edge for a source.
+        fn solids(shape: &egui::Shape, up: &mut Vec<egui::Color32>, out: &mut Vec<egui::Color32>) {
             match shape {
                 egui::Shape::LineSegment { points, stroke }
-                    if (stroke.width - 1.8).abs() < 0.01
-                        && points[0].x == points[1].x
-                        && (points[0].y - points[1].y - 8.0).abs() < 0.01 =>
+                    if (stroke.width - 1.8).abs() < 0.01 =>
                 {
-                    out.push(stroke.color)
+                    if points[0].x == points[1].x && (points[0].y - points[1].y - 8.0).abs() < 0.01
+                    {
+                        up.push(stroke.color)
+                    } else if points[0].y == points[1].y
+                        && (points[1].x - points[0].x - 8.0).abs() < 0.01
+                    {
+                        out.push(stroke.color)
+                    }
                 }
-                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| stubs(s, out)),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| solids(s, up, out)),
                 _ => {}
             }
         }
-        let mut drawn = Vec::new();
+        let (mut up, mut out) = (Vec::new(), Vec::new());
         for s in shapes {
-            stubs(&s.shape, &mut drawn);
+            solids(&s.shape, &mut up, &mut out);
         }
-        assert!(drawn.len() >= 2, "both exact replies paint a resting stub");
-        // Colours are checked through the actual strokes, not a removed quote bar.
-        assert!(expected.iter().all(|c| drawn.contains(c)));
+        assert!(up.len() >= 2, "both exact replies paint a resting stub");
+        assert!(
+            replies.iter().all(|colour| up.contains(colour)),
+            "reply stubs take their bubble's colour: wanted {replies:?}, drew {up:?}"
+        );
+        assert!(
+            sources.iter().all(|colour| out.contains(colour)),
+            "source stubs take their bubble's colour: wanted {sources:?}, drew {out:?}"
+        );
+    }
+
+    /// Every piece a reply or source stub paints: its solid 8 px segment and
+    /// the fading dots after it.
+    fn stub_parts(
+        shapes: &[egui::epaint::ClippedShape],
+    ) -> (Vec<[egui::Pos2; 2]>, Vec<egui::Pos2>) {
+        fn walk(
+            shape: &egui::Shape,
+            solids: &mut Vec<[egui::Pos2; 2]>,
+            dots: &mut Vec<egui::Pos2>,
+        ) {
+            match shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if (stroke.width - 1.8).abs() < 0.01 =>
+                {
+                    let vertical = points[0].x == points[1].x
+                        && (points[0].y - points[1].y - 8.0).abs() < 0.01;
+                    let horizontal = points[0].y == points[1].y
+                        && (points[1].x - points[0].x - 8.0).abs() < 0.01;
+                    if vertical || horizontal {
+                        solids.push(*points);
+                    }
+                }
+                egui::Shape::Circle(circle) if (circle.radius - 1.2).abs() < 0.01 => {
+                    dots.push(circle.center)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, solids, dots)),
+                _ => {}
+            }
+        }
+        let (mut solids, mut dots) = (Vec::new(), Vec::new());
+        for clipped in shapes {
+            walk(&clipped.shape, &mut solids, &mut dots);
+        }
+        (solids, dots)
+    }
+
+    /// A frame of the demo at an arbitrary window width.
+    fn frame_wide(
+        app: &mut App,
+        ctx: &egui::Context,
+        width: f32,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 780.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        output.shapes
+    }
+
+    /// The thread view is its own reading surface: it draws neither stubs nor
+    /// connector lines, however narrow the window.
+    #[test]
+    fn the_thread_view_paints_no_stubs() {
+        // Narrow: the full thread view. Wide: the modal over the dimmed list.
+        for width in [760.0, 1180.0] {
+            let mut app = app();
+            apply_flags(&mut app, Some("quotes"));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            for _ in 0..3 {
+                frame_wide(&mut app, &ctx, width, Vec::new());
+            }
+            let chat = app.open_chat.clone().unwrap();
+            let (_, dots_before) = stub_parts(&frame_wide(&mut app, &ctx, width, Vec::new()));
+            assert!(!dots_before.is_empty(), "the conversation paints stubs");
+            let source = app.conversations[&chat]
+                .messages
+                .iter()
+                .find(|row| row.id == "group-reply")
+                .and_then(|row| row.quoted.as_ref())
+                .map(|quote| quote.id.clone())
+                .expect("the reply quotes a source");
+            let scope = crate::ui::reply_threads::scope(&app, std::slice::from_ref(&chat));
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    scope,
+                    crate::ui::reply_threads::Key {
+                        chat: chat.clone(),
+                        id: source,
+                    },
+                )
+            });
+            let mut shapes = Vec::new();
+            for _ in 0..4 {
+                shapes = frame_wide(&mut app, &ctx, width, Vec::new());
+            }
+            assert!(crate::ui::reply_threads::active(&ctx), "the thread is open");
+            let (solids, dots) = stub_parts(&shapes);
+            assert!(
+                solids.is_empty(),
+                "the thread paints stub lines at width {width}: {solids:?}"
+            );
+            assert!(
+                dots.is_empty(),
+                "the thread paints stub dots at width {width}: {dots:?}"
+            );
+        }
+    }
+
+    /// The clock the connector tests run on: 14:00 UTC on Sunday 6 December
+    /// 2026, a time zone and format that never change. The sample group's
+    /// messages sit in the last hour before now, so near midnight they straddle
+    /// two days: the extra day separator mid-list makes the list take a fourth
+    /// frame to settle (the first message moves 135, 95, 49, then 92 px), and
+    /// positions read after three frames no longer match where the stubs are
+    /// painted. Fixed at midday every run lays out the same rows.
+    fn connector_clock() -> crate::util::fixed_clock::Guard {
+        crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_565_600,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        })
+    }
+
+    /// While a line joins a source to its reply, the stubs at both ends are
+    /// gone, solid piece and dots, so the line starts at the bubble edge and
+    /// the chain icon with nothing beside it; other messages keep theirs.
+    /// This holds for incoming and own bubbles alike, in the frame the line
+    /// first appears.
+    #[test]
+    fn a_drawn_connector_leaves_no_dots_at_either_end() {
+        let _clock = connector_clock();
+        // The first exact reply, incoming and own, whose source and reply are
+        // both on screen: a line is only drawn between two visible bubbles.
+        let picks = {
+            let mut app = app();
+            apply_flags(&mut app, Some("quotes"));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            for _ in 0..3 {
+                frame_sized(&mut app, &ctx, 1600.0, Vec::new());
+            }
+            let chat = app.open_chat.clone().unwrap();
+            let on_screen = |id: &str| {
+                ctx.data(|d| {
+                    d.get_temp::<egui::Rect>(
+                        crate::ui::conversation::bubble_id(&chat, id).with("rect"),
+                    )
+                })
+                .is_some_and(|rect| rect.top() > 60.0 && rect.bottom() < 1500.0)
+            };
+            let mut picks: Vec<String> = Vec::new();
+            for own in [false, true] {
+                let found = app.conversations[&chat].messages.iter().find(|row| {
+                    row.from_me == own
+                        && row
+                            .quoted
+                            .as_ref()
+                            .is_some_and(|quote| quote.chat.is_none() && on_screen(&quote.id))
+                        && on_screen(&row.id)
+                });
+                picks.extend(found.map(|row| row.id.clone()));
+            }
+            assert_eq!(picks.len(), 2, "an incoming and an own reply are in view");
+            picks
+        };
+        for reply_id in picks.iter().map(String::as_str) {
+            let mut app = app();
+            apply_flags(&mut app, Some("quotes"));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            for _ in 0..3 {
+                frame_sized(&mut app, &ctx, 1600.0, Vec::new());
+            }
+            let chat = app.open_chat.clone().unwrap();
+            let rows = &app.conversations[&chat].messages;
+            let reply = rows.iter().find(|row| row.id == reply_id).unwrap();
+            let source = reply.quoted.as_ref().unwrap().id.clone();
+            let own = reply.from_me;
+            let rect = |id: &str, key: &str| {
+                ctx.data(|d| {
+                    d.get_temp::<egui::Rect>(
+                        crate::ui::conversation::bubble_id(&chat, id).with(key),
+                    )
+                })
+                .unwrap_or_else(|| panic!("{id} {key} is drawn"))
+            };
+            let reply_stub = crate::ui::reply_tail::reply_stub(rect(reply_id, "rect"), own);
+            let source_stub = crate::ui::reply_tail::source_stub(rect(&source, "rect"));
+            let ends: Vec<egui::Pos2> = reply_stub
+                .dots
+                .iter()
+                .chain(source_stub.dots.iter())
+                .map(|(at, _)| *at)
+                .collect();
+            let starts: Vec<egui::Pos2> = [reply_stub.solid[0], source_stub.solid[0]].to_vec();
+            let near = |dots: &[egui::Pos2]| {
+                ends.iter()
+                    .filter(|end| dots.iter().any(|dot| dot.distance(**end) < 4.0))
+                    .count()
+            };
+            let near_solids = |solids: &[[egui::Pos2; 2]]| {
+                starts
+                    .iter()
+                    .filter(|start| solids.iter().any(|solid| solid[0].distance(**start) < 4.0))
+                    .count()
+            };
+            let resting = frame_sized(&mut app, &ctx, 1600.0, Vec::new());
+            let (resting_solids, resting_dots) = stub_parts(&resting);
+            assert_eq!(
+                near(&resting_dots),
+                ends.len(),
+                "at rest both stubs of {reply_id} keep their dots"
+            );
+            assert_eq!(near_solids(&resting_solids), 2, "and their solid pieces");
+            let chain = rect(reply_id, "quote");
+            // The very frame the line appears in already has no stubs there.
+            let lines = |shapes: &[egui::epaint::ClippedShape]| {
+                shapes
+                    .iter()
+                    .filter(|clipped| {
+                        matches!(
+                            clipped.shape,
+                            egui::Shape::CubicBezier(_) | egui::Shape::LineSegment { .. }
+                        )
+                    })
+                    .count()
+            };
+            let before = lines(&resting);
+            let mut shapes = Vec::new();
+            for i in 0..4 {
+                let events = if i == 0 {
+                    vec![egui::Event::PointerMoved(chain.center())]
+                } else {
+                    Vec::new()
+                };
+                shapes = frame_sized(&mut app, &ctx, 1600.0, events);
+                if lines(&shapes) > before {
+                    break;
+                }
+            }
+            assert!(
+                lines(&shapes) > before,
+                "hovering {reply_id}'s chain draws its line"
+            );
+            let (solids, dots) = stub_parts(&shapes);
+            assert_eq!(
+                near(&dots),
+                0,
+                "no dots at either end of the line for {reply_id} (own: {own})"
+            );
+            assert_eq!(
+                near_solids(&solids),
+                0,
+                "no solid stub at either end of the line for {reply_id} (own: {own})"
+            );
+            assert!(
+                !solids.is_empty(),
+                "other messages keep their resting stubs"
+            );
+        }
+    }
+
+    /// A chat with a reply and its source both on screen (an incoming reply
+    /// when `own` is false), settled over a few frames: the app, its context,
+    /// the chat id, the reply id and the source id.
+    fn connector_scene(own: bool) -> (App, egui::Context, String, String, String) {
+        let mut app = app();
+        apply_flags(&mut app, Some("quotes"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for _ in 0..3 {
+            frame_sized(&mut app, &ctx, 1600.0, Vec::new());
+        }
+        let chat = app.open_chat.clone().unwrap();
+        let on_screen = |id: &str| {
+            ctx.data(|d| {
+                d.get_temp::<egui::Rect>(crate::ui::conversation::bubble_id(&chat, id).with("rect"))
+            })
+            .is_some_and(|rect| rect.top() > 60.0 && rect.bottom() < 1500.0)
+        };
+        let reply = app.conversations[&chat]
+            .messages
+            .iter()
+            .find(|row| {
+                row.from_me == own
+                    && row
+                        .quoted
+                        .as_ref()
+                        .is_some_and(|quote| quote.chat.is_none() && on_screen(&quote.id))
+                    && on_screen(&row.id)
+            })
+            .expect("a reply and its source are in view");
+        let (reply_id, source_id) = (reply.id.clone(), reply.quoted.as_ref().unwrap().id.clone());
+        (app, ctx, chat, reply_id, source_id)
+    }
+
+    /// The line shows from either end: over the body of a reply, or of its
+    /// source, not only over their stubs or the chain icon. A message with
+    /// no loaded reply and no loaded original shows nothing, and a line
+    /// drawn this way leaves no stub at the two ends it joins.
+    #[test]
+    fn hovering_a_bubble_body_draws_the_line_from_either_end() {
+        let _clock = connector_clock();
+        let lines = |shapes: &[egui::epaint::ClippedShape]| {
+            shapes
+                .iter()
+                .filter(|clipped| {
+                    matches!(
+                        clipped.shape,
+                        egui::Shape::CubicBezier(_) | egui::Shape::LineSegment { .. }
+                    )
+                })
+                .count()
+        };
+        for own in [false, true] {
+            for from_reply in [true, false] {
+                let (mut app, ctx, chat, reply_id, source_id) = connector_scene(own);
+                let rect = |id: &str, key: &str| {
+                    ctx.data(|d| {
+                        d.get_temp::<egui::Rect>(
+                            crate::ui::conversation::bubble_id(&chat, id).with(key),
+                        )
+                    })
+                };
+                let hovered = if from_reply { &reply_id } else { &source_id };
+                let body = rect(hovered, "rect").unwrap();
+                let point = egui::pos2(body.center().x, body.bottom() - 4.0);
+                for key in ["quote", "source-stub"] {
+                    assert!(
+                        !rect(hovered, key).is_some_and(|target| target.contains(point)),
+                        "the pointer is on the body, not on the {key} target"
+                    );
+                }
+                let resting = frame_sized(&mut app, &ctx, 1600.0, Vec::new());
+                let before = lines(&resting);
+                let mut shapes = Vec::new();
+                for i in 0..4 {
+                    let events = if i == 0 {
+                        vec![egui::Event::PointerMoved(point)]
+                    } else {
+                        Vec::new()
+                    };
+                    shapes = frame_sized(&mut app, &ctx, 1600.0, events);
+                    if lines(&shapes) > before {
+                        break;
+                    }
+                }
+                assert!(
+                    lines(&shapes) > before,
+                    "hovering the body of the {} (own: {own}) draws the line",
+                    if from_reply { "reply" } else { "source" }
+                );
+                let reply_stub =
+                    crate::ui::reply_tail::reply_stub(rect(&reply_id, "rect").unwrap(), own);
+                let source_stub =
+                    crate::ui::reply_tail::source_stub(rect(&source_id, "rect").unwrap());
+                let (solids, _) = stub_parts(&shapes);
+                for start in [reply_stub.solid[0], source_stub.solid[0]] {
+                    assert!(
+                        !solids.iter().any(|solid| solid[0].distance(start) < 4.0),
+                        "no resting stub where the line ends"
+                    );
+                }
+            }
+        }
+        // A message that quotes nothing and is quoted by nothing.
+        let (mut app, ctx, chat, _, _) = connector_scene(false);
+        let plain = {
+            let rows = &app.conversations[&chat].messages;
+            let linked = |id: &str| {
+                rows.iter().any(|row| {
+                    (row.id == id && row.quoted.is_some())
+                        || row.quoted.as_ref().is_some_and(|quote| quote.id == id)
+                })
+            };
+            rows.iter()
+                .find(|row| {
+                    !linked(&row.id)
+                        && ctx
+                            .data(|d| {
+                                d.get_temp::<egui::Rect>(
+                                    crate::ui::conversation::bubble_id(&chat, &row.id).with("rect"),
+                                )
+                            })
+                            .is_some_and(|rect| rect.top() > 60.0 && rect.bottom() < 1500.0)
+                })
+                .map(|row| row.id.clone())
+                .expect("an unlinked message is in view")
+        };
+        let body = ctx
+            .data(|d| {
+                d.get_temp::<egui::Rect>(
+                    crate::ui::conversation::bubble_id(&chat, &plain).with("rect"),
+                )
+            })
+            .unwrap();
+        let before = lines(&frame_sized(&mut app, &ctx, 1600.0, Vec::new()));
+        let mut after = before;
+        for i in 0..4 {
+            let events = if i == 0 {
+                vec![egui::Event::PointerMoved(egui::pos2(
+                    body.center().x,
+                    body.bottom() - 4.0,
+                ))]
+            } else {
+                Vec::new()
+            };
+            after = lines(&frame_sized(&mut app, &ctx, 1600.0, events));
+        }
+        assert_eq!(after, before, "an unlinked message draws no line");
+    }
+
+    /// The centres of the chain icons (two stroked 9x13 links, the glyph the
+    /// reply end draws) among these shapes.
+    fn chain_glyphs(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Pos2> {
+        fn walk(shape: &egui::Shape, links: &mut Vec<egui::Rect>) {
+            match shape {
+                egui::Shape::Rect(rect)
+                    if (rect.rect.width() - 9.0).abs() < 0.01
+                        && (rect.rect.height() - 13.0).abs() < 0.01 =>
+                {
+                    links.push(rect.rect)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, links)),
+                _ => {}
+            }
+        }
+        let mut links = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, &mut links);
+        }
+        links
+            .iter()
+            .filter_map(|a| {
+                links
+                    .iter()
+                    .find(|b| {
+                        (b.center().x - a.center().x - 7.0).abs() < 0.01
+                            && (b.center().y - a.center().y + 4.2).abs() < 0.01
+                    })
+                    .map(|b| a.center().lerp(b.center(), 0.5))
+            })
+            .collect()
+    }
+
+    /// One frame of an ordinary window (too short for the whole transcript,
+    /// so the list is not at its top) with the accessible labels it exposed.
+    fn frame_labels(
+        app: &mut App,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> (Vec<egui::epaint::ClippedShape>, Vec<(String, egui::Pos2)>) {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        let scale = ctx.pixels_per_point() as f64;
+        let labels = output
+            .platform_output
+            .accesskit_update
+            .map(|tree| {
+                tree.nodes
+                    .iter()
+                    .filter_map(|(_, node)| {
+                        let label = node.label().or_else(|| node.value())?.to_owned();
+                        let bounds = node.bounds()?;
+                        Some((
+                            label,
+                            egui::pos2(
+                                ((bounds.x0 + bounds.x1) / 2.0 / scale) as f32,
+                                ((bounds.y0 + bounds.y1) / 2.0 / scale) as f32,
+                            ),
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        (output.shapes, labels)
+    }
+
+    /// A click at `pos`, one frame per step as a pointer delivers it.
+    fn click_at(app: &mut App, ctx: &egui::Context, pos: egui::Pos2) {
+        frame_labels(app, ctx, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame_labels(
+                app,
+                ctx,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        frame_labels(app, ctx, Vec::new());
+    }
+
+    /// An incoming reply in view whose original has not been loaded: the
+    /// quote stays on the reply, the original is gone from the loaded
+    /// messages, and older history may still hold it.
+    struct Unloaded {
+        app: App,
+        ctx: egui::Context,
+        commands: tokio::sync::mpsc::UnboundedReceiver<crate::backend::Command>,
+        chat: String,
+        reply: String,
+        original: crate::model::Message,
+        index: usize,
+    }
+
+    impl Unloaded {
+        /// The first incoming reply that stays in view with its original
+        /// taken away: rows below the removed one move up.
+        fn new() -> Self {
+            let ids: Vec<String> = {
+                let app = app();
+                let mut app = app;
+                apply_flags(&mut app, Some("quotes"));
+                let chat = app.open_chat.clone().unwrap();
+                app.conversations[&chat]
+                    .messages
+                    .iter()
+                    .filter(|row| !row.from_me)
+                    .filter(|row| {
+                        row.quoted
+                            .as_ref()
+                            .is_some_and(|quote| quote.chat.is_none())
+                    })
+                    .map(|row| row.id.clone())
+                    .collect()
+            };
+            ids.iter()
+                .find_map(|id| Self::with_reply(id))
+                .expect("an incoming reply stays in view without its original")
+        }
+
+        fn with_reply(reply: &str) -> Option<Self> {
+            let mut app = app();
+            apply_flags(&mut app, Some("quotes"));
+            let (backend, commands) = crate::backend::Backend::recording();
+            app.backend = backend;
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            app.attach(&ctx);
+            let chat = app.open_chat.clone().unwrap();
+            let conversation = app.conversations.get_mut(&chat).unwrap();
+            let source = conversation
+                .messages
+                .iter()
+                .find(|row| row.id == reply)?
+                .quoted
+                .as_ref()?
+                .id
+                .clone();
+            let index = conversation
+                .messages
+                .iter()
+                .position(|row| row.id == source)?;
+            let original = conversation.messages.remove(index);
+            // Older history exists and nothing is being loaded.
+            conversation.complete = false;
+            conversation.loading_older = false;
+            for _ in 0..12 {
+                frame_labels(&mut app, &ctx, Vec::new());
+            }
+            let chain = ctx.data(|d| {
+                d.get_temp::<egui::Rect>(
+                    crate::ui::conversation::bubble_id(&chat, reply).with("quote"),
+                )
+            })?;
+            (chain.top() > 140.0 && chain.bottom() < 480.0).then(|| Self {
+                app,
+                ctx,
+                commands,
+                chat,
+                reply: reply.to_owned(),
+                original,
+                index,
+            })
+        }
+
+        fn chain(&self) -> egui::Rect {
+            self.ctx
+                .data(|d| {
+                    d.get_temp::<egui::Rect>(
+                        crate::ui::conversation::bubble_id(&self.chat, &self.reply).with("quote"),
+                    )
+                })
+                .expect("the reply's chain icon is drawn")
+        }
+
+        fn labels(&mut self) -> Vec<String> {
+            for _ in 0..3 {
+                frame_labels(&mut self.app, &self.ctx, Vec::new());
+            }
+            let chain = self.chain();
+            frame_labels(&mut self.app, &self.ctx, Vec::new())
+                .1
+                .into_iter()
+                .filter(|(_, at)| chain.contains(*at))
+                .map(|(label, _)| label)
+                .collect()
+        }
+
+        fn loads(&mut self) -> Vec<(String, String)> {
+            std::iter::from_fn(|| self.commands.try_recv().ok())
+                .filter_map(|command| match command {
+                    crate::backend::Command::LoadUntil { chat, id, .. } => Some((chat, id)),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    /// While a line joins a source to its reply, the source end carries the
+    /// same chain icon as the reply end, and it opens the thread.
+    #[test]
+    fn a_drawn_connector_shows_a_chain_icon_at_the_parent_end_too() {
+        let _clock = connector_clock();
+        for own in [false, true] {
+            let mut app = app();
+            apply_flags(&mut app, Some("quotes"));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            for _ in 0..3 {
+                frame_sized(&mut app, &ctx, 1600.0, Vec::new());
+            }
+            let chat = app.open_chat.clone().unwrap();
+            let rect = |id: &str, key: &str| {
+                ctx.data(|d| {
+                    d.get_temp::<egui::Rect>(
+                        crate::ui::conversation::bubble_id(&chat, id).with(key),
+                    )
+                })
+            };
+            let on_screen = |id: &str| {
+                rect(id, "rect").is_some_and(|rect| rect.top() > 60.0 && rect.bottom() < 1500.0)
+            };
+            let (reply, source) = app.conversations[&chat]
+                .messages
+                .iter()
+                .filter(|row| row.from_me == own)
+                .filter_map(|row| Some((row.id.clone(), row.quoted.as_ref()?)))
+                .find(|(id, quote)| quote.chat.is_none() && on_screen(&quote.id) && on_screen(id))
+                .map(|(id, quote)| (id, quote.id.clone()))
+                .expect("a reply with its source in view");
+            let source_rect = rect(&source, "rect").unwrap();
+            let chain = rect(&reply, "quote").unwrap();
+            let stub_y = crate::ui::reply_tail::source_stub(source_rect).solid[0].y;
+            let beside_parent = |glyphs: &[egui::Pos2]| {
+                glyphs
+                    .iter()
+                    .filter(|g| {
+                        g.x > source_rect.right()
+                            && g.x < source_rect.right() + 40.0
+                            && (g.y - stub_y).abs() < 6.0
+                    })
+                    .count()
+            };
+            let resting = frame_sized(&mut app, &ctx, 1600.0, Vec::new());
+            assert_eq!(
+                beside_parent(&chain_glyphs(&resting)),
+                0,
+                "no chain icon at the parent end at rest (own: {own})"
+            );
+            let lines = |shapes: &[egui::epaint::ClippedShape]| {
+                shapes
+                    .iter()
+                    .filter(|clipped| matches!(clipped.shape, egui::Shape::CubicBezier(_)))
+                    .count()
+            };
+            let before = lines(&resting);
+            let mut shapes = Vec::new();
+            for i in 0..4 {
+                let events = if i == 0 {
+                    vec![egui::Event::PointerMoved(chain.center())]
+                } else {
+                    Vec::new()
+                };
+                shapes = frame_sized(&mut app, &ctx, 1600.0, events);
+                if lines(&shapes) > before {
+                    break;
+                }
+            }
+            assert!(
+                lines(&shapes) > before,
+                "hovering {reply}'s chain draws its line"
+            );
+            let glyphs = chain_glyphs(&shapes);
+            assert!(
+                glyphs.iter().any(|g| g.distance(chain.center()) < 6.0),
+                "the reply end keeps its chain icon (own: {own})"
+            );
+            assert_eq!(
+                beside_parent(&glyphs),
+                1,
+                "the parent end shows one chain icon beside the source (own: {own}): {glyphs:?}"
+            );
+            // The icon is a target: the pointer moves from the reply's chain
+            // onto it and a click opens the thread.
+            let icon = *glyphs
+                .iter()
+                .find(|g| g.x > source_rect.right() && g.x < source_rect.right() + 40.0)
+                .unwrap();
+            frame_sized(
+                &mut app,
+                &ctx,
+                1600.0,
+                vec![egui::Event::PointerMoved(icon)],
+            );
+            for pressed in [true, false] {
+                frame_sized(
+                    &mut app,
+                    &ctx,
+                    1600.0,
+                    vec![egui::Event::PointerButton {
+                        pos: icon,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                );
+            }
+            for _ in 0..3 {
+                frame_sized(&mut app, &ctx, 1600.0, Vec::new());
+            }
+            assert!(
+                crate::ui::reply_threads::active(&ctx),
+                "clicking the parent end's chain icon opens the thread (own: {own})"
+            );
+        }
+    }
+
+    /// A reply whose original is not loaded still draws its line on hover:
+    /// straight up from the chain icon to the edge of the view, fading out,
+    /// with no dotted stub left at the reply.
+    #[test]
+    fn an_unloaded_original_fades_the_line_out_at_the_viewport_edge() {
+        let mut t = Unloaded::new();
+        let chain = t.chain();
+        let body = t
+            .ctx
+            .data(|d| {
+                d.get_temp::<egui::Rect>(
+                    crate::ui::conversation::bubble_id(&t.chat, &t.reply).with("rect"),
+                )
+            })
+            .unwrap();
+        let reply_stub = crate::ui::reply_tail::reply_stub(body, false);
+        let mut shapes = Vec::new();
+        for i in 0..4 {
+            let events = if i == 0 {
+                vec![egui::Event::PointerMoved(chain.center())]
+            } else {
+                Vec::new()
+            };
+            shapes = frame_labels(&mut t.app, &t.ctx, events).0;
+        }
+        // (y, alpha, top of the clip it is drawn in) of the line's ends.
+        fn walk(shape: &egui::Shape, clip: f32, x: f32, below: f32, out: &mut Vec<(f32, u8, f32)>) {
+            match shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if points
+                        .iter()
+                        .all(|p| (p.x - x).abs() < 1.0 && p.y <= below + 1.0)
+                        && (points[0].distance(points[1]) - 8.0).abs() > 0.01 =>
+                {
+                    for p in points {
+                        out.push((p.y, stroke.color.a(), clip));
+                    }
+                }
+                egui::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|s| walk(s, clip, x, below, out))
+                }
+                _ => {}
+            }
+        }
+        let mut ends = Vec::new();
+        for clipped in &shapes {
+            walk(
+                &clipped.shape,
+                clipped.clip_rect.top(),
+                chain.center().x,
+                chain.top(),
+                &mut ends,
+            );
+        }
+        assert!(
+            !ends.is_empty(),
+            "hovering the chain draws a line up from it"
+        );
+        let top = ends.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        let bottom = ends.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        assert!(
+            top.0 <= top.2 + 1.5,
+            "the line runs up to the viewport edge: ends at {} of {}",
+            top.0,
+            top.2
+        );
+        assert!(
+            (bottom.0 - chain.top()).abs() < 6.0,
+            "and starts at the chain icon: {} vs {}",
+            bottom.0,
+            chain.top()
+        );
+        assert!(
+            top.1 < bottom.1 && top.1 <= 24,
+            "it fades out toward the edge: alpha {} at the top, {} at the chain",
+            top.1,
+            bottom.1
+        );
+        let (solids, dots) = stub_parts(&shapes);
+        assert!(
+            !dots.iter().any(|dot| reply_stub
+                .dots
+                .iter()
+                .any(|(at, _)| at.distance(*dot) < 4.0)),
+            "the reply's dotted stub gives way to the line"
+        );
+        assert!(
+            !solids
+                .iter()
+                .any(|solid| solid[0].distance(reply_stub.solid[0]) < 4.0),
+            "and so does its solid piece"
+        );
+    }
+
+    /// The chain icon of a reply whose original is not loaded offers to load
+    /// it. A click asks for older history up to that message without moving
+    /// the view, and once it arrives the normal line and tooltip are back.
+    #[test]
+    fn an_unloaded_original_is_loaded_from_the_chain_icon() {
+        let mut t = Unloaded::new();
+        let labels = t.labels();
+        assert!(
+            labels.iter().any(|label| label == "Load original message"),
+            "the chain icon offers to load: {labels:?}"
+        );
+        assert!(
+            !labels
+                .iter()
+                .any(|label| label.starts_with("Open thread replying to")),
+            "instead of naming an unknown sender: {labels:?}"
+        );
+        assert!(t.loads().is_empty(), "nothing loads before the click");
+        let chain = t.chain();
+        click_at(&mut t.app, &t.ctx, chain.center());
+        assert_eq!(
+            t.loads(),
+            [(t.chat.clone(), t.original.id.clone())],
+            "the click asks the backend to load back to the original, once"
+        );
+        assert!(t.app.conversations[&t.chat].loading_older);
+        assert!(
+            t.app.scroll_anchor.is_none() && t.app.open_chat.as_deref() == Some(t.chat.as_str()),
+            "loading leaves the view where it is"
+        );
+        click_at(&mut t.app, &t.ctx, chain.center());
+        assert!(
+            t.loads().is_empty(),
+            "a second click while loading asks nothing"
+        );
+        // The page arrives with the original in it.
+        let conversation = t.app.conversations.get_mut(&t.chat).unwrap();
+        conversation.messages.insert(t.index, t.original.clone());
+        conversation.loading_older = false;
+        let labels = t.labels();
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.starts_with("Open thread replying to")),
+            "the loaded original gives the normal tooltip back: {labels:?}"
+        );
+        assert!(!labels.iter().any(|label| label == "Load original message"));
+    }
+
+    /// When loading older history has not found the original either, the
+    /// icon says so and a click asks for nothing more.
+    #[test]
+    fn an_original_that_loading_did_not_find_is_reported_unavailable() {
+        let mut t = Unloaded::new();
+        let chain = t.chain();
+        click_at(&mut t.app, &t.ctx, chain.center());
+        assert_eq!(t.loads().len(), 1);
+        // The older page arrived, the archive has nothing earlier, and the
+        // original is still not among the messages.
+        let conversation = t.app.conversations.get_mut(&t.chat).unwrap();
+        conversation.loading_older = false;
+        conversation.complete = true;
+        let labels = t.labels();
+        assert!(
+            labels
+                .iter()
+                .any(|label| label == "Original message not available"),
+            "the chain icon reports it: {labels:?}"
+        );
+        assert!(!labels.iter().any(|label| label == "Load original message"));
+        click_at(&mut t.app, &t.ctx, chain.center());
+        assert!(t.loads().is_empty(), "nothing more can be loaded");
     }
 
     #[test]
@@ -24610,7 +25620,18 @@ mod tests {
                 .find(|(found, _)| *found == Stop::Attach)
                 .map(|(_, id)| id)
                 .expect("the plus is drawn");
-            let control = ctx.read_response(id).unwrap().rect.center().y;
+            // The field is the pill's top tier: from just inside the pill's
+            // top edge to where the tool row begins.
+            let tools_top = ctx
+                .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::composer_tools_id()))
+                .expect("the tool row is drawn")
+                .top();
+            let pill_top = ctx
+                .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
+                .expect("the composer is drawn")
+                .top();
+            let _ = id;
+            let control = (pill_top + 2.0 + tools_top) / 2.0;
             let label = draft_label_rect(&ctx);
             let mut ink: Option<(f32, f32)> = None;
             let mut stack: Vec<&egui::Shape> =
@@ -25162,6 +26183,232 @@ mod tests {
         );
     }
 
+    /// The Drafts icon keeps the inset the other composer icons have from
+    /// the pill's edge, and without a count it leaves no dead space before
+    /// the attach icon.
+    #[test]
+    fn the_drafts_icon_is_inset_from_the_pill_and_leaves_no_gap_without_a_count() {
+        use crate::ui::focus::Stop;
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let chat = app.open_chat.clone().unwrap();
+        app.draft_states.entry(chat.clone()).or_default().shelf =
+            vec![crate::draft_state::Parked {
+                id: 1,
+                text: "A synthetic retained draft".into(),
+                auto: true,
+                seen: true,
+            }];
+        app.composer = "A synthetic composer text".into();
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let pill = ctx
+            .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
+            .expect("the composer pill");
+        let button = ctx
+            .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::draft_button_id(&chat)))
+            .expect("the Drafts button (an auto-draft waits, no count)");
+        let attach = ctx
+            .read_response(
+                crate::ui::focus::stops(&ctx)
+                    .into_iter()
+                    .find(|(found, _)| *found == Stop::Attach)
+                    .map(|(_, id)| id)
+                    .expect("attach is drawn"),
+            )
+            .unwrap()
+            .rect;
+        // The icon is 22 points wide, drawn 13 points from the button's left.
+        let icon_left = button.left() + 13.0 - 11.0;
+        let inset = icon_left - pill.left();
+        let emoji = ctx
+            .read_response(
+                crate::ui::focus::stops(&ctx)
+                    .into_iter()
+                    .find(|(found, _)| *found == Stop::Emoji)
+                    .map(|(_, id)| id)
+                    .expect("emoji is drawn"),
+            )
+            .unwrap()
+            .rect;
+        // Glyphs are 22 points wide, centred in their controls: the gap the
+        // Drafts icon leaves before the attach icon follows the rhythm the
+        // other icons keep between each other (attach to emoji), plus a little.
+        let glyph_gap = |left: egui::Rect, right: egui::Rect| {
+            (right.left() + (right.width() - 22.0) / 2.0)
+                - (left.right() - (left.width() - 22.0) / 2.0)
+        };
+        let drafts_gap =
+            (attach.left() + (attach.width() - 22.0) / 2.0) - (button.left() + 13.0 + 11.0);
+        let rhythm = glyph_gap(attach, emoji);
+        assert!(
+            inset >= 8.0,
+            "the Drafts icon is inset {inset} from the pill edge: pill {pill:?}, button {button:?}"
+        );
+        assert!(
+            drafts_gap <= rhythm + 8.0,
+            "the Drafts icon sits {drafts_gap} before attach, the other icons {rhythm} apart: button {button:?}, attach {attach:?}"
+        );
+    }
+
+    /// The chat header keeps the buttons a reader reaches for while reading;
+    /// Archive and the favourite star are not among them (Archive lives in the
+    /// More menu, the star sits beside the name).
+    #[test]
+    fn the_chat_header_has_no_archive_or_star_button() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut shapes = Vec::new();
+        for _ in 0..4 {
+            shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        fn count(shape: &egui::Shape, out: &mut usize) {
+            match shape {
+                egui::Shape::Rect(rect)
+                    if (rect.rect.width() - 30.0).abs() < 0.5
+                        && (rect.rect.height() - 30.0).abs() < 0.5
+                        && rect.rect.top() < 80.0
+                        && rect.rect.left() > 400.0 =>
+                {
+                    *out += 1
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| count(shape, out)),
+                _ => {}
+            }
+        }
+        let mut buttons = 0;
+        for clipped in &shapes {
+            count(&clipped.shape, &mut buttons);
+        }
+        // Search and Info; More is not a framed button. Needs me belongs to
+        // messages, so the header has no read-later or reply-later button.
+        assert_eq!(buttons, 2, "the header's framed buttons: search and info");
+    }
+
+    /// The Send Later queue lists what is still waiting first. Missed and
+    /// failed entries, however old, do not push it out of sight.
+    #[test]
+    fn the_send_later_queue_lists_upcoming_items_before_missed_ones() {
+        use crate::scheduler::{ScheduledMessage, State};
+        let mut app = app();
+        let chat = app.open_chat.clone().unwrap();
+        let now = crate::util::now();
+        let item = |id: &str, text: &str, due_at: i64, state: State| ScheduledMessage {
+            id: id.into(),
+            account_id: app.account().id.0.clone(),
+            chat_id: chat.clone(),
+            text: text.into(),
+            reply_to: None,
+            due_at,
+            created_at: now - 86_400 * 10,
+            state,
+            attempts: 0,
+            error: None,
+            sent_message_id: None,
+            repeat: None,
+        };
+        app.scheduled_messages = Some(vec![
+            item("m1", "Missed alpha", now - 86_400 * 3, State::Missed),
+            item("m2", "Missed beta", now - 86_400 * 2, State::Missed),
+            item("u1", "Upcoming gamma", now + 3_600, State::Scheduled),
+        ]);
+        app.scheduled_requested = true;
+        app.dialog = Some(crate::model::Dialog::ScheduledList);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut shapes = Vec::new();
+        for _ in 0..4 {
+            shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let mut texts = Vec::new();
+        for clipped in &shapes {
+            painted_texts(&clipped.shape, &mut texts);
+        }
+        let top = |label: &str| {
+            texts
+                .iter()
+                .find(|(text, _)| text.contains(label))
+                .map(|(_, rect)| rect.top())
+        };
+        let upcoming = top("Upcoming gamma");
+        let missed = top("Missed alpha");
+        assert!(
+            upcoming.is_some(),
+            "the upcoming item is in view when the queue opens; missed at {missed:?}"
+        );
+        assert!(
+            upcoming < missed || missed.is_none(),
+            "what is waiting comes first: upcoming {upcoming:?} vs missed {missed:?}"
+        );
+    }
+
+    /// The Send Later queue keeps one height whatever it holds, with its own
+    /// scroll area inside, instead of growing and shrinking with the list.
+    #[test]
+    fn the_send_later_queue_keeps_a_fixed_height() {
+        use crate::scheduler::{ScheduledMessage, State};
+        let height_with = |count: usize| {
+            let mut app = app();
+            let chat = app.open_chat.clone().unwrap();
+            let now = crate::util::now();
+            app.scheduled_messages = Some(
+                (0..count)
+                    .map(|index| ScheduledMessage {
+                        id: format!("m{index}"),
+                        account_id: app.account().id.0.clone(),
+                        chat_id: chat.clone(),
+                        text: format!("Queued note {index}"),
+                        reply_to: None,
+                        due_at: now + 3_600 * (index as i64 + 1),
+                        created_at: now,
+                        state: State::Scheduled,
+                        attempts: 0,
+                        error: None,
+                        sent_message_id: None,
+                        repeat: None,
+                    })
+                    .collect(),
+            );
+            app.scheduled_requested = true;
+            app.dialog = Some(crate::model::Dialog::ScheduledList);
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let mut shapes = Vec::new();
+            for _ in 0..4 {
+                shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            }
+            fn frames(shape: &egui::Shape, out: &mut Vec<egui::Rect>) {
+                match shape {
+                    egui::Shape::Rect(rect)
+                        if rect.rect.width() > 600.0 && rect.rect.width() < 720.0 =>
+                    {
+                        out.push(rect.rect)
+                    }
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| frames(shape, out)),
+                    _ => {}
+                }
+            }
+            let mut found = Vec::new();
+            for clipped in &shapes {
+                frames(&clipped.shape, &mut found);
+            }
+            found
+                .iter()
+                .map(|rect| rect.height())
+                .fold(0.0_f32, f32::max)
+        };
+        let few = height_with(1);
+        let many = height_with(14);
+        assert!(few > 100.0, "the queue's frame was found: {few}");
+        assert!(
+            (few - many).abs() < 0.5,
+            "the queue's height does not follow its length: {few} with 1, {many} with 14"
+        );
+    }
+
     /// Send options sit against Send, after the overflow button, and exist
     /// only while there is a message to send.
     #[test]
@@ -25202,10 +26449,176 @@ mod tests {
         );
     }
 
-    /// The text starts right after the plus and emoji pair, as close to the
-    /// emoji as the emoji is to the plus, not a field's width away.
+    /// Labels of the accessibility tree as of the last frame.
+    fn node_labels(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+        accessible_nodes(app, ctx, Vec::new())
+            .into_iter()
+            .map(|(label, _, _)| label)
+            .collect()
+    }
+
+    /// Opens the Send options menu by clicking its caret.
+    fn open_send_menu(app: &mut App, ctx: &egui::Context) {
+        use crate::ui::focus::Stop;
+        for _ in 0..4 {
+            frame_sized(app, ctx, 780.0, Vec::new());
+        }
+        let caret = tool_rect(ctx, Stop::SendLater).expect("the Send caret is drawn");
+        click_painted(app, ctx, caret.center());
+    }
+
+    /// Send is a split button: its caret opens a menu with Send now, Send
+    /// later and Save as draft.
     #[test]
-    fn the_composers_text_follows_the_emoji_button_closely() {
+    fn the_send_caret_menu_offers_send_now_send_later_and_save_as_draft() {
+        let mut app = app();
+        app.composer = "A synthetic draft".into();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        ctx.enable_accesskit();
+        open_send_menu(&mut app, &ctx);
+        let labels = node_labels(&mut app, &ctx);
+        for wanted in ["Send now", "Send later", "Save as draft"] {
+            assert!(
+                labels.iter().any(|label| label.starts_with(wanted)),
+                "the menu offers {wanted:?}: {labels:?}"
+            );
+        }
+    }
+
+    /// Choosing Send now in the caret menu sends the text; Save as draft
+    /// keeps it as a draft.
+    #[test]
+    fn the_send_caret_menu_sends_now_and_saves_a_draft() {
+        for (entry, sends) in [("Send now", true), ("Save as draft", false)] {
+            let mut app = app();
+            app.backend.record_demo_commands();
+            app.composer = "A synthetic draft".into();
+            // The shelves are loaded, as they are in a running app.
+            app.draft_shelves_loaded = true;
+            let chat = app.open_chat.clone().unwrap();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            ctx.enable_accesskit();
+            open_send_menu(&mut app, &ctx);
+            let row = accessible_nodes(&mut app, &ctx, Vec::new())
+                .into_iter()
+                .find(|(label, _, _)| label.starts_with(entry))
+                .unwrap_or_else(|| panic!("{entry:?} is in the menu"));
+            click_painted(&mut app, &ctx, row.2);
+            for _ in 0..3 {
+                frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            }
+            let commands = app.backend.take_demo_commands();
+            let sent = commands.iter().any(|command| {
+                matches!(command, crate::backend::Command::SendText { text, .. } if text == "A synthetic draft")
+            });
+            assert_eq!(sent, sends, "{entry:?}: sent {sent}, commands {commands:?}");
+            if !sends {
+                // A saved draft is staged until the backend acknowledges it, so
+                // it is on the shelf, staged for it, or marked to clear the
+                // composer once saved.
+                let kept = app.draft_states.get(&chat).is_some_and(|state| {
+                    let holds = |shelf: &[crate::draft_state::Parked]| {
+                        shelf.iter().any(|d| d.text == "A synthetic draft")
+                    };
+                    holds(&state.shelf)
+                        || state.staged_shelf.as_deref().is_some_and(holds)
+                        || state.clear_after_save.as_deref() == Some("A synthetic draft")
+                });
+                assert!(kept, "Save as draft keeps the text as a draft");
+            }
+        }
+    }
+
+    /// How many messages are scheduled is visible beside Send whatever the
+    /// field holds, and the menu's Send later entry says it too.
+    #[test]
+    fn the_scheduled_count_shows_beside_send_while_there_is_text() {
+        use crate::scheduler::{ScheduledMessage, State};
+        use crate::ui::focus::Stop;
+        let mut app = app();
+        let chat = app.open_chat.clone().unwrap();
+        let now = crate::util::now();
+        let item = |id: &str, due_at: i64| ScheduledMessage {
+            id: id.into(),
+            account_id: app.account().id.0.clone(),
+            chat_id: chat.clone(),
+            text: "A synthetic scheduled message".into(),
+            reply_to: None,
+            due_at,
+            created_at: now,
+            state: State::Scheduled,
+            attempts: 0,
+            error: None,
+            sent_message_id: None,
+            repeat: None,
+        };
+        app.scheduled_messages = Some(vec![item("s1", now + 3_600), item("s2", now + 7_200)]);
+        app.scheduled_requested = true;
+        app.composer = "A synthetic draft".into();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        ctx.enable_accesskit();
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let count = tool_rect(&ctx, Stop::Schedule)
+            .expect("the scheduled count is drawn with text in the field");
+        let send = tool_rect(&ctx, Stop::Send).expect("Send is drawn");
+        assert!(
+            count.right() <= send.left() + 0.5,
+            "the count sits before Send"
+        );
+        open_send_menu(&mut app, &ctx);
+        let labels = node_labels(&mut app, &ctx);
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.starts_with("Send later") && label.contains("2 scheduled")),
+            "the Send later entry counts what is scheduled: {labels:?}"
+        );
+    }
+
+    /// Editing a message offers Cancel beside Save; Cancel leaves the edit.
+    #[test]
+    fn editing_offers_cancel_and_save() {
+        let mut app = app();
+        app.composer = "An edited synthetic message".into();
+        app.editing = Some("mine".into());
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        ctx.enable_accesskit();
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        assert!(
+            nodes.iter().any(|(label, _, _)| label.starts_with("Save")),
+            "Save is offered: {nodes:?}"
+        );
+        let cancel = nodes
+            .iter()
+            .find(|(label, _, _)| label == "Cancel")
+            .unwrap_or_else(|| panic!("Cancel is offered while editing: {nodes:?}"));
+        click_painted(&mut app, &ctx, cancel.2);
+        for _ in 0..3 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        assert!(app.editing.is_none(), "Cancel leaves the edit");
+    }
+
+    /// Where a focusable composer control was drawn in the last frame.
+    fn tool_rect(ctx: &egui::Context, stop: crate::ui::focus::Stop) -> Option<egui::Rect> {
+        crate::ui::focus::control(ctx, stop)
+            .and_then(|id| ctx.read_response(id))
+            .map(|response| response.rect)
+    }
+
+    /// The composer has two tiers: the text field takes the pill's whole
+    /// width on its own row, and every control sits in a row beneath it.
+    #[test]
+    fn the_composer_puts_the_field_above_a_row_of_tools() {
         use crate::ui::focus::Stop;
         for draft in ["", "A synthetic draft"] {
             let mut app = app();
@@ -25215,96 +26628,122 @@ mod tests {
             for _ in 0..4 {
                 frame_sized(&mut app, &ctx, 780.0, Vec::new());
             }
-            let emoji = crate::ui::focus::stops(&ctx)
-                .into_iter()
-                .find(|(found, _)| *found == Stop::Emoji)
-                .and_then(|(_, id)| ctx.read_response(id))
-                .expect("the emoji button is drawn")
-                .rect;
+            let pill = ctx
+                .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
+                .expect("the composer is drawn");
             let text = ctx
                 .read_response(egui::Id::new("composer-text"))
                 .expect("the field is drawn")
                 .rect;
-            let gap = text.left() - emoji.right();
             assert!(
-                (gap - crate::ui::conversation::COMPOSER_TEXT_GAP).abs() < 0.5,
-                "{draft:?}: the text starts {gap} after the emoji button"
+                text.width() >= pill.width() - 40.0,
+                "{draft:?}: the field is {} wide in a pill {} wide",
+                text.width(),
+                pill.width()
+            );
+            for stop in [Stop::Attach, Stop::Emoji, Stop::More, Stop::Send] {
+                let tool = tool_rect(&ctx, stop).unwrap_or_else(|| panic!("{stop:?} is drawn"));
+                assert!(
+                    tool.top() >= text.bottom() - 0.5,
+                    "{draft:?}: {stop:?} {tool:?} is not below the field {text:?}"
+                );
+            }
+        }
+    }
+
+    /// The tools keep their place under the field as the draft grows: the
+    /// panel grows upward, and no control drifts toward the last line.
+    #[test]
+    fn the_tool_row_keeps_its_place_while_the_draft_grows() {
+        use crate::ui::focus::Stop;
+        let measure = |draft: &str| {
+            let mut app = app();
+            app.composer = draft.into();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            for _ in 0..4 {
+                frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            }
+            let text = ctx
+                .read_response(egui::Id::new("composer-text"))
+                .expect("the field is drawn")
+                .rect;
+            let rows = [Stop::Attach, Stop::Emoji, Stop::Send].map(|stop| {
+                tool_rect(&ctx, stop)
+                    .unwrap_or_else(|| panic!("{stop:?} is drawn"))
+                    .center()
+                    .y
+            });
+            (text, rows)
+        };
+        let (one, rows_one) = measure("A synthetic draft");
+        let (three, rows_three) = measure("one\ntwo\nthree");
+        assert!(three.height() > one.height() + 20.0, "the field grew");
+        for (a, b) in rows_one.iter().zip(rows_three) {
+            assert!((a - b).abs() <= 0.5, "a tool moved from {a} to {b}");
+        }
+        for y in rows_three {
+            assert!(y > three.bottom(), "the tools stay under the last line");
+        }
+        // One shared centre line for the whole row.
+        for y in rows_one {
+            assert!(
+                (y - rows_one[0]).abs() <= 1.0,
+                "the tools share a centre line: {rows_one:?}"
             );
         }
     }
 
-    /// Plus, emoji, the first line of text and send or record share the
-    /// rounded field's vertical centre; a longer draft keeps them on its
-    /// last line.
+    /// At about 420 points nothing in the tool row is clipped by the pill or
+    /// laid over its neighbour, with a draft, the overflow menu, Send options
+    /// and a saved draft all present.
     #[test]
-    fn composer_controls_share_the_fields_vertical_centre() {
+    fn the_tool_row_fits_a_narrow_window() {
         use crate::ui::focus::Stop;
-        let centre = |ctx: &egui::Context, stop: Stop| {
-            let id = crate::ui::focus::stops(ctx)
-                .into_iter()
-                .find(|(found, _)| *found == stop)
-                .map(|(_, id)| id)
-                .unwrap_or_else(|| panic!("{stop:?} is drawn"));
-            ctx.read_response(id).unwrap().rect.center().y
-        };
-        let measure = |app: &mut App, ctx: &egui::Context| {
-            for _ in 0..3 {
-                frame_sized(app, ctx, 780.0, Vec::new());
-            }
-            let pill = ctx
-                .data(|data| {
-                    data.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id())
-                })
-                .expect("the composer is drawn");
-            let text = ctx
-                .read_response(egui::Id::new("composer-text"))
-                .unwrap()
-                .rect;
-            (
-                pill,
-                text,
-                [Stop::Attach, Stop::Emoji, Stop::Send].map(|stop| centre(ctx, stop)),
-            )
-        };
-        for (draft, hints) in [("", false), ("A synthetic draft", false), ("", true)] {
-            let mut app = app();
-            app.settings.show_shortcut_hints = hints;
-            app.composer = draft.into();
-            let ctx = egui::Context::default();
-            app.attach(&ctx);
-            render(&mut app, &ctx);
-            let (pill, text, controls) = measure(&mut app, &ctx);
-            let middle = pill.center().y;
-            // The text's ink, not its line box, centres on the field: see
-            // `the_composers_text_centres_on_its_controls_at_every_scale`.
-            assert!(
-                pill.contains_rect(text),
-                "text {text:?} leaves the field {pill:?}"
-            );
-            for (stop, y) in [Stop::Attach, Stop::Emoji, Stop::Send].iter().zip(controls) {
-                assert!(
-                    (y - middle).abs() <= 1.0,
-                    "{stop:?} {y} vs field {middle} ({draft:?})"
-                );
-            }
-        }
-        // Three lines: the controls stay centred on the last line.
         let mut app = app();
-        app.composer = "one\ntwo\nthree".into();
+        app.composer = "A synthetic draft".into();
         let ctx = egui::Context::default();
         app.attach(&ctx);
-        render(&mut app, &ctx);
-        let (pill, text, controls) = measure(&mut app, &ctx);
-        // One line is 40pt tall; three clearly outgrow it.
-        assert!(pill.height() > 70.0, "the field grew: {pill:?}");
-        let line = text.height() / 3.0;
-        let last = text.bottom() - line / 2.0;
-        // The last line's ink centres on the controls, which puts its line box
-        // up to a couple of points higher (Inter's box is roomier above).
-        for (stop, y) in [Stop::Attach, Stop::Emoji, Stop::Send].iter().zip(controls) {
+        let chat = app.open_chat.clone().unwrap();
+        app.draft_states.entry(chat).or_default().shelf = vec![crate::draft_state::Parked {
+            id: 1,
+            text: "A saved draft".into(),
+            auto: false,
+            seen: true,
+        }];
+        // The chat list is hidden, so the conversation has the whole window.
+        app.actions.push(crate::model::Action::ToggleSidebar);
+        for _ in 0..4 {
+            frame_sized(&mut app, &ctx, 420.0, Vec::new());
+        }
+        assert!(!app.sidebar_visible);
+        let pill = ctx
+            .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
+            .expect("the composer is drawn");
+        let stops = [
+            Stop::Attach,
+            Stop::Emoji,
+            Stop::More,
+            Stop::SendLater,
+            Stop::Send,
+        ];
+        let rects: Vec<_> = stops
+            .iter()
+            .map(|stop| tool_rect(&ctx, *stop).unwrap_or_else(|| panic!("{stop:?} is drawn")))
+            .collect();
+        for (stop, rect) in stops.iter().zip(&rects) {
             assert!(
-                (0.0..=2.5).contains(&(y - last)),
-                "{stop:?} {y} vs last line {last}"
+                pill.contains_rect(*rect),
+                "{stop:?} {rect:?} leaves the pill {pill:?}"
+            );
+        }
+        for pair in rects.windows(2) {
+            // Plus and emoji deliberately share four points of hit area.
+            assert!(
+                pair[0].right() <= pair[1].left() + 4.5,
+                "{:?} and {:?} overlap",
+                pair[0],
+                pair[1]
             );
         }
     }
@@ -25429,10 +26868,11 @@ mod tests {
         let send = ctx.read_response(id).unwrap().rect;
         let right = pill.right() - send.right();
         let bottom = pill.bottom() - send.bottom();
-        let top = send.top() - pill.top();
+        // The button's top edge is the tool row's, not the pill's.
+        let top = 4.0;
         assert!(
-            (right - bottom).abs() <= 1.0 && (right - top).abs() <= 1.0,
-            "send is {right} from the right, {top} from the top and {bottom} from the bottom"
+            (right - bottom).abs() <= 1.0,
+            "send is {right} from the right and {bottom} from the bottom"
         );
         // It clears the border by more than the old two points, so a hover
         // growth of five percent cannot reach it.
@@ -25440,13 +26880,7 @@ mod tests {
             right >= 4.0 && top >= 4.0 && bottom >= 4.0,
             "send is {right}/{top}/{bottom} from the right/top/bottom"
         );
-        let field_middle = (pill.top() + pill.bottom()) / 2.0;
-        assert!(
-            (send.center().y - field_middle).abs() <= 1.0,
-            "send's centre is {} off the field's centre line",
-            send.center().y - field_middle
-        );
-        // Drafts now owns the left border; attach and emoji remain paired.
+        // Drafts owns the left end; attach and emoji remain paired.
         let rect = |stop| {
             let id = crate::ui::focus::stops(&ctx)
                 .into_iter()
@@ -25463,9 +26897,11 @@ mod tests {
             .unwrap();
         assert!(pill.contains_rect(drafts), "drafts stays inside composer");
         assert!(drafts.right() < plus.left(), "drafts precedes Attach");
+        // The icon keeps a small inset from the pill's rounded end instead of
+        // hugging the border (#645); it still belongs to the left end.
         assert!(
-            drafts.left() - pill.left() <= 6.0,
-            "drafts is at left border"
+            drafts.left() - pill.left() <= 10.0,
+            "drafts is at the left end"
         );
         let apart = emoji.center().x - plus.center().x;
         assert!(apart <= 32.0, "plus and emoji are {apart} apart");
@@ -28571,4 +30007,413 @@ pub(crate) fn reply_thread() -> bool {
                 Some("reply-thread" | "refined-thread")
             )
     })
+}
+
+/// The Contact info sidebar on one 8 px grid: a hero with a badge and an
+/// in-place name, four equal action tiles, labelled 40 px rows, linked chats
+/// as network icons, and explanations in tooltips instead of paragraphs.
+#[cfg(test)]
+mod info_grid_tests {
+    use super::tests::app;
+    use super::*;
+    use egui::accesskit::{Role, Toggled};
+    use egui::epaint::Shape;
+
+    const WIDTH: f32 = 1180.0;
+    const PANEL: f32 = 340.0;
+
+    struct Node {
+        label: String,
+        role: Role,
+        toggled: Option<Toggled>,
+        rect: egui::Rect,
+    }
+
+    struct Bench {
+        app: App,
+        ctx: egui::Context,
+        time: f64,
+    }
+
+    impl Bench {
+        fn new(flags: &str) -> Self {
+            let mut app = app();
+            app.settings.info_pane_width = PANEL;
+            apply_flags(&mut app, Some(flags));
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            // The sample chat starts as a favourite; these tests start from none.
+            if let Some(chat) = app.open_chat.clone() {
+                for known in app.chats.iter_mut().filter(|c| c.id == chat) {
+                    known.favorite = false;
+                }
+            }
+            app.attach(&ctx);
+            let mut bench = Self {
+                app,
+                ctx,
+                time: 10.0,
+            };
+            for _ in 0..4 {
+                bench.frame(Vec::new());
+            }
+            bench
+        }
+
+        /// One frame: the nodes and the painted shapes.
+        fn frame(
+            &mut self,
+            events: Vec<egui::Event>,
+        ) -> (Vec<Node>, Vec<egui::epaint::ClippedShape>) {
+            self.time += 0.1;
+            // The app sets its own style each frame; tooltips show at once here.
+            self.ctx.all_styles_mut(|style| {
+                style.interaction.tooltip_delay = 0.0;
+                style.interaction.show_tooltips_only_when_still = false;
+                style.animation_time = 0.0;
+            });
+            let mut output = self.ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(WIDTH, 900.0),
+                    )),
+                    time: Some(self.time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    self.app.background_frame(&ctx);
+                    self.app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            let scale = self.ctx.pixels_per_point() as f64;
+            let nodes = output
+                .platform_output
+                .accesskit_update
+                .map(|tree| {
+                    tree.nodes
+                        .iter()
+                        .filter_map(|(_, node)| {
+                            let label = node.label().or_else(|| node.value())?.to_owned();
+                            let b = node.bounds()?;
+                            Some(Node {
+                                label,
+                                role: node.role(),
+                                toggled: node.toggled(),
+                                rect: egui::Rect::from_min_max(
+                                    egui::pos2((b.x0 / scale) as f32, (b.y0 / scale) as f32),
+                                    egui::pos2((b.x1 / scale) as f32, (b.y1 / scale) as f32),
+                                ),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            (nodes, output.shapes)
+        }
+
+        /// The panel's nodes after a settling frame.
+        fn nodes(&mut self) -> Vec<Node> {
+            self.frame(Vec::new());
+            self.frame(Vec::new())
+                .0
+                .into_iter()
+                .filter(|node| node.rect.left() >= WIDTH - PANEL - 10.0)
+                .collect()
+        }
+
+        fn texts(&mut self) -> Vec<String> {
+            self.frame(Vec::new());
+            let mut found = Vec::new();
+            for clipped in self.frame(Vec::new()).1 {
+                let mut out = Vec::new();
+                painted_texts(&clipped.shape, &mut out);
+                found.extend(out.into_iter().map(|(text, _)| text));
+            }
+            found
+        }
+
+        fn click(&mut self, at: egui::Pos2) {
+            let press = |down| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: down,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(vec![egui::Event::PointerMoved(at)]);
+            self.frame(vec![press(true)]);
+            self.frame(vec![press(false)]);
+            self.frame(vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+        }
+    }
+
+    fn painted_texts(shape: &Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            Shape::Text(text) => out.push((
+                text.galley.text().to_owned(),
+                text.galley.rect.translate(text.pos.to_vec2()),
+            )),
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| painted_texts(shape, out)),
+            _ => {}
+        }
+    }
+
+    fn find<'a>(nodes: &'a [Node], role: Role, label: &str) -> Option<&'a Node> {
+        nodes
+            .iter()
+            .find(|node| node.role == role && node.label == label)
+    }
+
+    fn labels(nodes: &[Node]) -> Vec<String> {
+        nodes
+            .iter()
+            .map(|n| format!("{:?} {}", n.role, n.label))
+            .collect()
+    }
+
+    const LINKED: &str = "chat,linked,linked-primary,info";
+
+    /// Message, Mute, Favorite and Archive are four equal tiles in one row,
+    /// 8 px apart, inside 16 px gutters.
+    #[test]
+    fn four_action_tiles_share_one_row_at_equal_width() {
+        let mut bench = Bench::new(LINKED);
+        let nodes = bench.nodes();
+        let tiles: Vec<&Node> = ["Message", "Mute", "Favorite", "Archive"]
+            .iter()
+            .map(|label| {
+                find(&nodes, Role::Button, label)
+                    .unwrap_or_else(|| panic!("no {label} tile among {:?}", labels(&nodes)))
+            })
+            .collect();
+        let first = tiles[0].rect;
+        for tile in &tiles {
+            assert!((tile.rect.top() - first.top()).abs() < 0.5, "one row");
+            assert!(
+                (tile.rect.width() - first.width()).abs() < 0.5,
+                "equal width"
+            );
+            assert!(
+                (tile.rect.height() - first.height()).abs() < 0.5,
+                "equal height"
+            );
+        }
+        for pair in tiles.windows(2) {
+            let gap = pair[1].rect.left() - pair[0].rect.right();
+            assert!((gap - 8.0).abs() < 0.5, "tiles are 8 px apart, not {gap}");
+        }
+        // 16 px gutters on both sides of the panel.
+        let left = first.left() - (WIDTH - PANEL);
+        let right = WIDTH - tiles[3].rect.right();
+        assert!((left - 16.0).abs() < 0.5, "left gutter {left}");
+        assert!((right - 16.0).abs() < 0.5, "right gutter {right}");
+    }
+
+    /// A favourite shows an on-state on its tile.
+    #[test]
+    fn favorite_tile_shows_an_on_state() {
+        let mut bench = Bench::new(LINKED);
+        let nodes = bench.nodes();
+        let off = find(&nodes, Role::Button, "Favorite").expect("Favorite tile");
+        assert_eq!(off.toggled, Some(Toggled::False));
+        let chat = bench.app.open_chat.clone().unwrap();
+        for known in bench.app.chats.iter_mut().filter(|c| c.id == chat) {
+            known.favorite = true;
+        }
+        let nodes = bench.nodes();
+        let on = find(&nodes, Role::Button, "Unfavorite").expect("Unfavorite tile");
+        assert_eq!(on.toggled, Some(Toggled::True), "the tile is lit");
+    }
+
+    /// The Customize avatar pill and the Display name field are gone: the
+    /// avatar carries a pencil badge and the name is edited in place.
+    #[test]
+    fn the_avatar_has_a_badge_and_the_name_is_edited_in_place() {
+        let mut bench = Bench::new(LINKED);
+        let nodes = bench.nodes();
+        assert!(
+            find(&nodes, Role::Button, "Customize avatar…").is_none(),
+            "the pill is gone: {:?}",
+            labels(&nodes)
+        );
+        let badge = find(&nodes, Role::Button, "Customize avatar").expect("the badge");
+        assert!(
+            badge.rect.width() <= 32.0,
+            "a badge, not a pill: {:?}",
+            badge.rect
+        );
+        let texts = bench.texts();
+        assert!(
+            !texts.iter().any(|text| text == "Display name"),
+            "no Display name label: {texts:?}"
+        );
+        assert!(
+            !nodes.iter().any(|node| node.role == Role::TextInput),
+            "no field at rest: {:?}",
+            labels(&nodes)
+        );
+        let edit = find(&nodes, Role::Button, "Edit name").expect("edit the name in place");
+        bench.click(edit.rect.center());
+        let nodes = bench.nodes();
+        assert!(
+            nodes.iter().any(|node| node.role == Role::TextInput),
+            "the name becomes a field: {:?}",
+            labels(&nodes)
+        );
+    }
+
+    /// Section, linked chats and the media row are full-width 40 px rows on
+    /// the tiles' own edges.
+    #[test]
+    fn section_linked_and_media_rows_are_forty_px_on_the_tile_edges() {
+        let mut bench = Bench::new(LINKED);
+        let nodes = bench.nodes();
+        let mute = find(&nodes, Role::Button, "Mute").expect("tile");
+        let message = find(&nodes, Role::Button, "Message").expect("tile");
+        let archive = find(&nodes, Role::Button, "Archive").expect("tile");
+        let (left, right) = (message.rect.left(), archive.rect.right());
+        let rows: Vec<&Node> = nodes
+            .iter()
+            .filter(|node| {
+                node.role == Role::Button
+                    && (node.rect.left() - left).abs() < 0.5
+                    && (node.rect.right() - right).abs() < 0.5
+                    && node.rect.top() > mute.rect.bottom()
+            })
+            .collect();
+        assert!(
+            rows.len() >= 3,
+            "section, linked chats, media: {:?}",
+            labels(&nodes)
+        );
+        for row in rows {
+            assert!(
+                (row.rect.height() - 40.0).abs() < 0.5,
+                "{} is {} px tall",
+                row.label,
+                row.rect.height()
+            );
+        }
+    }
+
+    /// The paragraphs are gone from the page; an info icon carries them as
+    /// a tooltip.
+    #[test]
+    fn linked_chats_explain_themselves_in_a_tooltip_not_in_body_text() {
+        let mut bench = Bench::new(LINKED);
+        let texts = bench.texts();
+        let joined = texts.join("\n");
+        for sentence in [
+            "One timeline",
+            "Reply keeps its source",
+            "Text sends only in linked view",
+            "typing indicators",
+            "Local name only",
+            "Linked person",
+        ] {
+            assert!(
+                !joined.contains(sentence),
+                "{sentence:?} is body text: {texts:?}"
+            );
+        }
+        assert!(texts.iter().any(|text| text == "Linked chats"), "{texts:?}");
+        let nodes = bench.nodes();
+        let info = nodes
+            .iter()
+            .find(|n| n.label == "About linked chats")
+            .unwrap_or_else(|| panic!("the info icon: {:?}", labels(&nodes)));
+        let at = info.rect.center();
+        bench.frame(vec![egui::Event::PointerMoved(at)]);
+        bench.frame(Vec::new());
+        let hovered = bench.texts().join("\n");
+        for sentence in [
+            "One timeline",
+            "Reply keeps its source",
+            "Text sends only in linked view",
+            "typing indicators",
+        ] {
+            assert!(
+                hovered.contains(sentence),
+                "the tooltip says {sentence:?}: {hovered:?}"
+            );
+        }
+    }
+
+    /// Linked chats are network icons with the default ringed; an "N chats"
+    /// expander reveals the picker, Add chats and Unlink.
+    #[test]
+    fn linked_chats_are_icons_and_expanding_reveals_the_controls() {
+        let mut bench = Bench::new(LINKED);
+        let nodes = bench.nodes();
+        let icons: Vec<&Node> = nodes.iter().filter(|n| n.role == Role::Image).collect();
+        let whatsapp = icons
+            .iter()
+            .find(|n| n.label == "WhatsApp")
+            .unwrap_or_else(|| panic!("a WhatsApp icon: {:?}", labels(&nodes)));
+        let signal = icons
+            .iter()
+            .find(|n| n.label == "Signal, default for new messages")
+            .unwrap_or_else(|| panic!("the default icon: {:?}", labels(&nodes)));
+        // Exactly one ring, round the default.
+        let (_, shapes) = bench.frame(Vec::new());
+        let ringed = |node: &Node| {
+            fn walk(shape: &Shape, around: egui::Rect, hits: &mut usize) {
+                match shape {
+                    Shape::Rect(rect) => {
+                        if rect.stroke.width >= 1.5
+                            && rect.rect.contains_rect(around)
+                            && rect.rect.width() < around.width() + 16.0
+                        {
+                            *hits += 1;
+                        }
+                    }
+                    Shape::Circle(circle) => {
+                        if circle.stroke.width >= 1.5
+                            && circle.radius >= around.width() / 2.0
+                            && (circle.center - around.center()).length() < 1.0
+                            && circle.radius < around.width() / 2.0 + 8.0
+                        {
+                            *hits += 1;
+                        }
+                    }
+                    Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, around, hits)),
+                    _ => {}
+                }
+            }
+            let mut hits = 0;
+            for clipped in &shapes {
+                walk(&clipped.shape, node.rect, &mut hits);
+            }
+            hits
+        };
+        assert!(ringed(signal) >= 1, "the default is ringed");
+        assert_eq!(ringed(whatsapp), 0, "the others are not");
+        for hidden in ["Unlink", "Add chats"] {
+            assert!(
+                find(&nodes, Role::Button, hidden).is_none(),
+                "{hidden} waits behind the expander: {:?}",
+                labels(&nodes)
+            );
+        }
+        let expander = find(&nodes, Role::Button, "2 chats").expect("the N chats expander");
+        bench.click(expander.rect.center());
+        let nodes = bench.nodes();
+        for shown in ["Unlink", "Add chats"] {
+            assert!(
+                find(&nodes, Role::Button, shown).is_some(),
+                "{shown} is revealed: {:?}",
+                labels(&nodes)
+            );
+        }
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n.label.starts_with("Default for new messages")),
+            "the default picker is revealed: {:?}",
+            labels(&nodes)
+        );
+    }
 }

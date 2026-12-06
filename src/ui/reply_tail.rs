@@ -100,6 +100,35 @@ pub fn paint(painter: &Painter, body: Rect, own: bool, ink: Color32) {
     paint_chain(painter, centre, ink);
 }
 
+/// How far the parent-end chain icon pushes a drawn line's start out of the
+/// source's right edge: a short solid piece, the icon, then the line.
+pub const PARENT_ICON_REACH: f32 = 22.0;
+/// The solid piece between the source's edge and the parent-end icon.
+const PARENT_ICON_LEAD: f32 = 6.0;
+
+/// Centre of the chain icon at a source's end of a drawn line: level with
+/// its stub, just beyond its right edge.
+pub fn parent_icon_centre(body: Rect) -> egui::Pos2 {
+    pos2(
+        body.right() + PARENT_ICON_REACH - 8.0,
+        source_stub(body).solid[0].y,
+    )
+}
+
+/// The reply end's chain icon at the source's end of a drawn line, with the
+/// short solid piece joining it to the source's edge.
+pub fn paint_parent_icon(painter: &Painter, body: Rect, ink: Color32, line: Color32) {
+    let centre = parent_icon_centre(body);
+    painter.line_segment(
+        [
+            pos2(body.right(), centre.y),
+            pos2(body.right() + PARENT_ICON_LEAD, centre.y),
+        ],
+        Stroke::new(1.8, line),
+    );
+    paint_chain(painter, centre, ink);
+}
+
 fn paint_chain(painter: &Painter, centre: egui::Pos2, ink: Color32) {
     paint_chain_scaled(painter, centre, ink.gamma_multiply(0.85), 1.0, 1.6);
 }
@@ -142,12 +171,23 @@ pub fn reply_stub(body: Rect, own: bool) -> Stub {
 
 /// Leaves the right edge of a source, level with its first line.
 pub fn source_stub(body: Rect) -> Stub {
-    let y = body.top() + 22.0;
+    // The router starts its line here too (`reply_router::STUB_DROP`).
+    let y = (body.top() + 22.0).min(body.center().y);
     let right = body.right();
     Stub {
         solid: [pos2(right, y), pos2(right + STUB_SOLID, y)],
         dots: stub_dots(|d| pos2(right + STUB_SOLID + d, y)),
     }
+}
+
+/// The hover and click target of a source's stub: the stub plus a margin
+/// that stays inside the right margin of the pane.
+pub fn source_stub_target(body: Rect) -> Rect {
+    let y = source_stub(body).solid[0].y;
+    Rect::from_min_max(
+        pos2(body.right() + 0.5, y - 10.0),
+        pos2(body.right() + 24.0, y + 10.0),
+    )
 }
 
 /// Length of the solid piece before the dots start.
@@ -222,6 +262,26 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn source_stub_target_covers_the_whole_stub_and_stays_outside_the_body() {
+        for width in [40.0, 180.0] {
+            let body = Rect::from_min_size(pos2(80., 100.), vec2(width, 100.));
+            let target = source_stub_target(body);
+            let stub = source_stub(body);
+            assert!(target.contains(stub.solid[0] + vec2(1.0, 0.0)));
+            assert!(target.contains(stub.solid[1]));
+            for (dot, _) in &stub.dots {
+                assert!(target.contains(*dot), "dot {dot:?} outside {target:?}");
+            }
+            assert!(!target.intersects(body));
+            assert!(target.height() >= 16.0, "a hand-sized target");
+            assert!(
+                target.right() - body.right() <= 28.0,
+                "fits the pane margin"
+            );
+        }
+    }
+
     #[test]
     fn source_handle_points_down_at_right_without_covering_body_or_next_row() {
         for width in [40.0, 180.0] {
