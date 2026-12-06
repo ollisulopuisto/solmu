@@ -24190,6 +24190,21 @@ mod tests {
         }
     }
 
+    /// The clock the connector tests run on: 14:00 UTC on Sunday 6 December
+    /// 2026, a time zone and format that never change. The sample group's
+    /// messages sit in the last hour before now, so near midnight they straddle
+    /// two days: the extra day separator mid-list makes the list take a fourth
+    /// frame to settle (the first message moves 135, 95, 49, then 92 px), and
+    /// positions read after three frames no longer match where the stubs are
+    /// painted. Fixed at midday every run lays out the same rows.
+    fn connector_clock() -> crate::util::fixed_clock::Guard {
+        crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_565_600,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        })
+    }
+
     /// While a line joins a source to its reply, the stubs at both ends are
     /// gone, solid piece and dots, so the line starts at the bubble edge and
     /// the chain icon with nothing beside it; other messages keep theirs.
@@ -24197,6 +24212,7 @@ mod tests {
     /// first appears.
     #[test]
     fn a_drawn_connector_leaves_no_dots_at_either_end() {
+        let _clock = connector_clock();
         // The first exact reply, incoming and own, whose source and reply are
         // both on screen: a line is only drawn between two visible bubbles.
         let picks = {
@@ -24547,6 +24563,7 @@ mod tests {
     /// same chain icon as the reply end, and it opens the thread.
     #[test]
     fn a_drawn_connector_shows_a_chain_icon_at_the_parent_end_too() {
+        let _clock = connector_clock();
         for own in [false, true] {
             let mut app = app();
             apply_flags(&mut app, Some("quotes"));
