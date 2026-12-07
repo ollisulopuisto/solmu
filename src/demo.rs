@@ -29218,6 +29218,152 @@ mod wallpaper_tests {
     }
 }
 
+/// The strips and suggestion lists above the composer are exactly as round
+/// as the composer, read from the shapes a frame paints.
+#[cfg(test)]
+mod strip_radius_tests {
+    use super::tests::app;
+    use super::*;
+    use egui::epaint::{RectShape, Shape};
+
+    /// The demo `page`, laid out until it settles, and its last frame's
+    /// shapes, flattened.
+    fn painted(page: &str) -> (egui::Context, Vec<RectShape>) {
+        let mut app = app();
+        apply_flags(&mut app, Some(page));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut shapes = Vec::new();
+        for _ in 0..5 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, 780.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        fn flatten(shape: Shape, out: &mut Vec<RectShape>) {
+            match shape {
+                Shape::Rect(rect) => out.push(rect),
+                Shape::Vec(shapes) => shapes.into_iter().for_each(|shape| flatten(shape, out)),
+                _ => {}
+            }
+        }
+        let mut rects = Vec::new();
+        for clipped in shapes {
+            flatten(clipped.shape, &mut rects);
+        }
+        (ctx, rects)
+    }
+
+    /// Where the UI recorded the rect under `id`.
+    fn recorded(ctx: &egui::Context, id: egui::Id, what: &str) -> egui::Rect {
+        ctx.data(|data| data.get_temp::<egui::Rect>(id))
+            .unwrap_or_else(|| panic!("{what} is drawn"))
+    }
+
+    /// The frame painted exactly over `rect`: filled, not a blurred shadow.
+    fn frame_over<'a>(rects: &'a [RectShape], rect: egui::Rect, what: &str) -> &'a RectShape {
+        rects
+            .iter()
+            .find(|shape| {
+                shape.blur_width == 0.0
+                    && shape.fill != egui::Color32::TRANSPARENT
+                    && (shape.rect.min - rect.min).length() < 0.5
+                    && (shape.rect.max - rect.max).length() < 0.5
+            })
+            .unwrap_or_else(|| panic!("{what}'s frame is painted over {rect:?}"))
+    }
+
+    fn composer_radius(ctx: &egui::Context, rects: &[RectShape]) -> egui::CornerRadius {
+        let pill = recorded(
+            ctx,
+            crate::ui::conversation::composer_pill_id(),
+            "the composer",
+        );
+        frame_over(rects, pill, "the composer").corner_radius
+    }
+
+    #[test]
+    fn the_reply_strip_is_as_round_as_the_composer() {
+        let (ctx, rects) = painted("reply");
+        let strip = recorded(
+            &ctx,
+            crate::ui::conversation::reply_strip_id(),
+            "the reply strip",
+        );
+        let strip = frame_over(&rects, strip, "the reply strip").corner_radius;
+        let composer = composer_radius(&ctx, &rects);
+        assert_eq!(
+            strip, composer,
+            "the reply strip's corners {strip:?} match the composer's {composer:?}"
+        );
+    }
+
+    #[test]
+    fn suggestion_lists_are_as_round_as_the_composer() {
+        for page in ["emoji-complete", "mention"] {
+            let (ctx, rects) = painted(page);
+            let list = recorded(&ctx, crate::ui::conversation::suggestion_list_id(), page);
+            let list = frame_over(&rects, list, page).corner_radius;
+            let composer = composer_radius(&ctx, &rects);
+            assert_eq!(
+                list, composer,
+                "{page}: the list's corners {list:?} match the composer's {composer:?}"
+            );
+        }
+    }
+
+    /// A highlighted suggestion row is concentric with its list: its corners
+    /// are the list's less the space between the list's edge and the row.
+    #[test]
+    fn a_suggestion_row_is_concentric_with_its_list() {
+        for page in ["emoji-complete", "mention"] {
+            let (ctx, rects) = painted(page);
+            let at = recorded(&ctx, crate::ui::conversation::suggestion_list_id(), page);
+            let list = frame_over(&rects, at, page);
+            let row = rects
+                .iter()
+                .find(|shape| {
+                    shape.blur_width == 0.0
+                        && shape.fill != egui::Color32::TRANSPARENT
+                        && at.contains_rect(shape.rect)
+                        && shape.rect.left() > at.left()
+                        && shape.rect.top() > at.top()
+                })
+                .unwrap_or_else(|| panic!("{page}: a highlighted row is painted in the list"));
+            let inset = row.rect.left() - at.left();
+            assert!(
+                (row.rect.top() - at.top() - inset).abs() < 0.5,
+                "{page}: the row {:?} is inset as far from the top as the side of {at:?}",
+                row.rect
+            );
+            let expected = f32::from(list.corner_radius.nw) - inset;
+            assert!(
+                (f32::from(row.corner_radius.nw) - expected).abs() < 0.5,
+                "{page}: the row's corners {:?} are the list's {:?} less its inset {inset}",
+                row.corner_radius,
+                list.corner_radius
+            );
+            assert_eq!(
+                row.corner_radius,
+                egui::CornerRadius::same(row.corner_radius.nw),
+                "{page}: the row's four corners match"
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod long_chat_tests {
     use super::tests::app;
