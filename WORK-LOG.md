@@ -85,6 +85,44 @@ its two ends. Test: demo::tests::hovering_a_bubble_body_draws_the_line_from_eith
 be captured headlessly; native hand check on macOS not done. No merge without
 owner yes.
 
+## 2026-12-05: Reply and source stubs take the bubble's colour (PR #668)
+
+Recorded after the fact on 2026-12-07; the PR merged without an entry.
+Prompted by an owner screenshot in which a green stub sat beside a mauve bubble.
+The reply and source stubs (the code calls them reply tails) used to take the
+quoted sender's hue or the accent. They now take the colour of the bubble they
+leave, so a network-tinted bubble keeps its tint. The colour is nudged toward
+the text colour only as far as `theme::readable_on` needs (src/ui/conversation.rs).
+The test `reply_and_source_stubs_take_the_bubbles_colour` (src/demo.rs)
+replaces `reply_stubs_take_the_quoted_senders_colour` and also covers the
+source stub. It went in as its own commit (01c567b) before the change
+(0f5eabd). Merge commit 84a7683. Not verified on macOS. The PR noted that
+before/after demo screenshots were still owed.
+
+## 2026-12-05: A button in the list strip shows the open chat (PR #667, part of #629)
+
+Recorded after the fact on 2026-12-07; the PR merged without an entry.
+The strip under the chat list, beside "Group by section", gets a button. It
+scrolls the list to the open chat and unfolds its section, using the list's
+existing reveal request (src/ui/flat_groups.rs).
+Tests came first. The first was `the_list_strip_has_a_button_that_shows_the_open_chat`
+(97cdefc); it was then isolated from the list as
+`the_strip_has_a_button_that_shows_the_open_chat` (e811290). The button
+followed in e25a093. Merge commit ebe1376. Not verified on macOS. Making the
+pinned row a real list row (instead of the overlay) was left as a separate step.
+
+## 2026-12-05: Send Later queue keeps one height (PR #666, part of #647)
+
+Recorded after the fact on 2026-12-07; the PR merged without an entry.
+The Send Later queue's viewport used to shrink with a short list and grow
+with a long one, so the dialog changed shape as the list changed. It is now
+a fixed-height scroll area that does not shrink to its content
+(src/ui/dialogs.rs). The test `the_send_later_queue_keeps_a_fixed_height`
+(src/demo.rs, 621188c) gives a list of one item and a list of fourteen and
+requires the dialog to be the same height for both. The test went in first
+and was expected to be red in CI; the fix followed in b10caa7. Merge commit
+0c07f04. Not verified on macOS.
+
 ## 2026-11-29: Push-feed payloads update chats instantly
 
 The Beeper WebSocket feed no longer only wakes the poller: message.upserted
