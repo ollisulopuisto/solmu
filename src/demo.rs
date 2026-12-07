@@ -31085,6 +31085,376 @@ mod info_grid_tests {
 /// An album is a clean rectangle: every row fills the same width, however
 /// tall the row would be left by the height cap or the window's budget.
 #[cfg(test)]
+mod bubble_layer_tests {
+    //! Same-sender runs overlap by a few points. The newer bubble lies on
+    //! top of the older one, owns every gesture in the overlap, and casts its
+    //! sender-coloured shadow, in groups, direct chats and linked chats, for
+    //! incoming and own runs alike.
+    use super::*;
+    use crate::ui::conversation::bubble_id;
+
+    const WIDTH: f32 = 1180.0;
+    const HEIGHT: f32 = 2000.0;
+    const SIGNAL: &str = "393331234567@signal";
+
+    /// 20:00 UTC, after every fixture run below (17:25 to 18:45 today), so
+    /// the rows, their day and their stacking never depend on the wall clock.
+    fn clock() -> crate::util::fixed_clock::Guard {
+        crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_587_200,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        })
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Scene {
+        Group,
+        GroupMessages,
+        Direct,
+        Linked,
+    }
+
+    /// An older row and the newer row stacked on it, and whether they are
+    /// our own messages.
+    struct Pair {
+        chat: &'static str,
+        older: &'static str,
+        newer: &'static str,
+        own: bool,
+    }
+
+    fn pairs(scene: Scene) -> Vec<Pair> {
+        let pair = |chat, older, newer, own| Pair {
+            chat,
+            older,
+            newer,
+            own,
+        };
+        let chat = SAMPLES[0].id;
+        match scene {
+            Scene::Group | Scene::GroupMessages => vec![
+                pair(chat, "group-stack-2", "group-stack-3", false),
+                pair(chat, "group-stack-10", "group-stack-11", true),
+            ],
+            Scene::Direct => vec![
+                pair(chat, "minute-gutter-0", "minute-gutter-1", false),
+                pair(chat, "minute-gutter-3", "minute-gutter-4", true),
+            ],
+            Scene::Linked => vec![
+                pair(chat, "minute-gutter-0", "minute-gutter-1", false),
+                pair(chat, "minute-gutter-3", "minute-gutter-4", true),
+                pair(SIGNAL, "sg-0", "sg-1", false),
+                pair(SIGNAL, "sg-4", "sg-5", true),
+            ],
+        }
+    }
+
+    fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> egui::FullOutput {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(WIDTH, HEIGHT),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        output
+    }
+
+    fn open(scene: Scene, theme: ThemeChoice) -> (App, egui::Context) {
+        let mut app = super::tests::app();
+        match scene {
+            Scene::Group => group_stacks_sample(&mut app),
+            Scene::GroupMessages => apply_flags(&mut app, Some("group-stacks,messages")),
+            Scene::Direct => minute_gutter_sample(&mut app),
+            Scene::Linked => apply_flags(&mut app, Some("linked-minute-gutter")),
+        }
+        if !matches!(scene, Scene::GroupMessages) {
+            app.settings.theme = theme;
+        }
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        app.attach(&ctx);
+        // Footers beside reaction chips read last frame's chip rects; give
+        // the transcript time to stop moving.
+        for _ in 0..12 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        (app, ctx)
+    }
+
+    fn rect(ctx: &egui::Context, chat: &str, id: &str) -> egui::Rect {
+        ctx.data(|data| data.get_temp::<egui::Rect>(bubble_id(chat, id).with("rect")))
+            .unwrap_or_else(|| panic!("{id} was not drawn"))
+    }
+
+    fn backdrop(ctx: &egui::Context, chat: &str, id: &str) -> egui::Shape {
+        ctx.data(|data| data.get_temp::<egui::Shape>(bubble_id(chat, id).with("backdrop-shape")))
+            .unwrap_or_else(|| panic!("{id} has no bubble"))
+    }
+
+    /// A point inside both bubbles, in the strip where they overlap. Fails
+    /// unless the pair really stacks, so no test passes on an unstacked pair.
+    fn overlap_point(ctx: &egui::Context, pair: &Pair, scene: Scene) -> egui::Pos2 {
+        let older = rect(ctx, pair.chat, pair.older);
+        let newer = rect(ctx, pair.chat, pair.newer);
+        assert!(
+            (older.bottom() - newer.top() - 6.0).abs() < 1.0,
+            "{scene:?} {}: {older:?} and {}: {newer:?} must overlap by 6 points",
+            pair.older,
+            pair.newer
+        );
+        let left = older.left().max(newer.left());
+        let right = older.right().min(newer.right());
+        assert!(right - left > 24.0, "{scene:?}: bubbles share a column");
+        egui::pos2(left + 12.0, older.bottom() - 2.0)
+    }
+
+    #[test]
+    fn the_newer_bubble_is_painted_over_the_older_one_in_the_overlap() {
+        let _clock = clock();
+        for scene in [
+            Scene::Group,
+            Scene::GroupMessages,
+            Scene::Direct,
+            Scene::Linked,
+        ] {
+            for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+                let (mut app, ctx) = open(scene, theme);
+                let output = frame(&mut app, &ctx, vec![]);
+                for pair in pairs(scene) {
+                    let point = overlap_point(&ctx, &pair, scene);
+                    let older = backdrop(&ctx, pair.chat, pair.older);
+                    let newer = backdrop(&ctx, pair.chat, pair.newer);
+                    // The last bubble backdrop painted over the point is the
+                    // one on top there.
+                    let top = output
+                        .shapes
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, clipped)| clipped.clip_rect.contains(point))
+                        .filter(|(_, clipped)| clipped.shape == older || clipped.shape == newer)
+                        .map(|(index, clipped)| (index, clipped.shape == newer))
+                        .next_back();
+                    assert!(
+                        top.is_some_and(|(_, is_newer)| is_newer),
+                        "{scene:?} {theme:?}: {} must cover {} in the overlap; \
+                         the top backdrop there is {top:?} (true = newer)",
+                        pair.newer,
+                        pair.older
+                    );
+                }
+            }
+        }
+    }
+
+    /// Presses and releases `button` at `point`, `clicks` times, with
+    /// `modifiers` held.
+    fn click(
+        app: &mut App,
+        ctx: &egui::Context,
+        point: egui::Pos2,
+        button: egui::PointerButton,
+        modifiers: egui::Modifiers,
+        clicks: usize,
+    ) {
+        for _ in 0..clicks {
+            for pressed in [true, false] {
+                frame(
+                    app,
+                    ctx,
+                    vec![
+                        egui::Event::ModifiersChanged(modifiers),
+                        egui::Event::PointerMoved(point),
+                        egui::Event::PointerButton {
+                            pos: point,
+                            button,
+                            pressed,
+                            modifiers,
+                        },
+                    ],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_command_click_in_the_overlap_selects_the_newer_message() {
+        let _clock = clock();
+        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
+            // Signal rows are not the open chat's, so they never select.
+            for pair in pairs(scene)
+                .iter()
+                .filter(|pair| pair.chat == SAMPLES[0].id)
+            {
+                let (mut app, ctx) = open(scene, ThemeChoice::Dark);
+                let point = overlap_point(&ctx, pair, scene);
+                click(
+                    &mut app,
+                    &ctx,
+                    point,
+                    egui::PointerButton::Primary,
+                    egui::Modifiers::COMMAND,
+                    1,
+                );
+                assert_eq!(
+                    app.selection.as_ref().map(|(_, ids)| ids.as_slice()),
+                    Some([pair.newer.to_owned()].as_slice()),
+                    "{scene:?}: command-click in the overlap of {} and {}",
+                    pair.older,
+                    pair.newer
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_double_click_in_the_overlap_replies_to_the_newer_message() {
+        let _clock = clock();
+        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
+            for pair in pairs(scene) {
+                let (mut app, ctx) = open(scene, ThemeChoice::Dark);
+                let point = overlap_point(&ctx, &pair, scene);
+                click(
+                    &mut app,
+                    &ctx,
+                    point,
+                    egui::PointerButton::Primary,
+                    egui::Modifiers::NONE,
+                    2,
+                );
+                assert_eq!(
+                    app.reply_to.as_ref().map(|reply| reply.id.as_str()),
+                    Some(pair.newer),
+                    "{scene:?}: double-click in the overlap of {} and {}",
+                    pair.older,
+                    pair.newer
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_right_click_in_the_overlap_opens_the_newer_messages_menu() {
+        let _clock = clock();
+        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
+            for pair in pairs(scene) {
+                let (mut app, ctx) = open(scene, ThemeChoice::Dark);
+                let point = overlap_point(&ctx, &pair, scene);
+                click(
+                    &mut app,
+                    &ctx,
+                    point,
+                    egui::PointerButton::Secondary,
+                    egui::Modifiers::NONE,
+                    1,
+                );
+                let menu =
+                    |id| egui::Popup::is_id_open(&ctx, bubble_id(pair.chat, id).with("popup"));
+                assert!(
+                    menu(pair.newer) && !menu(pair.older),
+                    "{scene:?}: right-click in the overlap of {} and {} opens only \
+                     the newer menu (older open: {}, newer open: {})",
+                    pair.older,
+                    pair.newer,
+                    menu(pair.older),
+                    menu(pair.newer)
+                );
+            }
+        }
+    }
+
+    /// The first part of a WhatsApp-style backdrop is the body's drop shadow.
+    fn shadow_colour(ctx: &egui::Context, chat: &str, id: &str) -> egui::Color32 {
+        let egui::Shape::Vec(parts) = backdrop(ctx, chat, id) else {
+            panic!("{id}: bubble shape");
+        };
+        let egui::Shape::Rect(body) = &parts[0] else {
+            panic!("{id}: body shadow");
+        };
+        body.fill
+    }
+
+    fn sender_shadow(palette: &crate::theme::Palette, hue: f32) -> egui::Color32 {
+        let colour = palette.sender(hue);
+        egui::Color32::from_rgba_unmultiplied(
+            colour.r(),
+            colour.g(),
+            colour.b(),
+            if palette.dark { 170 } else { 130 },
+        )
+    }
+
+    #[test]
+    fn every_bubble_casts_its_senders_coloured_shadow() {
+        let _clock = clock();
+        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
+            for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+                let (app, ctx) = open(scene, theme);
+                let palette = app.conversation_palette();
+                for pair in pairs(scene) {
+                    let messages = &app.conversations.get(pair.chat).unwrap().messages;
+                    for id in [pair.older, pair.newer] {
+                        let index = messages.iter().position(|row| row.id == id).unwrap();
+                        // A group keeps neighbouring runs' colours apart;
+                        // elsewhere each side has its identity hue, our own
+                        // account's included.
+                        let hue = if matches!(scene, Scene::Group) {
+                            crate::ui::conversation::sender_streak_hues(messages)[index]
+                        } else if pair.own {
+                            crate::util::hue(ME)
+                        } else {
+                            crate::util::hue(&messages[index].sender)
+                        };
+                        assert_eq!(
+                            shadow_colour(&ctx, pair.chat, id),
+                            sender_shadow(&palette, hue),
+                            "{scene:?} {theme:?}: {id} (own: {})",
+                            pair.own
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_newer_bubbles_shadow_falls_on_the_older_one() {
+        let _clock = clock();
+        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
+            let (_app, ctx) = open(scene, ThemeChoice::Dark);
+            for pair in pairs(scene) {
+                let newer = rect(&ctx, pair.chat, pair.newer);
+                let egui::Shape::Vec(parts) = backdrop(&ctx, pair.chat, pair.newer) else {
+                    panic!("{}: bubble shape", pair.newer);
+                };
+                // Some shadow of the newer bubble reaches above its own top
+                // edge, onto the older bubble it covers.
+                let casts = parts.iter().any(|part| {
+                    matches!(part, egui::Shape::Rect(shadow)
+                        if shadow.blur_width > 0.0
+                            && shadow.rect.top() - shadow.blur_width / 2.0 < newer.top() - 2.0)
+                });
+                assert!(
+                    casts,
+                    "{scene:?}: {}'s shadow must fall on {}: {parts:?}",
+                    pair.newer, pair.older
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod album_flush_tests {
     use super::*;
     use crate::model::Content;
