@@ -104,6 +104,8 @@ pub fn rail_content_height() -> f32 {
 }
 
 #[cfg(test)]
+mod chat_names_tests;
+#[cfg(test)]
 mod focus_trace;
 #[cfg(test)]
 mod frame_perf;
@@ -2338,10 +2340,88 @@ fn linked_sample(app: &mut App) {
             crate::merged::Member::of(&sg).unwrap(),
         ],
         primary: None,
+        other_names: Vec::new(),
     };
     app.settings.beeper.people.push(person);
     app.chats.push(sg);
 }
+/// The Discord channel of issue #688's example, a group everyone else calls
+/// `#vikasietotila`.
+pub const NAMED_CHAT: &str = "vikasietotila@discord.demo.invalid";
+/// Its real name, as every other member sees it.
+pub const NAMED_CHAT_REAL: &str = "#vikasietotila";
+/// The user's own name for it.
+pub const NAMED_CHAT_OWN: &str = "vikis";
+/// The other names the user finds it by.
+pub const NAMED_CHAT_OTHER: [&str; 2] = ["turvatila", "Häiriötilanne"];
+
+/// A Discord-style group with its own name and other names, newest in the
+/// list and open. Synthetic text only.
+fn named_chat_sample(app: &mut App) {
+    let source = SAMPLES[1].id;
+    let mut chat = app
+        .chat(source)
+        .cloned()
+        .expect("the demo has the Rust Berlin group");
+    chat.id = NAMED_CHAT.into();
+    chat.name = NAMED_CHAT_REAL.into();
+    chat.group_subject_known = true;
+    chat.network = Some("Discord".into());
+    chat.unread = 0;
+    chat.muted_until = None;
+    chat.favorite = false;
+    chat.pinned = false;
+    let now = crate::util::now();
+    chat.last_activity = now - 60;
+    let mut history = crate::app::Conversation::default();
+    for (index, (from_me, text)) in [
+        (false, "Kuka ottaa illan vuoron?"),
+        (true, "Minä otan, olen paikalla seitsemältä."),
+        (false, "Kiitos! Avaimet ovat tutussa paikassa."),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut row = message(
+            NAMED_CHAT,
+            &format!("named-{index}"),
+            from_me,
+            now - 60 * (3 - index as i64),
+            Content::text(text),
+        );
+        if !from_me {
+            row.sender = chat
+                .participants
+                .iter()
+                .find(|id| id.as_str() != ME)
+                .cloned()
+                .unwrap_or_default();
+        }
+        history.messages.push(row);
+    }
+    let writer = history
+        .messages
+        .last()
+        .map(|row| row.sender.clone())
+        .unwrap_or_default();
+    if let Some(last) = chat.last.as_mut() {
+        last.from_me = false;
+        last.sender = writer;
+        last.sender_name = None;
+        last.summary = "Kiitos! Avaimet ovat tutussa paikassa.".into();
+        last.full = last.summary.clone();
+        last.labelled = false;
+        last.reaction = None;
+    }
+    app.conversations.insert(NAMED_CHAT.into(), history);
+    app.chats.insert(0, chat);
+    app.open_chat = Some(NAMED_CHAT.into());
+    app.set_chat_name(NAMED_CHAT, NAMED_CHAT_OWN);
+    for name in NAMED_CHAT_OTHER {
+        app.add_chat_other_name(NAMED_CHAT, name);
+    }
+}
+
 fn networks_sample(app: &mut App) {
     const ORIGIN: &str = "http://127.0.0.1:23374";
     // Each chat belongs to an account the inventory knows, so the account
@@ -2872,6 +2952,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     .map(|chat| chat.id.clone())
                     .collect();
                 app.jump_selected = 0;
+            }
+            "chat-names" => named_chat_sample(app),
+            "chat-names-search" => {
+                named_chat_sample(app);
+                // An other name, typed without its capital and its dots.
+                app.search = "hairiotila".into();
             }
             "discord-paragraphs" => {
                 app.typing.clear();
@@ -13317,7 +13403,26 @@ mod tests {
         app.attach(&ctx);
         app.backend.record_demo_commands();
         apply_flags(&mut app, Some("group-admin"));
-        render(&mut app, &ctx);
+        // Tall enough for the invite link under the chat's names (#688),
+        // which sit above the members.
+        const HEIGHT: f32 = 1000.0;
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, HEIGHT),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+        }
         let mut copied = Vec::new();
         let mut click =
             |app: &mut App, id: egui::Id| {
@@ -13340,7 +13445,7 @@ mod tests {
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(
                                 egui::Pos2::ZERO,
-                                egui::vec2(1180.0, 780.0),
+                                egui::vec2(1180.0, HEIGHT),
                             )),
                             events,
                             ..Default::default()
@@ -13507,8 +13612,10 @@ mod tests {
         );
         let ctx = egui::Context::default();
         app.attach(&ctx);
+        // Tall enough for the member rows under the chat's names (#688),
+        // which sit above the members.
         let shapes = (0..3)
-            .map(|_| frame_sized(&mut app, &ctx, 780.0, Vec::new()))
+            .map(|_| frame_sized(&mut app, &ctx, 1000.0, Vec::new()))
             .last()
             .unwrap();
         let mut drawn = Vec::new();
@@ -31450,9 +31557,11 @@ mod info_grid_tests {
     }
 
     /// The Customize avatar pill and the Display name field are gone: the
-    /// avatar carries a pencil badge and the name is edited in place.
+    /// avatar carries a pencil badge, and the linked view's name is edited
+    /// in the one "Name in Solmu" field every chat has (#688), not with a
+    /// second pencil on the title.
     #[test]
-    fn the_avatar_has_a_badge_and_the_name_is_edited_in_place() {
+    fn the_avatar_has_a_badge_and_the_name_has_one_field() {
         let mut bench = Bench::new(LINKED);
         let nodes = bench.nodes();
         assert!(
@@ -31472,16 +31581,17 @@ mod info_grid_tests {
             "no Display name label: {texts:?}"
         );
         assert!(
-            !nodes.iter().any(|node| node.role == Role::TextInput),
-            "no field at rest: {:?}",
+            find(&nodes, Role::Button, "Edit name").is_none(),
+            "no second name editor on the title: {:?}",
             labels(&nodes)
         );
-        let edit = find(&nodes, Role::Button, "Edit name").expect("edit the name in place");
-        bench.click(edit.rect.center());
-        let nodes = bench.nodes();
+        assert!(
+            texts.iter().any(|text| text == "Name in Solmu"),
+            "the name field's label: {texts:?}"
+        );
         assert!(
             nodes.iter().any(|node| node.role == Role::TextInput),
-            "the name becomes a field: {:?}",
+            "the name field: {:?}",
             labels(&nodes)
         );
     }

@@ -103,6 +103,7 @@ fn main() {
         name: "Fixture person".into(),
         members: vec![member, linked.clone()],
         primary: None,
+        other_names: Vec::new(),
     });
     app.toggle_reply_later();
     // The mark is per chat: the linked person's other chat stays unmarked.

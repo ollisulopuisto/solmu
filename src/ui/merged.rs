@@ -1886,148 +1886,6 @@ pub(crate) fn linked_count(app: &App, chat: &Chat) -> usize {
     person_of(app, chat).map_or(0, |person| valid_members(app, &person, chat).len())
 }
 
-/// The local display name: the linked person's name, or this chat's own.
-fn local_name(app: &App, chat: &Chat, person: Option<&Person>) -> String {
-    match person {
-        Some(person) => person.name.clone(),
-        None => app
-            .settings
-            .beeper
-            .chat_names
-            .get(&chat.id)
-            .cloned()
-            .unwrap_or_default(),
-    }
-}
-
-/// Saves the local display name. Nothing is sent to the network or to other
-/// people.
-fn store_local_name(app: &mut App, chat: &Chat, person: Option<&Person>, name: String) {
-    if name == local_name(app, chat, person) {
-        return;
-    }
-    match person {
-        Some(person) => {
-            if let Some(stored) = app
-                .settings
-                .beeper
-                .people
-                .iter_mut()
-                .find(|p| p.members == person.members)
-            {
-                stored.name = name;
-            }
-        }
-        None if name.trim().is_empty() => {
-            app.settings.beeper.chat_names.remove(&chat.id);
-        }
-        None => {
-            app.settings.beeper.chat_names.insert(chat.id.clone(), name);
-        }
-    }
-    app.mark_settings_dirty();
-}
-
-/// The name in Contact info's hero, edited in place with a pencil. It is a
-/// local name only: nothing changes for other people or on the network, and
-/// the tooltip says so.
-pub(crate) fn hero_name(app: &mut App, ui: &mut egui::Ui, chat: &Chat, shown: &str) {
-    let palette = app.palette;
-    let person = person_of(app, chat);
-    let key = egui::Id::new(("hero-name-edit", &chat.id));
-    let field = egui::Id::new(("hero-name-field", &chat.id));
-    let explain = crate::i18n::gettext(
-        app.locale,
-        "Local name only. Nothing changes for other people or on the network.",
-    );
-    let mut draft: Option<(String, bool)> = ui.ctx().data(|d| d.get_temp(key));
-    // The chat menu's Rename… opens Contact info with the name ready to type.
-    let asked = egui::Id::new("rename-focus");
-    if ui
-        .ctx()
-        .data(|d| d.get_temp::<String>(asked))
-        .is_some_and(|id| id == chat.id)
-    {
-        ui.ctx().data_mut(|d| d.remove::<String>(asked));
-        draft = Some((local_name(app, chat, person.as_ref()), true));
-    }
-    if let Some((text, fresh)) = draft.as_mut() {
-        let response = ui.add(
-            egui::TextEdit::singleline(text)
-                .id(field)
-                .font(crate::theme::bold(19.0))
-                .hint_text(chat.name.as_str())
-                .horizontal_align(egui::Align::Center)
-                .desired_width(ui.available_width()),
-        );
-        if std::mem::take(fresh) {
-            response.request_focus();
-        }
-        let response = response.on_hover_text(explain.as_ref());
-        let cancelled = ui.input(|input| input.key_pressed(egui::Key::Escape));
-        if cancelled || response.lost_focus() {
-            if !cancelled {
-                let typed = text.trim().to_owned();
-                store_local_name(app, chat, person.as_ref(), typed);
-            }
-            draft = None;
-        }
-    } else {
-        let pencil = 24.0;
-        let spacing = ui.spacing().item_spacing.x;
-        let available = ui.available_width();
-        let text_width = super::widgets::line(
-            ui,
-            shown,
-            crate::theme::bold(19.0),
-            palette.text,
-            (available - pencil - spacing).max(40.0),
-            1,
-        )
-        .size()
-        .x;
-        ui.horizontal(|ui| {
-            ui.add_space(((available - text_width - spacing - pencil) / 2.0).max(0.0));
-            ui.allocate_ui(egui::vec2(text_width + 1.0, 30.0), |ui| {
-                super::widgets::selectable_rich_text(
-                    ui,
-                    shown,
-                    crate::theme::bold(19.0),
-                    palette.text,
-                )
-                .on_hover_text(explain.as_ref());
-            });
-            let (rect, response) =
-                ui.allocate_exact_size(egui::Vec2::splat(pencil), egui::Sense::click());
-            crate::theme::reveal_focus(&response);
-            let label = crate::i18n::gettext(app.locale, "Edit name");
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.as_ref())
-            });
-            if ui.is_rect_visible(rect) {
-                let tint = if response.hovered() || response.has_focus() {
-                    palette.text
-                } else {
-                    palette.secondary
-                };
-                crate::theme::paint_icon(ui, crate::theme::Icon::Pencil, rect, 15.0, tint);
-            }
-            let response = response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(explain.as_ref());
-            if response.clicked() {
-                draft = Some((local_name(app, chat, person.as_ref()), true));
-            }
-        });
-    }
-    ui.ctx().data_mut(|d| match draft {
-        Some(draft) => {
-            d.insert_temp(key, draft);
-        }
-        None => d.remove::<(String, bool)>(key),
-    });
-}
-
 fn reason_text(reason: &crate::suggest::Reason) -> &'static str {
     match reason {
         crate::suggest::Reason::Name(_) => "has the same name",
@@ -2445,6 +2303,7 @@ pub(crate) fn sidebar(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                     name: chat.name.clone(),
                     members: std::iter::once(first).chain(chosen).collect(),
                     primary: None,
+                    other_names: Vec::new(),
                 });
                 app.mark_settings_dirty();
                 state = Picker::default();
@@ -2516,6 +2375,7 @@ mod tests {
             name: "Ada".into(),
             members: chats.iter().map(|c| Member::of(c).unwrap()).collect(),
             primary: Some(destination.clone()),
+            other_names: Vec::new(),
         };
         let (_directory, mut app, ctx) = linked_app(chats, vec![person]);
         app.open_chat = Some(source.id.clone());
@@ -2672,6 +2532,7 @@ mod tests {
             name: "Ada".into(),
             members: vec![Member::of(&wa).unwrap(), Member::of(&tg).unwrap()],
             primary: None,
+            other_names: Vec::new(),
         };
         (wa, tg, person)
     }
@@ -3436,6 +3297,7 @@ mod linked_header_copy_tests {
             name: "Ada Lovelace".into(),
             primary: members.first().cloned(),
             members,
+            other_names: Vec::new(),
         };
         (chats, person)
     }

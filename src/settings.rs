@@ -1844,6 +1844,7 @@ mod giphy_tests {
                     name: "Ada".to_owned(),
                     members: vec![member("chat-1"), member("chat-2")],
                     primary: None,
+                    other_names: Vec::new(),
                 }],
                 reply_later: vec![member("chat-1")],
                 read_later: vec![member("chat-3")],
@@ -1904,8 +1905,14 @@ pub struct BeeperPreferences {
     pub forwarded_messages: Vec<ForwardedMessage>,
     /// Pairs the user said are not the same person; never suggested again.
     pub dismissed_links: Vec<crate::suggest::LinkPair>,
-    /// Local display names for single chats, by chat id. Never sent anywhere.
+    /// The user's own name for a chat ("Name in Solmu"), by chat id. It
+    /// replaces the chat's real name on this computer only; a server rename
+    /// never touches it. Never sent anywhere.
     pub chat_names: std::collections::HashMap<String, String>,
+    /// More names to find a chat by ("Also find by"), by chat id, in the
+    /// order they were added. Search only: never shown as the title, never
+    /// sent anywhere.
+    pub chat_other_names: std::collections::HashMap<String, Vec<String>>,
     pub reply_later: Vec<crate::merged::Member>,
     /// Flagged to read later, same local per-chat shape as reply_later.
     pub read_later: Vec<crate::merged::Member>,
@@ -1942,6 +1949,7 @@ impl Default for BeeperPreferences {
             forwarded_messages: Vec::new(),
             dismissed_links: Vec::new(),
             chat_names: std::collections::HashMap::new(),
+            chat_other_names: std::collections::HashMap::new(),
             reply_later: Vec::new(),
             read_later: Vec::new(),
             category_overrides: Vec::new(),
