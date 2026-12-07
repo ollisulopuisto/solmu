@@ -37212,6 +37212,155 @@ mod whatsapp_handoff_tests {
             assert_eq!(app.composer, "hello there", "{url}");
         }
     }
+    /// The fixture plus the chat the reader is in, which shows the link.
+    fn reading_fixture() -> App {
+        let mut app = fixture();
+        let mut reading = app.chats[0].clone();
+        reading.id = "!reading".into();
+        reading.name = "Someone else".into();
+        reading.handles = vec!["+358401234567".into()];
+        app.chats.push(reading);
+        app.open_chat("!reading".into());
+        app
+    }
+    /// Clicks `url` as a message link does and returns the URLs that went
+    /// to the system.
+    fn click(app: &mut App, url: &str) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |_| {
+            app.apply(Action::OpenUrl(url.into()), &ctx);
+        });
+        output.textures_delta.clear();
+        output
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+    /// A `whatsapp://send` link in a message body is found as a link, and
+    /// that link opens the chat here (#576). Before, the text was not a link
+    /// at all, so there was nothing to click.
+    #[test]
+    fn a_whatsapp_send_uri_in_a_message_is_a_link_that_opens_the_chat() {
+        let uri = "whatsapp://send?phone=16508702892&text=hello%20there";
+        let body = format!("Write to me: {uri}");
+        let at = body.find(uri).unwrap() + 3;
+        let ctx = egui::Context::default();
+        let mut found = None;
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let style = crate::markup::Style {
+                size: 16.0,
+                color: egui::Color32::WHITE,
+                secondary: egui::Color32::GRAY,
+                link: egui::Color32::LIGHT_BLUE,
+                mention: egui::Color32::WHITE,
+            };
+            let laid = crate::markup::layout(ui, &body, &[], &style, 400.0, false);
+            found = laid.link_at(at).map(str::to_owned);
+        });
+        output.textures_delta.clear();
+        let url = found.expect("the URI is a link in the bubble");
+        assert_eq!(url, uri);
+        let mut app = reading_fixture();
+        assert!(click(&mut app, &url).is_empty(), "{url} stays in Solmu");
+        assert_eq!(app.open_chat.as_deref(), Some("!real-chat"));
+        assert_eq!(app.composer, "hello there");
+    }
+    /// Every link shape `target::parse` reads opens the chat when clicked,
+    /// also with link tracking removal on.
+    #[test]
+    fn every_send_link_shape_opens_the_chat_when_clicked() {
+        for remove_tracking in [false, true] {
+            for url in [
+                "https://wa.me/16508702892?text=hello%20there",
+                "https://wa.me/+16508702892?text=hello%20there&utm_source=x",
+                "https://api.whatsapp.com/send?phone=16508702892&text=hello%20there",
+                "https://web.whatsapp.com/send?phone=16508702892&text=hello%20there",
+                "whatsapp://send?phone=%2B16508702892&text=hello%20there",
+            ] {
+                let mut app = reading_fixture();
+                app.settings.remove_link_tracking = remove_tracking;
+                assert!(click(&mut app, url).is_empty(), "{url}");
+                assert_eq!(app.open_chat.as_deref(), Some("!real-chat"), "{url}");
+                assert_eq!(app.composer, "hello there", "{url}");
+            }
+        }
+    }
+    /// The draft of the chat the link was clicked in is kept, a draft in the
+    /// target chat wins over the link's text, and an untouched template is
+    /// not stored as the reader's draft.
+    #[test]
+    fn a_clicked_send_link_keeps_both_chats_drafts() {
+        let mut app = reading_fixture();
+        app.composer = "half-written reply".into();
+        assert!(click(&mut app, "https://wa.me/16508702892?text=hello").is_empty());
+        assert_eq!(app.open_chat.as_deref(), Some("!real-chat"));
+        assert_eq!(app.composer, "hello");
+        assert_eq!(
+            app.drafts.get("!reading").map(String::as_str),
+            Some("half-written reply")
+        );
+        app.open_chat("!reading".into());
+        assert_eq!(app.composer, "half-written reply");
+        assert!(
+            !app.drafts.contains_key("!real-chat"),
+            "an untouched template is not a draft"
+        );
+
+        app.drafts
+            .insert("!real-chat".into(), "my own words".into());
+        assert!(click(&mut app, "https://wa.me/16508702892?text=hello").is_empty());
+        assert_eq!(app.open_chat.as_deref(), Some("!real-chat"));
+        assert_eq!(app.composer, "my own words");
+        assert_eq!(
+            app.drafts.get("!reading").map(String::as_str),
+            Some("half-written reply")
+        );
+    }
+    /// No loaded WhatsApp chat has the number: the click behaves as an
+    /// incoming handoff does. Nothing goes to the system, no placeholder
+    /// chat is made, the reader stays where they are with their draft, and
+    /// after the inventory wait the reader is told to open the chat.
+    #[test]
+    fn a_clicked_send_link_without_a_loaded_chat_opens_nothing_and_says_so() {
+        let mut app = reading_fixture();
+        app.composer = "half-written reply".into();
+        let chats = app.chats.len();
+        assert!(click(&mut app, "https://wa.me/15550001111?text=hello").is_empty());
+        assert_eq!(app.open_chat.as_deref(), Some("!reading"));
+        assert_eq!(app.composer, "half-written reply");
+        assert_eq!(app.chats.len(), chats, "no placeholder chat");
+        assert!(app.pending_whatsapp.is_some(), "waits for the inventory");
+        assert!(app.toasts.is_empty());
+
+        let pending = app.pending_whatsapp.as_mut().unwrap();
+        pending.1 = std::time::Instant::now() - std::time::Duration::from_secs(31);
+        app.resolve_whatsapp(&egui::Context::default());
+        assert!(app.pending_whatsapp.is_none());
+        assert!(app.toasts.iter().any(|toast| toast.kind == ToastKind::Error
+            && toast.message.starts_with("WhatsApp chat unavailable")));
+        assert_eq!(app.open_chat.as_deref(), Some("!reading"));
+        assert_eq!(app.composer, "half-written reply");
+        assert_eq!(app.chats.len(), chats);
+    }
+    /// A link that only looks like a send link names no chat and keeps its
+    /// way to the system.
+    #[test]
+    fn a_wa_me_link_without_a_number_still_goes_to_the_system() {
+        for url in [
+            "https://wa.me/message/ABCDEFGHIJKL1",
+            "https://wa.me/?text=hello",
+        ] {
+            let mut app = reading_fixture();
+            assert_eq!(click(&mut app, url), [url], "{url}");
+            assert_eq!(app.open_chat.as_deref(), Some("!reading"), "{url}");
+            assert!(app.pending_whatsapp.is_none(), "{url}");
+        }
+    }
     #[test]
     fn the_app_lock_holds_the_whole_request_for_resolution_after_unlock() {
         let mut app = fixture();
