@@ -28614,6 +28614,207 @@ mod tests {
         }
     }
 
+    /// Ada on WhatsApp and Telegram, linked as one row. The WhatsApp chat is
+    /// listed first, so it keys the person's drafts when the row opens; the
+    /// Telegram chat is the primary, so new text goes there by default.
+    fn linked_ada() -> (tempfile::TempDir, App, Chat, Chat) {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(root.path()), Settings::default());
+        let (backend, _) = Backend::recording();
+        app.backend = backend;
+        let mut wa = Chat::new("ada-wa".into(), "Ada WhatsApp".into());
+        wa.kind = ChatKind::Direct;
+        wa.backend_origin = Some("local".into());
+        wa.backend_account = Some("whatsapp".into());
+        wa.last_activity = 20;
+        let mut tg = wa.clone();
+        tg.id = "ada-tg".into();
+        tg.backend_account = Some("telegram".into());
+        tg.last_activity = 10;
+        app.settings.beeper.people.push(crate::merged::Person {
+            name: "Ada".into(),
+            members: vec![
+                crate::merged::Member::of(&wa).unwrap(),
+                crate::merged::Member::of(&tg).unwrap(),
+            ],
+            primary: crate::merged::Member::of(&tg),
+        });
+        app.chats = vec![wa.clone(), tg.clone()];
+        app.page = Page::Chats;
+        app.link = LinkStatus::Connected;
+        (root, app, wa, tg)
+    }
+
+    /// The chat list rows that stand for linked Ada (one, when linking works).
+    fn ada_rows(app: &App) -> Vec<ChatId> {
+        app.visible_chats()
+            .into_iter()
+            .filter(|chat| chat.id.starts_with("ada-"))
+            .map(|chat| chat.id.clone())
+            .collect()
+    }
+
+    /// Issue #642: a draft stored under the member chat that is not the
+    /// person's draft key (here written by an earlier session) put `Draft:`
+    /// on the linked row, but opening the row read the other member's key and
+    /// showed an empty composer.
+    #[test]
+    fn a_draft_parked_under_a_linked_member_opens_in_the_composer() {
+        let (_root, mut app, wa, tg) = linked_ada();
+        let ctx = egui::Context::default();
+        app.apply_backend_event(
+            Event::Drafts(vec![(tg.id.clone(), "Half written".into())]),
+            true,
+        );
+        let rows = ada_rows(&app);
+        assert_eq!(rows.len(), 1, "linked Ada is one row");
+        assert_eq!(
+            app.draft_preview(&rows[0]).as_deref(),
+            Some("Half written"),
+            "the row shows the parked draft"
+        );
+        app.apply(Action::OpenChat(rows[0].clone()), &ctx);
+        assert_eq!(app.open_chat.as_deref(), Some(wa.id.as_str()));
+        assert_eq!(
+            app.composer, "Half written",
+            "opening the row shows the draft the row showed"
+        );
+        for member in [&wa, &tg] {
+            assert_eq!(
+                app.draft_preview(&member.id),
+                None,
+                "while Ada is open her row claims no draft outside the composer"
+            );
+        }
+        app.apply(Action::CloseChat, &ctx);
+        let rows = ada_rows(&app);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            app.draft_preview(&rows[0]).as_deref(),
+            Some("Half written"),
+            "after leaving, the row shows the composer's text again"
+        );
+        assert!(
+            !app.drafts.contains_key(&tg.id),
+            "the draft is kept once, under the key the composer reads"
+        );
+        app.apply(Action::OpenChat(tg.id.clone()), &ctx);
+        assert_eq!(app.composer, "Half written", "and it opens again");
+    }
+
+    /// A stored draft that arrives after linked Ada is already open goes to
+    /// her composer, as it would for an ordinary open chat.
+    #[test]
+    fn a_member_draft_arriving_while_the_linked_chat_is_open_fills_the_composer() {
+        let (_root, mut app, wa, tg) = linked_ada();
+        app.apply(Action::OpenChat(tg.id.clone()), &egui::Context::default());
+        assert_eq!(app.open_chat.as_deref(), Some(wa.id.as_str()));
+        app.apply_backend_event(
+            Event::Drafts(vec![(tg.id.clone(), "From last time".into())]),
+            true,
+        );
+        assert_eq!(app.composer, "From last time");
+        for member in [&wa, &tg] {
+            assert_eq!(app.draft_preview(&member.id), None);
+        }
+    }
+
+    /// Text a linked send could not deliver comes back to the composer the
+    /// reader is writing in, not to a member chat's hidden draft.
+    #[test]
+    fn unsent_text_to_a_linked_member_returns_to_the_open_composer() {
+        let (_root, mut app, wa, tg) = linked_ada();
+        app.apply(Action::OpenChat(wa.id.clone()), &egui::Context::default());
+        app.apply_backend_event(
+            Event::BeeperSendUncertain {
+                chat: tg.id.clone(),
+                text: "Did this go?".into(),
+                message: "Delivery unconfirmed".into(),
+            },
+            true,
+        );
+        assert_eq!(app.composer, "Did this go?");
+        assert!(!app.drafts.contains_key(&tg.id));
+        for member in [&wa, &tg] {
+            assert_eq!(app.draft_preview(&member.id), None);
+        }
+    }
+
+    /// In the linked view the composer writes to the primary (Telegram) chat,
+    /// but its text belongs to the open chat's draft. The Drafts button and
+    /// panel, and the composer's own edits, must use that same draft, or the
+    /// panel says "No saved drafts" beside drafts saved for this person.
+    #[test]
+    fn linked_composer_and_drafts_panel_use_the_open_chats_draft() {
+        let (_root, mut app, wa, tg) = linked_ada();
+        app.open_chat = Some(wa.id.clone());
+        app.conversations.insert(
+            wa.id.clone(),
+            Conversation {
+                messages: vec![message(&wa.id, "original", 10)],
+                complete: true,
+                ..Default::default()
+            },
+        );
+        app.draft_shelves_loaded = true;
+        let state = app.draft_states.entry(wa.id.clone()).or_default();
+        state.loaded = true;
+        state.shelf = vec![crate::draft_state::Parked {
+            id: 1,
+            text: "Saved for Ada".into(),
+            auto: false,
+            seen: true,
+        }];
+        app.composer = "Typing".into();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let marker = egui::Id::new("draft-controls-rendered");
+        let frame = |app: &mut App, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 600.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    assert!(crate::ui::merged::show(app, ui, &wa));
+                },
+            );
+            output.textures_delta.clear();
+        };
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        let rendered = ctx.data(|d| d.get_temp::<(String, String, usize, bool)>(marker));
+        let (chat, _, shelf, _) = rendered.expect("the composer drew its draft controls");
+        assert_eq!(chat, wa.id, "the draft controls show the open chat's draft");
+        assert_eq!(shelf, 1, "the saved draft is on the panel's shelf");
+        assert!(
+            ctx.data(|d| d
+                .get_temp::<egui::Rect>(crate::ui::conversation::draft_button_id(&wa.id))
+                .is_some()),
+            "the Drafts button offers the saved draft"
+        );
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("composer-text")));
+        frame(&mut app, vec![egui::Event::Text("!".into())]);
+        assert_eq!(
+            app.composer, "Typing!",
+            "the fixture typed into the composer"
+        );
+        assert_eq!(
+            app.draft_states[&wa.id].text, "Typing!",
+            "typing updates the open chat's draft"
+        );
+        assert!(
+            app.draft_states
+                .get(&tg.id)
+                .is_none_or(|state| state.text.is_empty()),
+            "and stores nothing under the destination member"
+        );
+    }
+
     #[test]
     fn locking_a_chat_drops_it_from_the_open_starred_list() {
         let mut app = app();
