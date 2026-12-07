@@ -299,6 +299,7 @@ mod tests {
             name: "Ada".into(),
             members: vec![Linked::of(&wa).unwrap(), Linked::of(&tg).unwrap()],
             primary: None,
+            other_names: Vec::new(),
         }];
         app.chats = vec![wa, tg, bob];
         app.dialog = Some(Dialog::NewChat);
