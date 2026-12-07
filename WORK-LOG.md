@@ -23,6 +23,68 @@ first in `ui::chats::context_menu_key_tests`. Red run on 0b8f277: jobs
 assertions. Not verified: the owner's real data (which reason put the
 unmarked member in Needs me). No merge without owner yes.
 
+## 2026-12-07: A linked chat's draft shows where its row says it is (PR #694, issue #642)
+
+Cause: a linked person's drafts are keyed by one member, the first
+unlocked member in the saved list (`open_chat`, app.rs:9296 on main), but
+three places used another member's key. (1) The linked composer is drawn
+for the destination member (merged.rs:727, the primary by default,
+merged.rs:388), and conversation.rs keyed its edits, Drafts button and
+panel by that chat (`chat.id`, conversation.rs:1699, 2153, 2246, 2488):
+typing saved the text under the destination member too, and the panel
+read that member's shelf, so it said "No saved drafts". (2) `restore_text`
+/ `restore_beeper_text` (app.rs:8552, 8529) put unsent text under the
+member it was sent to. (3) Stored drafts from an earlier session stay
+under whatever key they were saved with (app.rs:5559). Any such draft
+makes that member the row (draft priority sort, app.rs:4739), so the row
+showed `Draft: ...` (`draft_preview`, app.rs:5092), while opening the row
+read the key member's draft: an empty composer.
+Fix: the composer keys draft state by `linked_draft_owner(chat)`; restored
+text goes to that owner; opening a linked person moves text parked under
+its other unlocked members into the composer (two drafts are kept both,
+joined by a blank line) and clears their stored copies; a stored draft
+arriving while the person is open fills the composer; the row shows no
+draft while its person is open, and otherwise reads the person's key first
+(the row can stand on any member: in Recent order members tie on the
+person's activity and the lower id wins, so CI's first fix run, job
+146910150809, showed an empty row after leaving). Attachment drafts were already keyed by
+the owner (`restore_attachments`); a member's saved Drafts shelf is not
+merged. Not visual. Tests first in `app::tests`:
+`a_draft_parked_under_a_linked_member_opens_in_the_composer`,
+`a_member_draft_arriving_while_the_linked_chat_is_open_fills_the_composer`,
+`unsent_text_to_a_linked_member_returns_to_the_open_composer`,
+`linked_composer_and_drafts_panel_use_the_open_chats_draft`. Red run on bfc7c9b:
+jobs 146892312440 (test, macos-latest) and 146892312433 (test,
+ubuntu-latest), those 4 failed on their assertions, 3068 passed (macOS). No merge without owner yes.
+
+## 2026-12-07: WhatsApp send links clicked in a message open the Solmu chat (PR #695, issue #576)
+
+The `Action::OpenUrl` -> `target::parse` -> `Action::OpenWhatsApp` route was
+already on main from PR #577 (merged Dec 1, "Refs #576", so the issue stayed
+open); that PR's test covered only the happy path. Remaining gap found: a
+`whatsapp://send?phone=...` URI in message text was not a link at all, and
+its digits were underlined as a `tel:` link instead, so the issue's second
+repro had nothing to click. `markup::link_at` now links a `whatsapp:` token
+only when `target::parse` accepts it (other `whatsapp:` URIs stay text);
+`bare_after_word_character` treats it as explicit; `markup::links` (web
+addresses: previews, info panel, copy) leaves it out like `mailto:`. No
+change to `OpenUrl` or the handoff route. New tests pin, through the click
+path: every send link shape (wa.me, wa.me/+, api/web.whatsapp.com,
+whatsapp://send, with link tracking removal on and off); the reading chat's
+draft is kept and a target chat draft wins over `text=`; an untouched
+template is not stored as a draft; no loaded matching chat = nothing goes to
+the system, no placeholder, reader stays in place with their draft, toast
+"WhatsApp chat unavailable..." after the existing 30 s inventory wait
+(handoff behaviour kept as is); wa.me links without a number
+(`wa.me/message/...`, `wa.me/?text=`) still go to the browser. Docs:
+whatsapp-handoff.md "Links clicked in Solmu". Red run: job 146892594995
+(test, ubuntu-latest) on e52af08: 3 failed on assertions
+(`app::whatsapp_handoff_tests::a_whatsapp_send_uri_in_a_message_is_a_link_that_opens_the_chat`,
+`markup::whatsapp_link_tests::a_whatsapp_send_uri_in_a_message_is_a_link`,
+`markup::whatsapp_link_tests::a_whatsapp_send_uri_is_not_a_web_address`),
+3080 passed; quality green. Not visual for demo content (no demo message
+holds a `whatsapp:` URI). Not run on a Mac. No merge without owner yes.
+
 ## 2026-12-07: Newer bubble on top in runs; sender shadow everywhere (PR #683)
 
 Owner decisions, final after three rounds of rendered variants (comparison
@@ -79,6 +141,7 @@ row) green before and after. Unit test
 `a_cover_cuts_the_outline_into_the_runs_left_outside_it`. Before/after demo
 captures (group-stacks, hover on "Which account should we use?", 2x, dark
 and light) were made for the PR description, not committed.
+
 
 ## 2026-12-07: Reopen the launcher's SSH tunnel instead of quitting Solmu (PR #693, part of #640)
 

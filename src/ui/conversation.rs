@@ -1578,6 +1578,9 @@ pub(crate) fn composer_with_capabilities(
     mut send_extras: Option<ComposerExtras>,
 ) {
     run_more_pending(app, ui.ctx());
+    // The linked view writes to a member chat, but its text, Drafts button
+    // and panel belong to the person's one draft, the open chat's.
+    let draft_key = app.linked_draft_owner(&chat.id);
     let palette = app.conversation_palette();
     let thread_read_only =
         super::reply_threads::modal(app, ui) && !super::reply_threads::interactive(ui.ctx());
@@ -1695,8 +1698,8 @@ pub(crate) fn composer_with_capabilities(
             {
                 unsent_voice_strip(app, ui, samples);
             }
-            if !app.draft_states.get(&chat.id).is_some_and(|s| s.shelf_open) {
-                draft_controls(app, ui, &chat.id);
+            if !app.draft_states.get(&draft_key).is_some_and(|s| s.shelf_open) {
+                draft_controls(app, ui, &draft_key);
             }
             if app.editing.is_some() {
                 edit_strip(app, ui);
@@ -2150,7 +2153,7 @@ pub(crate) fn composer_with_capabilities(
                                 if response.changed() {
                                     if app.editing.is_none() && app.composer_holds_draft() {
                                         let text = app.composer.clone();
-                                        let state = app.draft_states.entry(chat.id.clone()).or_default();
+                                        let state = app.draft_states.entry(draft_key.clone()).or_default();
                                         state.edit(&before_edit, &text, deleting);
                                         if undoing { state.undo_recovery(&before_edit, &text); }
                                     }
@@ -2243,8 +2246,8 @@ pub(crate) fn composer_with_capabilities(
                 ui.spacing_mut().item_spacing.x = TOOL_GAP;
                 ui.add_space(tool_lead);
                 if app.editing.is_none() {
-                    if draft_button_visible(app, &chat.id) {
-                        last_line(ui, line, |ui| draft_button(app, ui, &chat.id));
+                    if draft_button_visible(app, &draft_key) {
+                        last_line(ui, line, |ui| draft_button(app, ui, &draft_key));
                     }
                     if attachments {
                     let tools = last_line(ui, line, |ui| theme::icon_button(
@@ -2341,7 +2344,7 @@ pub(crate) fn composer_with_capabilities(
                     };
                     match pick {
                         super::send_later::Pick::SendNow => send_click = true,
-                        super::send_later::Pick::SaveDraft => save_composer_draft(app, &chat.id),
+                        super::send_later::Pick::SaveDraft => save_composer_draft(app, &draft_key),
                         super::send_later::Pick::Nothing => {}
                     }
                 } else {
@@ -2446,7 +2449,7 @@ pub(crate) fn composer_with_capabilities(
                         quoting: app.reply_to.clone(),
                     });
                 } else {
-                    if let Some(state) = app.draft_states.get_mut(&chat.id) { state.resumed = None; }
+                    if let Some(state) = app.draft_states.get_mut(&draft_key) { state.resumed = None; }
                     app.actions.push(Action::SendPending {
                         account: app.account().id.clone(),
                         mentions: app.composer_mentions(),
@@ -2485,7 +2488,7 @@ pub(crate) fn composer_with_capabilities(
     // Toasts sit above the composer so they never cover its buttons.
     ui.ctx()
         .data_mut(|data| data.insert_temp(super::composer_rect_id(), shown.response.rect));
-    draft_shelf_overlay(app, ui, &chat.id, shown.response.rect);
+    draft_shelf_overlay(app, ui, &draft_key, shown.response.rect);
 }
 
 fn send_options_shown_id() -> egui::Id {
@@ -2841,7 +2844,8 @@ fn composer_more_menu(app: &mut App, chat: &Chat, more: &egui::Response) {
             }
         });
     if save {
-        save_composer_draft(app, &chat.id);
+        let draft_key = app.linked_draft_owner(&chat.id);
+        save_composer_draft(app, &draft_key);
         app.focus_composer = true;
     }
     if scheduled {
