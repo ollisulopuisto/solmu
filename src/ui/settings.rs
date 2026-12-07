@@ -1835,8 +1835,6 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
     }
 }
 
-/// A translated description that names keys, with Cmd and Option on macOS.
-/// The search still finds it by its English source.
 /// What the proofreading switch does, and whether Punakynä is missing.
 fn proofreading_description(locale: Locale, installed: Option<bool>) -> Text {
     let does = translated(locale, "Check Finnish spelling and grammar with Punakynä.");
@@ -1850,6 +1848,8 @@ fn proofreading_description(locale: Locale, installed: Option<bool>) -> Text {
     }
 }
 
+/// A translated description that names keys, with Cmd and Option on macOS.
+/// The search still finds it by its English source.
 fn keyed(text: Text) -> Text {
     Text {
         shown: super::keys::label(&text.shown).into(),
