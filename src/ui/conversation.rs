@@ -2488,8 +2488,9 @@ fn send_options_shown_id() -> egui::Id {
 /// Space between the composer's rounded field and the window at the left,
 /// the right and the bottom. Its top meets the message list.
 const COMPOSER_MARGIN: i8 = 8;
-/// Corner radius of the composer's rounded field.
-const COMPOSER_RADIUS: u8 = 24;
+/// Corner radius of the composer's rounded field: the message bubbles', so
+/// the field reads as one of them rather than a pill.
+pub(crate) const COMPOSER_RADIUS: u8 = widgets::BUBBLE_RADIUS;
 /// The size of every icon in the composer's tool row.
 const TOOL_ICON: f32 = 22.0;
 /// The hit area of every icon control in the tool row: its icon and

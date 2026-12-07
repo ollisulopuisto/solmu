@@ -750,7 +750,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 egui::Frame::new()
                     .fill(palette.bubble_in)
                     .stroke(egui::Stroke::NONE)
-                    .corner_radius(egui::CornerRadius::same(24))
+                    .corner_radius(egui::CornerRadius::same(
+                        super::conversation::COMPOSER_RADIUS,
+                    ))
                     .inner_margin(egui::Margin {
                         left: 16,
                         right: 16,
