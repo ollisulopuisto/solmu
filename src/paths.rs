@@ -241,12 +241,14 @@ impl AppDirs {
         self.state.join("archive.db")
     }
 
-    /// Current-run log, replaced at startup.
+    /// Current-run log. At startup the previous run's is kept as
+    /// `solmu.previous.log` (see `run_log`).
     pub fn log_file(&self) -> PathBuf {
         self.state.join("solmu.log")
     }
 
-    /// Panic log written before process exit.
+    /// Panic log written before process exit. At startup an existing one is
+    /// kept as `panic.previous.log` (see `run_log`).
     pub fn panic_log(&self) -> PathBuf {
         self.state.join("panic.log")
     }

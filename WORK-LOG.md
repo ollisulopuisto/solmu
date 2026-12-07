@@ -28,6 +28,30 @@ Messages balloon test (looks inside grouped shapes). Reaction chips are
 #687's (merged here before the final captures), untouched by this PR. No
 merge without the owner's yes.
 
+## 2026-12-07: Keep the previous run's log and say how it ended (PR #691, issue #641, part of #640)
+
+Production version of the run record from the throwaway debug PR #674 (not
+merged, its release.yml change and verbose logging not taken). New
+`src/run_log.rs`, called once from `main` before the logger opens the log:
+`solmu.log` -> `solmu.previous.log` and an existing `panic.log` ->
+`panic.previous.log` (rotation, one generation; a start without a new panic
+leaves `panic.previous.log` alone). fastframe-log 0.15.2 already renamed the
+log inside `init`; Solmu now does it first so it can read the old log and so
+the behaviour has Solmu tests. The first log line is fastframe-log's start
+line (time, version); the logger now gets `version::display()` (full build
+identity) instead of `CARGO_PKG_VERSION`. Clean-exit marker: main's existing
+last line `exit: the event loop ended normally` (`run_log::CLEAN_EXIT`). The
+next start logs `previous run (started T, Solmu V): ...` with ended cleanly /
+ended after an error / panicked / did not end cleanly and recorded no panic,
+so killed or crashed (warning unless clean). No heartbeat, no timer, no idle
+writes. Demo runs skip it. Docs: settings-and-files.md "The log". Scene map:
+`src/run_log.rs` full coverage with its hash. Red run: job 146646809067
+(test, ubuntu-latest) on 7787809, the 8 `run_log::tests` failed on their
+assertions, 3064 others passed. Not verified: whether macOS Cmd+Q or a
+system-initiated terminate reaches main's exit line (if AppKit exits the
+process directly, a clean quit would read as "did not end cleanly"). No merge
+without owner yes.
+
 ## 2026-12-07: Compact given-reaction chips (PR #687)
 
 Owner: "fix the reaction chip size". Chips were 50 pt tall against an 18 pt
