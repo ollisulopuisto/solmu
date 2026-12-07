@@ -6667,8 +6667,8 @@ mod tests {
                     };
                     if let (Some(first), Some(next)) = (live(first), live(next)) {
                         assert!(
-                            (first.bottom() - next.top() - 6.0).abs() < 1.0,
-                            "scrolling retains six-point overlap with current-pass geometry"
+                            (first.bottom() - next.top() - 3.0).abs() < 1.0,
+                            "scrolling retains three-point overlap with current-pass geometry"
                         );
                     }
                 }
@@ -7248,8 +7248,8 @@ mod tests {
                 }
                 for (first, second) in [(0, 1), (2, 3), (3, 4), (5, 6), (6, 7), (8, 9), (10, 11)] {
                     assert!(
-                        (rect(first).bottom() - rect(second).top() - 6.0).abs() < 1.0,
-                        "eligible same-sender bodies overlap by six points"
+                        (rect(first).bottom() - rect(second).top() - 3.0).abs() < 1.0,
+                        "eligible same-sender bodies overlap by three points"
                     );
                     let id = bubble_id(SAMPLES[0].id, &format!("group-stack-{second}"));
                     let text = ctx
@@ -7257,7 +7257,7 @@ mod tests {
                         .unwrap();
                     assert!(
                         text.top() >= rect(first).bottom(),
-                        "text stays below the older bubble covering its top"
+                        "text starts below the overlap with the older bubble"
                     );
                 }
                 for (first, second) in [(1, 2), (4, 5), (7, 8), (9, 10)] {
@@ -21845,7 +21845,7 @@ mod tests {
                 ctx.data(|data| data.get_temp::<egui::Rect>(footer_id(chat, "long-c")))
                     .is_some()
             );
-            assert!((a.bottom() - b.top() - 6.).abs() < 1.);
+            assert!((a.bottom() - b.top() - 3.).abs() < 1.);
         }
     }
 
