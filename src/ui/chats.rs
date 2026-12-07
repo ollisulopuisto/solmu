@@ -3585,8 +3585,8 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
         app.actions.push(Action::MarkUnread(chat.id.clone()));
     }
     // Needs me marks messages, not chats: the menu only clears an older chat
-    // mark, it never sets one.
-    if (app.reply_later_contains(chat) || app.read_later_contains(chat))
+    // mark, it never sets one. A linked row counts every linked chat's mark.
+    if app.deal_later_marked(chat)
         && widgets::menu_item(
             ui,
             palette,
@@ -6089,6 +6089,150 @@ mod context_menu_key_tests {
                 .iter()
                 .any(|text| text.contains("Clear deal with later")),
             "an older mark can be cleared: {after:?}"
+        );
+    }
+
+    /// One person linked across two networks: `a` and `b`, equally recent
+    /// and read, so the list's tie-break makes `a` the row's chat.
+    fn linked_pair() -> (tempfile::TempDir, App, egui::Context) {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        let mut a = Chat::new("a".into(), "Linked person".into());
+        a.backend_origin = Some("origin".into());
+        a.backend_account = Some("whatsapp".into());
+        a.backend_network = Some("WhatsApp".into());
+        a.last_activity = 100;
+        let mut b = a.clone();
+        b.id = "b".into();
+        b.backend_account = Some("signal".into());
+        b.backend_network = Some("Signal".into());
+        app.settings.beeper.people.push(crate::merged::Person {
+            name: "Linked person".into(),
+            members: vec![
+                crate::merged::Member::of(&a).unwrap(),
+                crate::merged::Member::of(&b).unwrap(),
+            ],
+            primary: None,
+        });
+        app.chats = vec![a, b];
+        app.list_mode = crate::model::ListMode::NeedsMe;
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        (root, app, ctx)
+    }
+
+    /// The person's one row as the list shows it in the current tab.
+    fn linked_row(app: &App) -> Option<Chat> {
+        let rows: Vec<Chat> = app
+            .beeper_display_chats()
+            .into_iter()
+            .filter(|chat| chat.id == "a" || chat.id == "b")
+            .collect();
+        assert!(rows.len() <= 1, "a linked person is one row: {rows:?}");
+        rows.into_iter().next()
+    }
+
+    fn row_menu_texts(app: &mut App, ctx: &egui::Context, row: &Chat) -> Vec<String> {
+        let palette = app.palette;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 1400.0))),
+                ..Default::default()
+            },
+            |ui| context_menu(app, ui, row, &palette),
+        );
+        output.textures_delta.clear();
+        painted_texts(&output.shapes)
+    }
+
+    /// The owner's case: the old mark sits on one linked chat, while the
+    /// row the Needs me tab shows is the other chat, there for a reason of
+    /// its own (here a message marked Needs me).
+    #[test]
+    fn a_linked_row_offers_to_clear_an_older_mark_on_its_other_chat() {
+        let (_root, mut app, ctx) = linked_pair();
+        let a = crate::merged::Member::of(&app.chats[0]).unwrap();
+        app.settings.beeper.saved.push(crate::saved::SavedMessage {
+            member: a,
+            message: "m1".into(),
+            chat_title: "Linked person".into(),
+            sender: "Linked person".into(),
+            preview: "Synthetic message".into(),
+            timestamp: 100,
+            from_me: false,
+        });
+        for (reply, read) in [(true, false), (false, true)] {
+            let b = crate::merged::Member::of(&app.chats[1]).unwrap();
+            app.settings.beeper.reply_later.clear();
+            app.settings.beeper.read_later.clear();
+            if reply {
+                app.settings.beeper.reply_later.push(b.clone());
+            }
+            if read {
+                app.settings.beeper.read_later.push(b);
+            }
+            let row = linked_row(&app).expect("the person is in Needs me");
+            assert_eq!(row.id, "a", "the row carries the unmarked chat");
+            let texts = row_menu_texts(&mut app, &ctx, &row);
+            assert!(
+                texts
+                    .iter()
+                    .any(|text| text.contains("Clear deal with later")),
+                "reply later {reply}, read later {read}: the linked row offers to clear \
+                 its other chat's mark: {texts:?}"
+            );
+        }
+    }
+
+    /// Clearing from the linked row clears every linked chat's old marks,
+    /// so the person leaves Needs me once the view changes.
+    #[test]
+    fn clearing_a_linked_row_clears_every_linked_chats_older_mark() {
+        let (_root, mut app, ctx) = linked_pair();
+        let a = crate::merged::Member::of(&app.chats[0]).unwrap();
+        let b = crate::merged::Member::of(&app.chats[1]).unwrap();
+        app.settings.beeper.reply_later.push(a);
+        app.settings.beeper.read_later.push(b);
+        let row = linked_row(&app).expect("the person is in Needs me");
+        app.apply(Action::ToggleDealLater(row.id.clone()), &ctx);
+        for chat in app.chats.clone() {
+            assert!(
+                !app.reply_later_contains(&chat) && !app.read_later_contains(&chat),
+                "{} keeps an old mark",
+                chat.id
+            );
+        }
+        app.apply(Action::SetListMode(crate::model::ListMode::Recent), &ctx);
+        app.apply(Action::SetListMode(crate::model::ListMode::NeedsMe), &ctx);
+        assert_eq!(
+            linked_row(&app).map(|row| row.id),
+            None,
+            "the person left Needs me"
+        );
+        let row = linked_row_in_recent(&mut app);
+        let texts = row_menu_texts(&mut app, &ctx, &row);
+        assert!(
+            !texts.iter().any(|text| text.contains("eal with later")),
+            "nothing is left to clear: {texts:?}"
+        );
+    }
+
+    fn linked_row_in_recent(app: &mut App) -> Chat {
+        app.list_mode = crate::model::ListMode::Recent;
+        linked_row(app).expect("Recent lists the person")
+    }
+
+    #[test]
+    fn a_linked_row_without_an_older_mark_offers_no_clear() {
+        let (_root, mut app, ctx) = linked_pair();
+        let row = linked_row_in_recent(&mut app);
+        let texts = row_menu_texts(&mut app, &ctx, &row);
+        assert!(
+            !texts.iter().any(|text| text.contains("eal with later")),
+            "no linked chat carries a mark: {texts:?}"
         );
     }
 

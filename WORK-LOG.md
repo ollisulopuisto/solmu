@@ -37,6 +37,31 @@ every_operation_is_defined_for_every_state` by test order (global token
 counter vs literal 17); `--lib linked_read` alone passes. Not verified: a
 real Discord/Beeper account, macOS look. No merge without owner yes.
 
+## 2026-12-07: Clear an older Needs me mark from any chat of a linked row (PR #697, issue #696)
+
+Owner: a linked person's row sat in Needs me through an old chat-level
+reply-later/read-later mark, and its list menu had no "Clear deal with
+later". Cause: `visible_chats` filters each member chat by the list mode,
+then keeps the first surviving member of each person (tie-break: chat id),
+so the row's chat need not be the member holding the mark (in Needs me,
+when the other member is there for its own reason, such as a message marked
+Needs me; in Recent, simply the lower id). The menu (src/ui/chats.rs:3589)
+and `Action::ToggleDealLater` (src/app.rs:13436) looked only at
+`later_key(row chat)`, so they missed the other member's mark, and a clear
+left it there. Fix: `App::deal_later_keys` / `deal_later_marked` cover the
+row's own chat plus every unlocked linked chat. The menu shows the item when
+any of them is marked, and the clear removes them all. Unlinked chats and
+locked rows are unchanged. The row's clock/list badges still read only the
+row's chat (not changed). The message menu's "Clear Needs me" and the Saved
+list clear message marks only, by design. New demo part
+`linked-later-menu` (after `linked`) for the before/after captures. Tests
+first in `ui::chats::context_menu_key_tests`. Red run on 0b8f277: jobs
+146905838592 (test, ubuntu-latest) and 146905838642 (macos) failed only
+`a_linked_row_offers_to_clear_an_older_mark_on_its_other_chat` and
+`clearing_a_linked_row_clears_every_linked_chats_older_mark`, on their
+assertions. Not verified: the owner's real data (which reason put the
+unmarked member in Needs me). No merge without owner yes.
+
 ## 2026-12-07: A linked chat's draft shows where its row says it is (PR #694, issue #642)
 
 Cause: a linked person's drafts are keyed by one member, the first
