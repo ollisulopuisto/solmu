@@ -197,10 +197,12 @@ fn main() -> eframe::Result<()> {
     if let Err(error) = &result {
         startup_failure_dialog(error);
     }
+    // The last line of the log; the next start reads it to tell a clean exit
+    // from a kill or a crash (`solmu::run_log`).
     if let Err(error) = &result {
-        log::error!("exit: the event loop ended with an error: {error}");
+        log::error!("{}: {error}", solmu::run_log::ERROR_EXIT);
     } else {
-        log::info!("exit: the event loop ended normally");
+        log::info!("{}", solmu::run_log::CLEAN_EXIT);
     }
     result
 }
@@ -325,7 +327,13 @@ fn run() -> eframe::Result<()> {
     // directories have been created and secured successfully.
     dirs.ensure()
         .map_err(|error| eframe::Error::AppCreation(error.into()))?;
-    let logging = fastframe_log::Logging::new("solmu", env!("CARGO_PKG_VERSION"))
+    // Keep the previous run's log and panic log before the logger starts a
+    // new one, and read how that run ended (#641). A demo writes no log file
+    // and must not touch a live session's logs.
+    let startup = (!demo).then(|| solmu::run_log::start(&dirs.log_file(), &dirs.panic_log()));
+    // The full build identity, so the log's first line tells a manual build
+    // from a release of the same version.
+    let logging = fastframe_log::Logging::new("solmu", solmu::version::display())
         .filter(default_filter)
         .panic_log(dirs.panic_log());
     // Write desktop-session logs to disk. Demo runs use stderr so they do not
@@ -338,6 +346,16 @@ fn run() -> eframe::Result<()> {
     logging
         .init()
         .map_err(|error| eframe::Error::AppCreation(error.into()))?;
+    if let Some(startup) = startup {
+        for problem in &startup.problems {
+            log::warn!("{problem}");
+        }
+        if startup.previous.clean() {
+            log::info!("{}", startup.previous.line());
+        } else {
+            log::warn!("{}", startup.previous.line());
+        }
+    }
     // Moving a single-account setup into its account folder needs the
     // keyring; when it cannot finish, the log says why.
     if !demo && let Err(error) = dirs.adopt_single_account() {
