@@ -20,6 +20,18 @@ height >= 36 and wrapped at 220 pt, now the chip height at 120 pt. Bubble
 shapes, shadows and overlap (PR #683) untouched. macOS look not checked.
 No merge without owner yes.
 
+Owner review of the 26 pt chips: "circles around emojis are good. can we
+make em a BIT bigger"; the emoji picker stays large. Chips are now 30 pt:
+`GIVEN_REACTION_HEIGHT` 30 (its own value, no longer the control's 26);
+`REACTION_EMOJI_SIZE` 17.25 (paints a 20.9 pt row, about 21 pt; 17.5 would
+make a 21.19 pt row that the galley rounds down to 21, below the emoji);
+padding 10 -> 11.5; ring 2 -> 2.5, so gap 4 -> 5; tuck 10 -> 12; radius
+stays half the height (15). The emoji picker never read
+`REACTION_EMOJI_SIZE` and is unchanged. Tests first again: the control test
+became `a_reaction_chip_is_thirty_points_tall` (30 pt, taller than the
+control, at most 1.75 body lines), the emoji test
+`given_reactions_use_21pt_emoji_and_keep_13px_counts`.
+
 ## 2026-12-07: AGENTS.md UI rules
 
 Docs only. The owner approved a short "UI rules" section in AGENTS.md, based

@@ -9881,11 +9881,11 @@ fn outline_clip_pieces(bounds: Rect, outline: Rect, chips: &[Rect]) -> Vec<Rect>
     pieces
 }
 
-/// A given-reaction chip is as tall as the hover reaction control: a compact
-/// pill about one body line high, like WhatsApp's.
-const GIVEN_REACTION_HEIGHT: f32 = REACTION_AFFORDANCE_SIZE;
+/// A given-reaction chip is a compact pill like WhatsApp's, a little taller
+/// than the hover reaction control (owner's review of the 26 pt chips).
+const GIVEN_REACTION_HEIGHT: f32 = 30.0;
 /// Horizontal padding, both sides together, around a chip's emoji and count.
-const GIVEN_REACTION_PADDING_X: f32 = 10.0;
+const GIVEN_REACTION_PADDING_X: f32 = 11.5;
 /// Twice the ring width, so a chip's outside-stroked ring never covers a
 /// neighbour chip's fill.
 const GIVEN_REACTION_GAP: f32 = 2.0 * GIVEN_REACTION_RING;
@@ -9896,12 +9896,12 @@ pub(crate) const GIVEN_REACTION_INSET: f32 = 8.0;
 /// An attached reaction chip crosses the bubble's bottom edge by this much,
 /// under half its height; a padded bubble grows the same extra bottom
 /// margin, so the chip covers only empty margin, never content (sketch R3).
-pub(crate) const GIVEN_REACTION_TUCK: f32 = 10.0;
+pub(crate) const GIVEN_REACTION_TUCK: f32 = 12.0;
 /// Half the chip's height, so it reads as a pill.
 const GIVEN_REACTION_RADIUS: f32 = GIVEN_REACTION_HEIGHT / 2.0;
 /// Width of the chat-background ring that cuts an attached chip's
 /// silhouette out of the bubble it rides on (sketch R3).
-const GIVEN_REACTION_RING: f32 = 2.0;
+const GIVEN_REACTION_RING: f32 = 2.5;
 /// Least clearance between a footer sharing the reaction row and the
 /// first chip (the clock joins the row only with room).
 const REACTION_FOOTER_GAP: f32 = 8.0;
@@ -21279,7 +21279,11 @@ mod reaction_tests {
                 Some(expected)
             );
             assert_eq!(sizes.last(), Some(&13.0));
-            assert!(line.size().y >= expected);
+            assert!(
+                line.size().y >= expected,
+                "line {} is shorter than the emoji row {expected}",
+                line.size().y
+            );
             // The emoji paints as tall as its row: 21 pt in a 30 pt chip
             // (owner, 2026-12-07; it was a 36 px font), and it fits the chip.
             assert!(
