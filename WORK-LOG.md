@@ -1,4 +1,4 @@
-## 2026-12-07: Punakynä proofreading in the composer (#681, branch claude/punakyna-proofread)
+## 2026-12-07: Punakynä proofreading in the composer (PR #686, issue #681)
 
 Issue #681, owner-approved, suggestions as underlines in the composer text.
 New `src/proofread.rs` (client, no UI) and `src/ui/proofread.rs` (underlines,
@@ -25,8 +25,9 @@ probe. Demo pages `proofread`, `proofread-popup`, `proofread-draft` use a
 synthetic fake checker. Tests: `proofread::tests` (fake fs, fake script
 process, fake HTTP server) and `demo::proofread_tests`. Scene map: two
 full-coverage modules with contracts, two test-only modules. Not verified:
-real Punakynä on macOS, a real IME, popup look on macOS. No merge without
-owner yes.
+real Punakynä on macOS, a real IME, popup look on macOS. Red run: CI job
+146574249872 (test, ubuntu-latest) on 0d964de, 25 proofread tests failed on
+their assertions, 3030 others passed. No merge without owner yes.
 
 ## 2026-12-07: AGENTS.md UI rules
 
