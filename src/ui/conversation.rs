@@ -9873,23 +9873,27 @@ fn outline_clip_pieces(bounds: Rect, outline: Rect, chips: &[Rect]) -> Vec<Rect>
     pieces
 }
 
-const GIVEN_REACTION_PADDING_X: f32 = 12.0;
+/// A given-reaction chip is a compact pill like WhatsApp's, a little taller
+/// than the hover reaction control (owner's review of the 26 pt chips).
+const GIVEN_REACTION_HEIGHT: f32 = 30.0;
+/// Horizontal padding, both sides together, around a chip's emoji and count.
+const GIVEN_REACTION_PADDING_X: f32 = 11.5;
 /// Twice the ring width, so a chip's outside-stroked ring never covers a
 /// neighbour chip's fill.
-const GIVEN_REACTION_GAP: f32 = 6.0;
+const GIVEN_REACTION_GAP: f32 = 2.0 * GIVEN_REACTION_RING;
 /// The reaction row sits this far inside the bubble's right border, so a chip
 /// overlaps the bottom edge near the corner like WhatsApp's instead of
 /// sitting on the rounded corner and the tail (#613).
 pub(crate) const GIVEN_REACTION_INSET: f32 = 8.0;
-/// An attached reaction chip crosses the bubble's bottom edge by this much;
-/// a padded bubble grows the same extra bottom margin, so the chip covers
-/// only empty margin, never content (sketch R3).
+/// An attached reaction chip crosses the bubble's bottom edge by this much,
+/// under half its height; a padded bubble grows the same extra bottom
+/// margin, so the chip covers only empty margin, never content (sketch R3).
 pub(crate) const GIVEN_REACTION_TUCK: f32 = 12.0;
-/// Attached reaction chips share the bubble's soft corner rounding.
-const GIVEN_REACTION_RADIUS: f32 = 8.0;
+/// Half the chip's height, so it reads as a pill.
+const GIVEN_REACTION_RADIUS: f32 = GIVEN_REACTION_HEIGHT / 2.0;
 /// Width of the chat-background ring that cuts an attached chip's
 /// silhouette out of the bubble it rides on (sketch R3).
-const GIVEN_REACTION_RING: f32 = 3.0;
+const GIVEN_REACTION_RING: f32 = 2.5;
 /// Least clearance between a footer sharing the reaction row and the
 /// first chip (the clock joins the row only with room).
 const REACTION_FOOTER_GAP: f32 = 8.0;
@@ -9937,7 +9941,10 @@ fn reactions(ui: &mut egui::Ui, view: &View<'_>, message: &Message, actions: &mu
     let on_bubble = palette.on_bubble(message.from_me);
     for (emoji, count, mine, names) in counts {
         let line = widgets::reaction_line(ui, &emoji, count as usize, on_bubble.text);
-        let size = line.size() + vec2(GIVEN_REACTION_PADDING_X, 6.0);
+        let size = vec2(
+            line.size().x + GIVEN_REACTION_PADDING_X,
+            GIVEN_REACTION_HEIGHT,
+        );
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         ui.ctx().data_mut(|data| {
             data.insert_temp(
@@ -20469,7 +20476,7 @@ mod tests {
             let mut rects = Vec::new();
             let mut output = ctx.run_ui(
                 egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(220.0, 400.0))),
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(120.0, 400.0))),
                     ..Default::default()
                 },
                 |ui| {
@@ -20491,7 +20498,7 @@ mod tests {
             assert!(
                 rects
                     .iter()
-                    .all(|r| r.height() >= 36.0 && r.right() <= 220.0)
+                    .all(|r| r.height() == GIVEN_REACTION_HEIGHT && r.right() <= 120.0)
             );
             assert!(
                 rects.last().unwrap().top() > rects[0].top(),
@@ -21241,7 +21248,7 @@ mod reaction_tests {
     }
 
     #[test]
-    fn given_reactions_use_36px_emoji_and_keep_13px_counts() {
+    fn given_reactions_use_21pt_emoji_and_keep_13px_counts() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -21264,7 +21271,18 @@ mod reaction_tests {
                 Some(expected)
             );
             assert_eq!(sizes.last(), Some(&13.0));
-            assert!(line.size().y >= expected);
+            assert!(
+                line.size().y >= expected,
+                "line {} is shorter than the emoji row {expected}",
+                line.size().y
+            );
+            // The emoji paints as tall as its row: 21 pt in a 30 pt chip
+            // (owner, 2026-12-07; it was a 36 px font), and it fits the chip.
+            assert!(
+                (expected - 21.0).abs() <= 0.5,
+                "emoji row {expected} is not about 21 pt"
+            );
+            assert!(line.size().y <= GIVEN_REACTION_HEIGHT);
         });
         output.textures_delta.clear();
     }

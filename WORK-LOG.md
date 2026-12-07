@@ -24,9 +24,45 @@ tint. Linked timelines refuse selection by design, so command-click there
 is a no-op. Tests: demo::bubble_layer_tests, red first in CI each round.
 Changed: overlapping_bubbles_keep_their_own_menu_and_selection_targets and
 both overlap_seam_* tests (newer message, 3pt overlap, settled frames), the
-Messages balloon test (looks inside grouped shapes). Reaction chips (50pt
-tall against an 18pt text line) are pre-existing and untouched here. No
+Messages balloon test (looks inside grouped shapes). Reaction chips are
+#687's (merged here before the final captures), untouched by this PR. No
 merge without the owner's yes.
+
+## 2026-12-07: Compact given-reaction chips (PR #687)
+
+Owner: "fix the reaction chip size". Chips were 50 pt tall against an 18 pt
+body line (36 px emoji). Now a WhatsApp-like pill as tall as the hover
+reaction control: `GIVEN_REACTION_HEIGHT` = `REACTION_AFFORDANCE_SIZE` (26,
+was line height + 6 = 50); `widgets::REACTION_EMOJI_SIZE` 36 ->
+`MESSAGE_TEXT_SIZE` (14.5, the emoji paints one body row, 17.6 pt; the
+constant is used only by `reaction_line`, i.e. the chips; the picker and
+hover control do not use it); counts stay 13 px; `GIVEN_REACTION_PADDING_X`
+12 -> 10; `GIVEN_REACTION_RADIUS` 8 -> height / 2 (13); `GIVEN_REACTION_RING`
+3 -> 2; `GIVEN_REACTION_GAP` 6 -> 2 x ring (4); `GIVEN_REACTION_TUCK` 12 ->
+10 (also the reacted bubble's extra bottom margin); `GIVEN_REACTION_INSET` 8
+unchanged. Tests first: new `demo::reaction_chip_tests` (chip height equals
+the control and is at most 1.5 body lines; it crosses the bubble edge by at
+most half its height; chips touch neither each other nor the next message;
+clock pinned). `given_reactions_use_36px_emoji_and_keep_13px_counts` renamed
+`given_reactions_use_body_size_emoji_and_keep_13px_counts` (owner override
+of 36 px); `large_given_reactions_wrap_and_keep_exact_targets` asserted
+height >= 36 and wrapped at 220 pt, now the chip height at 120 pt. Bubble
+shapes, shadows and overlap (PR #683) untouched. macOS look not checked.
+No merge without owner yes.
+
+Owner review of the 26 pt chips: "circles around emojis are good. can we
+make em a BIT bigger"; the emoji picker stays large. Chips are now 30 pt:
+`GIVEN_REACTION_HEIGHT` 30 (its own value, no longer the control's 26);
+`REACTION_EMOJI_SIZE` 17.25 (paints a 20.9 pt row, about 21 pt; 17.5 would
+make a 21.19 pt row that the galley rounds down to 21, below the emoji);
+padding 10 -> 11.5; ring 2 -> 2.5, so gap 4 -> 5; tuck 10 -> 12; radius
+stays half the height (15). The emoji picker never read
+`REACTION_EMOJI_SIZE` and is unchanged. Tests first again: the control test
+became `a_reaction_chip_is_thirty_points_tall` (30 pt, taller than the
+control, at most 1.75 body lines), the emoji test
+`given_reactions_use_21pt_emoji_and_keep_13px_counts`. Owner: "ok 30pt
+chips look good, go". Merged main (#685, #686) into the branch; merge left
+to the owner's side once CI is green.
 
 ## 2026-12-07: Punakynä proofreading in the composer (PR #686, issue #681)
 
@@ -114,6 +150,44 @@ its two ends. Test: demo::tests::hovering_a_bubble_body_draws_the_line_from_eith
 (clock pinned; red on main's behaviour, first in CI, then green). Hover cannot
 be captured headlessly; native hand check on macOS not done. No merge without
 owner yes.
+
+## 2026-12-05: Reply and source stubs take the bubble's colour (PR #668)
+
+Recorded after the fact on 2026-12-07; the PR merged without an entry.
+Prompted by an owner screenshot in which a green stub sat beside a mauve bubble.
+The reply and source stubs (the code calls them reply tails) used to take the
+quoted sender's hue or the accent. They now take the colour of the bubble they
+leave, so a network-tinted bubble keeps its tint. The colour is nudged toward
+the text colour only as far as `theme::readable_on` needs (src/ui/conversation.rs).
+The test `reply_and_source_stubs_take_the_bubbles_colour` (src/demo.rs)
+replaces `reply_stubs_take_the_quoted_senders_colour` and also covers the
+source stub. It went in as its own commit (01c567b) before the change
+(0f5eabd). Merge commit 84a7683. Not verified on macOS. The PR noted that
+before/after demo screenshots were still owed.
+
+## 2026-12-05: A button in the list strip shows the open chat (PR #667, part of #629)
+
+Recorded after the fact on 2026-12-07; the PR merged without an entry.
+The strip under the chat list, beside "Group by section", gets a button. It
+scrolls the list to the open chat and unfolds its section, using the list's
+existing reveal request (src/ui/flat_groups.rs).
+Tests came first. The first was `the_list_strip_has_a_button_that_shows_the_open_chat`
+(97cdefc); it was then isolated from the list as
+`the_strip_has_a_button_that_shows_the_open_chat` (e811290). The button
+followed in e25a093. Merge commit ebe1376. Not verified on macOS. Making the
+pinned row a real list row (instead of the overlay) was left as a separate step.
+
+## 2026-12-05: Send Later queue keeps one height (PR #666, part of #647)
+
+Recorded after the fact on 2026-12-07; the PR merged without an entry.
+The Send Later queue's viewport used to shrink with a short list and grow
+with a long one, so the dialog changed shape as the list changed. It is now
+a fixed-height scroll area that does not shrink to its content
+(src/ui/dialogs.rs). The test `the_send_later_queue_keeps_a_fixed_height`
+(src/demo.rs, 621188c) gives a list of one item and a list of fourteen and
+requires the dialog to be the same height for both. The test went in first
+and was expected to be red in CI; the fix followed in b10caa7. Merge commit
+0c07f04. Not verified on macOS.
 
 ## 2026-11-29: Push-feed payloads update chats instantly
 

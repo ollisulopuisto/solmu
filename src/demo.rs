@@ -32151,3 +32151,158 @@ mod album_flush_tests {
         assert_flush("tight six", &[1.8, 1.35, 0.75, 2.5, 1.0, 1.6], false, 420.0);
     }
 }
+
+#[cfg(test)]
+mod reaction_chip_tests {
+    use super::tests::app;
+    use super::*;
+    use crate::ui::conversation::{bubble_id, reaction_affordance_rect};
+
+    /// Messages carrying the group-stacks sample's heart and thumbs-up chips.
+    const REACTED: [usize; 2] = [1, 7];
+    const EMOJI: [&str; 2] = ["❤️", "👍"];
+
+    /// One reacted message: its bubble, the next message's bubble and its
+    /// two chips.
+    struct Reacted {
+        bubble: egui::Rect,
+        next: egui::Rect,
+        chips: [egui::Rect; 2],
+    }
+
+    /// Lays out the group-stacks sample and returns the body text line
+    /// height and each reacted message. The clock is pinned: the sample is
+    /// placed relative to today, and a day separator would move the rows.
+    fn layout(theme: ThemeChoice, width: f32) -> (f32, Vec<Reacted>) {
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_565_600,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        let mut app = app();
+        group_stacks_sample(&mut app);
+        app.settings.theme = theme;
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        for _ in 0..4 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 2000.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+        }
+        let id = |index: usize| bubble_id(SAMPLES[0].id, &format!("group-stack-{index}"));
+        let rect = |index: usize| {
+            ctx.data(|data| data.get_temp::<egui::Rect>(id(index).with("rect")))
+                .unwrap()
+        };
+        let body_line = ctx.fonts_mut(|fonts| {
+            fonts.row_height(&crate::theme::regular(
+                crate::ui::widgets::MESSAGE_TEXT_SIZE,
+            ))
+        });
+        let rows = REACTED
+            .iter()
+            .map(|&index| Reacted {
+                bubble: rect(index),
+                next: rect(index + 1),
+                chips: EMOJI.map(|emoji| {
+                    ctx.data(|data| {
+                        data.get_temp::<egui::Rect>(id(index).with(("reaction", emoji)))
+                    })
+                    .unwrap()
+                }),
+            })
+            .collect();
+        (body_line, rows)
+    }
+
+    /// Runs `check` on every reacted message in both themes and widths.
+    fn each_reacted(check: impl Fn(f32, &Reacted)) {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            for width in [620.0, 1180.0] {
+                let (body_line, rows) = layout(theme, width);
+                for row in &rows {
+                    check(body_line, row);
+                }
+            }
+        }
+    }
+
+    /// A given-reaction chip is 30 pt tall (owner, after the 26 pt review),
+    /// a little taller than the hover reaction control and under two body
+    /// text lines.
+    #[test]
+    fn a_reaction_chip_is_thirty_points_tall() {
+        each_reacted(|body_line, row| {
+            let control = reaction_affordance_rect(
+                row.bubble,
+                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(4000.0, 4000.0)),
+                false,
+            );
+            for chip in row.chips {
+                assert!(
+                    (chip.height() - 30.0).abs() < 0.5,
+                    "chip {chip:?} is not 30 pt tall"
+                );
+                assert!(
+                    chip.height() > control.height(),
+                    "chip {chip:?} is not taller than the reaction control {control:?}"
+                );
+                assert!(
+                    chip.height() <= 1.75 * body_line,
+                    "chip {chip:?} is taller than 1.75 body lines of {body_line}"
+                );
+            }
+        });
+    }
+
+    /// The chip crosses the bubble's bottom edge, by at most half its height.
+    #[test]
+    fn a_reaction_chip_overlaps_the_bubble_edge_by_at_most_half() {
+        each_reacted(|_, row| {
+            let bubble = row.bubble;
+            for chip in row.chips {
+                let overlap = bubble.bottom() - chip.top();
+                assert!(
+                    overlap > 1.0 && chip.bottom() > bubble.bottom() + 1.0,
+                    "chip {chip:?} does not cross the bubble edge {bubble:?}"
+                );
+                assert!(
+                    overlap <= chip.height() / 2.0 + 0.5,
+                    "chip {chip:?} overlaps the bubble {bubble:?} by {overlap}, over half its height"
+                );
+            }
+        });
+    }
+
+    /// Chips sit side by side without touching, and the next message starts
+    /// below them.
+    #[test]
+    fn reaction_chips_overlap_neither_each_other_nor_the_next_message() {
+        each_reacted(|_, row| {
+            let [heart, thumbs] = row.chips;
+            assert!(
+                !heart.intersects(thumbs),
+                "chips overlap: {heart:?}/{thumbs:?}"
+            );
+            for chip in row.chips {
+                assert!(
+                    row.next.top() >= chip.bottom(),
+                    "chip {chip:?} runs into the next message {:?}",
+                    row.next
+                );
+            }
+        });
+    }
+}
