@@ -1383,10 +1383,24 @@ pub struct BubbleEffects {
     pub flat_edge: bool,
     /// Absolute tip position for an avatar-aligned incoming tail.
     pub tail_tip_y: Option<f32>,
+    /// The bubble lies over the lower edge of the older bubble of its run and
+    /// casts a shadow up onto it, so the stacking reads at a glance.
+    pub covers_older: bool,
 }
 
-/// Group identity colours the drop shadow, including its triangular tail.
-/// Other bubbles keep the palette's ordinary shadow.
+/// The shadow a bubble casts up onto the older bubble it lies over. Its blur
+/// stays within `STREAK_COVER_INSET` of the older bubble's padding.
+fn cast_shadow(color: Color32) -> egui::epaint::Shadow {
+    egui::epaint::Shadow {
+        offset: [0, -1],
+        blur: 4,
+        spread: 0,
+        color,
+    }
+}
+
+/// A sender identity colour, when given, colours the drop shadow, including
+/// its triangular tail. Other bubbles keep the palette's ordinary shadow.
 pub fn bubble_shape_with_shadow(
     palette: &Palette,
     rect: Rect,
@@ -1411,7 +1425,16 @@ pub fn bubble_shape_with_shadow(
             _ => fill,
         };
         let outline = top_tail_outline(rect, tail);
-        return egui::Shape::mesh(fill_outline(&outline, color, 1.0 / pixels_per_point));
+        let body = egui::Shape::mesh(fill_outline(&outline, color, 1.0 / pixels_per_point));
+        // Messages draws no drop shadows; a neutral one still shows which
+        // bubble of a run lies on top.
+        return if effects.covers_older {
+            let cast = cast_shadow(palette.bubble_shadow().color)
+                .as_shape(rect, CornerRadius::same(BUBBLE_RADIUS));
+            egui::Shape::Vec(vec![egui::Shape::Rect(cast), body])
+        } else {
+            body
+        };
     }
     let corners = bubble_corners(if effects.tail_tip_y.is_some() {
         None
@@ -1430,6 +1453,11 @@ pub fn bubble_shape_with_shadow(
         let offset = vec2(shadow.offset[0].into(), shadow.offset[1].into());
         let points: Vec<_> = points.iter().map(|point| *point + offset).collect();
         shapes.push(soft_triangle(&points, shadow.color, shadow.blur.into()));
+    }
+    if effects.covers_older {
+        shapes.push(egui::Shape::Rect(
+            cast_shadow(shadow.color).as_shape(rect, corners),
+        ));
     }
     // The raised edge: the same outline a hair higher, under the fill, so
     // only its top shows, thinning out down the rounded corners.

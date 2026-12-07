@@ -1,3 +1,29 @@
+## 2026-12-07: Newer bubble on top in runs; sender shadow everywhere (PR #683)
+
+Owner decisions, both final. (1) In a same-sender run the newer bubble lies
+on top of the older one. The repaint of the older bubble's bottom seam over
+the newer one (2026-11-20 "restored overlap") is gone, along with the
+older-seam gesture target. The newer bubble's click target now includes the
+6pt strip it lies over, so primary click, command-click and double-click
+there go to the newer message. Its right-click area stops at the newer
+bubble: the newer row records its rect on the older one ("covered-by"),
+which the older row reads the next pass. Beside the newer bubble in that
+strip, the row still belongs to the older row. A last-pass rect is still
+clamped to the overlap top, so a moving transcript cannot reach up over the
+older contents. Depth cue: a covering bubble casts a small upward shadow
+(offset -1, blur 4) that stays inside the older bubble's 9pt text padding
+(STREAK_REPAINT_INSET renamed STREAK_COVER_INSET). The Messages skin gets the
+same cue with the neutral shadow colour. (2) The sender-coloured drop shadow
+is on every bubble in the WhatsApp skin: own bubbles (hue of `view.me`; in
+groups the run hue, as for everyone else), direct and linked chats, both
+sides. The raised rim is therefore gone everywhere; tails are unchanged.
+Linked fills keep their network tint. Linked timelines refuse selection by
+design, so command-click there stays a no-op. Tests: demo::bubble_layer_tests
+(red first in CI). Flipped overlapping_bubbles_keep_their_own_menu..., and
+renamed and flipped the two overlap_seam_* tests to the newer message. The
+Messages balloon test now looks inside grouped shapes. No merge without the
+owner's yes.
+
 ## 2026-12-06: Reply line on hover from the body of either end (PR #556)
 
 Revived the old #556 branch on top of main's #669 to #673 reply-line code. Main

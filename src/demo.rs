@@ -6302,7 +6302,7 @@ mod tests {
         let point = egui::pos2(older.left() + 20.0, older.bottom() - 2.0);
         assert!(
             newer.contains(point),
-            "the older lower edge sits in front of the next bubble"
+            "the newer bubble lies over the older one's lower edge"
         );
         assert!((older.bottom() - newer.top() - 6.).abs() < 1.);
         for pressed in [true, false] {
@@ -6323,12 +6323,12 @@ mod tests {
             );
         }
         assert!(
-            egui::Popup::is_id_open(&ctx, id(2).with("popup")),
-            "older bubble owns the seam menu"
+            egui::Popup::is_id_open(&ctx, id(3).with("popup")),
+            "the newer bubble, on top, owns the overlap's menu"
         );
         assert!(
-            !egui::Popup::is_id_open(&ctx, id(3).with("popup")),
-            "newer bubble must not steal seam clicks"
+            !egui::Popup::is_id_open(&ctx, id(2).with("popup")),
+            "the covered older bubble must not open its menu there"
         );
         egui::Popup::close_all(&ctx);
         for _ in 0..3 {
@@ -6374,7 +6374,7 @@ mod tests {
     }
 
     #[test]
-    fn overlap_seam_command_click_selects_the_older_message() {
+    fn overlap_seam_command_click_selects_the_newer_message() {
         let mut app = app();
         group_stacks_sample(&mut app);
         let ctx = egui::Context::default();
@@ -6409,12 +6409,13 @@ mod tests {
         }
         assert_eq!(
             app.selection.as_ref().map(|(_, ids)| ids.as_slice()),
-            Some(["group-stack-2".to_owned()].as_slice())
+            Some(["group-stack-3".to_owned()].as_slice()),
+            "the newer bubble lies on top of the seam"
         );
     }
 
     #[test]
-    fn overlap_seam_double_click_replies_to_the_older_message() {
+    fn overlap_seam_double_click_replies_to_the_newer_message() {
         let mut app = app();
         group_stacks_sample(&mut app);
         let ctx = egui::Context::default();
@@ -6448,7 +6449,8 @@ mod tests {
         }
         assert_eq!(
             app.reply_to.as_ref().map(|reply| reply.id.as_str()),
-            Some("group-stack-2")
+            Some("group-stack-3"),
+            "the newer bubble lies on top of the seam"
         );
     }
 
@@ -29325,9 +29327,15 @@ mod bubble_detail_tests {
             apply_flags(&mut app, Some(page));
             let shapes = frames(&mut app, &ctx, SIZE);
             let chat = SAMPLES[0].id;
+            // A balloon that lies over the older one of its run comes
+            // grouped with the shadow it casts onto it.
             let meshes: Vec<egui::Rect> = shapes
                 .iter()
-                .filter_map(|clipped| match &clipped.shape {
+                .flat_map(|clipped| match &clipped.shape {
+                    egui::Shape::Vec(parts) => parts.iter().collect(),
+                    shape => vec![shape],
+                })
+                .filter_map(|shape| match shape {
                     egui::Shape::Mesh(mesh) if mesh.texture_id == egui::TextureId::default() => {
                         Some(egui::Rect::from_points(
                             &mesh.vertices.iter().map(|v| v.pos).collect::<Vec<_>>(),
