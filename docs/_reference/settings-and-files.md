@@ -23,7 +23,8 @@ On Linux:
 | Attachments, avatars | `~/.cache/solmu/accounts/<id>/` | Safe to delete; available files download again when viewed |
 | Last run's log | `~/.local/state/solmu/solmu.log` | `--verbose` for more |
 | The run before's log | `~/.local/state/solmu/solmu.previous.log` | Kept for one more start |
-| Crash log | `~/.local/state/solmu/panic.log` | Safe to delete |
+| Crash log | `~/.local/state/solmu/panic.log` | This run's panics only; safe to delete |
+| The run before's crash log | `~/.local/state/solmu/panic.previous.log` | Kept until a later run panics |
 
 Back up the archive if you need its history. WhatsApp sends only recent
 history to a new device, although Solmu can request some older messages from
@@ -353,6 +354,15 @@ message contents, phone numbers, or keys. Include the end of this file when
 reporting an issue. **Settings > Files > Log > Open** shows it. The run before
 is kept beside it as `solmu.previous.log`: if Solmu froze and you had to
 restart it, that file holds what happened.
+
+The first line of each log names the run: its start time and Solmu's
+version. A normal exit ends the log with `exit: the event loop ended
+normally`. The next start then writes one line, `previous run (started ...,
+Solmu ...): ...`, saying whether that run ended cleanly, ended after an
+error, panicked, or did not end cleanly and recorded no panic (it was killed
+or crashed). An existing `panic.log` is likewise moved to
+`panic.previous.log` at startup, so a panic is not lost when Solmu is opened
+again.
 
 Sleep and wake show here too: going to sleep, the session ending, waking up,
 the window closing and the event loop's end each write a line, so a run that
