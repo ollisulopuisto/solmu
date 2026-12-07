@@ -3362,6 +3362,18 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 let read = app.later_key(&app.chats[1]);
                 app.settings.beeper.read_later.push(read);
             }
+            // After `linked`: the older read-later mark sits on the Signal
+            // chat while the row carries the WhatsApp one; its menu is open.
+            "linked-later-menu" => {
+                if let Some(signal) = app.chats.iter().find(|chat| chat.id.ends_with("@signal")) {
+                    let key = app.later_key(signal);
+                    app.settings.beeper.read_later.push(key);
+                }
+                // Not a favorite, so the rail has no chip opening a second
+                // copy of the menu.
+                app.chats[0].favorite = false;
+                app.open_chat_menu = Some(app.chats[0].id.clone());
+            }
             // A Beeper-account chat that is not yet a favorite: its menu
             // must offer "Add to favorites".
             "chat-menu-beeper" => {

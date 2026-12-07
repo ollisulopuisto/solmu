@@ -3585,8 +3585,8 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
         app.actions.push(Action::MarkUnread(chat.id.clone()));
     }
     // Needs me marks messages, not chats: the menu only clears an older chat
-    // mark, it never sets one.
-    if (app.reply_later_contains(chat) || app.read_later_contains(chat))
+    // mark, it never sets one. A linked row counts every linked chat's mark.
+    if app.deal_later_marked(chat)
         && widgets::menu_item(
             ui,
             palette,
