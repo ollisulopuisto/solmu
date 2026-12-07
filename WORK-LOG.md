@@ -1,3 +1,25 @@
+## 2026-12-07: Compact given-reaction chips (PR #687)
+
+Owner: "fix the reaction chip size". Chips were 50 pt tall against an 18 pt
+body line (36 px emoji). Now a WhatsApp-like pill as tall as the hover
+reaction control: `GIVEN_REACTION_HEIGHT` = `REACTION_AFFORDANCE_SIZE` (26,
+was line height + 6 = 50); `widgets::REACTION_EMOJI_SIZE` 36 ->
+`MESSAGE_TEXT_SIZE` (14.5, the emoji paints one body row, 17.6 pt; the
+constant is used only by `reaction_line`, i.e. the chips; the picker and
+hover control do not use it); counts stay 13 px; `GIVEN_REACTION_PADDING_X`
+12 -> 10; `GIVEN_REACTION_RADIUS` 8 -> height / 2 (13); `GIVEN_REACTION_RING`
+3 -> 2; `GIVEN_REACTION_GAP` 6 -> 2 x ring (4); `GIVEN_REACTION_TUCK` 12 ->
+10 (also the reacted bubble's extra bottom margin); `GIVEN_REACTION_INSET` 8
+unchanged. Tests first: new `demo::reaction_chip_tests` (chip height equals
+the control and is at most 1.5 body lines; it crosses the bubble edge by at
+most half its height; chips touch neither each other nor the next message;
+clock pinned). `given_reactions_use_36px_emoji_and_keep_13px_counts` renamed
+`given_reactions_use_body_size_emoji_and_keep_13px_counts` (owner override
+of 36 px); `large_given_reactions_wrap_and_keep_exact_targets` asserted
+height >= 36 and wrapped at 220 pt, now the chip height at 120 pt. Bubble
+shapes, shadows and overlap (PR #683) untouched. macOS look not checked.
+No merge without owner yes.
+
 ## 2026-12-07: AGENTS.md UI rules
 
 Docs only. The owner approved a short "UI rules" section in AGENTS.md, based
