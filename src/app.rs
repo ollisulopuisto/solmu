@@ -3408,27 +3408,28 @@ impl App {
         self.person_name(id, None)
     }
 
-    /// Resolves the chat-list title.
+    /// The one display name of a chat, everywhere Solmu shows it: the chat
+    /// list and pinned rows, the header, notifications, the pickers and the
+    /// section lists. The user's own name for the chat wins; otherwise the
+    /// real name.
     pub fn chat_title(&self, chat: &Chat) -> String {
-        if let Some(person) = self
-            .settings
+        self.chat_own_name(chat)
+            .unwrap_or_else(|| self.chat_real_title(chat))
+    }
+
+    /// The linked person a chat belongs to, by its place in settings.
+    fn linked_person(&self, chat: &Chat) -> Option<usize> {
+        self.settings
             .beeper
             .people
             .iter()
-            .find(|p| p.members.iter().any(|m| m.matches(chat)))
-            .filter(|p| !p.name.trim().is_empty())
-        {
-            return person.name.clone();
-        }
-        if let Some(name) = self
-            .settings
-            .beeper
-            .chat_names
-            .get(&chat.id)
-            .filter(|name| !name.trim().is_empty())
-        {
-            return name.clone();
-        }
+            .position(|p| p.members.iter().any(|m| m.matches(chat)))
+    }
+
+    /// The chat's name as everyone else sees it: the group subject or the
+    /// person's name, never the user's own name for it. A server rename
+    /// changes this and nothing else.
+    pub fn chat_real_title(&self, chat: &Chat) -> String {
         if chat.is_group()
             && (chat.name.trim().is_empty() || (chat.name == "Group" && !chat.group_subject_known))
         {
@@ -3448,39 +3449,110 @@ impl App {
         self.person_name(&chat.id, None)
     }
 
-    /// The chat's name as everyone else sees it: the group subject or the
-    /// person's name, never the user's own name for it.
-    pub fn chat_real_title(&self, chat: &Chat) -> String {
-        self.chat_title(chat)
+    /// The user's own name for the chat ("Name in Solmu"), when they gave it
+    /// one. A linked view's name is the linked person's.
+    pub fn chat_own_name(&self, chat: &Chat) -> Option<String> {
+        let name = match self.linked_person(chat) {
+            Some(index) => &self.settings.beeper.people[index].name,
+            None => self.settings.beeper.chat_names.get(&chat.id)?,
+        };
+        (!name.trim().is_empty()).then(|| name.clone())
     }
 
-    /// The user's own name for the chat, when they gave it one.
-    pub fn chat_own_name(&self, _chat: &Chat) -> Option<String> {
-        None
+    /// The names the user added to find the chat by ("Also find by"),
+    /// oldest first. A linked view's are the linked person's.
+    pub fn chat_other_names(&self, chat: &Chat) -> Vec<String> {
+        match self.linked_person(chat) {
+            Some(index) => self.settings.beeper.people[index].other_names.clone(),
+            None => self
+                .settings
+                .beeper
+                .chat_other_names
+                .get(&chat.id)
+                .cloned()
+                .unwrap_or_default(),
+        }
     }
 
-    /// The names the user added to find the chat by, oldest first.
-    pub fn chat_other_names(&self, _chat: &Chat) -> Vec<String> {
-        Vec::new()
+    /// Sets the user's own name for chat `id`; a blank name restores the
+    /// real one. Kept in settings next to sections and never sent anywhere.
+    pub fn set_chat_name(&mut self, id: &str, name: &str) {
+        let name = crate::chat_search_names::clean(name).unwrap_or_default();
+        let person = self.chat(id).and_then(|chat| self.linked_person(chat));
+        let beeper = &mut self.settings.beeper;
+        match person {
+            Some(index) => beeper.people[index].name = name,
+            None if name.is_empty() => {
+                beeper.chat_names.remove(id);
+            }
+            None => {
+                beeper.chat_names.insert(id.to_owned(), name);
+            }
+        }
+        self.mark_settings_dirty();
     }
 
-    /// Sets the user's own name for chat `id`; empty restores the real name.
-    pub fn set_chat_name(&mut self, _id: &str, _name: &str) {}
+    /// The other names of chat `id`, where they are kept: the linked
+    /// person's, or the chat's own entry.
+    fn other_names_mut(&mut self, id: &str) -> &mut Vec<String> {
+        let person = self.chat(id).and_then(|chat| self.linked_person(chat));
+        let beeper = &mut self.settings.beeper;
+        match person {
+            Some(index) => &mut beeper.people[index].other_names,
+            None => beeper.chat_other_names.entry(id.to_owned()).or_default(),
+        }
+    }
 
-    /// Adds a name to find chat `id` by.
-    pub fn add_chat_other_name(&mut self, _id: &str, _name: &str) {}
+    /// Adds a name to find chat `id` by, unless it is blank or already
+    /// there in another case or accent.
+    pub fn add_chat_other_name(&mut self, id: &str, name: &str) {
+        let Some(name) = crate::chat_search_names::clean(name) else {
+            return;
+        };
+        if crate::chat_search_names::add(self.other_names_mut(id), name) {
+            self.mark_settings_dirty();
+        }
+        self.settings
+            .beeper
+            .chat_other_names
+            .retain(|_, names| !names.is_empty());
+    }
 
     /// Removes a name added to find chat `id` by.
-    pub fn remove_chat_other_name(&mut self, _id: &str, _name: &str) {}
-
-    /// Whether the typed `query` finds the chat by one of its names, folded
-    /// the way every search folds case and diacritics.
-    pub fn chat_name_matches(&self, chat: &Chat, query: &str) -> bool {
-        let needle = crate::util::search_key(query.trim());
-        needle.is_empty() || crate::util::search_key(&self.chat_title(chat)).contains(&needle)
+    pub fn remove_chat_other_name(&mut self, id: &str, name: &str) {
+        let names = self.other_names_mut(id);
+        let before = names.len();
+        names.retain(|kept| kept != name);
+        let changed = names.len() != before;
+        self.settings
+            .beeper
+            .chat_other_names
+            .retain(|_, names| !names.is_empty());
+        if changed {
+            self.mark_settings_dirty();
+        }
     }
 
-    /// Search full loaded group-member names as well as the displayed title.
+    /// Every name the chat is found by: its real name, the user's own name
+    /// and the other names, one per line.
+    pub fn chat_names_text(&self, chat: &Chat) -> String {
+        crate::chat_search_names::terms(
+            &self.chat_real_title(chat),
+            self.chat_own_name(chat)
+                .into_iter()
+                .chain(self.chat_other_names(chat)),
+        )
+    }
+
+    /// Whether the typed `query` finds the chat by one of its names, folded
+    /// the way every search folds case and diacritics. For the pickers that
+    /// look chats up by name.
+    pub fn chat_name_matches(&self, chat: &Chat, query: &str) -> bool {
+        let needle = crate::util::search_key(query.trim());
+        needle.is_empty() || crate::util::search_key(&self.chat_names_text(chat)).contains(&needle)
+    }
+
+    /// Search every name of the chat and its full loaded group-member names.
     /// Unknown membership stays unknown; this never fetches on a paint pass.
     pub fn chat_search_names(&self, chat: &Chat) -> String {
         let members = if chat.is_group() {
@@ -3495,7 +3567,7 @@ impl App {
         } else {
             Vec::new()
         };
-        crate::chat_search_names::terms(&self.chat_title(chat), members)
+        crate::chat_search_names::terms(&self.chat_names_text(chat), members)
     }
 
     /// The title of the chat `id`, as the chat list writes it, for places that

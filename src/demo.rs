@@ -31366,9 +31366,11 @@ mod info_grid_tests {
     }
 
     /// The Customize avatar pill and the Display name field are gone: the
-    /// avatar carries a pencil badge and the name is edited in place.
+    /// avatar carries a pencil badge, and the linked view's name is edited
+    /// in the one "Name in Solmu" field every chat has (#688), not with a
+    /// second pencil on the title.
     #[test]
-    fn the_avatar_has_a_badge_and_the_name_is_edited_in_place() {
+    fn the_avatar_has_a_badge_and_the_name_has_one_field() {
         let mut bench = Bench::new(LINKED);
         let nodes = bench.nodes();
         assert!(
@@ -31388,16 +31390,17 @@ mod info_grid_tests {
             "no Display name label: {texts:?}"
         );
         assert!(
-            !nodes.iter().any(|node| node.role == Role::TextInput),
-            "no field at rest: {:?}",
+            find(&nodes, Role::Button, "Edit name").is_none(),
+            "no second name editor on the title: {:?}",
             labels(&nodes)
         );
-        let edit = find(&nodes, Role::Button, "Edit name").expect("edit the name in place");
-        bench.click(edit.rect.center());
-        let nodes = bench.nodes();
+        assert!(
+            texts.iter().any(|text| text == "Name in Solmu"),
+            "the name field's label: {texts:?}"
+        );
         assert!(
             nodes.iter().any(|node| node.role == Role::TextInput),
-            "the name becomes a field: {:?}",
+            "the name field: {:?}",
             labels(&nodes)
         );
     }

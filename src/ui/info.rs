@@ -36,18 +36,22 @@ const GAP: f32 = 4.0;
 const ROW_HEIGHT: f32 = 60.0;
 /// The panel's Tab stops after its close button, in reading order: the
 /// group photo, the rename pencil, the name editor's check, the action
-/// buttons, the media row, the group's permissions row, Add members, the
-/// invite link's buttons, the media view's tabs (or the permission
-/// switches), Leave, and Try again.
+/// buttons, the "Name in Solmu" field, the "Add a name" field, the media
+/// row, the group's permissions row, Add members, the invite link's
+/// buttons, the media view's tabs (or the permission switches), Leave, and
+/// Try again. The other names' remove buttons are pointer and
+/// accessibility targets, like the members.
 const PHOTO_STOP: u8 = 0;
 const PENCIL_STOP: u8 = 2;
 const NAME_CHECK_STOP: u8 = 3;
 const ACTION_STOP: u8 = 4;
-pub const MEDIA_ROW_STOP: u8 = 11;
-const PERMISSIONS_STOP: u8 = 12;
-const ADD_MEMBERS_STOP: u8 = 13;
-const COPY_LINK_STOP: u8 = 14;
-const RESET_LINK_STOP: u8 = 15;
+const OWN_NAME_STOP: u8 = 10;
+const ADD_NAME_STOP: u8 = 11;
+pub const MEDIA_ROW_STOP: u8 = 12;
+const PERMISSIONS_STOP: u8 = 13;
+const ADD_MEMBERS_STOP: u8 = 14;
+const COPY_LINK_STOP: u8 = 15;
+const RESET_LINK_STOP: u8 = 16;
 const TAB_STOP: u8 = 20;
 const LEAVE_STOP: u8 = 31;
 pub(crate) const RETRY_STOP: u8 = 32;
@@ -208,6 +212,12 @@ struct Shown {
     id: String,
     /// The name the chat list shows.
     name: String,
+    /// The name everyone else sees, under the user's own name for it.
+    real: String,
+    /// The user's own name for the chat, when they gave it one.
+    own: Option<String>,
+    /// The other names the chat is found by.
+    others: Vec<String>,
     /// The group's subject as the phone named it, for the rename editor.
     subject: String,
     subject_known: bool,
@@ -246,6 +256,13 @@ impl Shown {
         Self {
             id: chat.id.clone(),
             name: app.chat_title(chat),
+            real: app.chat_real_title(chat),
+            own: app.chat_own_name(chat).filter(|_| has_chat),
+            others: if has_chat {
+                app.chat_other_names(chat)
+            } else {
+                Vec::new()
+            },
             subject: chat.name.clone(),
             subject_known: chat.group_subject_known,
             has_chat,
@@ -514,11 +531,18 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             if submit && !(first.trim().is_empty() && last.trim().is_empty()) {
                 saved = Some((first.trim().to_owned(), last.trim().to_owned()));
             }
-        } else if let Some(chat) = local_chat.as_ref() {
-            // A local name, edited where it is shown.
-            super::merged::hero_name(app, ui, chat, name);
         } else {
             widgets::selectable_rich_text(ui, name, theme::bold(19.0), palette.text);
+        }
+        // With a name of the user's own, what everyone else calls the chat.
+        if shown.own.is_some() && editing.is_none() && renaming.is_none() {
+            theme::selectable_text(
+                ui,
+                crate::i18n::gettext(app.locale, "Called {name} for everyone else")
+                    .replace("{name}", &shown.real),
+                theme::regular(13.0),
+                palette.secondary,
+            );
         }
         if let Some(count) = linked.filter(|count| *count > 1) {
             theme::text(
@@ -619,6 +643,7 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     }
     ui.add_space(4.0);
     actions(app, ui, shown, mine, editable);
+    names(app, ui, shown);
     // Person linking lives here, out of the conversation's way.
     if let Some(chat) = app.chat(id).cloned() {
         super::merged::sidebar(app, ui, &chat);
@@ -914,6 +939,173 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
     if let Some(actions) = fired {
         app.actions.extend(actions);
     }
+}
+
+/// The "Name in Solmu" field's id, for the chat menu's Rename… to focus it.
+pub(crate) fn own_name_field_id(chat: &str) -> egui::Id {
+    egui::Id::new(("chat-own-name", chat))
+}
+
+/// A one-line field on the panel's surface, as tall as a labelled row.
+/// `hint` shows while it is empty.
+fn name_field(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    id: egui::Id,
+    text: &mut String,
+    hint: &str,
+) -> egui::Response {
+    let font = theme::regular(14.0);
+    let format = egui::TextFormat::simple(font.clone(), palette.text);
+    let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+        crate::bidi::layout_field(ui, text.as_str(), &format, wrap)
+    };
+    let align = if crate::bidi::base_rtl(text) {
+        Align::RIGHT
+    } else {
+        Align::LEFT
+    };
+    let field = Frame::new()
+        .fill(palette.surface)
+        .corner_radius(CornerRadius::same(TILE_RADIUS))
+        .inner_margin(Margin::symmetric(12, 0))
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(text)
+                    .id(id)
+                    .hint_text(
+                        egui::RichText::new(hint)
+                            .color(palette.dim)
+                            .font(font.clone()),
+                    )
+                    .font(font.clone())
+                    .text_color(palette.text)
+                    .frame(Frame::NONE)
+                    .desired_width(f32::INFINITY)
+                    .min_size(vec2(0.0, ROW))
+                    .vertical_align(Align::Center)
+                    .horizontal_align(align)
+                    .layouter(&mut layouter),
+            )
+        });
+    theme::focus_outline(
+        ui,
+        field.inner.id,
+        field.response.rect,
+        f32::from(TILE_RADIUS),
+    );
+    field.inner
+}
+
+/// The chat's names on this computer: "Name in Solmu", which replaces the
+/// real name wherever Solmu shows the chat, and "Also find by", more names
+/// that search matches. Nothing here is sent anywhere.
+fn names(app: &mut App, ui: &mut egui::Ui, shown: &Shown) {
+    if !shown.has_chat {
+        return;
+    }
+    let palette = app.palette;
+    let locale = app.locale;
+    let id = shown.id.as_str();
+    let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
+    let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+
+    ui.add_space(UNIT);
+    field_label(ui, &palette, &crate::i18n::gettext(locale, "Name in Solmu"));
+    let field = own_name_field_id(id);
+    let draft_key = field.with("draft");
+    let saved = shown.own.clone().unwrap_or_default();
+    // While the field has focus it edits a draft; otherwise it shows the
+    // saved name.
+    let mut draft = if ui.memory(|memory| memory.has_focus(field)) {
+        ui.data(|data| data.get_temp::<String>(draft_key))
+            .unwrap_or_else(|| saved.clone())
+    } else {
+        saved.clone()
+    };
+    // The chat menu's Rename… opens the panel with this field ready to type.
+    let asked = egui::Id::new("rename-focus");
+    if ui
+        .ctx()
+        .data(|data| data.get_temp::<String>(asked))
+        .is_some_and(|chat| chat == id)
+    {
+        ui.ctx().data_mut(|data| data.remove::<String>(asked));
+        ui.memory_mut(|memory| memory.request_focus(field));
+    }
+    let response = name_field(ui, &palette, field, &mut draft, &shown.real)
+        .tab_stop(Stop::InfoControl(OWN_NAME_STOP));
+    if response.lost_focus() {
+        ui.data_mut(|data| data.remove::<String>(draft_key));
+        if !escape && draft.trim() != saved {
+            app.actions.push(Action::SetChatName {
+                chat: id.to_owned(),
+                name: draft,
+            });
+        }
+    } else if response.has_focus() {
+        ui.data_mut(|data| data.insert_temp(draft_key, draft));
+    }
+
+    ui.add_space(UNIT);
+    field_label(ui, &palette, &crate::i18n::gettext(locale, "Also find by"));
+    for name in &shown.others {
+        // A name, and an x that removes it, on the fields' text edges.
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+        let label = crate::i18n::gettext(locale, "Remove {name}").replace("{name}", name);
+        let mut row = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(vec2(12.0, 0.0)))
+                .layout(egui::Layout::right_to_left(Align::Center)),
+        );
+        if theme::icon_button(
+            &mut row,
+            Icon::X,
+            14.0,
+            palette.secondary,
+            palette.text,
+            &label,
+        )
+        .clicked()
+        {
+            app.actions.push(Action::RemoveChatOtherName {
+                chat: id.to_owned(),
+                name: name.clone(),
+            });
+        }
+        row.with_layout(egui::Layout::left_to_right(Align::Center), |row| {
+            let room = row.available_width();
+            let line = widgets::line(row, name, theme::regular(14.0), palette.text, room, 1);
+            let (at, response) = row.allocate_exact_size(line.size(), Sense::hover());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, name));
+            if row.is_rect_visible(at) {
+                line.paint(row, at.min, palette.text);
+            }
+        });
+    }
+    let field = egui::Id::new(("chat-other-name", id));
+    let mut adding = ui
+        .data(|data| data.get_temp::<String>(field))
+        .unwrap_or_default();
+    let response = name_field(
+        ui,
+        &palette,
+        field,
+        &mut adding,
+        &crate::i18n::gettext(locale, "Add a name"),
+    )
+    .tab_stop(Stop::InfoControl(ADD_NAME_STOP));
+    if response.lost_focus() && enter && !adding.trim().is_empty() {
+        app.actions.push(Action::AddChatOtherName {
+            chat: id.to_owned(),
+            name: std::mem::take(&mut adding),
+        });
+        // Ready for the next name.
+        response.request_focus();
+    } else if escape {
+        adding.clear();
+    }
+    ui.data_mut(|data| data.insert_temp(field, adding));
 }
 
 /// The group's members, each opening their own panel. They are sorted once

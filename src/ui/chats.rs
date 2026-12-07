@@ -3749,7 +3749,8 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
         && chat.kind == crate::model::ChatKind::Direct
         && widgets::menu_item(ui, palette, Some(Icon::Pencil), "Rename…")
     {
-        // A local name, edited in Contact info, which opens focused on it.
+        // The chat's own name, typed into Contact info's "Name in Solmu"
+        // field, which opens focused.
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::new("rename-focus"), chat.id.clone()));
         app.actions.push(Action::OpenChat(chat.id.clone()));
