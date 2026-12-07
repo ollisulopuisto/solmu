@@ -259,3 +259,262 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.new_message = draft;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::merged::{Member as Linked, Person};
+    use crate::model::{Chat, ChatKind};
+    use egui::accesskit::{self, Role};
+
+    struct Node {
+        id: accesskit::NodeId,
+        label: String,
+        role: Role,
+        rect: egui::Rect,
+    }
+
+    fn chat(id: &str, name: &str, network: &str, activity: i64) -> Chat {
+        Chat {
+            kind: ChatKind::Direct,
+            backend_origin: Some("local".into()),
+            backend_account: Some(network.to_lowercase()),
+            backend_network: Some(network.into()),
+            network: Some(network.into()),
+            last_activity: activity,
+            ..Chat::new(id.into(), name.into())
+        }
+    }
+
+    /// Ada is linked across WhatsApp and Telegram; Bob has one chat.
+    fn dialog() -> (tempfile::TempDir, App, egui::Context) {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _events) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        let wa = chat("ada-wa", "Ada Lovelace", "WhatsApp", 300);
+        let tg = chat("ada-tg", "Ada L", "Telegram", 250);
+        let bob = chat("bob-wa", "Bob Byron", "WhatsApp", 200);
+        app.settings.beeper.people = vec![Person {
+            name: "Ada".into(),
+            members: vec![Linked::of(&wa).unwrap(), Linked::of(&tg).unwrap()],
+            primary: None,
+        }];
+        app.chats = vec![wa, tg, bob];
+        app.dialog = Some(Dialog::NewChat);
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        (directory, app, ctx)
+    }
+
+    fn member(app: &App, id: &str) -> crate::flat_groups::Member {
+        let chat = app.chats.iter().find(|chat| chat.id == id).unwrap();
+        crate::ui::flat_groups::member(app, chat)
+    }
+
+    /// One frame of the dialog; the labelled accessibility nodes it made.
+    fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<Node> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 700.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| show(app, ui),
+        );
+        output.textures_delta.clear();
+        let scale = f64::from(ctx.pixels_per_point());
+        output
+            .platform_output
+            .accesskit_update
+            .map(|tree| {
+                tree.nodes
+                    .iter()
+                    .filter_map(|(id, node)| {
+                        let label = node.label().or_else(|| node.value())?.to_owned();
+                        let bounds = node.bounds()?;
+                        let rect = egui::Rect::from_min_max(
+                            egui::pos2((bounds.x0 / scale) as f32, (bounds.y0 / scale) as f32),
+                            egui::pos2((bounds.x1 / scale) as f32, (bounds.y1 / scale) as f32),
+                        );
+                        Some(Node {
+                            id: *id,
+                            label,
+                            role: node.role(),
+                            rect,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn settle(app: &mut App, ctx: &egui::Context) -> Vec<Node> {
+        let mut nodes = Vec::new();
+        for _ in 0..3 {
+            nodes = frame(app, ctx, Vec::new());
+        }
+        nodes
+    }
+
+    fn key(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// Gives keyboard focus to the list of chats, as Tab or a screen reader
+    /// would.
+    fn focus_list(app: &mut App, ctx: &egui::Context) {
+        let nodes = settle(app, ctx);
+        let list = nodes
+            .iter()
+            .find(|node| node.role == Role::ListBox)
+            .unwrap_or_else(|| {
+                panic!(
+                    "no list of chats to focus in {:?}",
+                    nodes
+                        .iter()
+                        .map(|node| (&node.label, node.role))
+                        .collect::<Vec<_>>()
+                )
+            })
+            .id;
+        frame(
+            app,
+            ctx,
+            vec![egui::Event::AccessKitActionRequest(
+                accesskit::ActionRequest {
+                    action: accesskit::Action::Focus,
+                    target_node: list,
+                    target_tree: accesskit::TreeId::ROOT,
+                    data: None,
+                },
+            )],
+        );
+        settle(app, ctx);
+    }
+
+    fn opened(app: &App) -> Vec<String> {
+        app.actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::PrepareNewMessage { member, .. } => Some(member.chat.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A person linked across two networks is one row, not one per network.
+    #[test]
+    fn a_linked_person_is_one_row() {
+        let (_dir, mut app, ctx) = dialog();
+        let nodes = settle(&mut app, &ctx);
+        let rows: Vec<_> = nodes
+            .iter()
+            .filter(|node| {
+                node.label.contains("Ada")
+                    && matches!(node.role, Role::ListBoxOption | Role::CheckBox)
+            })
+            .map(|node| (&node.label, node.role))
+            .collect();
+        assert_eq!(rows.len(), 1, "Ada's rows: {rows:?}");
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node.role == Role::ListBoxOption && node.label.contains("Bob")),
+            "Bob has his own row"
+        );
+    }
+
+    /// A click on a row opens that chat; nothing is selected.
+    #[test]
+    fn a_click_on_a_row_opens_its_chat() {
+        let (_dir, mut app, ctx) = dialog();
+        let nodes = settle(&mut app, &ctx);
+        let row = nodes
+            .iter()
+            .find(|node| node.role == Role::ListBoxOption && node.label.contains("Bob"))
+            .map(|node| node.rect);
+        assert!(row.is_some(), "Bob's row is drawn");
+        let row = row.unwrap();
+        let pos = egui::pos2(row.left() + row.width() * 0.6, row.center().y);
+        frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        assert_eq!(opened(&app), ["bob-wa"]);
+        assert!(app.new_message.members.is_empty());
+    }
+
+    /// Enter opens the row under the list's cursor; the arrows move it.
+    #[test]
+    fn enter_opens_the_current_row() {
+        let (_dir, mut app, ctx) = dialog();
+        focus_list(&mut app, &ctx);
+        frame(&mut app, &ctx, vec![key(egui::Key::Enter)]);
+        assert_eq!(opened(&app), ["ada-wa"], "the first row is Ada's");
+        app.actions.clear();
+        frame(&mut app, &ctx, vec![key(egui::Key::ArrowDown)]);
+        frame(&mut app, &ctx, vec![key(egui::Key::Enter)]);
+        assert_eq!(opened(&app), ["bob-wa"]);
+        assert!(app.new_message.members.is_empty());
+    }
+
+    /// Space selects the current row and, pressed again, clears it, without
+    /// opening anything.
+    #[test]
+    fn space_toggles_the_selection() {
+        let (_dir, mut app, ctx) = dialog();
+        focus_list(&mut app, &ctx);
+        frame(&mut app, &ctx, vec![key(egui::Key::Space)]);
+        let ada = member(&app, "ada-wa");
+        assert_eq!(app.new_message.members, [ada]);
+        settle(&mut app, &ctx);
+        frame(&mut app, &ctx, vec![key(egui::Key::Space)]);
+        assert!(app.new_message.members.is_empty());
+        assert!(opened(&app).is_empty(), "Space never opens a chat");
+    }
+
+    /// The message field, and the note on separate copies, appear only once
+    /// two or more recipients are selected.
+    #[test]
+    fn the_message_area_waits_for_two_recipients() {
+        let (_dir, mut app, ctx) = dialog();
+        for count in 0..=2 {
+            app.new_message.members = ["ada-wa", "bob-wa"][..count]
+                .iter()
+                .map(|id| member(&app, id))
+                .collect();
+            let nodes = settle(&mut app, &ctx);
+            let field = nodes
+                .iter()
+                .any(|node| node.role == Role::MultilineTextInput);
+            let note = nodes.iter().any(|node| node.label.contains("own copy"));
+            assert_eq!(field, count >= 2, "message field with {count} selected");
+            assert_eq!(
+                note,
+                count >= 2,
+                "separate-copies note with {count} selected"
+            );
+        }
+    }
+}
