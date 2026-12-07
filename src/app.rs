@@ -2045,6 +2045,7 @@ impl App {
             self.open_draft_priority = self.parked_draft(&id);
             self.composer = self.drafts.remove(&id).unwrap_or_default();
             self.composer_mentions = self.draft_mentions.remove(&id).unwrap_or_default();
+            self.open_draft_priority |= self.adopt_linked_drafts(&id);
             let attachments = self.attachment_drafts.remove(&id).unwrap_or_default();
             self.pending = attachments.pending;
             self.pending_view_once = attachments.view_once;
@@ -5090,7 +5091,13 @@ impl App {
     /// its row in the chat list. The open chat's draft is in the composer,
     /// where the reader sees it.
     pub fn draft_preview(&self, chat: &str) -> Option<String> {
-        if self.open_chat.as_deref() == Some(chat) {
+        // A linked person's row may stand on any member chat; while the
+        // person is open, their draft is in the composer.
+        if self
+            .open_chat
+            .as_deref()
+            .is_some_and(|open| open == chat || open == self.linked_draft_owner(chat))
+        {
             return None;
         }
         let line = self
@@ -5542,12 +5549,19 @@ impl App {
                 // Unsent text stored by an earlier session. Text typed in
                 // this session wins over the stored copy.
                 for (chat, text) in drafts {
-                    // The chat reopened at startup shows its draft at once.
+                    // The chat reopened at startup shows its draft at once,
+                    // also when it is a member of the linked person open.
+                    let owner = self.linked_draft_owner(&chat);
                     if live
-                        && self.open_chat.as_deref() == Some(chat.as_str())
+                        && self.open_chat.as_deref() == Some(owner.as_str())
                         && self.editing.is_none()
                         && self.composer.is_empty()
                     {
+                        if owner != chat {
+                            // The stored copy moves to the person's key.
+                            self.store_draft(&chat, "");
+                            self.store_draft(&owner, &text);
+                        }
                         // Startup restoration may establish priority, but a
                         // late answer must not move a chat where the reader
                         // has already started composing with attachments.
@@ -8524,12 +8538,67 @@ impl App {
             .unwrap_or_else(|| chat.to_owned())
     }
 
+    /// Moves text parked under the other member chats of a linked person
+    /// into the open composer, which reads only the person's draft key
+    /// (`owner`). Such text was stored by an earlier session, before the
+    /// chats were linked, or while another member was the key; the row
+    /// showed it, so opening the row must show it too. Locked members keep
+    /// theirs. Returns whether anything was taken.
+    fn adopt_linked_drafts(&mut self, owner: &str) -> bool {
+        let others: Vec<ChatId> = self
+            .settings
+            .beeper
+            .people
+            .iter()
+            .filter(|p| {
+                p.members
+                    .iter()
+                    .any(|m| m.chat == owner && self.chat(owner).is_some_and(|c| m.matches(c)))
+            })
+            .flat_map(|p| &p.members)
+            .filter(|m| {
+                m.chat != owner
+                    && self
+                        .chat(&m.chat)
+                        .is_some_and(|c| m.matches(c) && !c.locked)
+            })
+            .map(|m| m.chat.clone())
+            .collect();
+        let mut adopted = false;
+        for other in others {
+            let Some(text) = self.drafts.remove(&other) else {
+                continue;
+            };
+            let mentions = self.draft_mentions.remove(&other).unwrap_or_default();
+            // The stored copy goes too, or it comes back at the next start.
+            self.store_draft(&other, "");
+            if text.trim().is_empty() || self.composer.contains(text.trim()) {
+                continue;
+            }
+            if self.composer.trim().is_empty() {
+                self.composer = text;
+            } else {
+                // Two drafts for one person: keep both, visibly.
+                self.composer = format!("{}\n\n{}", self.composer.trim_end(), text.trim());
+            }
+            self.composer_mentions.extend(mentions);
+            adopted = true;
+        }
+        if adopted {
+            let text = self.composer.clone();
+            self.store_draft(owner, &text);
+        }
+        adopted
+    }
+
     /// A late Beeper failure must not overwrite a newer draft or discard the old text.
     /// Conflicts stay in the existing copyable, dismissible error surface.
     fn restore_beeper_text(&mut self, chat: &str, text: String) -> Option<String> {
         if text.trim().is_empty() {
             return None;
         }
+        // A linked person's text belongs to the draft its composer reads.
+        let chat = &self.linked_draft_owner(chat);
         let conflict = if !self.events_hidden && self.open_chat.as_deref() == Some(chat) {
             !self.composer.trim().is_empty() || self.editing.is_some()
         } else {
@@ -8553,6 +8622,9 @@ impl App {
         if text.trim().is_empty() {
             return;
         }
+        // A send to any member of a linked person comes back to the one
+        // draft its composer and row read, not to that member's own key.
+        let chat = &self.linked_draft_owner(chat);
         if !self.events_hidden && self.open_chat.as_deref() == Some(chat) {
             if self.composer.trim().is_empty() && self.editing.is_none() {
                 self.composer = text;
@@ -9368,6 +9440,7 @@ impl App {
             self.composer = self.drafts.remove(&id).unwrap_or_default();
             self.prefilled = None;
             self.composer_mentions = self.draft_mentions.remove(&id).unwrap_or_default();
+            self.open_draft_priority |= self.adopt_linked_drafts(&id);
             let attachments = self.attachment_drafts.remove(&id).unwrap_or_default();
             self.pending = attachments.pending;
             self.pending_view_once = attachments.view_once;
