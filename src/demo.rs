@@ -104,6 +104,8 @@ pub fn rail_content_height() -> f32 {
 }
 
 #[cfg(test)]
+mod chat_names_tests;
+#[cfg(test)]
 mod focus_trace;
 #[cfg(test)]
 mod frame_perf;
@@ -2338,10 +2340,88 @@ fn linked_sample(app: &mut App) {
             crate::merged::Member::of(&sg).unwrap(),
         ],
         primary: None,
+        other_names: Vec::new(),
     };
     app.settings.beeper.people.push(person);
     app.chats.push(sg);
 }
+/// The Discord channel of issue #688's example, a group everyone else calls
+/// `#vikasietotila`.
+pub const NAMED_CHAT: &str = "vikasietotila@discord.demo.invalid";
+/// Its real name, as every other member sees it.
+pub const NAMED_CHAT_REAL: &str = "#vikasietotila";
+/// The user's own name for it.
+pub const NAMED_CHAT_OWN: &str = "vikis";
+/// The other names the user finds it by.
+pub const NAMED_CHAT_OTHER: [&str; 2] = ["turvatila", "Häiriötilanne"];
+
+/// A Discord-style group with its own name and other names, newest in the
+/// list and open. Synthetic text only.
+fn named_chat_sample(app: &mut App) {
+    let source = SAMPLES[1].id;
+    let mut chat = app
+        .chat(source)
+        .cloned()
+        .expect("the demo has the Rust Berlin group");
+    chat.id = NAMED_CHAT.into();
+    chat.name = NAMED_CHAT_REAL.into();
+    chat.group_subject_known = true;
+    chat.network = Some("Discord".into());
+    chat.unread = 0;
+    chat.muted_until = None;
+    chat.favorite = false;
+    chat.pinned = false;
+    let now = crate::util::now();
+    chat.last_activity = now - 60;
+    let mut history = crate::app::Conversation::default();
+    for (index, (from_me, text)) in [
+        (false, "Kuka ottaa illan vuoron?"),
+        (true, "Minä otan, olen paikalla seitsemältä."),
+        (false, "Kiitos! Avaimet ovat tutussa paikassa."),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut row = message(
+            NAMED_CHAT,
+            &format!("named-{index}"),
+            from_me,
+            now - 60 * (3 - index as i64),
+            Content::text(text),
+        );
+        if !from_me {
+            row.sender = chat
+                .participants
+                .iter()
+                .find(|id| id.as_str() != ME)
+                .cloned()
+                .unwrap_or_default();
+        }
+        history.messages.push(row);
+    }
+    let writer = history
+        .messages
+        .last()
+        .map(|row| row.sender.clone())
+        .unwrap_or_default();
+    if let Some(last) = chat.last.as_mut() {
+        last.from_me = false;
+        last.sender = writer;
+        last.sender_name = None;
+        last.summary = "Kiitos! Avaimet ovat tutussa paikassa.".into();
+        last.full = last.summary.clone();
+        last.labelled = false;
+        last.reaction = None;
+    }
+    app.conversations.insert(NAMED_CHAT.into(), history);
+    app.chats.insert(0, chat);
+    app.open_chat = Some(NAMED_CHAT.into());
+    app.set_chat_name(NAMED_CHAT, NAMED_CHAT_OWN);
+    for name in NAMED_CHAT_OTHER {
+        app.add_chat_other_name(NAMED_CHAT, name);
+    }
+}
+
 fn networks_sample(app: &mut App) {
     const ORIGIN: &str = "http://127.0.0.1:23374";
     // Each chat belongs to an account the inventory knows, so the account
@@ -2872,6 +2952,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     .map(|chat| chat.id.clone())
                     .collect();
                 app.jump_selected = 0;
+            }
+            "chat-names" => named_chat_sample(app),
+            "chat-names-search" => {
+                named_chat_sample(app);
+                // An other name, typed without its capital and its dots.
+                app.search = "hairiotila".into();
             }
             "discord-paragraphs" => {
                 app.typing.clear();

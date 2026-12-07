@@ -2440,6 +2440,7 @@ pub(crate) fn sidebar(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                     name: chat.name.clone(),
                     members: std::iter::once(first).chain(chosen).collect(),
                     primary: None,
+                    other_names: Vec::new(),
                 });
                 app.mark_settings_dirty();
                 state = Picker::default();
@@ -2511,6 +2512,7 @@ mod tests {
             name: "Ada".into(),
             members: chats.iter().map(|c| Member::of(c).unwrap()).collect(),
             primary: Some(destination.clone()),
+            other_names: Vec::new(),
         };
         let (_directory, mut app, ctx) = linked_app(chats, vec![person]);
         app.open_chat = Some(source.id.clone());
@@ -2667,6 +2669,7 @@ mod tests {
             name: "Ada".into(),
             members: vec![Member::of(&wa).unwrap(), Member::of(&tg).unwrap()],
             primary: None,
+            other_names: Vec::new(),
         };
         (wa, tg, person)
     }
@@ -3431,6 +3434,7 @@ mod linked_header_copy_tests {
             name: "Ada Lovelace".into(),
             primary: members.first().cloned(),
             members,
+            other_names: Vec::new(),
         };
         (chats, person)
     }

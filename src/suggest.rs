@@ -238,6 +238,7 @@ pub fn accepted(mut people: Vec<Person>, suggestion: &Suggestion, name: &str) ->
             name: name.to_owned(),
             members: vec![suggestion.a.clone(), suggestion.b.clone()],
             primary: None,
+            other_names: Vec::new(),
         }),
     }
     people
@@ -404,11 +405,13 @@ mod tests {
             name: "Ada".into(),
             members: vec![Member::of(&chats[0]).unwrap()],
             primary: None,
+            other_names: Vec::new(),
         };
         let two = Person {
             name: "Ada T".into(),
             members: vec![Member::of(&chats[1]).unwrap()],
             primary: None,
+            other_names: Vec::new(),
         };
         assert!(suggestions(&chats, &[one, two], &[]).is_empty());
     }
@@ -483,11 +486,13 @@ mod tests {
                 name: "Solo".into(),
                 members: vec![member("solo")],
                 primary: None,
+                other_names: Vec::new(),
             },
             Person {
                 name: "Pair".into(),
                 members: vec![member("a"), member("b")],
                 primary: None,
+                other_names: Vec::new(),
             },
         ];
         let after = undone(people, &[member("a"), member("b")]);
@@ -501,6 +506,7 @@ mod tests {
             name: "P".into(),
             members: vec![member("a"), member("b")],
             primary: None,
+            other_names: Vec::new(),
         };
         assert!(depends_on(&person, &[member("a"), member("b")]));
         assert!(!depends_on(&person, &[member("z")]));

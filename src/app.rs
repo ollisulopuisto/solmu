@@ -3448,6 +3448,38 @@ impl App {
         self.person_name(&chat.id, None)
     }
 
+    /// The chat's name as everyone else sees it: the group subject or the
+    /// person's name, never the user's own name for it.
+    pub fn chat_real_title(&self, chat: &Chat) -> String {
+        self.chat_title(chat)
+    }
+
+    /// The user's own name for the chat, when they gave it one.
+    pub fn chat_own_name(&self, _chat: &Chat) -> Option<String> {
+        None
+    }
+
+    /// The names the user added to find the chat by, oldest first.
+    pub fn chat_other_names(&self, _chat: &Chat) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Sets the user's own name for chat `id`; empty restores the real name.
+    pub fn set_chat_name(&mut self, _id: &str, _name: &str) {}
+
+    /// Adds a name to find chat `id` by.
+    pub fn add_chat_other_name(&mut self, _id: &str, _name: &str) {}
+
+    /// Removes a name added to find chat `id` by.
+    pub fn remove_chat_other_name(&mut self, _id: &str, _name: &str) {}
+
+    /// Whether the typed `query` finds the chat by one of its names, folded
+    /// the way every search folds case and diacritics.
+    pub fn chat_name_matches(&self, chat: &Chat, query: &str) -> bool {
+        let needle = crate::util::search_key(query.trim());
+        needle.is_empty() || crate::util::search_key(&self.chat_title(chat)).contains(&needle)
+    }
+
     /// Search full loaded group-member names as well as the displayed title.
     /// Unknown membership stays unknown; this never fetches on a paint pass.
     pub fn chat_search_names(&self, chat: &Chat) -> String {
@@ -13385,6 +13417,9 @@ impl App {
                     });
                 }
             }
+            Action::SetChatName { chat, name } => self.set_chat_name(&chat, &name),
+            Action::AddChatOtherName { chat, name } => self.add_chat_other_name(&chat, &name),
+            Action::RemoveChatOtherName { chat, name } => self.remove_chat_other_name(&chat, &name),
             Action::SetFavorite(chat, favorite) => {
                 // A new favorite joins the end of the bar until the archive
                 // numbers it back.
@@ -16955,6 +16990,9 @@ fn notification_eligible(chat: &Chat, now: i64, message_at: i64) -> bool {
 }
 
 #[cfg(test)]
+mod chat_names_tests;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn linked_sidebar_title_uses_only_the_person_name() {
@@ -16966,6 +17004,7 @@ mod tests {
             name: "Alex".into(),
             members: vec![crate::merged::Member::of(&chat).unwrap()],
             primary: None,
+            other_names: Vec::new(),
         });
         app.chats.push(chat.clone());
         assert_eq!(app.chat_title(&chat), "Alex");
@@ -28508,6 +28547,7 @@ mod tests {
                 name: "Ada".into(),
                 members: vec![member.clone(), crate::merged::Member::of(&tg).unwrap()],
                 primary: Some(member),
+                other_names: Vec::new(),
             });
             app.chats = vec![wa.clone(), tg];
             app.open_chat = Some(wa.id.clone());
@@ -29235,6 +29275,7 @@ mod tests {
             name: "Fixture".into(),
             members: members.clone(),
             primary: None,
+            other_names: Vec::new(),
         });
         app.open_chat = Some("linked-a".into());
         app.apply(Action::ChatSearch("draft".into()), &ctx);
@@ -33586,6 +33627,7 @@ mod person_tests {
             name: "Ada".into(),
             members,
             primary: None,
+            other_names: Vec::new(),
         }
     }
 
@@ -34938,6 +34980,7 @@ mod network_tint_tests {
             name: "Ada".into(),
             members: vec![member],
             primary: None,
+            other_names: Vec::new(),
         });
         app.open_chat = Some(chat.id.clone());
         app.chats = vec![chat];
@@ -35674,6 +35717,7 @@ mod conversation_palette_tests {
             name: name.to_owned(),
             members: vec![member(ids[0]), member(ids[1])],
             primary: None,
+            other_names: Vec::new(),
         }
     }
 
@@ -35988,6 +36032,7 @@ mod queue_count_tests {
                 .iter()
                 .map(|chat| crate::merged::Member::of(chat).unwrap())
                 .collect(),
+            other_names: Vec::new(),
         });
         assert_eq!(app.queue_chat_counts(), [11, 2, 4, 2]);
         agrees_with_each_queue(&mut app);
@@ -36049,6 +36094,7 @@ mod linked_attachment_tests {
             name: "Synthetic linked person".into(),
             primary: Some(members[1].clone()),
             members,
+            other_names: Vec::new(),
         });
         app.open_chat = Some("visible".into());
         (root, app, egui::Context::default(), commands)
@@ -37179,6 +37225,7 @@ mod whatsapp_handoff_tests {
             name: "Person".into(),
             members: vec![im_member, wa.clone()],
             primary: None,
+            other_names: Vec::new(),
         });
         app.apply(request(), &ctx);
         assert_eq!(app.open_chat.as_deref(), Some("!imessage"));

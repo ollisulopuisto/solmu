@@ -3549,6 +3549,7 @@ mod tests {
             name: "Person".into(),
             members: vec![member],
             primary: None,
+            other_names: Vec::new(),
         });
         app.open_chat = Some(chat.clone());
         app.conversations.insert(

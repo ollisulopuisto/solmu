@@ -5285,6 +5285,7 @@ mod tests {
             name: "Ada".into(),
             members: vec![Member::of(&favorite).unwrap(), Member::of(&other).unwrap()],
             primary: None,
+            other_names: Vec::new(),
         });
         app.chats = vec![favorite, other];
         let projected = favorite_bar_chats(&app);

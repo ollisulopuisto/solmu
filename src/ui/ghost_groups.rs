@@ -545,6 +545,7 @@ mod tests {
                 name: "Linked".into(),
                 members: members.clone(),
                 primary: None,
+                other_names: Vec::new(),
             });
             let member = super::super::flat_groups::member(&app, &app.chats[1]);
             let ctx = egui::Context::default();
@@ -578,6 +579,7 @@ mod tests {
             name: "Linked".into(),
             members,
             primary: None,
+            other_names: Vec::new(),
         });
         app.drafts.insert("a".into(), "canonical draft".into());
         let member = super::super::flat_groups::member(&app, &app.chats[1]);
