@@ -30,7 +30,9 @@ when laid out. This does not repair separate Beeper live-update cursor errors.
 The open chat's header (including linked timelines) offers Favorite (a star beside the
 name), search and the info sidebar; Archive is in the chat's More menu. Needs me is a mark
 on a message (right-click a message, Needs me), not on a chat. A chat that carries an older
-chat-level mark still offers "Clear deal with later" in its list menu.
+chat-level mark still offers "Clear deal with later" in its list menu. A linked person's
+row offers it when any of the linked chats carries such a mark, and clears the marks on all
+of them.
 These use existing chat IDs/actions even when the chat was opened from search.
 In a linked timeline these act on the currently selected exact source chat, not
 on every linked account at once. Marks are local; Archive/Unarchive keeps its existing backend semantics.

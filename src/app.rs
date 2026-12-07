@@ -4096,6 +4096,46 @@ impl App {
         list.contains(&self.later_key(chat))
     }
 
+    /// The keys an older chat-level mark of this row can sit under: the
+    /// chat's own and, for a linked person's row, every unlocked linked
+    /// chat's. The list shows the person as one row carrying whichever
+    /// member sorts first, so the mark may be on another member.
+    fn deal_later_keys(&self, chat: &Chat) -> Vec<crate::merged::Member> {
+        let mut keys = vec![self.later_key(chat)];
+        if chat.locked {
+            return keys;
+        }
+        let Some(person) = self
+            .settings
+            .beeper
+            .people
+            .iter()
+            .find(|person| person.members.iter().any(|m| m.matches(chat)))
+        else {
+            return keys;
+        };
+        for member in self
+            .chats
+            .iter()
+            .filter(|c| !c.locked && person.members.iter().any(|m| m.matches(c)))
+        {
+            let key = self.later_key(member);
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        keys
+    }
+
+    /// Whether this row carries an older chat-level reply-later or
+    /// read-later mark, on its own chat or on any chat linked to it.
+    pub fn deal_later_marked(&self, chat: &Chat) -> bool {
+        let beeper = &self.settings.beeper;
+        self.deal_later_keys(chat)
+            .iter()
+            .any(|key| beeper.reply_later.contains(key) || beeper.read_later.contains(key))
+    }
+
     /// The active chip's test. The later filters are per-chat marks in
     /// settings, which ChatFilter::matches cannot see.
     fn filter_matches(&self, filter: ChatFilter, chat: &Chat) -> bool {
@@ -13518,10 +13558,19 @@ impl App {
                 let Some(chat) = self.chat(&id) else {
                     return;
                 };
-                let queued = self.reply_later_contains(chat) || self.read_later_contains(chat);
+                // A linked row clears the old marks of every linked chat:
+                // any one left would keep the person in Needs me.
+                let queued = self.deal_later_marked(chat);
+                let keys = self.deal_later_keys(chat);
                 let member = self.later_key(chat);
-                self.settings.beeper.reply_later.retain(|m| m != &member);
-                self.settings.beeper.read_later.retain(|m| m != &member);
+                self.settings
+                    .beeper
+                    .reply_later
+                    .retain(|m| !keys.contains(m));
+                self.settings
+                    .beeper
+                    .read_later
+                    .retain(|m| !keys.contains(m));
                 if !queued {
                     self.settings.beeper.read_later.push(member);
                 }
