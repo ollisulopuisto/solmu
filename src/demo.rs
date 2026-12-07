@@ -6316,12 +6316,12 @@ mod tests {
         };
         let older = rect(2);
         let newer = rect(3);
-        let point = egui::pos2(older.left() + 20.0, older.bottom() - 2.0);
+        let point = egui::pos2(older.left() + 20.0, older.bottom() - 1.5);
         assert!(
             newer.contains(point),
-            "the older lower edge sits in front of the next bubble"
+            "the newer bubble lies over the older one's lower edge"
         );
-        assert!((older.bottom() - newer.top() - 6.).abs() < 1.);
+        assert!((older.bottom() - newer.top() - 3.).abs() < 1.);
         for pressed in [true, false] {
             streak_test_frame(
                 &mut app,
@@ -6340,12 +6340,12 @@ mod tests {
             );
         }
         assert!(
-            egui::Popup::is_id_open(&ctx, id(2).with("popup")),
-            "older bubble owns the seam menu"
+            egui::Popup::is_id_open(&ctx, id(3).with("popup")),
+            "the newer bubble, on top, owns the overlap's menu"
         );
         assert!(
-            !egui::Popup::is_id_open(&ctx, id(3).with("popup")),
-            "newer bubble must not steal seam clicks"
+            !egui::Popup::is_id_open(&ctx, id(2).with("popup")),
+            "the covered older bubble must not open its menu there"
         );
         egui::Popup::close_all(&ctx);
         for _ in 0..3 {
@@ -6391,19 +6391,21 @@ mod tests {
     }
 
     #[test]
-    fn overlap_seam_command_click_selects_the_older_message() {
+    fn overlap_seam_command_click_selects_the_newer_message() {
         let mut app = app();
         group_stacks_sample(&mut app);
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        for _ in 0..4 {
+        // The footer-beside decision reads last frame's chip rects: let the
+        // transcript stop moving before aiming at the 3 point overlap.
+        for _ in 0..30 {
             streak_test_frame(&mut app, &ctx, 1180.0, 2000.0, vec![]);
         }
         let id = crate::ui::conversation::bubble_id(SAMPLES[0].id, "group-stack-2");
         let older = ctx
             .data(|data| data.get_temp::<egui::Rect>(id.with("rect")))
             .unwrap();
-        let point = egui::pos2(older.left() + 20.0, older.bottom() - 2.0);
+        let point = egui::pos2(older.left() + 20.0, older.bottom() - 1.5);
         for pressed in [true, false] {
             streak_test_frame(
                 &mut app,
@@ -6426,24 +6428,27 @@ mod tests {
         }
         assert_eq!(
             app.selection.as_ref().map(|(_, ids)| ids.as_slice()),
-            Some(["group-stack-2".to_owned()].as_slice())
+            Some(["group-stack-3".to_owned()].as_slice()),
+            "the newer bubble lies on top of the seam"
         );
     }
 
     #[test]
-    fn overlap_seam_double_click_replies_to_the_older_message() {
+    fn overlap_seam_double_click_replies_to_the_newer_message() {
         let mut app = app();
         group_stacks_sample(&mut app);
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        for _ in 0..4 {
+        // The footer-beside decision reads last frame's chip rects: let the
+        // transcript stop moving before aiming at the 3 point overlap.
+        for _ in 0..30 {
             streak_test_frame(&mut app, &ctx, 1180.0, 2000.0, vec![]);
         }
         let id = crate::ui::conversation::bubble_id(SAMPLES[0].id, "group-stack-2");
         let older = ctx
             .data(|data| data.get_temp::<egui::Rect>(id.with("rect")))
             .unwrap();
-        let point = egui::pos2(older.left() + 20.0, older.bottom() - 2.0);
+        let point = egui::pos2(older.left() + 20.0, older.bottom() - 1.5);
         for _ in 0..2 {
             for pressed in [true, false] {
                 streak_test_frame(
@@ -6465,7 +6470,8 @@ mod tests {
         }
         assert_eq!(
             app.reply_to.as_ref().map(|reply| reply.id.as_str()),
-            Some("group-stack-2")
+            Some("group-stack-3"),
+            "the newer bubble lies on top of the seam"
         );
     }
 
@@ -6682,8 +6688,8 @@ mod tests {
                     };
                     if let (Some(first), Some(next)) = (live(first), live(next)) {
                         assert!(
-                            (first.bottom() - next.top() - 6.0).abs() < 1.0,
-                            "scrolling retains six-point overlap with current-pass geometry"
+                            (first.bottom() - next.top() - 3.0).abs() < 1.0,
+                            "scrolling retains three-point overlap with current-pass geometry"
                         );
                     }
                 }
@@ -7263,8 +7269,8 @@ mod tests {
                 }
                 for (first, second) in [(0, 1), (2, 3), (3, 4), (5, 6), (6, 7), (8, 9), (10, 11)] {
                     assert!(
-                        (rect(first).bottom() - rect(second).top() - 6.0).abs() < 1.0,
-                        "eligible same-sender bodies overlap by six points"
+                        (rect(first).bottom() - rect(second).top() - 3.0).abs() < 1.0,
+                        "eligible same-sender bodies overlap by three points"
                     );
                     let id = bubble_id(SAMPLES[0].id, &format!("group-stack-{second}"));
                     let text = ctx
@@ -7272,7 +7278,7 @@ mod tests {
                         .unwrap();
                     assert!(
                         text.top() >= rect(first).bottom(),
-                        "text stays below the older bubble covering its top"
+                        "text starts below the overlap with the older bubble"
                     );
                 }
                 for (first, second) in [(1, 2), (4, 5), (7, 8), (9, 10)] {
@@ -21860,7 +21866,7 @@ mod tests {
                 ctx.data(|data| data.get_temp::<egui::Rect>(footer_id(chat, "long-c")))
                     .is_some()
             );
-            assert!((a.bottom() - b.top() - 6.).abs() < 1.);
+            assert!((a.bottom() - b.top() - 3.).abs() < 1.);
         }
     }
 
@@ -29858,9 +29864,15 @@ mod bubble_detail_tests {
             apply_flags(&mut app, Some(page));
             let shapes = frames(&mut app, &ctx, SIZE);
             let chat = SAMPLES[0].id;
+            // A balloon that lies over the older one of its run comes
+            // grouped with the shadow it casts onto it.
             let meshes: Vec<egui::Rect> = shapes
                 .iter()
-                .filter_map(|clipped| match &clipped.shape {
+                .flat_map(|clipped| match &clipped.shape {
+                    egui::Shape::Vec(parts) => parts.iter().collect(),
+                    shape => vec![shape],
+                })
+                .filter_map(|shape| match shape {
                     egui::Shape::Mesh(mesh) if mesh.texture_id == egui::TextureId::default() => {
                         Some(egui::Rect::from_points(
                             &mesh.vertices.iter().map(|v| v.pos).collect::<Vec<_>>(),
@@ -31612,6 +31624,754 @@ mod info_grid_tests {
             "the default picker is revealed: {:?}",
             labels(&nodes)
         );
+    }
+}
+
+#[cfg(test)]
+mod bubble_layer_tests {
+    //! Same-sender runs overlap by a few points. The newer bubble lies on
+    //! top of the older one, owns every gesture in the overlap, and casts its
+    //! sender-coloured shadow, in groups, direct chats and linked chats, for
+    //! incoming and own runs alike.
+    use super::*;
+    use crate::ui::conversation::bubble_id;
+
+    const WIDTH: f32 = 1180.0;
+    const HEIGHT: f32 = 2000.0;
+    const SIGNAL: &str = "393331234567@signal";
+
+    /// 20:00 UTC, after every fixture run below (17:25 to 18:45 today), so
+    /// the rows, their day and their stacking never depend on the wall clock.
+    fn clock() -> crate::util::fixed_clock::Guard {
+        crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_587_200,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        })
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Scene {
+        Group,
+        GroupMessages,
+        Direct,
+        Linked,
+    }
+
+    /// An older row and the newer row stacked on it, and whether they are
+    /// our own messages.
+    struct Pair {
+        chat: &'static str,
+        older: &'static str,
+        newer: &'static str,
+        own: bool,
+    }
+
+    fn pairs(scene: Scene) -> Vec<Pair> {
+        let pair = |chat, older, newer, own| Pair {
+            chat,
+            older,
+            newer,
+            own,
+        };
+        let chat = SAMPLES[0].id;
+        match scene {
+            Scene::Group | Scene::GroupMessages => vec![
+                pair(chat, "group-stack-2", "group-stack-3", false),
+                pair(chat, "group-stack-10", "group-stack-11", true),
+            ],
+            Scene::Direct => vec![
+                pair(chat, "minute-gutter-0", "minute-gutter-1", false),
+                pair(chat, "minute-gutter-3", "minute-gutter-4", true),
+            ],
+            Scene::Linked => vec![
+                pair(chat, "minute-gutter-0", "minute-gutter-1", false),
+                pair(chat, "minute-gutter-3", "minute-gutter-4", true),
+                pair(SIGNAL, "sg-0", "sg-1", false),
+                pair(SIGNAL, "sg-4", "sg-5", true),
+            ],
+        }
+    }
+
+    fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> egui::FullOutput {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(WIDTH, HEIGHT),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        output
+    }
+
+    fn open(scene: Scene, theme: ThemeChoice) -> (App, egui::Context) {
+        let mut app = super::tests::app();
+        match scene {
+            Scene::Group => group_stacks_sample(&mut app),
+            Scene::GroupMessages => apply_flags(&mut app, Some("group-stacks,messages")),
+            Scene::Direct => minute_gutter_sample(&mut app),
+            Scene::Linked => apply_flags(&mut app, Some("linked-minute-gutter")),
+        }
+        if !matches!(scene, Scene::GroupMessages) {
+            app.settings.theme = theme;
+        }
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        app.attach(&ctx);
+        // Footers beside reaction chips read last frame's chip rects; give
+        // the transcript time to stop moving.
+        for _ in 0..12 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        (app, ctx)
+    }
+
+    fn rect(ctx: &egui::Context, chat: &str, id: &str) -> egui::Rect {
+        ctx.data(|data| data.get_temp::<egui::Rect>(bubble_id(chat, id).with("rect")))
+            .unwrap_or_else(|| panic!("{id} was not drawn"))
+    }
+
+    fn backdrop(ctx: &egui::Context, chat: &str, id: &str) -> egui::Shape {
+        ctx.data(|data| data.get_temp::<egui::Shape>(bubble_id(chat, id).with("backdrop-shape")))
+            .unwrap_or_else(|| panic!("{id} has no bubble"))
+    }
+
+    /// A point inside both bubbles, in the strip where they overlap. Fails
+    /// unless the pair really stacks, so no test passes on an unstacked pair.
+    fn overlap_point(ctx: &egui::Context, pair: &Pair, scene: Scene) -> egui::Pos2 {
+        let older = rect(ctx, pair.chat, pair.older);
+        let newer = rect(ctx, pair.chat, pair.newer);
+        // The exact amount is `a_run_steps_evenly`'s business.
+        let overlap = older.bottom() - newer.top();
+        assert!(
+            (2.0..=7.0).contains(&overlap),
+            "{scene:?} {}: {older:?} and {}: {newer:?} must overlap",
+            pair.older,
+            pair.newer
+        );
+        let left = older.left().max(newer.left());
+        let right = older.right().min(newer.right());
+        assert!(right - left > 24.0, "{scene:?}: bubbles share a column");
+        egui::pos2(left + 12.0, older.bottom() - overlap / 2.0)
+    }
+
+    #[test]
+    fn the_newer_bubble_is_painted_over_the_older_one_in_the_overlap() {
+        let _clock = clock();
+        for scene in [
+            Scene::Group,
+            Scene::GroupMessages,
+            Scene::Direct,
+            Scene::Linked,
+        ] {
+            for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+                let (mut app, ctx) = open(scene, theme);
+                let output = frame(&mut app, &ctx, vec![]);
+                for pair in pairs(scene) {
+                    let point = overlap_point(&ctx, &pair, scene);
+                    let older = backdrop(&ctx, pair.chat, pair.older);
+                    let newer = backdrop(&ctx, pair.chat, pair.newer);
+                    // The last bubble backdrop painted over the point is the
+                    // one on top there.
+                    let top = output
+                        .shapes
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, clipped)| clipped.clip_rect.contains(point))
+                        .filter(|(_, clipped)| clipped.shape == older || clipped.shape == newer)
+                        .map(|(index, clipped)| (index, clipped.shape == newer))
+                        .next_back();
+                    assert!(
+                        top.is_some_and(|(_, is_newer)| is_newer),
+                        "{scene:?} {theme:?}: {} must cover {} in the overlap; \
+                         the top backdrop there is {top:?} (true = newer)",
+                        pair.newer,
+                        pair.older
+                    );
+                }
+            }
+        }
+    }
+
+    /// Presses and releases `button` at `point`, `clicks` times, with
+    /// `modifiers` held.
+    fn click(
+        app: &mut App,
+        ctx: &egui::Context,
+        point: egui::Pos2,
+        button: egui::PointerButton,
+        modifiers: egui::Modifiers,
+        clicks: usize,
+    ) {
+        for _ in 0..clicks {
+            for pressed in [true, false] {
+                frame(
+                    app,
+                    ctx,
+                    vec![
+                        egui::Event::ModifiersChanged(modifiers),
+                        egui::Event::PointerMoved(point),
+                        egui::Event::PointerButton {
+                            pos: point,
+                            button,
+                            pressed,
+                            modifiers,
+                        },
+                    ],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_command_click_in_the_overlap_selects_the_newer_message() {
+        let _clock = clock();
+        // A linked person's timeline refuses selection by design
+        // (`merged::requires_source_conversation`), so it has no command-click
+        // owner to test.
+        for scene in [Scene::Group, Scene::Direct] {
+            for pair in &pairs(scene) {
+                let (mut app, ctx) = open(scene, ThemeChoice::Dark);
+                let point = overlap_point(&ctx, pair, scene);
+                click(
+                    &mut app,
+                    &ctx,
+                    point,
+                    egui::PointerButton::Primary,
+                    egui::Modifiers::COMMAND,
+                    1,
+                );
+                assert_eq!(
+                    app.selection.as_ref().map(|(_, ids)| ids.as_slice()),
+                    Some([pair.newer.to_owned()].as_slice()),
+                    "{scene:?}: command-click in the overlap of {} and {}",
+                    pair.older,
+                    pair.newer
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_double_click_in_the_overlap_replies_to_the_newer_message() {
+        let _clock = clock();
+        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
+            for pair in pairs(scene) {
+                let (mut app, ctx) = open(scene, ThemeChoice::Dark);
+                let point = overlap_point(&ctx, &pair, scene);
+                click(
+                    &mut app,
+                    &ctx,
+                    point,
+                    egui::PointerButton::Primary,
+                    egui::Modifiers::NONE,
+                    2,
+                );
+                assert_eq!(
+                    app.reply_to.as_ref().map(|reply| reply.id.as_str()),
+                    Some(pair.newer),
+                    "{scene:?}: double-click in the overlap of {} and {}",
+                    pair.older,
+                    pair.newer
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_right_click_in_the_overlap_opens_the_newer_messages_menu() {
+        let _clock = clock();
+        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
+            for pair in pairs(scene) {
+                let (mut app, ctx) = open(scene, ThemeChoice::Dark);
+                let point = overlap_point(&ctx, &pair, scene);
+                click(
+                    &mut app,
+                    &ctx,
+                    point,
+                    egui::PointerButton::Secondary,
+                    egui::Modifiers::NONE,
+                    1,
+                );
+                let menu =
+                    |id| egui::Popup::is_id_open(&ctx, bubble_id(pair.chat, id).with("popup"));
+                assert!(
+                    menu(pair.newer) && !menu(pair.older),
+                    "{scene:?}: right-click in the overlap of {} and {} opens only \
+                     the newer menu (older open: {}, newer open: {})",
+                    pair.older,
+                    pair.newer,
+                    menu(pair.older),
+                    menu(pair.newer)
+                );
+            }
+        }
+    }
+
+    /// The first part of a WhatsApp-style backdrop is the body's drop shadow.
+    fn shadow_colour(ctx: &egui::Context, chat: &str, id: &str) -> egui::Color32 {
+        let egui::Shape::Vec(parts) = backdrop(ctx, chat, id) else {
+            panic!("{id}: bubble shape");
+        };
+        let egui::Shape::Rect(body) = &parts[0] else {
+            panic!("{id}: body shadow");
+        };
+        body.fill
+    }
+
+    fn sender_shadow(palette: &crate::theme::Palette, hue: f32) -> egui::Color32 {
+        let colour = palette.sender(hue);
+        egui::Color32::from_rgba_unmultiplied(
+            colour.r(),
+            colour.g(),
+            colour.b(),
+            if palette.dark { 150 } else { 105 },
+        )
+    }
+
+    #[test]
+    fn every_bubble_casts_its_senders_coloured_shadow() {
+        let _clock = clock();
+        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
+            for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+                let (app, ctx) = open(scene, theme);
+                let palette = app.conversation_palette();
+                for pair in pairs(scene) {
+                    let messages = &app.conversations.get(pair.chat).unwrap().messages;
+                    for id in [pair.older, pair.newer] {
+                        let index = messages.iter().position(|row| row.id == id).unwrap();
+                        // A group keeps neighbouring runs' colours apart;
+                        // elsewhere each side has its identity hue, our own
+                        // account's included.
+                        let hue = if matches!(scene, Scene::Group) {
+                            crate::ui::conversation::sender_streak_hues(messages)[index]
+                        } else if pair.own {
+                            crate::util::hue(ME)
+                        } else {
+                            crate::util::hue(&messages[index].sender)
+                        };
+                        assert_eq!(
+                            shadow_colour(&ctx, pair.chat, id),
+                            sender_shadow(&palette, hue),
+                            "{scene:?} {theme:?}: {id} (own: {})",
+                            pair.own
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The text measured inside a bubble, stored by the selectable text.
+    fn body(ctx: &egui::Context, chat: &str, id: &str) -> egui::Rect {
+        ctx.data(|data| data.get_temp::<egui::Rect>(bubble_id(chat, id).with("body")))
+            .unwrap_or_else(|| panic!("{id} has no text body"))
+    }
+
+    /// The approved rhythm (owner's pick B3): the newer bubble lies 3 points
+    /// over the older one, and each bubble of a run shows 6 points of its
+    /// fill over and under its text, so every step of a run looks the same.
+    #[test]
+    fn a_run_steps_evenly() {
+        let _clock = clock();
+        for scene in [
+            Scene::Group,
+            Scene::GroupMessages,
+            Scene::Direct,
+            Scene::Linked,
+        ] {
+            let (_app, ctx) = open(scene, ThemeChoice::Dark);
+            for pair in pairs(scene) {
+                let older = rect(&ctx, pair.chat, pair.older);
+                let newer = rect(&ctx, pair.chat, pair.newer);
+                let under = (newer.top() - body(&ctx, pair.chat, pair.older).bottom()).round();
+                let over = (body(&ctx, pair.chat, pair.newer).top() - newer.top()).round();
+                assert_eq!(
+                    (older.bottom() - newer.top()).round(),
+                    3.0,
+                    "{scene:?}: {} lies 3 points over {}",
+                    pair.newer,
+                    pair.older
+                );
+                if !matches!(scene, Scene::GroupMessages) {
+                    assert_eq!(
+                        (under, over),
+                        (6.0, 6.0),
+                        "{scene:?}: visible fill under {}'s text and over {}'s",
+                        pair.older,
+                        pair.newer
+                    );
+                }
+            }
+        }
+    }
+
+    /// Bubble fill and the parts drawn under it, from a WhatsApp backdrop.
+    fn parts(ctx: &egui::Context, chat: &str, id: &str) -> Vec<egui::Shape> {
+        let egui::Shape::Vec(parts) = backdrop(ctx, chat, id) else {
+            panic!("{id}: bubble shape");
+        };
+        parts
+    }
+
+    fn rects(parts: &[egui::Shape]) -> impl DoubleEndedIterator<Item = &egui::epaint::RectShape> {
+        parts.iter().filter_map(|part| match part {
+            egui::Shape::Rect(rect) => Some(rect),
+            _ => None,
+        })
+    }
+
+    /// The seam the owner picked (B3): only a bubble lying over an older one
+    /// gets a 1 point raised top edge, lighter than its fill, and casts a
+    /// soft neutral shadow up onto the older bubble from its top 14 points,
+    /// sides tucked in 3.
+    #[test]
+    fn only_a_covering_bubble_marks_its_seam() {
+        let _clock = clock();
+        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
+            for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+                let (app, ctx) = open(scene, theme);
+                let dark = app.conversation_palette().dark;
+                for pair in pairs(scene) {
+                    for (id, covering) in [(pair.older, false), (pair.newer, true)] {
+                        let bubble = rect(&ctx, pair.chat, id);
+                        let parts = parts(&ctx, pair.chat, id);
+                        let fill = rects(&parts)
+                            .rfind(|part| part.rect == bubble && part.blur_width == 0.0)
+                            .unwrap_or_else(|| panic!("{scene:?} {id}: fill"))
+                            .fill;
+                        let edge = rects(&parts).any(|part| {
+                            part.rect == bubble.translate(egui::vec2(0.0, -1.0))
+                                && part.blur_width == 0.0
+                                && part.fill == app.conversation_palette().raised_edge(fill)
+                        });
+                        let cast = rects(&parts).any(|part| {
+                            (part.blur_width - 6.0).abs() < 0.01
+                                && part.fill
+                                    == egui::Color32::from_black_alpha(if dark { 55 } else { 40 })
+                                && (part.rect.top() - (bubble.top() - 2.0)).abs() < 0.01
+                                && (part.rect.height() - 14.0).abs() < 0.01
+                                && (part.rect.left() - (bubble.left() + 3.0)).abs() < 0.01
+                                && (part.rect.right() - (bubble.right() - 3.0)).abs() < 0.01
+                        });
+                        assert_eq!(
+                            (edge, cast),
+                            (covering, covering),
+                            "{scene:?} {theme:?}: {id} (covers an older bubble: {covering}) \
+                             raised edge and upward cast: {parts:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The drop shadow falls below the bubble: 3 points down, blur 10, the
+    /// sides tucked in 2, so no coloured rim shows around it. Own bubbles
+    /// included, in every kind of chat.
+    #[test]
+    fn the_drop_shadow_falls_below_every_bubble() {
+        let _clock = clock();
+        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
+            let (_app, ctx) = open(scene, ThemeChoice::Dark);
+            for pair in pairs(scene) {
+                for id in [pair.older, pair.newer] {
+                    let bubble = rect(&ctx, pair.chat, id);
+                    let parts = parts(&ctx, pair.chat, id);
+                    let egui::Shape::Rect(shadow) = &parts[0] else {
+                        panic!("{scene:?} {id}: body shadow first");
+                    };
+                    assert_eq!(
+                        (shadow.rect, shadow.blur_width),
+                        (bubble.shrink(2.0).translate(egui::vec2(0.0, 3.0)), 10.0),
+                        "{scene:?} {id} (own: {})",
+                        pair.own
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_newer_bubbles_shadow_falls_on_the_older_one() {
+        let _clock = clock();
+        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
+            let (_app, ctx) = open(scene, ThemeChoice::Dark);
+            for pair in pairs(scene) {
+                let newer = rect(&ctx, pair.chat, pair.newer);
+                let egui::Shape::Vec(parts) = backdrop(&ctx, pair.chat, pair.newer) else {
+                    panic!("{}: bubble shape", pair.newer);
+                };
+                // Some shadow of the newer bubble reaches above its own top
+                // edge, onto the older bubble it covers.
+                let casts = parts.iter().any(|part| {
+                    matches!(part, egui::Shape::Rect(shadow)
+                        if shadow.blur_width > 0.0
+                            && shadow.rect.top() - shadow.blur_width / 2.0 < newer.top() - 2.0)
+                });
+                assert!(
+                    casts,
+                    "{scene:?}: {}'s shadow must fall on {}: {parts:?}",
+                    pair.newer, pair.older
+                );
+            }
+        }
+    }
+
+    /// Rests the pointer on `id`'s bubble until its hover target outline
+    /// shows, and returns the settled frame.
+    fn hover(app: &mut App, ctx: &egui::Context, chat: &str, id: &str) -> egui::FullOutput {
+        let point = rect(ctx, chat, id).center();
+        frame(app, ctx, vec![egui::Event::PointerMoved(point)]);
+        // Past the open delay (frames advance by the predicted 1/60 s).
+        for _ in 0..30 {
+            frame(app, ctx, vec![]);
+        }
+        assert!(
+            crate::ui::conversation::hover_grid_open(ctx),
+            "hovering {id} opens its target"
+        );
+        frame(app, ctx, vec![])
+    }
+
+    /// The silhouette of `id`'s bubble, tail included, traced round `around`.
+    fn silhouette(
+        app: &App,
+        ctx: &egui::Context,
+        chat: &str,
+        id: &str,
+        around: egui::Rect,
+    ) -> Vec<egui::Pos2> {
+        let key = bubble_id(chat, id);
+        let tail = ctx
+            .data(|d| d.get_temp::<Option<crate::ui::widgets::Side>>(key.with("tail")))
+            .flatten();
+        let tip = ctx.data(|d| d.get_temp::<f32>(key.with("avatar-tail-y")));
+        crate::ui::widgets::bubble_outline_points(&app.conversation_palette(), around, tail, tip)
+    }
+
+    fn inside(polygon: &[egui::Pos2], point: egui::Pos2) -> bool {
+        let mut inside = false;
+        let mut j = polygon.len() - 1;
+        for i in 0..polygon.len() {
+            let (a, b) = (polygon[i], polygon[j]);
+            if (a.y > point.y) != (b.y > point.y)
+                && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x
+            {
+                inside = !inside;
+            }
+            j = i;
+        }
+        inside
+    }
+
+    /// Every pixel position the hover target outline of `bubble` reaches,
+    /// as (painted shape index, centre point, the two stroke edges), within
+    /// each shape's clip rect.
+    fn outline_samples(
+        app: &App,
+        output: &egui::FullOutput,
+        bubble: egui::Rect,
+    ) -> Vec<(usize, egui::Pos2, [egui::Pos2; 2])> {
+        let palette = app.conversation_palette();
+        let colour =
+            crate::theme::readable_on(palette.bubble_in, palette.accent, palette.text, 3.0);
+        let mut samples = Vec::new();
+        for (index, clipped) in output.shapes.iter().enumerate() {
+            let egui::Shape::Path(path) = &clipped.shape else {
+                continue;
+            };
+            let near = bubble.expand(4.0);
+            if path.fill != egui::Color32::TRANSPARENT
+                || path.stroke.width != 2.0
+                || path.stroke.color != egui::epaint::ColorMode::Solid(colour)
+                || path.points.len() < 2
+                || !path.points.iter().all(|point| near.contains(*point))
+            {
+                continue;
+            }
+            let mut segments: Vec<_> = path.points.windows(2).map(|w| (w[0], w[1])).collect();
+            if path.closed {
+                segments.push((*path.points.last().unwrap(), path.points[0]));
+            }
+            for (a, b) in segments {
+                let length = (b - a).length();
+                if length == 0.0 {
+                    continue;
+                }
+                let normal = (b - a).normalized().rot90() * path.stroke.width / 2.0;
+                let steps = (length / 0.25).ceil() as usize;
+                for step in 0..=steps {
+                    let point = a + (b - a) * (step as f32 / steps as f32);
+                    if clipped.clip_rect.contains(point) {
+                        samples.push((index, point, [point + normal, point - normal]));
+                    }
+                }
+            }
+        }
+        samples
+    }
+
+    /// Owner: the target outline cannot draw the parts of the hovered bubble
+    /// that a newer bubble covers. Hovering the middle bubble of a run of
+    /// three, no outline stroke lands inside the newest bubble, while the
+    /// outline still runs along the middle bubble's visible edge.
+    #[test]
+    fn the_hover_outline_hides_where_the_newer_bubble_covers_it() {
+        let _clock = clock();
+        let chat = SAMPLES[0].id;
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let (mut app, ctx) = open(Scene::Group, theme);
+            let (older, middle, newer) = ("group-stack-2", "group-stack-3", "group-stack-4");
+            let output = hover(&mut app, &ctx, chat, middle);
+            let hovered = rect(&ctx, chat, middle);
+            let covering = rect(&ctx, chat, newer);
+            assert!(
+                hovered.bottom() > covering.top()
+                    && rect(&ctx, chat, older).bottom() > hovered.top(),
+                "{theme:?}: the three bubbles stack"
+            );
+            let samples = outline_samples(&app, &output, hovered);
+            assert!(!samples.is_empty(), "{theme:?}: {middle} is outlined");
+            // Half a point inside the covering bubble's edge, for antialiasing.
+            let painted = silhouette(&app, &ctx, chat, newer, covering.shrink(0.5));
+            let covered: Vec<_> = samples
+                .iter()
+                .filter(|(_, centre, edges)| {
+                    inside(&painted, *centre) || edges.iter().any(|edge| inside(&painted, *edge))
+                })
+                .map(|(_, centre, _)| *centre)
+                .collect();
+            assert!(
+                covered.is_empty(),
+                "{theme:?}: {middle}'s outline is drawn over {newer} ({covering:?}) at {} \
+                 points, first {:?}",
+                covered.len(),
+                covered.first()
+            );
+            // The visible edge keeps its outline: the top, both sides, and
+            // both sides just above the newer bubble.
+            let near = |target: egui::Pos2| {
+                samples
+                    .iter()
+                    .any(|(_, centre, _)| (*centre - target).length() < 1.5)
+            };
+            for (what, target) in [
+                ("top", egui::pos2(hovered.center().x, hovered.top() - 1.0)),
+                (
+                    "left side",
+                    egui::pos2(hovered.left() - 1.0, hovered.center().y),
+                ),
+                (
+                    "right side",
+                    egui::pos2(hovered.right() + 1.0, hovered.center().y),
+                ),
+            ] {
+                assert!(
+                    near(target),
+                    "{theme:?}: {middle}'s outline keeps its {what} at {target:?}"
+                );
+            }
+            let above = (covering.top() - 4.0)..(covering.top() - 1.0);
+            for (what, left_half) in [("left", true), ("right", false)] {
+                assert!(
+                    samples
+                        .iter()
+                        .any(|(_, centre, _)| above.contains(&centre.y)
+                            && (centre.x < hovered.center().x) == left_half),
+                    "{theme:?}: {middle}'s {what} side stays outlined down to {newer}"
+                );
+            }
+        }
+    }
+
+    /// The target outline sits on a foreground layer so later message rows
+    /// (their shadows, the next sender's bubble) never paint over its edges
+    /// where they do not cover the bubble. The last bubble of a run, which
+    /// nothing covers, keeps its whole outline above every message row; its
+    /// reaction chips keep their gaps.
+    #[test]
+    fn the_hover_outline_stays_above_later_rows_where_nothing_covers_it() {
+        let _clock = clock();
+        let chat = SAMPLES[0].id;
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let (mut app, ctx) = open(Scene::Group, theme);
+            // The last of Sara's run, with reactions, before another sender.
+            let id = "group-stack-7";
+            let output = hover(&mut app, &ctx, chat, id);
+            let hovered = rect(&ctx, chat, id);
+            let samples = outline_samples(&app, &output, hovered);
+            assert!(!samples.is_empty(), "{theme:?}: {id} is outlined");
+            let backdrops: Vec<_> = (0..12)
+                .filter_map(|index| {
+                    ctx.data(|d| {
+                        d.get_temp::<egui::Shape>(
+                            bubble_id(chat, &format!("group-stack-{index}")).with("backdrop-shape"),
+                        )
+                    })
+                })
+                .collect();
+            let last_row = output
+                .shapes
+                .iter()
+                .rposition(|clipped| backdrops.contains(&clipped.shape))
+                .expect("message rows are painted");
+            assert!(
+                samples.iter().all(|(index, _, _)| *index > last_row),
+                "{theme:?}: {id}'s outline is painted above every message row"
+            );
+            let chips: Vec<egui::Rect> = app.conversations[chat]
+                .messages
+                .iter()
+                .find(|row| row.id == id)
+                .unwrap()
+                .reactions
+                .iter()
+                .filter_map(|reaction| {
+                    ctx.data(|d| {
+                        d.get_temp::<egui::Rect>(
+                            bubble_id(chat, id).with(("reaction", &reaction.emoji)),
+                        )
+                    })
+                })
+                .collect();
+            assert!(!chips.is_empty(), "{id} shows its reaction chips");
+            assert!(
+                samples
+                    .iter()
+                    .all(|(_, centre, _)| chips.iter().all(|chip| !chip.contains(*centre))),
+                "{theme:?}: the outline stops short of {id}'s chips"
+            );
+            // Away from the chips the whole silhouette is outlined.
+            let outline = silhouette(&app, &ctx, chat, id, hovered.expand(1.0));
+            let points = outline
+                .iter()
+                .zip(outline.iter().cycle().skip(1))
+                .flat_map(|(a, b)| {
+                    let steps = ((*b - *a).length() / 4.0).ceil().max(1.0) as usize;
+                    (0..steps).map(move |step| *a + (*b - *a) * (step as f32 / steps as f32))
+                });
+            for point in points {
+                if chips.iter().any(|chip| chip.expand(12.0).contains(point)) {
+                    continue;
+                }
+                assert!(
+                    samples
+                        .iter()
+                        .any(|(_, centre, _)| (*centre - point).length() < 1.0),
+                    "{theme:?}: {id}'s outline keeps {point:?}"
+                );
+            }
+        }
     }
 }
 

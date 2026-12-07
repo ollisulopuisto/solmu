@@ -1,3 +1,60 @@
+## 2026-12-07: Newer bubble on top in runs; sender shadow everywhere (PR #683)
+
+Owner decisions, final after three rounds of rendered variants (comparison
+page linked from the PR); the owner picked B3. (1) In a same-sender run the
+newer bubble lies 3pt over the older one (STREAK_OVERLAP 6 -> 3, no extra
+top padding on the covering bubble), so every bubble shows 6pt of fill over
+and under its text. The old repaint of the older seam over the newer bubble
+(2026-11-20 "restored overlap") and its seam gesture target are gone. The
+newer bubble owns primary click, command-click and double-click in the
+overlap. Its right-click area stops the older row's: the newer row stores
+its rect on the older one ("covered-by"), read the next pass. Beside the
+newer bubble in that strip the row stays the older row's. A last-pass rect
+is still clamped to the overlap top. Seam (B3): a covering bubble alone
+keeps the 1pt raised top edge (fill lightened) and casts a soft neutral
+shadow up onto the older bubble (black alpha 55 dark / 40 light, offset 2
+up, blur 6, from its top 14pt, sides tucked 3pt). That stays inside the
+older bubble's 9pt text padding (STREAK_COVER_INSET). Messages gets the
+cast only. (2) Every WhatsApp-skin bubble gets a soft sender-coloured drop
+shadow below it: offset 3 down, blur 10, tucked 2pt, alpha 150 dark / 105
+light, tail shadow blur 4. That covers own bubbles (hue of `view.me`, or
+the run hue in groups) and direct and linked chats, both sides. The raised
+rim is otherwise gone; tails are unchanged; linked fills keep their network
+tint. Linked timelines refuse selection by design, so command-click there
+is a no-op. Tests: demo::bubble_layer_tests, red first in CI each round.
+Changed: overlapping_bubbles_keep_their_own_menu_and_selection_targets and
+both overlap_seam_* tests (newer message, 3pt overlap, settled frames), the
+Messages balloon test (looks inside grouped shapes). Reaction chips are
+#687's (merged here before the final captures), untouched by this PR. No
+merge without the owner's yes.
+
+Hover outline (owner: "we can't draw the parts of the highlight line that's
+covered"). Hovering bubble 2 of 3 drew 2's whole target outline over 3,
+because the outline sits on its own Foreground layer
+(`hover_actions::target_outline_layer`, from 3c95d5a: "keeps all target
+edges above later message rows"). Chosen fix: keep that layer, and cut the
+stroke where a newer bubble lies over the target. The covering row stores
+its silhouette (`widgets::bubble_outline_points`, grown by the stroke's
+half width) on the older bubble as "covered-by-shape" with the frame
+number; `finish_hover_grid` walks the outline in half-point steps and draws
+only the runs outside it (`uncovered_runs`), through the existing chip clip
+pieces. Not chosen: painting the outline in the bubble's own paint order.
+Later bubbles would cover it exactly, but so would everything else later
+rows paint (the next bubble's drop and upward cast shadows, row
+backgrounds) where they do not cover the bubble, which the layer exists to
+prevent. Not chosen either: clipping out the covering bubble's rect, which
+would also hide the visible notch between the two rounded corners. Tests
+first: `the_hover_outline_hides_where_the_newer_bubble_covers_it` (no
+stroke inside bubble 3, outline kept on 2's top, sides and the sides down
+to 3) red on its assertion in CI job 146881390403 (test, ubuntu-latest) on
+b2020dc, 683 stroke points over group-stack-4; 3085 others passed.
+`the_hover_outline_stays_above_later_rows_where_nothing_covers_it` (last
+bubble of a run with chips: whole outline, chip gaps, painted after every
+row) green before and after. Unit test
+`a_cover_cuts_the_outline_into_the_runs_left_outside_it`. Before/after demo
+captures (group-stacks, hover on "Which account should we use?", 2x, dark
+and light) were made for the PR description, not committed.
+
 ## 2026-12-07: Reopen the launcher's SSH tunnel instead of quitting Solmu (PR #693, part of #640)
 
 Owner's debug log for #640 showed `signal 15 (SIGTERM)` with the Mac awake:
