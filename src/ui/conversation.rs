@@ -5536,7 +5536,7 @@ fn finish_hover_grid(ctx: &egui::Context, actions: &mut Vec<Action>) {
             snapshot.tail_tip_y,
         );
         let stroke = Stroke::new(
-            2.0,
+            2.0 * HOVER_OUTLINE_HALF_WIDTH,
             theme::readable_on(
                 snapshot.palette.bubble_in,
                 snapshot.palette.accent,
@@ -5558,11 +5558,28 @@ fn finish_hover_grid(ctx: &egui::Context, actions: &mut Vec<Action>) {
                 })
             })
             .collect();
+        // The outline stays on its foreground layer, above later rows, but a
+        // newer bubble lying over the target hides the edge it covers: those
+        // parts of the stroke are left out (#683).
+        let cover = ctx
+            .data(|d| {
+                d.get_temp::<(u64, Vec<egui::Pos2>)>(snapshot.bubble_id.with("covered-by-shape"))
+            })
+            .filter(|(painted, _)| *painted == frame)
+            .and_then(|(_, cover)| uncovered_runs(&silhouette, &cover));
+        let lines = match cover {
+            Some(runs) => runs
+                .into_iter()
+                .map(|run| egui::Shape::line(run, stroke))
+                .collect(),
+            None => vec![egui::Shape::closed_line(silhouette, stroke)],
+        };
         let painter = ctx.layer_painter(hover_actions::target_outline_layer(snapshot.bubble_id));
         for piece in outline_clip_pieces(snapshot.bounds, outline, &chips) {
-            painter
-                .with_clip_rect(piece)
-                .add(egui::Shape::closed_line(silhouette.clone(), stroke));
+            let painter = painter.with_clip_rect(piece);
+            for line in &lines {
+                painter.add(line.clone());
+            }
         }
     }
     let before = actions.len();
@@ -6614,8 +6631,24 @@ fn bubble(
             if let Some(previous) = overlap_previous.filter(|_| overlap.is_some())
                 && let Some(covering) = ui.ctx().data(|d| d.get_temp::<Rect>(id.with("rect")))
             {
-                ui.ctx()
-                    .data_mut(|d| d.insert_temp(previous.with("covered-by"), covering));
+                // The older bubble's hover outline is cut where this one
+                // lies over it, this frame.
+                let ctx = ui.ctx();
+                let tail = ctx
+                    .data(|d| d.get_temp::<Option<widgets::Side>>(id.with("tail")))
+                    .flatten();
+                let tip = ctx.data(|d| d.get_temp::<f32>(id.with("avatar-tail-y")));
+                let silhouette = widgets::bubble_outline_points(
+                    &view.palette,
+                    covering.expand(HOVER_OUTLINE_HALF_WIDTH),
+                    tail,
+                    tip,
+                );
+                let frame = ctx.cumulative_frame_nr();
+                ctx.data_mut(|d| {
+                    d.insert_temp(previous.with("covered-by"), covering);
+                    d.insert_temp(previous.with("covered-by-shape"), (frame, silhouette));
+                });
             }
             for member in album.unwrap_or(std::slice::from_ref(message)) {
                 if !super::reply_threads::has_replies(ui.ctx(), member)
@@ -7853,6 +7886,8 @@ fn bubble_frame(
         .data_mut(|d| {
             let rect = d.get_temp::<Rect>(bubble_id.with("covered-by"));
             d.remove::<Rect>(bubble_id.with("covered-by"));
+            // The newer row stores this frame's shape again after this one.
+            d.remove::<(u64, Vec<egui::Pos2>)>(bubble_id.with("covered-by-shape"));
             rect
         })
         .filter(|_| !view.selecting);
@@ -9871,6 +9906,57 @@ fn outline_clip_pieces(bounds: Rect, outline: Rect, chips: &[Rect]) -> Vec<Rect>
             .collect();
     }
     pieces
+}
+
+/// Half the hover target outline's stroke: the covering bubble's silhouette
+/// grows by this much, so no part of the stroke lands on that bubble.
+const HOVER_OUTLINE_HALF_WIDTH: f32 = 1.0;
+
+/// The parts of the closed outline `path` that run outside `cover`, as open
+/// polylines in path order, or `None` when the cover misses the outline.
+/// Edges are walked in steps of at most half a point, so a cut lands within
+/// half a point of the cover's edge.
+fn uncovered_runs(path: &[egui::Pos2], cover: &[egui::Pos2]) -> Option<Vec<Vec<egui::Pos2>>> {
+    let mut samples = Vec::new();
+    for (index, &start) in path.iter().enumerate() {
+        let end = path[(index + 1) % path.len()];
+        let steps = ((end - start).length() / 0.5).ceil().max(1.0) as usize;
+        samples.extend((0..steps).map(|step| start + (end - start) * (step as f32 / steps as f32)));
+    }
+    let covered: Vec<bool> = samples
+        .iter()
+        .map(|&point| polygon_contains(cover, point))
+        .collect();
+    // Start the walk on a covered sample, so every run ends where it is cut.
+    let first = covered.iter().position(|&hidden| hidden)?;
+    let mut runs = Vec::new();
+    let mut run = Vec::new();
+    for offset in 1..=samples.len() {
+        let index = (first + offset) % samples.len();
+        if covered[index] {
+            if run.len() > 1 {
+                runs.push(std::mem::take(&mut run));
+            }
+            run.clear();
+        } else {
+            run.push(samples[index]);
+        }
+    }
+    Some(runs)
+}
+
+/// Even-odd point-in-polygon test.
+fn polygon_contains(polygon: &[egui::Pos2], point: egui::Pos2) -> bool {
+    let mut inside = false;
+    for (index, &a) in polygon.iter().enumerate() {
+        let b = polygon[(index + polygon.len() - 1) % polygon.len()];
+        if (a.y > point.y) != (b.y > point.y)
+            && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x
+        {
+            inside = !inside;
+        }
+    }
+    inside
 }
 
 /// A given-reaction chip is a compact pill like WhatsApp's, a little taller
@@ -16553,6 +16639,32 @@ mod tests {
         let frame = 440. * 200. / 600.;
         let width = natural_content_width(&row, 540., Some(40.)).unwrap();
         assert!((width - frame).abs() < 0.01, "{width}");
+    }
+
+    #[test]
+    fn a_cover_cuts_the_outline_into_the_runs_left_outside_it() {
+        let square = [
+            pos2(0.0, 0.0),
+            pos2(10.0, 0.0),
+            pos2(10.0, 10.0),
+            pos2(0.0, 10.0),
+        ];
+        // Over the bottom edge and the lower half of both sides.
+        let cover = [
+            pos2(-5.0, 5.0),
+            pos2(15.0, 5.0),
+            pos2(15.0, 15.0),
+            pos2(-5.0, 15.0),
+        ];
+        let runs = uncovered_runs(&square, &cover).unwrap();
+        assert_eq!(runs.len(), 1, "one run over the top: {runs:?}");
+        let run = &runs[0];
+        assert!(run.iter().all(|point| point.y < 5.0), "{run:?}");
+        assert!((run[0] - pos2(0.0, 4.5)).length() < 0.6, "{:?}", run[0]);
+        assert!((run[run.len() - 1] - pos2(10.0, 4.5)).length() < 0.6);
+        // A cover away from the outline leaves it whole.
+        let far = cover.map(|point| point + vec2(100.0, 0.0));
+        assert_eq!(uncovered_runs(&square, &far), None);
     }
 
     #[test]

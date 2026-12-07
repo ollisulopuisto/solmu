@@ -28,6 +28,33 @@ Messages balloon test (looks inside grouped shapes). Reaction chips are
 #687's (merged here before the final captures), untouched by this PR. No
 merge without the owner's yes.
 
+Hover outline (owner: "we can't draw the parts of the highlight line that's
+covered"). Hovering bubble 2 of 3 drew 2's whole target outline over 3,
+because the outline sits on its own Foreground layer
+(`hover_actions::target_outline_layer`, from 3c95d5a: "keeps all target
+edges above later message rows"). Chosen fix: keep that layer, and cut the
+stroke where a newer bubble lies over the target. The covering row stores
+its silhouette (`widgets::bubble_outline_points`, grown by the stroke's
+half width) on the older bubble as "covered-by-shape" with the frame
+number; `finish_hover_grid` walks the outline in half-point steps and draws
+only the runs outside it (`uncovered_runs`), through the existing chip clip
+pieces. Not chosen: painting the outline in the bubble's own paint order.
+Later bubbles would cover it exactly, but so would everything else later
+rows paint (the next bubble's drop and upward cast shadows, row
+backgrounds) where they do not cover the bubble, which the layer exists to
+prevent. Not chosen either: clipping out the covering bubble's rect, which
+would also hide the visible notch between the two rounded corners. Tests
+first: `the_hover_outline_hides_where_the_newer_bubble_covers_it` (no
+stroke inside bubble 3, outline kept on 2's top, sides and the sides down
+to 3) red on its assertion in CI job 146881390403 (test, ubuntu-latest) on
+b2020dc, 683 stroke points over group-stack-4; 3085 others passed.
+`the_hover_outline_stays_above_later_rows_where_nothing_covers_it` (last
+bubble of a run with chips: whole outline, chip gaps, painted after every
+row) green before and after. Unit test
+`a_cover_cuts_the_outline_into_the_runs_left_outside_it`. Before/after demo
+captures (group-stacks, hover on "Which account should we use?", 2x, dark
+and light) were made for the PR description, not committed.
+
 ## 2026-12-07: Strips above the composer as round as the composer (PR #690)
 
 Owner: "make em the same roundness". `STRIP_RADIUS` (reply, edit and
