@@ -3375,6 +3375,22 @@ pub enum Action {
     SetFavorite(ChatId, bool),
     /// Moves a favorite to a new zero-based place in the favorites bar.
     MoveFavorite(ChatId, usize),
+    /// Sets the user's own name for a chat ("Name in Solmu"); an empty name
+    /// restores the real one. Saved in settings, never sent anywhere.
+    SetChatName {
+        chat: ChatId,
+        name: String,
+    },
+    /// Adds a name to find a chat by ("Also find by"). Never sent anywhere.
+    AddChatOtherName {
+        chat: ChatId,
+        name: String,
+    },
+    /// Removes a name added with [`Action::AddChatOtherName`].
+    RemoveChatOtherName {
+        chat: ChatId,
+        name: String,
+    },
     /// Flags a chat to reply to later, or clears the flag. Local only:
     /// person-level, persisted in settings, never sent anywhere.
     ToggleDealLater(ChatId),

@@ -1105,6 +1105,7 @@ mod tests {
                 member("http://127.0.0.1:23373", "!c:beeper.local"),
             ],
             primary: None,
+            other_names: Vec::new(),
         }];
         let report = origin_report(&people, &["http://127.0.0.1:23374".to_string()]);
         assert_eq!(report.len(), 3);
