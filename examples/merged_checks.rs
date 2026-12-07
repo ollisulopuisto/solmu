@@ -137,6 +137,7 @@ fn main() {
             solmu::merged::Member::of(&app.chats[2]).unwrap(),
         ],
         primary: None,
+        other_names: Vec::new(),
     });
     let list = app.visible_chats();
     assert_eq!(

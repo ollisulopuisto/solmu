@@ -3409,27 +3409,28 @@ impl App {
         self.person_name(id, None)
     }
 
-    /// Resolves the chat-list title.
+    /// The one display name of a chat, everywhere Solmu shows it: the chat
+    /// list and pinned rows, the header, notifications, the pickers and the
+    /// section lists. The user's own name for the chat wins; otherwise the
+    /// real name.
     pub fn chat_title(&self, chat: &Chat) -> String {
-        if let Some(person) = self
-            .settings
+        self.chat_own_name(chat)
+            .unwrap_or_else(|| self.chat_real_title(chat))
+    }
+
+    /// The linked person a chat belongs to, by its place in settings.
+    fn linked_person(&self, chat: &Chat) -> Option<usize> {
+        self.settings
             .beeper
             .people
             .iter()
-            .find(|p| p.members.iter().any(|m| m.matches(chat)))
-            .filter(|p| !p.name.trim().is_empty())
-        {
-            return person.name.clone();
-        }
-        if let Some(name) = self
-            .settings
-            .beeper
-            .chat_names
-            .get(&chat.id)
-            .filter(|name| !name.trim().is_empty())
-        {
-            return name.clone();
-        }
+            .position(|p| p.members.iter().any(|m| m.matches(chat)))
+    }
+
+    /// The chat's name as everyone else sees it: the group subject or the
+    /// person's name, never the user's own name for it. A server rename
+    /// changes this and nothing else.
+    pub fn chat_real_title(&self, chat: &Chat) -> String {
         if chat.is_group()
             && (chat.name.trim().is_empty() || (chat.name == "Group" && !chat.group_subject_known))
         {
@@ -3449,7 +3450,110 @@ impl App {
         self.person_name(&chat.id, None)
     }
 
-    /// Search full loaded group-member names as well as the displayed title.
+    /// The user's own name for the chat ("Name in Solmu"), when they gave it
+    /// one. A linked view's name is the linked person's.
+    pub fn chat_own_name(&self, chat: &Chat) -> Option<String> {
+        let name = match self.linked_person(chat) {
+            Some(index) => &self.settings.beeper.people[index].name,
+            None => self.settings.beeper.chat_names.get(&chat.id)?,
+        };
+        (!name.trim().is_empty()).then(|| name.clone())
+    }
+
+    /// The names the user added to find the chat by ("Also find by"),
+    /// oldest first. A linked view's are the linked person's.
+    pub fn chat_other_names(&self, chat: &Chat) -> Vec<String> {
+        match self.linked_person(chat) {
+            Some(index) => self.settings.beeper.people[index].other_names.clone(),
+            None => self
+                .settings
+                .beeper
+                .chat_other_names
+                .get(&chat.id)
+                .cloned()
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Sets the user's own name for chat `id`; a blank name restores the
+    /// real one. Kept in settings next to sections and never sent anywhere.
+    pub fn set_chat_name(&mut self, id: &str, name: &str) {
+        let name = crate::chat_search_names::clean(name).unwrap_or_default();
+        let person = self.chat(id).and_then(|chat| self.linked_person(chat));
+        let beeper = &mut self.settings.beeper;
+        match person {
+            Some(index) => beeper.people[index].name = name,
+            None if name.is_empty() => {
+                beeper.chat_names.remove(id);
+            }
+            None => {
+                beeper.chat_names.insert(id.to_owned(), name);
+            }
+        }
+        self.mark_settings_dirty();
+    }
+
+    /// The other names of chat `id`, where they are kept: the linked
+    /// person's, or the chat's own entry.
+    fn other_names_mut(&mut self, id: &str) -> &mut Vec<String> {
+        let person = self.chat(id).and_then(|chat| self.linked_person(chat));
+        let beeper = &mut self.settings.beeper;
+        match person {
+            Some(index) => &mut beeper.people[index].other_names,
+            None => beeper.chat_other_names.entry(id.to_owned()).or_default(),
+        }
+    }
+
+    /// Adds a name to find chat `id` by, unless it is blank or already
+    /// there in another case or accent.
+    pub fn add_chat_other_name(&mut self, id: &str, name: &str) {
+        let Some(name) = crate::chat_search_names::clean(name) else {
+            return;
+        };
+        if crate::chat_search_names::add(self.other_names_mut(id), name) {
+            self.mark_settings_dirty();
+        }
+        self.settings
+            .beeper
+            .chat_other_names
+            .retain(|_, names| !names.is_empty());
+    }
+
+    /// Removes a name added to find chat `id` by.
+    pub fn remove_chat_other_name(&mut self, id: &str, name: &str) {
+        let names = self.other_names_mut(id);
+        let before = names.len();
+        names.retain(|kept| kept != name);
+        let changed = names.len() != before;
+        self.settings
+            .beeper
+            .chat_other_names
+            .retain(|_, names| !names.is_empty());
+        if changed {
+            self.mark_settings_dirty();
+        }
+    }
+
+    /// Every name the chat is found by: its real name, the user's own name
+    /// and the other names, one per line.
+    pub fn chat_names_text(&self, chat: &Chat) -> String {
+        crate::chat_search_names::terms(
+            &self.chat_real_title(chat),
+            self.chat_own_name(chat)
+                .into_iter()
+                .chain(self.chat_other_names(chat)),
+        )
+    }
+
+    /// Whether the typed `query` finds the chat by one of its names, folded
+    /// the way every search folds case and diacritics. For the pickers that
+    /// look chats up by name.
+    pub fn chat_name_matches(&self, chat: &Chat, query: &str) -> bool {
+        let needle = crate::util::search_key(query.trim());
+        needle.is_empty() || crate::util::search_key(&self.chat_names_text(chat)).contains(&needle)
+    }
+
+    /// Search every name of the chat and its full loaded group-member names.
     /// Unknown membership stays unknown; this never fetches on a paint pass.
     pub fn chat_search_names(&self, chat: &Chat) -> String {
         let members = if chat.is_group() {
@@ -3464,7 +3568,7 @@ impl App {
         } else {
             Vec::new()
         };
-        crate::chat_search_names::terms(&self.chat_title(chat), members)
+        crate::chat_search_names::terms(&self.chat_names_text(chat), members)
     }
 
     /// The title of the chat `id`, as the chat list writes it, for places that
@@ -13506,6 +13610,9 @@ impl App {
                     });
                 }
             }
+            Action::SetChatName { chat, name } => self.set_chat_name(&chat, &name),
+            Action::AddChatOtherName { chat, name } => self.add_chat_other_name(&chat, &name),
+            Action::RemoveChatOtherName { chat, name } => self.remove_chat_other_name(&chat, &name),
             Action::SetFavorite(chat, favorite) => {
                 // A new favorite joins the end of the bar until the archive
                 // numbers it back.
@@ -17085,6 +17192,9 @@ fn notification_eligible(chat: &Chat, now: i64, message_at: i64) -> bool {
 }
 
 #[cfg(test)]
+mod chat_names_tests;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn linked_sidebar_title_uses_only_the_person_name() {
@@ -17096,6 +17206,7 @@ mod tests {
             name: "Alex".into(),
             members: vec![crate::merged::Member::of(&chat).unwrap()],
             primary: None,
+            other_names: Vec::new(),
         });
         app.chats.push(chat.clone());
         assert_eq!(app.chat_title(&chat), "Alex");
@@ -28638,6 +28749,7 @@ mod tests {
                 name: "Ada".into(),
                 members: vec![member.clone(), crate::merged::Member::of(&tg).unwrap()],
                 primary: Some(member),
+                other_names: Vec::new(),
             });
             app.chats = vec![wa.clone(), tg];
             app.open_chat = Some(wa.id.clone());
@@ -28768,6 +28880,7 @@ mod tests {
                 crate::merged::Member::of(&tg).unwrap(),
             ],
             primary: crate::merged::Member::of(&tg),
+            other_names: Vec::new(),
         });
         app.chats = vec![wa.clone(), tg.clone()];
         app.page = Page::Chats;
@@ -29566,6 +29679,7 @@ mod tests {
             name: "Fixture".into(),
             members: members.clone(),
             primary: None,
+            other_names: Vec::new(),
         });
         app.open_chat = Some("linked-a".into());
         app.apply(Action::ChatSearch("draft".into()), &ctx);
@@ -33917,6 +34031,7 @@ mod person_tests {
             name: "Ada".into(),
             members,
             primary: None,
+            other_names: Vec::new(),
         }
     }
 
@@ -35269,6 +35384,7 @@ mod network_tint_tests {
             name: "Ada".into(),
             members: vec![member],
             primary: None,
+            other_names: Vec::new(),
         });
         app.open_chat = Some(chat.id.clone());
         app.chats = vec![chat];
@@ -36005,6 +36121,7 @@ mod conversation_palette_tests {
             name: name.to_owned(),
             members: vec![member(ids[0]), member(ids[1])],
             primary: None,
+            other_names: Vec::new(),
         }
     }
 
@@ -36319,6 +36436,7 @@ mod queue_count_tests {
                 .iter()
                 .map(|chat| crate::merged::Member::of(chat).unwrap())
                 .collect(),
+            other_names: Vec::new(),
         });
         assert_eq!(app.queue_chat_counts(), [11, 2, 4, 2]);
         agrees_with_each_queue(&mut app);
@@ -36380,6 +36498,7 @@ mod linked_attachment_tests {
             name: "Synthetic linked person".into(),
             primary: Some(members[1].clone()),
             members,
+            other_names: Vec::new(),
         });
         app.open_chat = Some("visible".into());
         (root, app, egui::Context::default(), commands)
@@ -37510,6 +37629,7 @@ mod whatsapp_handoff_tests {
             name: "Person".into(),
             members: vec![im_member, wa.clone()],
             primary: None,
+            other_names: Vec::new(),
         });
         app.apply(request(), &ctx);
         assert_eq!(app.open_chat.as_deref(), Some("!imessage"));
