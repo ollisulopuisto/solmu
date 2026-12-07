@@ -31,6 +31,7 @@ pub mod pane;
 pub(crate) mod pending_picture_preview;
 pub mod picker;
 pub mod polls;
+pub(crate) mod proofread;
 pub mod rail;
 pub(crate) mod reply_tail;
 pub(crate) mod reply_threads;

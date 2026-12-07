@@ -57,6 +57,7 @@ pub mod pending_media;
 pub mod perf;
 pub mod preview_worker;
 pub mod privacy;
+pub mod proofread;
 pub mod proxy;
 pub mod read_api;
 pub mod read_http;

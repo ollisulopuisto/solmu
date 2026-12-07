@@ -107,6 +107,8 @@ pub fn rail_content_height() -> f32 {
 mod focus_trace;
 #[cfg(test)]
 mod frame_perf;
+#[cfg(test)]
+mod proofread_tests;
 
 use std::collections::HashMap;
 
