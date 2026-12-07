@@ -183,7 +183,9 @@ impl ExitGrace {
         self.since.is_some_and(|since| now - since >= CLOSE_DELAY)
     }
 }
-/// A separate foreground layer keeps all target edges above later message rows.
+/// A separate foreground layer keeps all target edges above later message
+/// rows. The edge a newer bubble lies over is left out of the stroke instead
+/// of being drawn over that bubble.
 pub fn target_outline_layer(bubble: egui::Id) -> egui::LayerId {
     egui::LayerId::new(egui::Order::Foreground, bubble.with("hover-target-outline"))
 }
