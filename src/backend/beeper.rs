@@ -4715,6 +4715,8 @@ pub fn run(
                         chat, quoting, unsent: crate::backend::Unsent::Image { width, height, rgba, view_once, caption }, reason: crate::backend::Refusal::Offline,
                     }),
                     Ok(Command::LoadRestoredChat { chat, token }) => emit(Event::BeeperRestoredHistory { chat, token, success: false }),
+                    // Not listed: the app asks again later (#701).
+                    Ok(Command::ListScheduled { quiet: true, .. }) => emit(Event::ScheduledListFailed { quiet: true }),
                     Ok(command) => match refuse_unsupported_payload(command) {
                         Err(event)=>emit(*event),
                         Ok(_)=>emit(Event::Info("Beeper is not connected yet. Requested action was not performed; retry after connection recovers.".into())),
@@ -5330,8 +5332,13 @@ pub fn run(
                     .and_then(|client| client.list())
                     {
                         Ok(items) => emit(Event::ScheduledList(items)),
-                        Err(_) if quiet => {}
-                        Err(e) => emit(Event::Info(format!("Send Later list unavailable: {e}"))),
+                        Err(e) => {
+                            if !quiet {
+                                emit(Event::Info(format!("Send Later list unavailable: {e}")));
+                            }
+                            // The app asks again later (#701).
+                            emit(Event::ScheduledListFailed { quiet });
+                        }
                     }
                 }
                 Command::ScheduledAction {

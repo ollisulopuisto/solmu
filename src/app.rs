@@ -55,6 +55,15 @@ struct ChatSearchMemo {
 pub const PAGE: usize = 60;
 /// Minimum delay between phone history requests.
 const PHONE_COOLDOWN: Duration = Duration::from_secs(6);
+/// Seconds away from the window after which the Send Later queue is asked
+/// for again on return.
+const SCHEDULED_FOCUS_GAP_SECS: i64 = 60;
+
+/// Seconds to wait after `failures` failed queue requests in a row: 30,
+/// doubling, at most 5 minutes.
+fn scheduled_backoff(failures: u32) -> i64 {
+    (30i64 << failures.saturating_sub(1).min(4)).min(300)
+}
 /// WhatsApp message-edit window, and the conservative fallback for a
 /// network whose edit window is unknown.
 pub const EDIT_WINDOW: Duration = Duration::from_secs(15 * 60);
@@ -1561,6 +1570,26 @@ impl App {
         std::fs::read_to_string(self.dirs.config.join("scheduler-token"))
             .map(|t| t.trim().to_string())
             .unwrap_or_default()
+    }
+
+    /// Asks the scheduler for its queue in the background; a failure comes
+    /// back as `Event::ScheduledListFailed` and is asked again later.
+    fn list_scheduled_quietly(&mut self) {
+        self.scheduled_requested = true;
+        self.backend.send(Command::ListScheduled {
+            scheduler_url: self.settings.scheduler_url.clone(),
+            scheduler_token: self.scheduler_token(),
+            quiet: true,
+        });
+    }
+
+    /// Whether the composer should ask for the queue now: none is in flight,
+    /// the queue is missing or stale, and any wait after a failure is over.
+    pub(crate) fn scheduled_refresh_due(&self) -> bool {
+        !self.scheduled_requested
+            && !self.settings.scheduler_url.is_empty()
+            && (self.scheduled_messages.is_none() || self.scheduled_stale)
+            && crate::util::now() >= self.scheduled_retry_at
     }
 
     pub fn headless(dirs: AppDirs, settings: Settings) -> (Self, std::sync::mpsc::Sender<Event>) {
@@ -6967,8 +6996,28 @@ impl App {
             }
             Event::ScheduledList(items) => {
                 self.scheduled_messages = Some(items);
+                self.scheduled_requested = false;
+                self.scheduled_stale = false;
+                self.scheduled_failures = 0;
+                self.scheduled_retry_at = 0;
+                self.scheduled_listed_at = crate::util::now();
             }
-            Event::ScheduledListFailed { .. } => {}
+            Event::ScheduledListFailed { quiet } => {
+                // Ask again later, so a slow or unreachable scheduler does
+                // not hide the composer's schedule mark for the session
+                // (#701). A request the user made already showed a toast.
+                self.scheduled_requested = false;
+                self.scheduled_stale = true;
+                self.scheduled_failures = self.scheduled_failures.saturating_add(1);
+                let wait = scheduled_backoff(self.scheduled_failures);
+                self.scheduled_retry_at = crate::util::now() + wait;
+                if quiet {
+                    log::warn!(
+                        "Send Later queue refresh failed ({} in a row); asking again in {wait} s",
+                        self.scheduled_failures
+                    );
+                }
+            }
             Event::ScheduledAccepted => {
                 // Never clear a draft edited or moved to another chat while awaiting the ack.
                 if let Some(draft) = self.scheduling_draft.take()
@@ -6982,11 +7031,7 @@ impl App {
                 self.send_later_replaces = None;
                 self.send_later_draft_backup = None;
                 // Refresh the queue so the composer's schedule icon is current.
-                self.backend.send(Command::ListScheduled {
-                    scheduler_url: self.settings.scheduler_url.clone(),
-                    scheduler_token: self.scheduler_token(),
-                    quiet: true,
-                });
+                self.list_scheduled_quietly();
                 self.send_later_repeat = 0;
                 self.send_later_every = "1".into();
                 self.send_later_weekdays = 0;
@@ -13380,14 +13425,11 @@ impl App {
                 self.backend.send(Command::SetBeeperReminder { chat, at })
             }
             Action::RefreshScheduled => {
-                // The composer's schedule icon needs the queue; ask once per
-                // session and again after a schedule is accepted.
-                self.scheduled_requested = true;
-                self.backend.send(Command::ListScheduled {
-                    scheduler_url: self.settings.scheduler_url.clone(),
-                    scheduler_token: self.scheduler_token(),
-                    quiet: true,
-                });
+                // The composer's schedule icon needs the queue (see
+                // `scheduled_refresh_due`); one request at a time.
+                if !self.scheduled_requested {
+                    self.list_scheduled_quietly();
+                }
             }
             Action::ScheduledItemAction { id, action } => {
                 self.backend.send(Command::ScheduledAction {
@@ -16298,6 +16340,13 @@ impl App {
         // was away; the composer reloads the table on its next use.
         if regained_focus {
             self.text_replacements = None;
+        }
+        // The queue may have changed elsewhere while the window was away.
+        if regained_focus
+            && !self.scheduled_requested
+            && crate::util::now() - self.scheduled_listed_at >= SCHEDULED_FOCUS_GAP_SECS
+        {
+            self.scheduled_stale = true;
         }
         self.window_focused = focused;
         self.report_presence();

@@ -22101,15 +22101,14 @@ fn pending_strip(app: &mut App, ui: &mut egui::Ui) {
 /// Whether the open chat has a pending Send Later item: `Some((false, n))` for
 /// one-time schedules, `Some((true, n))` when a repeating series is among the
 /// `n` pending.
-/// Asks for the queue once so the icon is right after a restart.
+/// Asks for the queue when it is missing or stale, so the icon is right after
+/// a restart or a failed refresh.
 pub(crate) fn schedule_indicator(app: &mut App, chat: &Chat) -> Option<(bool, usize)> {
     use crate::scheduler::State;
-    if app.scheduled_messages.is_none() {
-        if !app.scheduled_requested && !app.settings.scheduler_url.is_empty() {
-            app.actions.push(Action::RefreshScheduled);
-        }
-        return None;
+    if app.scheduled_refresh_due() {
+        app.actions.push(Action::RefreshScheduled);
     }
+    app.scheduled_messages.as_ref()?;
     let pending: Vec<_> = app
         .scheduled_messages
         .iter()

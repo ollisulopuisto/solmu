@@ -151,6 +151,15 @@ pub struct Account {
     pub scheduled_repeating_tab: bool,
     /// The queue was requested this session (or since the last change).
     pub scheduled_requested: bool,
+    /// Queue requests that failed in a row; sets the wait before the next.
+    pub scheduled_failures: u32,
+    /// Unix time before which the composer does not ask for the queue again.
+    pub scheduled_retry_at: i64,
+    /// The queue shown may be out of date: a refresh failed, or the window
+    /// came back a while after the last list.
+    pub scheduled_stale: bool,
+    /// Unix time of the last queue the scheduler returned.
+    pub scheduled_listed_at: i64,
     /// Queue item the Send Later dialog is replacing: cancelled by the
     /// daemon only once the replacement is queued.
     pub send_later_replaces: Option<String>,
@@ -317,6 +326,10 @@ impl Account {
             send_later_ends_value: String::new(),
             scheduled_repeating_tab: false,
             scheduled_requested: false,
+            scheduled_failures: 0,
+            scheduled_retry_at: 0,
+            scheduled_stale: false,
+            scheduled_listed_at: 0,
             send_later_replaces: None,
             send_later_draft_backup: None,
             scheduled_messages: None,
