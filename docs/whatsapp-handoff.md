@@ -8,6 +8,10 @@ Routing uses an exact phone handle in a loaded direct WhatsApp chat with a real 
 
 The Beeper bundle launcher receives cold/running-app URL opens and forwards one argument to the existing client, without a shell. The native client registers a separate Apple-event handler before its first event pump so delegate/window changes do not replace it. Incoming requests are bounded, never logged, and contain no credentials.
 
+## Links clicked in Solmu
+
+A send link clicked in a message, on any system, takes the same route: `wa.me/<number>`, `api.whatsapp.com/send?phone=`, `web.whatsapp.com/send?phone=` and `whatsapp://send?phone=`, with or without `text=`. It never goes to the browser or WhatsApp.app. The chat the link was clicked in keeps its draft, and a draft in the target chat wins over the link's text. With no loaded matching chat, the reader stays where they are; after the 30-second inventory wait Solmu says the chat is unavailable. A `whatsapp://send` link in message text is underlined only when it names a number. A `wa.me` link without one, such as a business `wa.me/message/…` link, opens in the browser as before.
+
 ## Mac acceptance checks still needed
 
 - Build/package both native and Beeper bundles; check Swift launcher compilation.
