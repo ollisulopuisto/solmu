@@ -31081,3 +31081,173 @@ mod info_grid_tests {
         );
     }
 }
+
+/// An album is a clean rectangle: every row fills the same width, however
+/// tall the row would be left by the height cap or the window's budget.
+#[cfg(test)]
+mod album_flush_tests {
+    use super::*;
+    use crate::model::Content;
+
+    /// Lays out one album of pictures with these width-over-height ratios in
+    /// a window `height` points tall and returns each tile's rect, in
+    /// reading order. The clock is pinned so no day separator moves rows.
+    fn tiles(aspects: &[f32], from_me: bool, height: f32) -> Vec<egui::Rect> {
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_565_600,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        let mut app = super::tests::app();
+        let chat = SAMPLES[0].id;
+        let at = 1_796_565_600 - 600;
+        let rows = aspects
+            .iter()
+            .enumerate()
+            .map(|(index, ratio)| {
+                let mut attachment = media(
+                    "image/jpeg",
+                    180_000,
+                    Some((ratio * 1000.0).round() as u32),
+                    Some(1000),
+                );
+                attachment.album = Some("flush-album".into());
+                let mut row = message(
+                    chat,
+                    &format!("flush-{index}"),
+                    from_me,
+                    at + index as i64,
+                    Content::Image {
+                        motion: None,
+                        caption: None,
+                        media: attachment,
+                    },
+                );
+                row.thumbnail = Some(sample_thumbnail(index as u32 + 10));
+                row
+            })
+            .collect();
+        app.open_chat = Some(chat.into());
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let frames = |app: &mut App, count: usize| {
+            for _ in 0..count {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1800.0, height),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let ctx = ui.ctx().clone();
+                        app.background_frame(&ctx);
+                        app.frame_ui(ui);
+                    },
+                );
+                output.textures_delta.clear();
+            }
+        };
+        // The pane's width is known from the first frame on; the album
+        // arrives after it, as a live one does, so its width is the pane's.
+        frames(&mut app, 3);
+        app.conversations.entry(chat.into()).or_default().messages = rows;
+        app.scroll_to_bottom = true;
+        frames(&mut app, 8);
+        (0..aspects.len())
+            .map(|index| {
+                ctx.data(|data| {
+                    data.get_temp::<egui::Rect>(crate::ui::conversation::album_tile_id(
+                        chat,
+                        &format!("flush-{index}"),
+                    ))
+                })
+                .unwrap_or_else(|| panic!("tile {index} was not drawn"))
+            })
+            .collect()
+    }
+
+    /// The width an album gets in the 1800 point wide test window: 0.65 of
+    /// the chat pane, under the 560 point cap.
+    const ALBUM_WIDTH: f32 = 540.0;
+
+    /// Groups tiles into rows by their top edge.
+    fn rows(rects: &[egui::Rect]) -> Vec<Vec<egui::Rect>> {
+        let mut rows: Vec<Vec<egui::Rect>> = Vec::new();
+        for rect in rects {
+            match rows.last_mut() {
+                Some(row) if (row[0].top() - rect.top()).abs() < 1.0 => row.push(*rect),
+                _ => rows.push(vec![*rect]),
+            }
+        }
+        rows
+    }
+
+    fn assert_flush(name: &str, aspects: &[f32], from_me: bool, height: f32) {
+        let want = ALBUM_WIDTH;
+        let rects = tiles(aspects, from_me, height);
+        let grouped = rows(&rects);
+        for (index, row) in grouped.iter().enumerate() {
+            let left = row.iter().map(|r| r.left()).fold(f32::MAX, f32::min);
+            let right = row.iter().map(|r| r.right()).fold(f32::MIN, f32::max);
+            assert!(
+                (right - left - want).abs() <= 0.5,
+                "{name}: row {index} is {:.1} wide, the album is {want:.1}: {grouped:?}",
+                right - left
+            );
+            assert!(
+                (left - grouped[0][0].left()).abs() <= 0.5,
+                "{name}: row {index} starts at {left}, not at the album's edge: {grouped:?}"
+            );
+        }
+        for (a, rect) in rects.iter().enumerate() {
+            for other in &rects[a + 1..] {
+                let overlap = rect.shrink(0.01).intersects(other.shrink(0.01));
+                assert!(!overlap, "{name}: tiles overlap: {rect:?} {other:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_first_picture_is_as_wide_as_the_pair_below() {
+        assert_flush("wide then pair", &[1.8, 1.35, 1.35], false, 780.0);
+    }
+
+    #[test]
+    fn a_wide_first_picture_is_as_wide_as_the_pair_below_in_our_bubble() {
+        assert_flush("own wide then pair", &[1.8, 1.35, 1.35], true, 780.0);
+    }
+
+    #[test]
+    fn a_panorama_above_a_picture_fills_the_album_width() {
+        assert_flush("panorama", &[2.5, 1.0], false, 780.0);
+        assert_flush("own panorama", &[2.5, 1.0], true, 780.0);
+    }
+
+    #[test]
+    fn a_pair_of_tall_pictures_fills_the_album_width() {
+        assert_flush("tall pair", &[0.5, 0.5], false, 780.0);
+        assert_flush("own tall pair", &[0.5, 0.5], true, 780.0);
+    }
+
+    #[test]
+    fn mixed_albums_of_four_to_six_pictures_are_rectangles() {
+        for (name, aspects) in [
+            ("four", vec![1.8, 0.75, 1.35, 2.2]),
+            ("five", vec![2.4, 1.0, 0.6, 1.5, 1.8]),
+            ("six", vec![1.8, 1.35, 0.75, 2.5, 1.0, 1.6]),
+        ] {
+            for from_me in [false, true] {
+                assert_flush(name, &aspects, from_me, 780.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_tight_budget_shrinks_rows_but_keeps_them_flush() {
+        assert_flush("tight", &[1.8, 1.35, 1.35], false, 420.0);
+        assert_flush("tight own", &[1.8, 1.35, 1.35], true, 420.0);
+        assert_flush("tight six", &[1.8, 1.35, 0.75, 2.5, 1.0, 1.6], false, 420.0);
+    }
+}
