@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align, Align2, Color32, CornerRadius, Frame, Key, KeyboardShortcut, Layout, Margin, Modifiers,
-    Rect, Sense, Stroke, Vec2, pos2, vec2,
+    Align, Align2, AtomExt as _, Color32, CornerRadius, Frame, Key, KeyboardShortcut, Layout,
+    Margin, Modifiers, Rect, Sense, Stroke, Vec2, pos2, vec2,
 };
 
 use crate::animation;
@@ -1587,10 +1587,10 @@ pub(crate) fn composer_with_capabilities(
             Frame::new()
                 .fill(Color32::TRANSPARENT)
                 .inner_margin(Margin {
-                    left: 8,
-                    right: 8,
+                    left: COMPOSER_MARGIN,
+                    right: COMPOSER_MARGIN,
                     top: 0,
-                    bottom: 8,
+                    bottom: COMPOSER_MARGIN,
                 }),
         )
         .show(ui, |ui| {
@@ -1883,35 +1883,50 @@ pub(crate) fn composer_with_capabilities(
             let line = (line_height + COMPOSER_PADDING)
                 .round()
                 .max(COMPOSER_CONTROL);
-            // The send (or record) circle is smaller than the row by a gap on
-            // each side, so it never touches the field's border, even grown on
-            // hover; the same gap is left to its right.
+            // The space between text buttons (Cancel and Save edit), which the
+            // tool row's icons do not use.
+            let button_gap = ui.spacing().item_spacing.x;
+            // Every tool sits centred in the row, so in the field's rounded
+            // ends an icon's centre is as far from the side as from the
+            // bottom. The row keeps that room before its first hit area and
+            // after its last, and the text starts where the first icon does.
+            let tool_lead = ((line - TOOL_HIT) / 2.0).max(0.0);
+            let text_inset = tool_lead + theme::ICON_BUTTON_PAD / 2.0;
+            // The send circle is smaller than the row by a gap on each side,
+            // so it never touches the field's border, even grown on hover.
+            // Save edit is as wide as its label.
+            let circle = (line - 2.0 * SEND_BUTTON_GAP).max(0.0);
             let button_width = if app.editing.is_some() {
                 let label = crate::i18n::gettext(app.locale, "Save edit");
                 let font = egui::TextStyle::Button.resolve(ui.style());
                 let text_width = ui.painter().layout_no_wrap(label.into_owned(), font, palette.text).size().x;
                 (text_width + 2.0 * ui.spacing().button_padding.x).max(100.0)
-            } else { (line - 2.0 * SEND_BUTTON_GAP).max(0.0) };
+            } else { circle };
+            // Send takes the mic's hit area, the circle centred in it, so
+            // typing the first letter moves nothing; Save edit keeps the same
+            // room around it, so it ends where the circle does.
+            let send_pad = ((TOOL_HIT - circle) / 2.0).max(0.0);
+            let send_slot = button_width + 2.0 * send_pad;
             let view_once = super::view_once::visible(
                 app.editing.is_some(),
                 chat.backend_account.is_some() || chat.backend_origin.is_some(),
                 app.pending_supports_view_once(),
                 app.pending_view_once,
             );
-            let view_once_width = if view_once { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
+            let view_once_width = if view_once { TOOL_HIT + TOOL_GAP } else { 0.0 };
             // Cancel sits beside Save while a sent message is edited.
             let cancel_label = crate::i18n::gettext(app.locale, "Cancel").into_owned();
             let cancel_width = if app.editing.is_some() {
                 let font = egui::TextStyle::Button.resolve(ui.style());
                 let text_width = ui.painter().layout_no_wrap(cancel_label.clone(), font, palette.text).size().x;
-                (text_width + 2.0 * ui.spacing().button_padding.x).max(72.0) + ui.spacing().item_spacing.x
+                (text_width + 2.0 * ui.spacing().button_padding.x).max(72.0) + button_gap
             } else { 0.0 };
             // How many messages wait in this chat shows beside Send whatever
             // the field holds, except while a sent message is edited.
             let scheduled_here = schedule_indicator(app, chat);
             let scheduled_count = scheduled_here.map_or(0, |(_, count)| count);
             let schedule_kind = scheduled_here.filter(|_| app.editing.is_none());
-            let schedule_width = if schedule_kind.is_some() { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
+            let schedule_width = if schedule_kind.is_some() { TOOL_HIT + TOOL_GAP } else { 0.0 };
             // Send options sit against Send and exist only for a message that
             // could be sent: an empty field has nothing to delay. The first
             // character changes that mid-frame, so the frame is laid out
@@ -1919,15 +1934,15 @@ pub(crate) fn composer_with_capabilities(
             let later_visible = app.editing.is_none() && super::send_later::enabled(app);
             ui.ctx().data_mut(|data| data.insert_temp(send_options_shown_id(), later_visible));
             let later_width = if later_visible {
-                super::send_later::width(ui.ctx()) + ui.spacing().item_spacing.x
+                super::send_later::width(ui.ctx()) + TOOL_GAP
             } else { 0.0 };
             // Infrequent actions share one overflow button. While the
             // keyboard dock for reactions is open it is not offered again.
             let more_visible = app.editing.is_none() && !super::message_key_menu::is_open(ui.ctx());
-            let more_width = if more_visible { MORE_EDGE + ui.spacing().item_spacing.x } else { 0.0 };
+            let more_width = if more_visible { TOOL_HIT + TOOL_GAP } else { 0.0 };
             let extras_width = send_extras
                 .as_ref()
-                .map(|extras| extras.width + ui.spacing().item_spacing.x)
+                .map(|extras| extras.width + 2.0 * button_gap - TOOL_GAP)
                 .unwrap_or(0.0);
             let field_margin = ((line - line_height) / 2.0).round().max(0.0);
             // Measure this frame's draft at the text column's width, so the
@@ -1974,16 +1989,19 @@ pub(crate) fn composer_with_capabilities(
                 )
                 .max(0.0);
                 let bottom = (row_height - text_height - top).max(0.0);
+                // The text starts at the content edge the first tool icon
+                // shares, and keeps as much room at the right end.
+                let side = text_inset.round();
                 Frame::new()
                     .fill(Color32::TRANSPARENT)
                     .inner_margin(Margin {
-                        left: 12,
-                        right: 12,
+                        left: side as i8,
+                        right: side as i8,
                         top: 0,
                         bottom: 0,
                     })
                     .show(ui, |ui| {
-                        ui.set_width((field_width - 24.0).max(0.0));
+                        ui.set_width((field_width - 2.0 * side).max(0.0));
                         ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         ui.add_space(top);
@@ -2037,7 +2055,15 @@ pub(crate) fn composer_with_capabilities(
                                     .id(id)
                                     .frame(Frame::NONE)
                                     .margin(Margin::ZERO)
-                                    .hint_text(
+                                    // The placeholder starts a caret's room in, so
+                                    // the caret at the text's start stands before
+                                    // its first letter rather than on it. The
+                                    // layout puts its atom gap after the spacer.
+                                    .hint_text((
+                                        egui::Atom::default().atom_size(vec2(
+                                            (CARET_ROOM - ui.spacing().icon_spacing).max(0.0),
+                                            line_height,
+                                        )),
                                         egui::RichText::new(if app.pending.is_empty() {
                                             crate::i18n::gettext(app.locale, "Type a message")
                                                 .into_owned()
@@ -2047,7 +2073,7 @@ pub(crate) fn composer_with_capabilities(
                                         })
                                         .color(palette.dim)
                                         .font(theme::regular(BODY_SIZE)),
-                                    )
+                                    ))
                                     .font(theme::regular(BODY_SIZE))
                                     .text_color(palette.text)
                                     .desired_rows(1)
@@ -2210,20 +2236,19 @@ pub(crate) fn composer_with_capabilities(
                 vec2(ui.available_width(), line),
                 Layout::left_to_right(Align::Center),
                 |ui| {
-                // The plus sits in the field's rounded left end, centred as
-                // the send button is in the right one.
-                ui.add_space((line / 2.0 - PLUS_EDGE / 2.0).max(0.0));
+                // Every tool is one hit area apart from the next, and the
+                // first icon starts at the text's left edge.
+                ui.spacing_mut().item_spacing.x = TOOL_GAP;
+                ui.add_space(tool_lead);
                 if app.editing.is_none() {
                     if draft_button_visible(app, &chat.id) {
-                        // The icon keeps its own inset from the pill's end.
-                        ui.add_space(DRAFT_ICON_INSET);
                         last_line(ui, line, |ui| draft_button(app, ui, &chat.id));
                     }
                     if attachments {
                     let tools = last_line(ui, line, |ui| theme::icon_button(
                         ui,
                         Icon::Paperclip,
-                        22.0,
+                        TOOL_ICON,
                         if app.composer_tools_open {
                             palette.accent
                         } else {
@@ -2234,13 +2259,11 @@ pub(crate) fn composer_with_capabilities(
                     ))
                     .tab_stop(Stop::Attach);
                     composer_tools_menu(app, chat, &tools);
-                    // Plus and emoji sit close together, as a pair.
-                    ui.add_space(COMPOSER_PAIR_GAP - ui.spacing().item_spacing.x);
                     }
                     let smile = last_line(ui, line, |ui| theme::icon_button(
                         ui,
                         Icon::Smile,
-                        22.0,
+                        TOOL_ICON,
                         if app.picker.is_some() {
                             palette.accent
                         } else {
@@ -2257,9 +2280,10 @@ pub(crate) fn composer_with_capabilities(
                         app.actions.push(Action::TogglePicker(PickerTab::Emoji));
                     }
                 }
-                // Send and its companions close the row, flush with its end.
-                let right_width = button_width
-                    + SEND_BUTTON_GAP
+                // Send and its companions close the row, the last one as far
+                // from the row's end as the first tool is from its start.
+                let right_width = send_slot
+                    + tool_lead
                     + view_once_width
                     + cancel_width
                     + schedule_width
@@ -2271,7 +2295,7 @@ pub(crate) fn composer_with_capabilities(
                     let more = last_line(ui, line, |ui| theme::icon_button(
                         ui,
                         Icon::Ellipsis,
-                        22.0,
+                        TOOL_ICON,
                         palette.secondary,
                         palette.text,
                         &crate::i18n::gettext(app.locale, "More actions"),
@@ -2280,7 +2304,14 @@ pub(crate) fn composer_with_capabilities(
                     composer_more_menu(app, chat, &more);
                 }
                 if let Some(extras) = send_extras.as_mut() {
-                    last_line(ui, line, |ui| (extras.render)(app, ui));
+                    // The extras are not tool icons: they keep the ordinary
+                    // spacing around and inside them.
+                    ui.add_space(button_gap - TOOL_GAP);
+                    last_line(ui, line, |ui| {
+                        ui.spacing_mut().item_spacing.x = button_gap;
+                        (extras.render)(app, ui)
+                    });
+                    ui.add_space(button_gap - TOOL_GAP);
                 }
                 if view_once
                     && last_line(ui, line, |ui| view_once_button(app, ui))
@@ -2297,22 +2328,33 @@ pub(crate) fn composer_with_capabilities(
                     app.actions.push(Action::ShowDialog(Dialog::ScheduledList));
                 }
                 if app.editing.is_none() {
-                    match last_line(ui, line, |ui| super::send_later::button(app, ui, chat, schedule_key, scheduled_count)) {
+                    // Hidden Send options take no room: an empty band there
+                    // still cost a gap the row's width did not count, which
+                    // pushed an empty composer past the window's right edge.
+                    // The call still runs, so it can close its menu.
+                    let pick = if later_visible {
+                        last_line(ui, line, |ui| super::send_later::button(app, ui, chat, schedule_key, scheduled_count))
+                    } else {
+                        super::send_later::button(app, ui, chat, schedule_key, scheduled_count)
+                    };
+                    match pick {
                         super::send_later::Pick::SendNow => send_click = true,
                         super::send_later::Pick::SaveDraft => save_composer_draft(app, &chat.id),
                         super::send_later::Pick::Nothing => {}
                     }
-                } else if last_line(ui, line, |ui| {
-                    ui.add_sized(
-                        vec2(cancel_width - ui.spacing().item_spacing.x, line - 2.0 * SEND_BUTTON_GAP),
-                        egui::Button::new(cancel_label.as_str()),
-                    )
-                })
-                .tab_stop(Stop::CancelEdit)
-                .clicked()
-                {
-                    app.actions.push(Action::CancelEdit);
-                    app.focus_composer = true;
+                } else {
+                    let cancel = last_line(ui, line, |ui| {
+                        ui.add_sized(
+                            vec2(cancel_width - button_gap, line - 2.0 * SEND_BUTTON_GAP),
+                            egui::Button::new(cancel_label.as_str()),
+                        )
+                    })
+                    .tab_stop(Stop::CancelEdit);
+                    ui.add_space(button_gap - TOOL_GAP);
+                    if cancel.clicked() {
+                        app.actions.push(Action::CancelEdit);
+                        app.focus_composer = true;
+                    }
                 }
                 let ready = !app.composer.trim().is_empty()
                     || !app.pending.is_empty()
@@ -2323,25 +2365,25 @@ pub(crate) fn composer_with_capabilities(
                     (palette.surface, palette.surface_hover, palette.dim)
                 };
                 last_line(ui, line, |ui| {
-                    // The gap after the circle is the only space in this group.
+                    // The room after the button is the only space in this group.
                     ui.spacing_mut().item_spacing.x = 0.0;
                     if !ready && app.editing.is_none() && attachments {
-                        // An empty composer changes the send button to record.
-                        if theme::circle_button(
+                        // An empty composer changes the send button to record:
+                        // an icon like the row's others, in the same hit area.
+                        let record = theme::icon_button(
                             ui,
                             Icon::Mic,
-                            button_width,
-                            fill,
-                            hover,
+                            TOOL_ICON,
                             palette.secondary,
+                            palette.text,
                             "Record a voice message",
-                        )
-                        .tab_stop(Stop::Send)
-                        .clicked()
-                        {
+                        );
+                        theme::focus_outline(ui, record.id, record.rect, record.rect.width() / 2.0);
+                        if record.tab_stop(Stop::Send).clicked() {
                             app.actions.push(Action::StartRecording);
                         }
                     } else {
+                        ui.add_space(send_pad);
                         let icon_kind = if app.editing.is_some() {
                             Icon::Check
                         } else {
@@ -2365,15 +2407,21 @@ pub(crate) fn composer_with_capabilities(
                         {
                             super::send_later::open(ui.ctx(), app, chat);
                         }
+                        ui.add_space(send_pad);
                     }
-                    ui.add_space(SEND_BUTTON_GAP);
+                    ui.add_space(tool_lead);
                 });
                 },
             );
             ui.ctx().data_mut(|data| data.insert_temp(composer_tools_id(), tools_row.response.rect));
             });
             });
-            theme::focus_outline(ui, id, pill.response.rect, f32::from(COMPOSER_RADIUS));
+            // Keyboard focus rings the whole field in the app's focus
+            // colour. Focus from the pointer or a shortcut leaves the field
+            // its neutral border; the caret shows where typing goes.
+            if ui.ctx().data(|data| data.get_temp::<bool>(theme::keyboard_focus_id()).unwrap_or(false)) {
+                theme::focus_outline(ui, id, pill.response.rect, f32::from(COMPOSER_RADIUS));
+            }
             ui.ctx()
                 .data_mut(|data| data.insert_temp(composer_pill_id(), pill.response.rect));
             if (send_key || send_click)
@@ -2442,27 +2490,38 @@ fn send_options_shown_id() -> egui::Id {
     egui::Id::new("composer-send-options-shown")
 }
 
-/// Corner radius of the composer's rounded field.
-const COMPOSER_RADIUS: u8 = 24;
+/// Space between the composer's rounded field and the window at the left,
+/// the right and the bottom. Its top meets the message list.
+pub(crate) const COMPOSER_MARGIN: i8 = 16;
+/// Corner radius of the composer's rounded field: the message bubbles', so
+/// the field reads as one of them rather than a pill.
+pub(crate) const COMPOSER_RADIUS: u8 = widgets::BUBBLE_RADIUS;
+/// The size of every icon in the composer's tool row.
+const TOOL_ICON: f32 = 22.0;
+/// The hit area of every icon control in the tool row: its icon and
+/// `icon_button`'s padding. Send and the mic take one too, as do the
+/// view-once, schedule and Drafts marks.
+const TOOL_HIT: f32 = TOOL_ICON + theme::ICON_BUTTON_PAD;
+/// Space between neighbouring hit areas in the tool row: they meet without
+/// sharing a point, so every pair of neighbouring icons stands
+/// `ICON_BUTTON_PAD` apart.
+const TOOL_GAP: f32 = 0.0;
+/// How far the placeholder starts after the caret at the text's start, so
+/// the two-point caret stands before its first letter.
+const CARET_ROOM: f32 = 4.0;
 /// Padding around the text of a one-line composer row. The row, and the send
 /// and record button, are one text line plus this; the controls are centred
 /// on it.
 const COMPOSER_PADDING: f32 = 14.0;
-/// Height of the plus and emoji buttons: a row is never shorter, or they
-/// would stretch it and pull the text off its centre.
+/// The least height of a composer row: a tool's hit area and a little room,
+/// so the tools never stretch it and pull the text off its centre.
 const COMPOSER_CONTROL: f32 = 36.0;
 /// Space between the composer's rounded field and the buttons at its ends.
 const COMPOSER_INSET: i8 = 2;
 /// Gap between the send circle and the field's inner edge at the top, bottom
-/// and right, beyond `COMPOSER_INSET`. The circle is the row's height minus
-/// twice this, centred on the row's centre line.
+/// and right, beyond `COMPOSER_INSET`. The circle, and the edit buttons, are
+/// the row's height minus twice this, centred on the row's centre line.
 const SEND_BUTTON_GAP: f32 = 3.0;
-/// Space between the plus and emoji buttons' hit areas. Each area pads its
-/// 22-point icon by six points a side, so this leaves eight between the
-/// icons, a pair.
-const COMPOSER_PAIR_GAP: f32 = -4.0;
-/// Width of the plus button: its 22-point icon and `icon_button`'s padding.
-const PLUS_EDGE: f32 = 34.0;
 
 /// Where the composer's text was painted in the frame's last pass, for
 /// layout tests.
@@ -2504,24 +2563,28 @@ fn last_line<R>(ui: &mut egui::Ui, line: f32, add: impl FnOnce(&mut egui::Ui) ->
 
 /// The rounded field that holds the composer's controls, or the recorder.
 fn composer_pill(palette: &Palette) -> Frame {
-    // Glass over a vibrant conversation, as the header's.
+    // Glass over a vibrant conversation, as the header's. Either way a thin
+    // neutral edge, as Slack's field has, never the accent.
     let (fill, edge) = if palette.vibrant() {
         (palette.glass(), palette.glass_edge())
     } else {
-        (palette.bubble_in, Stroke::NONE)
+        (palette.bubble_in, Stroke::new(1.0, palette.outline))
     };
     Frame::new()
         .fill(fill)
         .stroke(edge)
         .corner_radius(CornerRadius::same(COMPOSER_RADIUS))
         // The end buttons are inset by as much at the sides as above and
-        // below, so they sit evenly in the rounded ends.
-        .inner_margin(Margin {
-            left: COMPOSER_INSET,
-            right: COMPOSER_INSET,
-            top: COMPOSER_INSET,
-            bottom: COMPOSER_INSET,
-        })
+        // below, so they sit evenly in the rounded ends. A frame's stroke
+        // adds to its margin, so the edge comes out of the inset: the
+        // content sits as far in with an edge as without one.
+        .inner_margin(Margin::same(edge_inset(edge)))
+}
+
+/// The field's inner margin once its edge, which a frame adds to its margin,
+/// is taken out of `COMPOSER_INSET`.
+fn edge_inset(edge: Stroke) -> i8 {
+    (f32::from(COMPOSER_INSET) - edge.width).round().max(0.0) as i8
 }
 
 /// The plus menu beside the composer: send files, documents or a location,
@@ -2687,9 +2750,6 @@ fn draft_button_visible(app: &App, chat: &str) -> bool {
         .is_some_and(|s| s.shelf_open || !s.visible_shelf().is_empty())
 }
 
-/// Width of the overflow button: its 22-point icon and `icon_button`'s padding.
-const MORE_EDGE: f32 = 22.0 + theme::ICON_BUTTON_PAD;
-
 fn more_pending_id() -> egui::Id {
     egui::Id::new("composer-more-pending")
 }
@@ -2809,8 +2869,6 @@ pub(crate) fn draft_button_id(chat: &str) -> egui::Id {
 pub(crate) fn draft_row_id(chat: &str, draft: u64) -> egui::Id {
     egui::Id::new(("composer-drafts-row", chat, draft))
 }
-/// Room between the pill's rounded end and the Drafts icon.
-const DRAFT_ICON_INSET: f32 = 4.0;
 fn draft_button(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     let palette = app.conversation_palette();
     let open = app.draft_states.get(chat).is_some_and(|s| s.shelf_open);
@@ -2829,23 +2887,16 @@ fn draft_button(app: &mut App, ui: &mut egui::Ui, chat: &str) {
             } else {
                 palette.secondary
             };
-            // The count's room is reserved only when a count is drawn;
-            // without one the button ends with its icon.
-            let width = if count > 0 { 42.0 } else { 24.0 };
-            let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
-            theme::paint_icon(
-                ui,
-                Icon::Copy,
-                Rect::from_center_size(rect.left_center() + vec2(13.0, 0.0), vec2(22.0, 22.0)),
-                22.0,
-                color,
-            );
+            // One tool's hit area, its icon at the tools' size; the count
+            // sits small at the icon's lower right, as the schedule mark's.
+            let (rect, response) = ui.allocate_exact_size(Vec2::splat(TOOL_HIT), Sense::click());
+            theme::paint_icon(ui, Icon::Copy, rect, TOOL_ICON, color);
             if count > 0 {
                 ui.painter().text(
-                    rect.right_center() - vec2(3.0, 0.0),
-                    Align2::RIGHT_CENTER,
+                    rect.right_bottom() - vec2(4.0, 5.0),
+                    Align2::RIGHT_BOTTOM,
                     count.to_string(),
-                    theme::regular(11.0),
+                    theme::semibold(10.5),
                     color,
                 );
             }
@@ -21968,9 +22019,9 @@ fn schedule_button(app: &App, ui: &mut egui::Ui, recurring: bool, count: usize) 
     } else {
         "A message is scheduled in this chat"
     };
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(COMPOSER_CONTROL), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(TOOL_HIT), Sense::click());
     theme::reveal_focus(&response);
-    theme::focus_outline(ui, response.id, rect, COMPOSER_CONTROL / 2.0);
+    theme::focus_outline(ui, response.id, rect, TOOL_HIT / 2.0);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });
@@ -21982,13 +22033,13 @@ fn schedule_button(app: &App, ui: &mut egui::Ui, recurring: bool, count: usize) 
             Color32::TRANSPARENT
         };
         ui.painter()
-            .circle_filled(rect.center(), COMPOSER_CONTROL / 2.0, fill);
+            .circle_filled(rect.center(), TOOL_HIT / 2.0, fill);
         let icon = if recurring {
             Icon::Refresh
         } else {
             Icon::Clock
         };
-        theme::paint_icon(ui, icon, rect, 24.0, palette.secondary);
+        theme::paint_icon(ui, icon, rect, TOOL_ICON, palette.secondary);
         // How many are waiting, small at the icon's lower right.
         ui.painter().text(
             rect.right_bottom() - vec2(4.0, 5.0),
@@ -22009,9 +22060,9 @@ fn schedule_button(app: &App, ui: &mut egui::Ui, recurring: bool, count: usize) 
 fn view_once_button(app: &App, ui: &mut egui::Ui) -> egui::Response {
     let palette = app.conversation_palette();
     let selected = app.pending_view_once;
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(COMPOSER_CONTROL), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(TOOL_HIT), Sense::click());
     theme::reveal_focus(&response);
-    theme::focus_outline(ui, response.id, rect, COMPOSER_CONTROL / 2.0);
+    theme::focus_outline(ui, response.id, rect, TOOL_HIT / 2.0);
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::Checkbox,
@@ -22034,13 +22085,13 @@ fn view_once_button(app: &App, ui: &mut egui::Ui) -> egui::Response {
             Color32::TRANSPARENT
         };
         ui.painter()
-            .circle_filled(rect.center(), COMPOSER_CONTROL / 2.0, fill);
+            .circle_filled(rect.center(), TOOL_HIT / 2.0, fill);
         let color = if selected {
             palette.on_accent
         } else {
             palette.secondary
         };
-        theme::paint_icon(ui, Icon::ViewOnce, rect, 24.0, color);
+        theme::paint_icon(ui, Icon::ViewOnce, rect, TOOL_ICON, color);
     }
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
