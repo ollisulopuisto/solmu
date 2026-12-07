@@ -39,8 +39,12 @@ pub fn previous(path: &Path) -> PathBuf {
 ///
 /// When the file is there but cannot be moved.
 pub fn rotate(path: &Path) -> std::io::Result<bool> {
-    let _ = path;
-    Ok(false)
+    // A rename replaces the older previous file in one step, on Windows too.
+    match std::fs::rename(path, previous(path)) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// How a run ended, as its log says.
@@ -59,8 +63,28 @@ pub enum Ending {
 
 /// How the run that wrote `log` ended.
 pub fn ending(log: &str) -> Ending {
-    let _ = log;
-    Ending::Unknown
+    // A background thread may still log after main's exit line, so the last
+    // exit line counts, wherever it is.
+    log.lines()
+        .rev()
+        .filter_map(message)
+        .find_map(|message| {
+            if message == CLEAN_EXIT {
+                Some(Ending::Clean)
+            } else if message.starts_with(ERROR_EXIT) {
+                Some(Ending::Error)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(Ending::NotClean)
+}
+
+/// The message of a logger line, `[time LEVEL target] message`.
+fn message(line: &str) -> Option<&str> {
+    line.strip_prefix('[')?
+        .split_once("] ")
+        .map(|(_, message)| message)
 }
 
 /// Which run a log is: its start time and version, from its first line.
@@ -74,8 +98,15 @@ pub struct RunName {
 
 /// The run named by `log`'s first line, the logger's start line.
 pub fn run_name(log: &str) -> Option<RunName> {
-    let _ = log;
-    None
+    let line = log.lines().next()?;
+    let started = line.strip_prefix('[')?.split_once(' ')?.0;
+    let mut words = message(line)?.strip_prefix("Starting ")?.split(' ');
+    let _app = words.next()?;
+    let version = words.next().filter(|version| !version.is_empty())?;
+    Some(RunName {
+        started: started.to_owned(),
+        version: version.to_owned(),
+    })
 }
 
 /// What the start found out about the previous run.
@@ -93,12 +124,35 @@ impl Previous {
     /// Whether the previous run ended by itself without an error. The verdict
     /// is logged as a warning otherwise.
     pub fn clean(&self) -> bool {
-        false
+        self.ending == Ending::Clean && !self.panicked
     }
 
     /// The one line the new log says about the previous run.
     pub fn line(&self) -> String {
-        String::new()
+        let run = match &self.name {
+            Some(name) => format!(
+                "previous run (started {}, Solmu {})",
+                name.started, name.version
+            ),
+            None => "previous run".to_owned(),
+        };
+        let verdict = match (self.ending, self.panicked) {
+            (Ending::Unknown, false) => "no log of it was found, so how it ended is unknown",
+            (Ending::Unknown, true) => {
+                "no log of it was found; it panicked, see panic.previous.log"
+            }
+            (Ending::Clean, false) => "ended cleanly",
+            (Ending::Clean, true) => "ended cleanly, but a thread panicked, see panic.previous.log",
+            (Ending::Error, false) => "ended by itself after an error",
+            (Ending::Error, true) => {
+                "ended by itself after an error; a thread panicked, see panic.previous.log"
+            }
+            (Ending::NotClean, true) => "did not end cleanly; it panicked, see panic.previous.log",
+            (Ending::NotClean, false) => {
+                "did not end cleanly and recorded no panic, so it was killed or crashed"
+            }
+        };
+        format!("{run}: {verdict}")
     }
 }
 
@@ -115,15 +169,37 @@ pub struct Startup {
 /// run's `log` and `panic_log` as their [`previous`] files and reads how that
 /// run ended.
 pub fn start(log: &Path, panic_log: &Path) -> Startup {
-    let _ = (log, panic_log);
-    Startup {
-        previous: Previous {
-            ending: Ending::Unknown,
-            name: None,
-            panicked: false,
-        },
-        problems: Vec::new(),
-    }
+    let mut problems = Vec::new();
+    let mut keep = |path: &Path| {
+        rotate(path).unwrap_or_else(|error| {
+            problems.push(format!(
+                "could not keep {} as {}: {error}",
+                file_name(path),
+                file_name(&previous(path))
+            ));
+            false
+        })
+    };
+    let kept_log = keep(log);
+    let panicked = keep(panic_log);
+    // Only a log moved just now is the previous run's; an older previous log
+    // left behind belongs to some run before it.
+    let text = kept_log
+        .then(|| std::fs::read(previous(log)).ok())
+        .flatten()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let previous = Previous {
+        ending: text.as_deref().map_or(Ending::Unknown, ending),
+        name: text.as_deref().and_then(run_name),
+        panicked,
+    };
+    Startup { previous, problems }
+}
+
+/// A file's name, for a log line that must not carry the user's home path.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]
