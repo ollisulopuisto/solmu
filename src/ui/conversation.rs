@@ -22102,7 +22102,7 @@ fn pending_strip(app: &mut App, ui: &mut egui::Ui) {
 /// one-time schedules, `Some((true, n))` when a repeating series is among the
 /// `n` pending.
 /// Asks for the queue once so the icon is right after a restart.
-fn schedule_indicator(app: &mut App, chat: &Chat) -> Option<(bool, usize)> {
+pub(crate) fn schedule_indicator(app: &mut App, chat: &Chat) -> Option<(bool, usize)> {
     use crate::scheduler::State;
     if app.scheduled_messages.is_none() {
         if !app.scheduled_requested && !app.settings.scheduler_url.is_empty() {

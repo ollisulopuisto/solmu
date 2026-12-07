@@ -6968,6 +6968,7 @@ impl App {
             Event::ScheduledList(items) => {
                 self.scheduled_messages = Some(items);
             }
+            Event::ScheduledListFailed { .. } => {}
             Event::ScheduledAccepted => {
                 // Never clear a draft edited or moved to another chat while awaiting the ack.
                 if let Some(draft) = self.scheduling_draft.take()
@@ -19959,6 +19960,123 @@ mod tests {
         );
         assert!(commands.try_recv().is_err());
         assert!(!app.new_contact_pending);
+    }
+
+    /// Fixes the clock at `now` (Unix seconds) for this thread.
+    fn schedule_clock(now: i64) -> crate::util::fixed_clock::Guard {
+        crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        })
+    }
+
+    /// Draws the composer's schedule mark for `chat` once, runs what it asked
+    /// for, and returns the mark and how many queue requests went out.
+    fn schedule_mark(
+        app: &mut App,
+        chat: &Chat,
+        commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>,
+    ) -> (Option<(bool, usize)>, usize) {
+        let ctx = egui::Context::default();
+        let mark = crate::ui::conversation::schedule_indicator(app, chat);
+        for action in std::mem::take(&mut app.actions) {
+            app.apply(action, &ctx);
+        }
+        let lists = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter(|command| matches!(command, Command::ListScheduled { quiet: true, .. }))
+            .count();
+        (mark, lists)
+    }
+
+    fn scheduled_in(chat: &Chat) -> crate::scheduler::ScheduledMessage {
+        crate::scheduler::ScheduledMessage::new(
+            "synthetic-schedule".into(),
+            "account".into(),
+            chat.id.clone(),
+            "Synthetic scheduled text".into(),
+            None,
+            9_999_999_999,
+            1,
+        )
+    }
+
+    /// A quiet queue request that fails is asked again after a backoff that
+    /// doubles, and the composer's mark appears once a later one succeeds
+    /// (#701).
+    #[test]
+    fn a_failed_quiet_queue_request_is_retried_after_a_backoff() {
+        let mut app = app();
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        app.settings.scheduler_url = "http://127.0.0.1:9".into();
+        let chat = Chat::new("schedule-retry".into(), "Synthetic".into());
+        let start = 2_000_000_000;
+        let _clock = schedule_clock(start);
+        assert_eq!(schedule_mark(&mut app, &chat, &mut commands), (None, 1));
+        assert_eq!(schedule_mark(&mut app, &chat, &mut commands), (None, 0));
+        events
+            .send(Event::ScheduledListFailed { quiet: true })
+            .unwrap();
+        app.handle_events();
+        assert!(app.toasts.is_empty(), "a quiet failure shows no toast");
+        // Not at once: the first retry waits about 30 s.
+        assert_eq!(schedule_mark(&mut app, &chat, &mut commands), (None, 0));
+        let _clock = schedule_clock(start + 29);
+        assert_eq!(schedule_mark(&mut app, &chat, &mut commands), (None, 0));
+        let _clock = schedule_clock(start + 30);
+        assert_eq!(schedule_mark(&mut app, &chat, &mut commands), (None, 1));
+        assert_eq!(schedule_mark(&mut app, &chat, &mut commands), (None, 0));
+        // A second failure waits twice as long.
+        events
+            .send(Event::ScheduledListFailed { quiet: true })
+            .unwrap();
+        app.handle_events();
+        let _clock = schedule_clock(start + 30 + 59);
+        assert_eq!(schedule_mark(&mut app, &chat, &mut commands), (None, 0));
+        let _clock = schedule_clock(start + 30 + 60);
+        assert_eq!(schedule_mark(&mut app, &chat, &mut commands), (None, 1));
+        events
+            .send(Event::ScheduledList(vec![scheduled_in(&chat)]))
+            .unwrap();
+        app.handle_events();
+        assert_eq!(
+            schedule_mark(&mut app, &chat, &mut commands),
+            (Some((false, 1)), 0)
+        );
+    }
+
+    /// The owner's case in #701: the queue was listed, a message was then
+    /// scheduled, and the re-list after the scheduler accepted it failed. The
+    /// mark still appears once a later request succeeds.
+    #[test]
+    fn a_failed_relist_after_scheduling_is_retried_until_the_mark_shows() {
+        let mut app = app();
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        app.settings.scheduler_url = "http://127.0.0.1:9".into();
+        let chat = Chat::new("schedule-relist".into(), "Synthetic".into());
+        let start = 2_000_000_000;
+        let _clock = schedule_clock(start);
+        assert_eq!(schedule_mark(&mut app, &chat, &mut commands), (None, 1));
+        events.send(Event::ScheduledList(Vec::new())).unwrap();
+        events.send(Event::ScheduledAccepted).unwrap();
+        app.handle_events();
+        assert_eq!(schedule_mark(&mut app, &chat, &mut commands), (None, 1));
+        events
+            .send(Event::ScheduledListFailed { quiet: true })
+            .unwrap();
+        app.handle_events();
+        let _clock = schedule_clock(start + 30);
+        assert_eq!(schedule_mark(&mut app, &chat, &mut commands), (None, 1));
+        events
+            .send(Event::ScheduledList(vec![scheduled_in(&chat)]))
+            .unwrap();
+        app.handle_events();
+        assert_eq!(
+            schedule_mark(&mut app, &chat, &mut commands),
+            (Some((false, 1)), 0)
+        );
     }
 
     /// Cancelled lookup completions cannot disturb a newer dialog.

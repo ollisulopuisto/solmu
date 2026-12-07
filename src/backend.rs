@@ -1588,6 +1588,10 @@ pub enum Event {
     /// The companion scheduler's queue, after `Command::ListScheduled` or a
     /// `ScheduledAction` (which always re-lists so the UI stays current).
     ScheduledList(Vec<crate::scheduler::ScheduledMessage>),
+    /// `Command::ListScheduled` failed; `quiet` repeats the request's flag.
+    ScheduledListFailed {
+        quiet: bool,
+    },
     /// The scheduler accepted the message; the UI clears the composer.
     ScheduledAccepted,
     /// Scheduling failed; preserve the draft and allow a deliberate retry.
