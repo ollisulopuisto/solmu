@@ -24260,6 +24260,7 @@ mod tests {
             let reply = rows.iter().find(|row| row.id == reply_id).unwrap();
             let source = reply.quoted.as_ref().unwrap().id.clone();
             let own = reply.from_me;
+            let source_own = rows.iter().find(|row| row.id == source).unwrap().from_me;
             let rect = |id: &str, key: &str| {
                 ctx.data(|d| {
                     d.get_temp::<egui::Rect>(
@@ -24269,7 +24270,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{id} {key} is drawn"))
             };
             let reply_stub = crate::ui::reply_tail::reply_stub(rect(reply_id, "rect"), own);
-            let source_stub = crate::ui::reply_tail::source_stub(rect(&source, "rect"));
+            let source_stub = crate::ui::reply_tail::source_stub(rect(&source, "rect"), source_own);
             let ends: Vec<egui::Pos2> = reply_stub
                 .dots
                 .iter()
@@ -24436,8 +24437,16 @@ mod tests {
                 );
                 let reply_stub =
                     crate::ui::reply_tail::reply_stub(rect(&reply_id, "rect").unwrap(), own);
-                let source_stub =
-                    crate::ui::reply_tail::source_stub(rect(&source_id, "rect").unwrap());
+                let source_own = app.conversations[&chat]
+                    .messages
+                    .iter()
+                    .find(|row| row.id == source_id)
+                    .unwrap()
+                    .from_me;
+                let source_stub = crate::ui::reply_tail::source_stub(
+                    rect(&source_id, "rect").unwrap(),
+                    source_own,
+                );
                 let (solids, _) = stub_parts(&shapes);
                 for start in [reply_stub.solid[0], source_stub.solid[0]] {
                     assert!(
@@ -24743,17 +24752,15 @@ mod tests {
                 .expect("a reply with its source in view");
             let source_rect = rect(&source, "rect").unwrap();
             let chain = rect(&reply, "quote").unwrap();
-            let stub_y = crate::ui::reply_tail::source_stub(source_rect).solid[0].y;
-            let beside_parent = |glyphs: &[egui::Pos2]| {
-                glyphs
-                    .iter()
-                    .filter(|g| {
-                        g.x > source_rect.right()
-                            && g.x < source_rect.right() + 40.0
-                            && (g.y - stub_y).abs() < 6.0
-                    })
-                    .count()
-            };
+            let source_own = app.conversations[&chat]
+                .messages
+                .iter()
+                .find(|row| row.id == source)
+                .unwrap()
+                .from_me;
+            let icon_at = crate::ui::reply_tail::parent_icon_centre(source_rect, source_own);
+            let beside_parent =
+                |glyphs: &[egui::Pos2]| glyphs.iter().filter(|g| g.distance(icon_at) < 6.0).count();
             let resting = frame_sized(&mut app, &ctx, 1600.0, Vec::new());
             assert_eq!(
                 beside_parent(&chain_glyphs(&resting)),
@@ -24795,10 +24802,7 @@ mod tests {
             );
             // The icon is a target: the pointer moves from the reply's chain
             // onto it and a click opens the thread.
-            let icon = *glyphs
-                .iter()
-                .find(|g| g.x > source_rect.right() && g.x < source_rect.right() + 40.0)
-                .unwrap();
+            let icon = *glyphs.iter().find(|g| g.distance(icon_at) < 6.0).unwrap();
             frame_sized(
                 &mut app,
                 &ctx,
@@ -25136,13 +25140,19 @@ mod tests {
                     "the line is solid from the reply's bubble: {what}"
                 );
                 let source_body = t.rect(&t.source, "rect");
-                let stub_y = crate::ui::reply_tail::source_stub(source_body).solid[0].y;
+                let source_own = is_own(&t, &t.source);
+                let stub_y = crate::ui::reply_tail::source_stub(source_body, source_own).solid[0].y;
+                let edge = if source_own {
+                    source_body.left()
+                } else {
+                    source_body.right()
+                };
                 assert!(
-                    solid_at(&added, egui::pos2(source_body.right(), stub_y)),
+                    solid_at(&added, egui::pos2(edge, stub_y)),
                     "and from the source's bubble: {what}"
                 );
                 let reply_stub = crate::ui::reply_tail::reply_stub(body, own);
-                let source_stub = crate::ui::reply_tail::source_stub(source_body);
+                let source_stub = crate::ui::reply_tail::source_stub(source_body, source_own);
                 let (_, dots) = stub_parts(&shapes);
                 assert!(
                     !dots.iter().any(|dot| reply_stub
@@ -25195,17 +25205,24 @@ mod tests {
                             !added.is_empty(),
                             "hovering the parent's stub draws a line: {what}"
                         );
+                        let tail_x = crate::ui::reply_tail::tail_tip(body, own)
+                            .x
+                            .clamp(24.0, width - 24.0);
                         assert!(
-                            added.iter().any(|(p, _)| p
-                                .iter()
-                                .any(|q| (q.x - chain.center().x).abs() < 1.5
-                                    && (q.y - chain.top()).abs() < 1.5)),
-                            "the line reaches the reply's chain icon: {what}"
+                            lands_on(&added, tail_x, body.top()),
+                            "the line lands on the reply's tail: {what}"
                         );
                         assert_clear_of(&added, &t.others(&[&t.reply, &t.source]), &what);
-                        let stub_y = crate::ui::reply_tail::source_stub(source_body).solid[0].y;
+                        let source_own = is_own(&t, &t.source);
+                        let stub_y =
+                            crate::ui::reply_tail::source_stub(source_body, source_own).solid[0].y;
+                        let edge = if source_own {
+                            source_body.left()
+                        } else {
+                            source_body.right()
+                        };
                         assert!(
-                            solid_at(&added, egui::pos2(source_body.right(), stub_y)),
+                            solid_at(&added, egui::pos2(edge, stub_y)),
                             "the line is solid at the parent: {what}"
                         );
                         // The reply's end is not left hanging above its bubble:
@@ -25235,6 +25252,271 @@ mod tests {
             failures.len(),
             failures.join("\n")
         );
+    }
+
+    /// The long vertical pieces of a drawn line (the column it runs down),
+    /// leaving out the short pieces beside the chain icons and the corners.
+    fn columns(pieces: &[Piece]) -> Vec<[egui::Pos2; 2]> {
+        pieces
+            .iter()
+            .filter(|(p, alpha)| {
+                (p[0].x - p[1].x).abs() < 0.01 && p[0].distance(p[1]) > 12.0 && *alpha == 255
+            })
+            .map(|(p, _)| *p)
+            .collect()
+    }
+
+    /// Whether the line comes down the vertical at `x` onto the tail's top
+    /// edge `top`: a piece of it at that x whose lower end is there, or a
+    /// corner's rounding (4 pt) short of it when the line turns to the tip.
+    fn lands_on(pieces: &[Piece], x: f32, top: f32) -> bool {
+        pieces.iter().any(|(p, _)| {
+            (p[0].x - x).abs() < 1.5
+                && (p[1].x - x).abs() < 1.5
+                && (p[0].y.max(p[1].y) - top).abs() <= 5.0
+                && p[0].y.min(p[1].y) < top - 3.0
+        })
+    }
+
+    /// Whether the message `id` is the user's own.
+    fn is_own(t: &Linked, id: &str) -> bool {
+        t.app.conversations[&t.chat]
+            .messages
+            .iter()
+            .find(|m| m.id == id)
+            .unwrap()
+            .from_me
+    }
+
+    /// Every pairing of a reply and its source the quotes scene offers, in
+    /// both window widths, with the source on either side.
+    fn every_linked(mut check: impl FnMut(&mut Linked, String, f32)) {
+        let mut checked = 0;
+        for own in [false, true] {
+            for (separated, flip) in [(true, false), (false, false), (true, true), (false, true)] {
+                for (width, nth) in [1180.0, 700.0]
+                    .into_iter()
+                    .flat_map(|w| (0..4).map(move |n| (w, n)))
+                {
+                    let Some(mut t) = Linked::new(own, separated, width, nth) else {
+                        continue;
+                    };
+                    if flip {
+                        t.flip_source();
+                    }
+                    checked += 1;
+                    let what = format!(
+                        "source {} of {} (reply own: {own}, separated: {separated}, flipped: {flip}, width {width}, #{nth})",
+                        t.source, t.reply
+                    );
+                    check(&mut t, what, width);
+                }
+            }
+        }
+        assert!(
+            checked > 0,
+            "the demo has replies with their source in view"
+        );
+    }
+
+    /// The owner's report: an own parent with an incoming reply drew its
+    /// line down a column a few points from the window's edge, where it
+    /// could hardly be seen. The vertical part of any drawn line stays at
+    /// least 24 pt inside the window, whichever sides the bubbles are on.
+    #[test]
+    fn the_vertical_part_of_a_hover_line_stays_clear_of_the_window_edge() {
+        let _clock = connector_clock();
+        let mut failures: Vec<String> = Vec::new();
+        every_linked(|t, what, width| {
+            let chain = t.rect(&t.reply, "quote");
+            let (added, _) = t.hover(chain.center());
+            if added.is_empty() {
+                failures.push(format!("no line is drawn: {what}"));
+                return;
+            }
+            for [a, _] in columns(&added) {
+                if a.x < 24.0 || a.x > width - 24.0 {
+                    failures.push(format!("a column at x {} of {width}: {what}", a.x));
+                }
+            }
+        });
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// The owner's sketch (image 27): the line comes out of the source,
+    /// runs down a column just outside the reply's tail and lands on the
+    /// tip of that tail. The column is at the tip's x (or the nearest x
+    /// 24 pt inside the window), and the line's last long piece ends on the
+    /// tail's top edge.
+    #[test]
+    fn a_hover_line_runs_down_a_column_and_lands_on_the_replys_tail_tip() {
+        let _clock = connector_clock();
+        let mut failures: Vec<String> = Vec::new();
+        every_linked(|t, what, width| {
+            let body = t.rect(&t.reply, "rect");
+            let tip_x = if is_own(t, &t.reply) {
+                body.right() + crate::ui::widgets::TAIL_WIDTH
+            } else {
+                body.left() - crate::ui::widgets::TAIL_WIDTH
+            };
+            let column = tip_x.clamp(24.0, width - 24.0);
+            let chain = t.rect(&t.reply, "quote");
+            let (added, _) = t.hover(chain.center());
+            if !lands_on(&added, column, body.top()) {
+                failures.push(format!(
+                    "no vertical at x {column} comes down onto the tail's top edge y {}: {what}: {:?}",
+                    body.top(),
+                    added
+                ));
+            }
+            if (column - tip_x).abs() > 0.01 && !solid_at(&added, egui::pos2(tip_x, body.top())) {
+                failures.push(format!("the held-back line does not reach the tip: {what}"));
+            }
+        });
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// The sketch's own layout: an incoming source above and a reply of
+    /// one's own below it, nothing between. The route is exactly out of the
+    /// source, down one column, and onto the tail: one long vertical piece,
+    /// which starts at the height of the source's stub.
+    #[test]
+    fn the_sketch_layout_is_out_down_and_in_with_one_column() {
+        let _clock = connector_clock();
+        let mut checked = 0;
+        for width in [1180.0, 700.0] {
+            for nth in 0..4 {
+                let Some(mut t) = Linked::new(true, false, width, nth) else {
+                    continue;
+                };
+                let source = t.rect(&t.source, "rect");
+                let body = t.rect(&t.reply, "rect");
+                if is_own(&t, &t.source) || source.bottom() > body.top() {
+                    continue;
+                }
+                checked += 1;
+                let chain = t.rect(&t.reply, "quote");
+                let (added, _) = t.hover(chain.center());
+                let cols = columns(&added);
+                assert_eq!(
+                    cols.len(),
+                    1,
+                    "one column (width {width}, #{nth}): {cols:?}"
+                );
+                let stub_y = crate::ui::reply_tail::source_stub(source, false).solid[0].y;
+                assert!(
+                    cols[0][0].y.min(cols[0][1].y) <= stub_y + 4.5,
+                    "the column starts at the height of the stub's line (width {width}, #{nth})"
+                );
+                assert!(
+                    cols[0][0].y.max(cols[0][1].y) >= body.top() - 5.0,
+                    "and runs down to the tail (width {width}, #{nth})"
+                );
+            }
+        }
+        assert!(
+            checked > 0,
+            "the demo has an incoming source above an own reply"
+        );
+    }
+
+    /// An own source's handle, icon and line leave the edge away from its
+    /// own tail (the left), as an incoming source's leave the right: the
+    /// margin beside an own bubble is too narrow to run a line down.
+    #[test]
+    fn an_own_source_leaves_its_left_edge() {
+        let _clock = connector_clock();
+        let mut checked = 0;
+        every_linked(|t, what, _| {
+            if !is_own(t, &t.source) {
+                return;
+            }
+            checked += 1;
+            let source = t.rect(&t.source, "rect");
+            let stub_y = crate::ui::reply_tail::source_stub(source, true).solid[0].y;
+            let chain = t.rect(&t.reply, "quote");
+            let (added, _) = t.hover(chain.center());
+            assert!(
+                solid_at(&added, egui::pos2(source.left(), stub_y)),
+                "the line leaves the left edge: {what}"
+            );
+        });
+        assert!(checked > 0);
+    }
+
+    /// Owner's decision: the thread opens from both ends of the chain. The
+    /// icon at the parent end and the icon at the reply end are both drawn
+    /// fully inside the window while the line is up, and a click on either
+    /// opens the thread, for an own parent with an incoming reply and an
+    /// incoming parent with an own reply alike.
+    #[test]
+    fn the_thread_opens_from_the_icon_at_either_end_of_a_drawn_line() {
+        let _clock = connector_clock();
+        let mut seen = std::collections::BTreeSet::new();
+        every_linked(|t, what, width| {
+            let reply_own = is_own(t, &t.reply);
+            let source_own = is_own(t, &t.source);
+            seen.insert((source_own, reply_own));
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, t.size);
+            let chain = t.rect(&t.reply, "quote");
+            let stub = t.rect(&t.source, "source-stub");
+            let (added, shapes) = t.hover(chain.center());
+            assert!(!added.is_empty(), "a line is drawn: {what}");
+            let glyphs = chain_glyphs(&shapes);
+            for (end, rect) in [("reply", chain), ("parent", stub)] {
+                assert!(
+                    window.shrink(4.0).contains_rect(rect),
+                    "the {end} end's target {rect:?} lies inside the window of {width}: {what}"
+                );
+                assert!(
+                    glyphs
+                        .iter()
+                        .any(|g| rect.expand(3.0).contains(*g) && window.shrink(8.0).contains(*g)),
+                    "the {end} end shows its chain icon inside the window: {what}"
+                );
+            }
+            for (end, rect) in [("reply", chain), ("parent", stub)] {
+                assert!(
+                    !crate::ui::reply_threads::active(&t.ctx),
+                    "no thread is open before the click: {what}"
+                );
+                let at = rect.center();
+                let size = t.size;
+                for events in [
+                    vec![egui::Event::PointerMoved(at)],
+                    vec![egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    vec![egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    Vec::new(),
+                    Vec::new(),
+                ] {
+                    frame_box(&mut t.app, &t.ctx, size, events);
+                }
+                assert!(
+                    crate::ui::reply_threads::active(&t.ctx),
+                    "a click on the {end} end's icon opens the thread: {what}"
+                );
+                crate::ui::reply_threads::close(&t.ctx);
+                for _ in 0..4 {
+                    frame_box(&mut t.app, &t.ctx, size, Vec::new());
+                }
+            }
+        });
+        for pair in [(true, false), (false, true)] {
+            assert!(
+                seen.contains(&pair),
+                "covered (own source, own reply) {pair:?}"
+            );
+        }
     }
 
     /// A reply whose original is not loaded draws its line up the free

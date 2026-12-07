@@ -26,6 +26,8 @@ struct Frame {
     /// to its parent and to every loaded reply.
     hover_body: bool,
     chains: HashMap<Key, egui::Rect>,
+    /// The messages that are the user's own: their tail is on the right.
+    own: HashSet<Key>,
     active: bool,
     included: HashSet<Key>,
     /// Resting stubs, painted by `finish` once it knows which pairs a line
@@ -67,6 +69,7 @@ impl Default for Frame {
             hover_source: false,
             hover_body: false,
             chains: HashMap::new(),
+            own: HashSet::new(),
             active: false,
             included: HashSet::new(),
             stubs: Vec::new(),
@@ -758,6 +761,9 @@ pub fn row(
         })
         .unwrap_or(response.rect);
     f.rects.insert(key.clone(), body);
+    if m.from_me {
+        f.own.insert(key.clone());
+    }
     let pointer = ui.input(|i| i.pointer.hover_pos());
     let (marker_active, source_active) = ui.ctx().data(|d| {
         let id = super::conversation::bubble_id(&m.chat, &m.id);
@@ -933,13 +939,22 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         let Some(chain) = f.chains.get(child) else {
             continue;
         };
-        // The line starts beyond the parent-end icon, not at the bubble edge.
+        // The line starts beyond the parent-end icon, not at the bubble
+        // edge, on the edge away from the parent's tail; it ends on the tip
+        // of the reply's tail.
+        let (parent_own, reply_own) = (f.own.contains(parent), f.own.contains(child));
         let mut start = rect(a);
-        start.r += super::reply_tail::PARENT_ICON_REACH;
-        let Some(points) = crate::reply_router::route_to_chain(
+        if parent_own {
+            start.l -= super::reply_tail::PARENT_ICON_REACH;
+        } else {
+            start.r += super::reply_tail::PARENT_ICON_REACH;
+        }
+        let tip = super::reply_tail::tail_tip(*b, reply_own);
+        let Some(points) = crate::reply_router::route_to_tip(
             start,
+            parent_own,
             rect(b),
-            rect(chain),
+            crate::reply_router::Point { x: tip.x, y: tip.y },
             &obstacles,
             rect(&ui.clip_rect()),
         ) else {
@@ -993,7 +1008,7 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
                 )
             })
             .unwrap_or(color);
-        super::reply_tail::paint_parent_icon(ui.painter(), *a, ink, color);
+        super::reply_tail::paint_parent_icon(ui.painter(), *a, parent_own, ink, color);
         // The reply end: the chain icon and the solid piece down to the
         // bubble. Over the icon itself the bubble has painted them already.
         if !(f.hover.as_ref() == Some(child) && !f.hover_source && !f.hover_body) {
@@ -1056,7 +1071,7 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         if stub.reply {
             super::reply_tail::paint_resting_stub(&painter, stub.body, stub.own, stub.ink);
         } else {
-            super::reply_tail::paint_source_stub(&painter, stub.body, stub.ink);
+            super::reply_tail::paint_source_stub(&painter, stub.body, stub.own, stub.ink);
         }
     }
 }
@@ -1095,7 +1110,7 @@ fn defer_stub(
                 clip: ui.clip_rect(),
             }),
         None if reply => super::reply_tail::paint_resting_stub(ui.painter(), body, own, ink),
-        None => super::reply_tail::paint_source_stub(ui.painter(), body, ink),
+        None => super::reply_tail::paint_source_stub(ui.painter(), body, own, ink),
     }
 }
 pub fn ordinary(app: &mut App, ui: &mut egui::Ui, chat: &crate::model::Chat) -> bool {

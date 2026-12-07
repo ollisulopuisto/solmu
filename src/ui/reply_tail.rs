@@ -88,8 +88,8 @@ pub fn paint_resting_stub(painter: &Painter, body: Rect, own: bool, ink: Color32
     paint_stub(painter, &reply_stub(body, own), ink);
 }
 
-pub fn paint_source_stub(painter: &Painter, body: Rect, ink: Color32) {
-    paint_stub(painter, &source_stub(body), ink);
+pub fn paint_source_stub(painter: &Painter, body: Rect, own: bool, ink: Color32) {
+    paint_stub(painter, &source_stub(body, own), ink);
 }
 
 pub fn paint(painter: &Painter, body: Rect, own: bool, ink: Color32) {
@@ -112,23 +112,33 @@ pub const PARENT_ICON_REACH: f32 = 22.0;
 /// The solid piece between the source's edge and the parent-end icon.
 const PARENT_ICON_LEAD: f32 = 6.0;
 
+/// The sign of the direction a source's handle points: right (+1) for an
+/// incoming bubble, left (-1) for an own one. The handle leaves the edge
+/// away from the bubble's tail, so an own bubble, whose right-hand margin
+/// is too narrow to hold an icon and a visible line, leaves on its left.
+pub fn source_dir(own: bool) -> f32 {
+    if own { -1.0 } else { 1.0 }
+}
+
 /// Centre of the chain icon at a source's end of a drawn line: level with
-/// its stub, just beyond its right edge.
-pub fn parent_icon_centre(body: Rect) -> egui::Pos2 {
+/// its stub, just beyond the edge it leaves.
+pub fn parent_icon_centre(body: Rect, own: bool) -> egui::Pos2 {
+    let stub = source_stub(body, own);
     pos2(
-        body.right() + PARENT_ICON_REACH - 8.0,
-        source_stub(body).solid[0].y,
+        stub.solid[0].x + source_dir(own) * (PARENT_ICON_REACH - 8.0),
+        stub.solid[0].y,
     )
 }
 
 /// The reply end's chain icon at the source's end of a drawn line, with the
 /// short solid piece joining it to the source's edge.
-pub fn paint_parent_icon(painter: &Painter, body: Rect, ink: Color32, line: Color32) {
-    let centre = parent_icon_centre(body);
+pub fn paint_parent_icon(painter: &Painter, body: Rect, own: bool, ink: Color32, line: Color32) {
+    let centre = parent_icon_centre(body, own);
+    let edge = source_stub(body, own).solid[0].x;
     painter.line_segment(
         [
-            pos2(body.right(), centre.y),
-            pos2(body.right() + PARENT_ICON_LEAD, centre.y),
+            pos2(edge, centre.y),
+            pos2(edge + source_dir(own) * PARENT_ICON_LEAD, centre.y),
         ],
         Stroke::new(1.8, line),
     );
@@ -175,25 +185,41 @@ pub fn reply_stub(body: Rect, own: bool) -> Stub {
     }
 }
 
-/// Leaves the right edge of a source, level with its first line.
-pub fn source_stub(body: Rect) -> Stub {
+/// Leaves the edge of a source away from its tail (the right for an
+/// incoming bubble, the left for an own one), level with its first line.
+pub fn source_stub(body: Rect, own: bool) -> Stub {
     // The router starts its line here too (`reply_router::STUB_DROP`).
     let y = (body.top() + 22.0).min(body.center().y);
-    let right = body.right();
+    let dir = source_dir(own);
+    let edge = if own { body.left() } else { body.right() };
     Stub {
-        solid: [pos2(right, y), pos2(right + STUB_SOLID, y)],
-        dots: stub_dots(|d| pos2(right + STUB_SOLID + d, y)),
+        solid: [pos2(edge, y), pos2(edge + dir * STUB_SOLID, y)],
+        dots: stub_dots(|d| pos2(edge + dir * (STUB_SOLID + d), y)),
     }
 }
 
 /// The hover and click target of a source's stub: the stub plus a margin
-/// that stays inside the right margin of the pane.
-pub fn source_stub_target(body: Rect) -> Rect {
-    let y = source_stub(body).solid[0].y;
-    Rect::from_min_max(
-        pos2(body.right() + 0.5, y - 10.0),
-        pos2(body.right() + 24.0, y + 10.0),
-    )
+/// that stays inside the margin it points into.
+pub fn source_stub_target(body: Rect, own: bool) -> Rect {
+    let y = source_stub(body, own).solid[0].y;
+    if own {
+        Rect::from_min_max(
+            pos2(body.left() - 24.0, y - 10.0),
+            pos2(body.left() - 0.5, y + 10.0),
+        )
+    } else {
+        Rect::from_min_max(
+            pos2(body.right() + 0.5, y - 10.0),
+            pos2(body.right() + 24.0, y + 10.0),
+        )
+    }
+}
+
+/// The tip of a reply's tail: where a drawn line lands (the sketch's end
+/// point), at the top of the bubble, one tail width outside its edge.
+pub fn tail_tip(body: Rect, own: bool) -> egui::Pos2 {
+    let tail = geometry(body, own);
+    pos2(if own { tail.right() } else { tail.left() }, tail.top())
 }
 
 /// Length of the solid piece before the dots start.
@@ -243,7 +269,7 @@ mod tests {
     fn source_stub_leaves_the_right_edge_and_fits_the_pane_margin() {
         for width in [40.0, 180.0] {
             let body = Rect::from_min_size(pos2(80., 100.), vec2(width, 100.));
-            let stub = source_stub(body);
+            let stub = source_stub(body, false);
             assert_eq!(stub.solid[0].x, body.right());
             assert!(
                 stub.solid[1].x >= body.right() + 6.0,
@@ -272,8 +298,8 @@ mod tests {
     fn source_stub_target_covers_the_whole_stub_and_stays_outside_the_body() {
         for width in [40.0, 180.0] {
             let body = Rect::from_min_size(pos2(80., 100.), vec2(width, 100.));
-            let target = source_stub_target(body);
-            let stub = source_stub(body);
+            let target = source_stub_target(body, false);
+            let stub = source_stub(body, false);
             assert!(target.contains(stub.solid[0] + vec2(1.0, 0.0)));
             assert!(target.contains(stub.solid[1]));
             for (dot, _) in &stub.dots {
@@ -286,6 +312,38 @@ mod tests {
                 "fits the pane margin"
             );
         }
+    }
+
+    #[test]
+    fn an_own_sources_stub_and_icon_leave_its_left_edge_and_mirror_the_incoming_ones() {
+        let body = Rect::from_min_size(pos2(300., 100.), vec2(180., 100.));
+        let incoming = source_stub(body, false);
+        let own = source_stub(body, true);
+        assert_eq!(own.solid[0], pos2(body.left(), incoming.solid[0].y));
+        assert_eq!(own.solid[1].x, body.left() - STUB_SOLID);
+        for ((a, _), (b, _)) in incoming.dots.iter().zip(&own.dots) {
+            assert_eq!(a.x - body.right(), body.left() - b.x, "a mirror image");
+        }
+        let target = source_stub_target(body, true);
+        assert!(!target.intersects(body));
+        assert!(target.contains(own.solid[1]));
+        assert_eq!(body.left() - target.left(), 24.0);
+        let icon = parent_icon_centre(body, true);
+        assert_eq!(
+            body.left() - icon.x,
+            parent_icon_centre(body, false).x - body.right()
+        );
+        assert!(
+            target.contains(icon),
+            "the icon sits inside the stub's target"
+        );
+    }
+
+    #[test]
+    fn the_tail_tip_is_where_the_tail_ends_outside_the_top_corner() {
+        let body = Rect::from_min_size(pos2(300., 100.), vec2(180., 100.));
+        assert_eq!(tail_tip(body, true), pos2(body.right() + 8.0, body.top()));
+        assert_eq!(tail_tip(body, false), pos2(body.left() - 8.0, body.top()));
     }
 
     #[test]

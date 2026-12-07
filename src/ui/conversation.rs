@@ -8950,7 +8950,7 @@ fn source_reply_chip(
     });
     // The stub on the right edge is a target of its own: hovering it draws the
     // lines to the replies, clicking it opens the thread.
-    let stub_rect = super::reply_tail::source_stub_target(body);
+    let stub_rect = super::reply_tail::source_stub_target(body, message.from_me);
     let stub = super::reply_tail::interact(ui, stub_rect, id.with("source-stub-open-thread"))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(label.as_ref());
