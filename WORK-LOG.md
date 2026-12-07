@@ -1,3 +1,11 @@
+## 2026-12-07: AGENTS.md UI rules
+
+Docs only. The owner approved a short "UI rules" section in AGENTS.md, based
+on the "LLM UI Smells" checklist: literal copy, no implementation leakage,
+status marks only for exceptions, no emoji in controls, no decorative chrome,
+and reuse of existing palette and constants. The "linked chats · local only"
+header string is fixed in its own PR.
+
 ## 2026-12-07: Composer tidy: window margins, one content edge (PR #682)
 
 Owner: "clean up the composer ui, align items, leave space between window
