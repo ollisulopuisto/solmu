@@ -2675,8 +2675,8 @@ fn strip_gap(ui: &mut egui::Ui) {
 }
 
 /// Corner radius of the strips above the composer and of its suggestion
-/// lists: rounder than a bubble, closer to the composer's own ends.
-const STRIP_RADIUS: u8 = 16;
+/// lists: the composer's own, so they read as one stack with it.
+const STRIP_RADIUS: u8 = COMPOSER_RADIUS;
 
 /// The frame of a strip above the composer (reply, edit, unsent voice).
 /// Like the composer it takes the incoming bubble's colour, which in the

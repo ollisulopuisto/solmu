@@ -50,6 +50,12 @@ final class Forwarder: NSObject, NSApplicationDelegate {
         for url in urls { deliver(url) }
     }
     var onClientExit: () -> Void = {}
+    /// Quitting the launcher (Dock Quit, or the client's own exit) ends the
+    /// tunnel and the client with it.
+    var onTerminate: () -> Void = {}
+    func applicationWillTerminate(_ notification: Notification) {
+        onTerminate()
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The bundle starts as an agent; keep the tunnel owner out of Cmd-Tab.
         NSApp.setActivationPolicy(.accessory)
@@ -143,6 +149,117 @@ func ssh(_ connection: Connection, extra: [String]) -> Process {
 
 func stop(_ process: Process) {
     if process.isRunning { process.terminate() }
+}
+
+/// One SSH tunnel: the ssh process, the pipe whose open write end keeps the
+/// remote `cat` (and so the session) alive, and a signal for ssh's exit.
+struct Tunnel {
+    let process: Process
+    let hold: Pipe
+    let exited: DispatchSemaphore
+}
+
+/// Ends a tunnel that may still hold 127.0.0.1:23374: SIGTERM, then SIGKILL
+/// when ssh has not exited within three seconds, so a reopen never meets
+/// its own stale forward.
+func end(_ tunnel: Tunnel) {
+    guard tunnel.process.isRunning else { return }
+    tunnel.process.terminate()
+    if tunnel.exited.wait(timeout: .now() + 3) == .timedOut, tunnel.process.isRunning {
+        kill(tunnel.process.processIdentifier, SIGKILL)
+        _ = tunnel.exited.wait(timeout: .now() + 2)
+    }
+}
+
+/// Seconds to wait before reopen attempt `failures + 1`: 1, 2, 4, 8, 16,
+/// then 30 for every later attempt. Standard library only: a test compiles
+/// this function on its own.
+func tunnelRetryDelay(after failures: Int) -> Double {
+    var delay = 1.0
+    var doubled = 0
+    while doubled < failures && delay < 30 {
+        delay *= 2
+        doubled += 1
+    }
+    return min(delay, 30)
+}
+
+/// Keeps the Server forward up while the client runs (issue #640). Sleep or
+/// a network change ends ssh once ServerAlive gives up; the client stays and
+/// shows itself offline while this reopens the same forwards, waiting longer
+/// after each failure, until a reopen succeeds or the launcher quits. Waits
+/// block a background thread on ssh's exit: no polling while the tunnel is up.
+final class TunnelKeeper {
+    private let lock = NSLock()
+    private var tunnel: Tunnel
+    private var stopped = false
+    private let wake = DispatchSemaphore(value: 0)
+    private let reopen: () -> Tunnel?
+
+    init(_ tunnel: Tunnel, reopen: @escaping () -> Tunnel?) {
+        self.tunnel = tunnel
+        self.reopen = reopen
+    }
+
+    func start() {
+        Thread.detachNewThread { self.keep() }
+    }
+
+    /// The Mac woke: the network is coming back, so retry now instead of
+    /// waiting out a backoff that started before the sleep.
+    func nudge() {
+        wake.signal()
+    }
+
+    /// The launcher is quitting: no more reopens, and the current tunnel ends.
+    func stopAll() {
+        lock.lock()
+        stopped = true
+        let current = tunnel
+        lock.unlock()
+        stop(current.process)
+        wake.signal()
+    }
+
+    private var isStopped: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
+    }
+
+    private func keep() {
+        while true {
+            lock.lock()
+            let current = tunnel
+            lock.unlock()
+            current.exited.wait()
+            if isStopped { return }
+            diag("tunnel lost; client kept running")
+            var failures = 0
+            while true {
+                if wake.wait(timeout: .now() + tunnelRetryDelay(after: failures)) == .success {
+                    failures = 0
+                }
+                if isStopped { return }
+                // A half-dead ssh must not keep holding the local ports.
+                end(current)
+                if let next = reopen() {
+                    lock.lock()
+                    let quitting = stopped
+                    if !quitting { tunnel = next }
+                    lock.unlock()
+                    if quitting {
+                        end(next)
+                        return
+                    }
+                    diag("tunnel recovered on attempt \(failures + 1)")
+                    break
+                }
+                failures += 1
+                diag("tunnel reopen attempt \(failures) failed; next in \(Int(tunnelRetryDelay(after: failures)))s")
+            }
+        }
+    }
 }
 
 let schedulerHealthScript = (try? String(contentsOf:
@@ -403,7 +520,8 @@ func launch(_ connection: Connection) throws {
     // Merely checking isRunning before authentication could send a token to an old listener.
     // Send Later rides the same SSH trust: forward the scheduler socket too,
     // but never let an occupied local 23376 break the Server connection.
-    func openTunnel(_ forwards: [String]) -> (Process, Pipe)? {
+    // Reopens after a lost tunnel come through here too, with the same checks.
+    func openTunnel(_ forwards: [String]) -> Tunnel? {
         var extra = ["-T", "-o", "ExitOnForwardFailure=yes"]
         for forward in forwards { extra += ["-L", forward] }
         let tunnel = ssh(connection, extra: extra)
@@ -412,6 +530,9 @@ func launch(_ connection: Connection) throws {
         let ready = Pipe()
         tunnel.standardInput = hold
         tunnel.standardOutput = ready
+        let exited = DispatchSemaphore(value: 0)
+        tunnel.terminationHandler = { _ in exited.signal() }
+        let opened = Tunnel(process: tunnel, hold: hold, exited: exited)
         do { try tunnel.run() } catch { return nil }
         let tunnelTimeout = DispatchWorkItem { stop(tunnel) }
         DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: tunnelTimeout)
@@ -421,21 +542,21 @@ func launch(_ connection: Connection) throws {
             marker.append(chunk)
         }
         tunnelTimeout.cancel()
-        guard tunnel.isRunning, marker == Data("READY".utf8) else { stop(tunnel); return nil }
-        return (tunnel, hold)
+        guard tunnel.isRunning, marker == Data("READY".utf8) else { end(opened); return nil }
+        return opened
     }
     let forwards = ["127.0.0.1:23374:127.0.0.1:23374", "127.0.0.1:23376:127.0.0.1:23376"]
-    let opened: (Process, Pipe, Bool)?
+    let opened: (Tunnel, Bool)?
     if let both = openTunnel(forwards) {
-        opened = (both.0, both.1, true)
+        opened = (both, true)
     } else if let apiOnly = openTunnel(Array(forwards.prefix(1))) {
-        opened = (apiOnly.0, apiOnly.1, false)
+        opened = (apiOnly, false)
     } else {
         opened = nil
     }
-    guard let (tunnel, hold, schedulerForwarded) = opened else { throw LaunchError.tunnel }
+    guard let (first, schedulerForwarded) = opened else { throw LaunchError.tunnel }
+    let tunnel = first.process
     defer { stop(tunnel) }
-    _ = hold
     // Clear a token from a previous Server before either sync or API-only
     // fallback. If removal fails, do not launch a client that could use it.
     let cachedSchedulerToken = profile.appendingPathComponent("config/scheduler-token")
@@ -512,15 +633,24 @@ func launch(_ connection: Connection) throws {
         do { try helper.run() } catch { NSSound.beep() }
     }
     forwarder.flushURLs()
+    // A lost tunnel (sleep, network change) is reopened with the forwards it
+    // had: never the scheduler port when that was not ours at launch. Solmu
+    // keeps running and shows itself offline meanwhile.
+    let kept = schedulerForwarded ? forwards : Array(forwards.prefix(1))
+    let keeper = TunnelKeeper(first, reopen: { openTunnel(kept) })
+    forwarder.onTerminate = {
+        keeper.stopAll()
+        stop(client)
+    }
     client.terminationHandler = { _ in
         DispatchQueue.main.async { NSApp.terminate(nil) }
     }
-    Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
-        if !tunnel.isRunning {
-            stop(client)
-            DispatchQueue.main.async { NSApp.terminate(nil) }
-        }
+    _ = NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.didWakeNotification, object: nil, queue: nil
+    ) { _ in
+        keeper.nudge()
     }
+    keeper.start()
     app.run()
 }
 
