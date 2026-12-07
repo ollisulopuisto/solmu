@@ -12006,8 +12006,10 @@ fn album_aspect(message: &Message) -> f32 {
 type AlbumChoice = (i32, f32, Vec<(usize, f32)>);
 
 /// Rows of a masonry album as `(photos in the row, row height)`, in reading
-/// order. Each row is scaled so its photos and gaps fill `width`, capped at
-/// [`ALBUM_ROW_MAX`]. A tile is never under [`ALBUM_MIN_SIDE`] on its short
+/// order. Each row is as tall as would make its photos and gaps fill `width`,
+/// capped at [`ALBUM_ROW_MAX`]; every row is drawn `width` wide all the same
+/// ([`album_tile_widths`]), and a row the cap or the budget keeps lower than
+/// that crops its photos instead of ending early. A tile is never under [`ALBUM_MIN_SIDE`] on its short
 /// side, so a row's height is at least `max(120, 120 / its narrowest aspect)`;
 /// a split that cannot meet that at `width` is not allowed. Every row count is
 /// tried, each with the rows nearest [`ALBUM_ROW_TARGET`]. A split taller than
@@ -12152,6 +12154,27 @@ fn album_layout(aspects: &[f32], width: f32, budget: f32) -> Vec<(usize, f32)> {
     rows
 }
 
+/// The widths of one row's tiles: they share `width` less the gaps in
+/// proportion to their (clamped) aspects, so the row always spans `width`.
+/// A row the height cap or the budget leaves short is therefore wider than
+/// its pictures at that height, and each tile crops the overflow (cover-fit,
+/// centred) instead of the row ending early.
+fn album_tile_widths(aspects: &[f32], width: f32) -> Vec<f32> {
+    let ratios: Vec<f32> = aspects
+        .iter()
+        .map(|ratio| {
+            if ratio.is_finite() && *ratio > 0.0 {
+                ratio.clamp(ALBUM_ASPECT_MIN, ALBUM_ASPECT_MAX)
+            } else {
+                4.0 / 3.0
+            }
+        })
+        .collect();
+    let sum: f32 = ratios.iter().sum();
+    let room = (width - ALBUM_GAP * ratios.len().saturating_sub(1) as f32).max(1.0);
+    ratios.iter().map(|ratio| ratio / sum * room).collect()
+}
+
 /// Draws protocol albums and consecutive image bursts as one masonry block
 /// with one batch action, and returns where each member's tile was drawn.
 fn album_content(
@@ -12180,11 +12203,9 @@ fn album_content(
         } else {
             height
         };
-        let row_width: f32 = aspects[first..first + count]
-            .iter()
-            .map(|ratio| ratio.clamp(ALBUM_ASPECT_MIN, ALBUM_ASPECT_MAX) * height)
-            .sum::<f32>()
-            + gap * (count - 1) as f32;
+        // Every row spans the album's width: the height cap and the budget
+        // set how tall a row is, never how wide.
+        let widths = album_tile_widths(&aspects[first..first + count], width);
         first += count;
         // A chain sits above its own tile. Reserve that space for each
         // media row, so a later row cannot place it over earlier media.
@@ -12193,17 +12214,16 @@ fn album_content(
         }
         // An own bubble lays out right to left; the grid keeps reading order.
         ui.allocate_ui_with_layout(
-            vec2(row_width, tile_height),
+            vec2(width, tile_height),
             Layout::left_to_right(Align::Min),
             |ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for (column, message) in chunk.iter().enumerate() {
-                    let ratio = album_aspect(message).clamp(ALBUM_ASPECT_MIN, ALBUM_ASPECT_MAX);
                     if let Some(rect) = album_tile(
                         ui,
                         view,
                         message,
-                        vec2(ratio * height, tile_height),
+                        vec2(widths[column], tile_height),
                         row,
                         column,
                         actions,
@@ -16385,6 +16405,27 @@ mod tests {
             assert!(2.5 * height * photos as f32 + ALBUM_GAP * (photos as f32 - 1.0) <= 200.5);
         }
         assert!(album_layout(&[], 560.0, 400.0).is_empty());
+    }
+
+    #[test]
+    fn album_tiles_share_the_whole_width_in_proportion_to_their_aspects() {
+        for width in [320.0_f32, 540.0] {
+            for aspects in [
+                vec![1.8],
+                vec![1.8, 1.35],
+                vec![0.5, 0.5, 3.0],
+                vec![0.0, f32::NAN],
+            ] {
+                let widths = album_tile_widths(&aspects, width);
+                let used: f32 = widths.iter().sum::<f32>() + ALBUM_GAP * (aspects.len() - 1) as f32;
+                assert!(
+                    (used - width).abs() < 0.01,
+                    "{aspects:?}: {used} of {width}"
+                );
+            }
+        }
+        let pair = album_tile_widths(&[1.0, 2.0], 303.0);
+        assert!((pair[0] - 100.0).abs() < 0.01 && (pair[1] - 200.0).abs() < 0.01);
     }
 
     #[test]
