@@ -82,3 +82,55 @@ fn nix_darwin_declares_the_swift_compiler_for_launcher_checks() {
     assert!(flake.contains("nativeCheckInputs = pkgs.lib.optionals isDarwin [ pkgs.swift ];"));
     assert!(flake.contains(r#"SOLMU_SWIFTC = "${pkgs.swift}/bin/swiftc";"#));
 }
+
+/// Runs the launcher's tunnel backoff schedule (issue #640) as Swift: the
+/// function is taken from the launcher source and compiled on its own.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_tunnel_backoff_doubles_from_one_second_to_a_thirty_second_cap() {
+    let launcher = packaging("BeeperLauncher.swift");
+    let start = launcher
+        .find("func tunnelRetryDelay(after failures: Int) -> Double {")
+        .expect("the launcher has a tunnel backoff function");
+    let end = start
+        + launcher[start..]
+            .find("\n}\n")
+            .expect("the backoff function ends at column 0")
+        + 3;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("main.swift");
+    fs::write(
+        &source,
+        format!(
+            "{}\nprint((0..<8).map {{ tunnelRetryDelay(after: $0) }}, tunnelRetryDelay(after: 1000), tunnelRetryDelay(after: Int.max), tunnelRetryDelay(after: -1))\n",
+            &launcher[start..end]
+        ),
+    )
+    .unwrap();
+    let binary = dir.path().join("backoff");
+    let mut command = match std::env::var_os("SOLMU_SWIFTC") {
+        Some(compiler) => std::process::Command::new(compiler),
+        None => {
+            let mut command = std::process::Command::new("xcrun");
+            command.arg("swiftc");
+            command
+        }
+    };
+    let compiled = command
+        .arg("-o")
+        .arg(&binary)
+        .arg(&source)
+        .output()
+        .expect("Xcode Swift compiler");
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let run = std::process::Command::new(&binary).output().unwrap();
+    assert!(run.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "[1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0, 30.0] 30.0 30.0 1.0"
+    );
+}
