@@ -26036,6 +26036,9 @@ mod tests {
         assert_eq!(ring(&ctx), None, "the pointer hides the outline");
     }
 
+    /// Focus given by the pointer or a shortcut leaves the composer its
+    /// neutral border; keyboard focus rings the whole rounded field, and Tab
+    /// moves on to the record button's circular ring.
     #[test]
     fn composer_focus_uses_the_whole_field_and_tab_uses_a_circular_record_ring() {
         let mut app = app();
@@ -26046,22 +26049,13 @@ mod tests {
         let input = egui::Id::new("composer-text");
         ctx.memory_mut(|memory| memory.request_focus(input));
         frame_sized(&mut app, &ctx, 780.0, Vec::new());
-        let field = ctx
-            .data(|data| data.get_temp::<crate::theme::FocusOutline>(input.with("focus-outline")))
-            .unwrap();
-        let text = ctx.read_response(input).unwrap();
-        assert!(field.rect.contains_rect(text.rect));
-        assert!(field.rect.width() > text.rect.width());
-        assert_eq!(
+        let pill = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
+            .expect("the composer is drawn");
+        assert_ne!(
             ring(&ctx),
-            Some(field.rect),
-            "input focus outlines the composer's rounded field"
-        );
-        assert_eq!(
-            ctx.data(
-                |data| data.get_temp::<egui::LayerId>(crate::ui::focus_ring_id().with("layer"))
-            ),
-            Some(text.layer_id)
+            Some(pill),
+            "focus without the keyboard draws no accent ring around the field"
         );
         frame_sized(&mut app, &ctx, 780.0, tab());
         frame_sized(&mut app, &ctx, 780.0, Vec::new());
@@ -26072,6 +26066,33 @@ mod tests {
         assert!((record.radius * 2.0 - record.rect.width()).abs() < 0.01);
         assert_eq!(record.rect.width(), record.rect.height());
         assert_eq!(ring(&ctx), Some(record.rect));
+        // Back to the field by keyboard: the ring follows the whole field.
+        let mut back = tab();
+        if let egui::Event::Key { modifiers, .. } = &mut back[0] {
+            *modifiers = egui::Modifiers::SHIFT;
+        }
+        frame_sized(&mut app, &ctx, 780.0, back);
+        frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(input));
+        let field = ctx
+            .data(|data| data.get_temp::<crate::theme::FocusOutline>(input.with("focus-outline")))
+            .expect("keyboard focus outlines the field");
+        let text = ctx.read_response(input).unwrap();
+        assert!(field.rect.contains_rect(text.rect));
+        assert!(field.rect.width() > text.rect.width());
+        assert_eq!(
+            ring(&ctx),
+            Some(field.rect),
+            "keyboard focus outlines the composer's rounded field"
+        );
+        assert_eq!(
+            ctx.data(
+                |data| data.get_temp::<egui::LayerId>(crate::ui::focus_ring_id().with("layer"))
+            ),
+            Some(text.layer_id)
+        );
+        frame_sized(&mut app, &ctx, 780.0, tab());
+        frame_sized(&mut app, &ctx, 780.0, Vec::new());
         // Continue through the primary controls, never the message contents.
         for _ in 0..30 {
             frame_sized(&mut app, &ctx, 780.0, tab());
@@ -27370,8 +27391,8 @@ mod tests {
         (app, ctx, geometry)
     }
 
-    /// The rounded field keeps one margin from the window on the left, the
-    /// right and the bottom, in a wide and a narrow window, empty, with a
+    /// The rounded field keeps one 16 pt margin from the window on the left,
+    /// the right and the bottom, in a wide and a narrow window, empty, with a
     /// draft and while a sent message is edited. An empty composer used to
     /// lay its row out eight points wider than the window, so the field
     /// touched the window's right edge.
@@ -27395,7 +27416,9 @@ mod tests {
                 let right = g.window.right() - g.pill.right();
                 let bottom = g.window.bottom() - g.pill.bottom();
                 assert!(
-                    left > 0.0 && (left - right).abs() <= 0.5 && (left - bottom).abs() <= 0.5,
+                    (left - 16.0).abs() <= 0.5
+                        && (right - 16.0).abs() <= 0.5
+                        && (bottom - 16.0).abs() <= 0.5,
                     "{state:?} at {width}: the field is {left} from the left, {right} from \
                      the right and {bottom} from the bottom"
                 );
@@ -27526,6 +27549,47 @@ mod tests {
                     "at {width}: uneven {name} gaps: {gaps:?}"
                 );
             }
+        }
+    }
+
+    /// The field has a thin neutral border, as Slack's does, resting or
+    /// focused by the pointer: one point of the palette's outline colour (the
+    /// glass edge on a vibrant window), and no accent ring around it.
+    #[test]
+    fn the_composer_has_a_thin_neutral_border_unless_the_keyboard_focused_it() {
+        for state in [ComposerState::Empty, ComposerState::Draft] {
+            let (app, ctx, g) = composer_geometry(state, 1180.0);
+            assert!(
+                ctx.memory(|memory| memory.focused()) == Some(egui::Id::new("composer-text")),
+                "{state:?}: the field is focused"
+            );
+            let palette = app.conversation_palette();
+            let expected = if palette.vibrant() {
+                palette.glass_edge()
+            } else {
+                egui::Stroke::new(1.0, palette.outline)
+            };
+            let mut borders = Vec::new();
+            let mut stack: Vec<&egui::Shape> =
+                g.shapes.iter().map(|clipped| &clipped.shape).collect();
+            while let Some(shape) = stack.pop() {
+                match shape {
+                    egui::Shape::Vec(shapes) => stack.extend(shapes.iter()),
+                    egui::Shape::Rect(rect)
+                        if rect.stroke.width > 0.0
+                            && (rect.rect.min - g.pill.min).length() <= 2.5
+                            && (rect.rect.max - g.pill.max).length() <= 2.5 =>
+                    {
+                        borders.push(rect.stroke);
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(
+                borders,
+                vec![expected],
+                "{state:?}: the field's only border is one neutral point"
+            );
         }
     }
 
