@@ -1,3 +1,34 @@
+## 2026-12-07: Punakynä proofreading in the composer (PR #686, issue #681)
+
+Issue #681, owner-approved, suggestions as underlines in the composer text.
+New `src/proofread.rs` (client, no UI) and `src/ui/proofread.rs` (underlines,
+popup); composer hooks are two calls in `composer_with_capabilities`, no
+bubble painting touched. Discovery mirrors Postilaatikko's
+`internal/proofread/manager.go` (read from its repo): `PUNAKYNA_BIN`, the two
+`Punakynä.app` launchers, absolute `PATH` entries, `~/.local/bin`,
+`/opt/homebrew/bin`, `/usr/local/bin`; Homebrew libvoikko env when unset.
+A worker thread starts `punakyna --serve --port 0 --token-stdin
+--exit-with-parent` on the first check after a 700 ms typing pause, writes a
+32-byte hex token to stdin, reads the ready line within 10 s, keeps stdin
+open, coalesces queued texts, stops it after 5 idle minutes, when the
+setting goes off, and on exit (`on_exit` waits up to 2 s). HTTP: existing
+blocking reqwest with `no_proxy()`. Any failure disables checking for the
+session with one log line naming the failure kind only; turning the
+setting off and on retries. Answers for changed text are dropped; IME
+preedit is neither checked nor underlined. Offsets: code points = `char`
+indices (tests with ä, flag, ZWJ family, combining mark). Wavy underline in
+palette danger/warning/accent/secondary; click opens an egui Popup with
+the message and up to six replacements; only a click on one changes the
+text (exact range, cursor after it). Setting `proofreading`, off by
+default, in Settings > Chats; "Punakynä is not installed" from a background
+probe. Demo pages `proofread`, `proofread-popup`, `proofread-draft` use a
+synthetic fake checker. Tests: `proofread::tests` (fake fs, fake script
+process, fake HTTP server) and `demo::proofread_tests`. Scene map: two
+full-coverage modules with contracts, two test-only modules. Not verified:
+real Punakynä on macOS, a real IME, popup look on macOS. Red run: CI job
+146574249872 (test, ubuntu-latest) on 0d964de, 25 proofread tests failed on
+their assertions, 3030 others passed. No merge without owner yes.
+
 ## 2026-12-07: AGENTS.md UI rules
 
 Docs only. The owner approved a short "UI rules" section in AGENTS.md, based
