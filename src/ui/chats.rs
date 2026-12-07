@@ -6116,6 +6116,7 @@ mod context_menu_key_tests {
                 crate::merged::Member::of(&b).unwrap(),
             ],
             primary: None,
+            other_names: Vec::new(),
         });
         app.chats = vec![a, b];
         app.list_mode = crate::model::ListMode::NeedsMe;
