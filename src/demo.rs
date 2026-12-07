@@ -31709,10 +31709,11 @@ mod reaction_chip_tests {
         }
     }
 
-    /// A given-reaction chip is as tall as the hover reaction control, and
-    /// no taller than about one and a half body text lines.
+    /// A given-reaction chip is 30 pt tall (owner, after the 26 pt review),
+    /// a little taller than the hover reaction control and under two body
+    /// text lines.
     #[test]
-    fn a_reaction_chip_is_as_tall_as_the_reaction_control() {
+    fn a_reaction_chip_is_thirty_points_tall() {
         each_reacted(|body_line, row| {
             let control = reaction_affordance_rect(
                 row.bubble,
@@ -31721,12 +31722,16 @@ mod reaction_chip_tests {
             );
             for chip in row.chips {
                 assert!(
-                    (chip.height() - control.height()).abs() < 0.5,
-                    "chip {chip:?} is not as tall as the reaction control {control:?}"
+                    (chip.height() - 30.0).abs() < 0.5,
+                    "chip {chip:?} is not 30 pt tall"
                 );
                 assert!(
-                    chip.height() <= 1.5 * body_line + 0.5,
-                    "chip {chip:?} is taller than 1.5 body lines of {body_line}"
+                    chip.height() > control.height(),
+                    "chip {chip:?} is not taller than the reaction control {control:?}"
+                );
+                assert!(
+                    chip.height() <= 1.75 * body_line,
+                    "chip {chip:?} is taller than 1.75 body lines of {body_line}"
                 );
             }
         });
