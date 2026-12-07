@@ -1,3 +1,18 @@
+## 2026-12-07: Strips above the composer as round as the composer (PR #690)
+
+Owner: "make em the same roundness". `STRIP_RADIUS` (reply, edit and
+unsent-voice strips, emoji and @mention suggestion lists) was 16 against
+the composer's 10 (`COMPOSER_RADIUS` = `widgets::BUBBLE_RADIUS`, #682). It
+is now `COMPOSER_RADIUS` itself; `SUGGESTION_ROW_RADIUS` follows (12 -> 6,
+still list radius less the 4 pt inset). Punakynä's popup is untouched.
+Tests: `demo::strip_radius_tests` reads the painted shapes of the `reply`,
+`emoji-complete` and `mention` demo pages (strip and list radius equal the
+composer's; a highlighted row is concentric with its list, inset measured
+from the rects). Red run on 676edb5: job 146645850427 (test, ubuntu-latest)
+and 146645850413 (macos) failed only the two radius tests, on their
+assertions. Only the constants and a new test module change, to stay clear
+of #683 and #687. No merge without owner yes.
+
 ## 2026-12-07: Punakynä proofreading in the composer (PR #686, issue #681)
 
 Issue #681, owner-approved, suggestions as underlines in the composer text.
