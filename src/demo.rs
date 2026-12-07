@@ -27275,6 +27275,307 @@ mod tests {
             .map(|response| response.rect)
     }
 
+    /// A composer state the geometry tests lay out.
+    #[derive(Clone, Copy, Debug)]
+    enum ComposerState {
+        /// Nothing typed: the mic closes the row.
+        Empty,
+        /// Nothing typed, with a saved draft: the Drafts icon opens the row.
+        EmptyWithDrafts,
+        /// Text typed: Send options and Send close the row.
+        Draft,
+        /// A sent message is edited: Cancel and Save edit close the row.
+        Editing,
+    }
+
+    /// Where the composer and its parts were drawn in the last frame.
+    struct ComposerGeometry {
+        window: egui::Rect,
+        panel: egui::Rect,
+        pill: egui::Rect,
+        text: egui::Rect,
+        tools: egui::Rect,
+        /// Icons painted in the tool row, left to right.
+        icons: Vec<egui::Rect>,
+        shapes: Vec<egui::epaint::ClippedShape>,
+    }
+
+    /// Lays the open chat's composer out in `state` in a window `width`
+    /// points wide, with the field focused.
+    fn composer_geometry(
+        state: ComposerState,
+        width: f32,
+    ) -> (App, egui::Context, ComposerGeometry) {
+        let _clock = connector_clock();
+        let mut app = app();
+        match state {
+            ComposerState::Empty => {}
+            ComposerState::EmptyWithDrafts => {
+                let chat = app.open_chat.clone().expect("a chat is open");
+                app.draft_states.entry(chat).or_default().shelf =
+                    vec![crate::draft_state::Parked {
+                        id: 1,
+                        text: "A saved draft".into(),
+                        auto: false,
+                        seen: true,
+                    }];
+            }
+            ComposerState::Draft => app.composer = "A synthetic draft".into(),
+            ComposerState::Editing => {
+                app.composer = "An edited synthetic message".into();
+                app.editing = Some("mine".into());
+            }
+        }
+        app.focus_composer = true;
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 780.0));
+        let mut shapes = Vec::new();
+        for _ in 0..5 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(window),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        let rect = |id| {
+            ctx.data(|data| data.get_temp::<egui::Rect>(id))
+                .unwrap_or_else(|| panic!("{state:?}: {id:?} is drawn"))
+        };
+        let tools = rect(crate::ui::conversation::composer_tools_id());
+        let mut icons: Vec<egui::Rect> = ctx
+            .data(|data| data.get_temp::<(u64, Vec<egui::Rect>)>(crate::theme::painted_icons_id()))
+            .map(|(_, icons)| icons)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|icon| tools.contains(icon.center()))
+            .collect();
+        icons.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        let geometry = ComposerGeometry {
+            window,
+            panel: rect(crate::ui::composer_rect_id()),
+            pill: rect(crate::ui::conversation::composer_pill_id()),
+            text: rect(crate::ui::conversation::composer_text_id()),
+            tools,
+            icons,
+            shapes,
+        };
+        (app, ctx, geometry)
+    }
+
+    /// The rounded field keeps one margin from the window on the left, the
+    /// right and the bottom, in a wide and a narrow window, empty, with a
+    /// draft and while a sent message is edited. An empty composer used to
+    /// lay its row out eight points wider than the window, so the field
+    /// touched the window's right edge.
+    #[test]
+    fn the_composer_keeps_one_margin_from_the_window_on_three_sides() {
+        for width in [1180.0_f32, 640.0, 420.0] {
+            for state in [
+                ComposerState::Empty,
+                ComposerState::EmptyWithDrafts,
+                ComposerState::Draft,
+                ComposerState::Editing,
+            ] {
+                let (_, _, g) = composer_geometry(state, width);
+                assert!(
+                    g.panel.right() <= g.window.right() + 0.5,
+                    "{state:?} at {width}: the composer {:?} runs past the window {:?}",
+                    g.panel,
+                    g.window
+                );
+                let left = g.pill.left() - g.panel.left();
+                let right = g.window.right() - g.pill.right();
+                let bottom = g.window.bottom() - g.pill.bottom();
+                assert!(
+                    left > 0.0 && (left - right).abs() <= 0.5 && (left - bottom).abs() <= 0.5,
+                    "{state:?} at {width}: the field is {left} from the left, {right} from \
+                     the right and {bottom} from the bottom"
+                );
+            }
+        }
+    }
+
+    /// The text and the first tool icon start at one left edge inside the
+    /// field, and the last icon ends as far from the field's right edge.
+    /// Hit areas mirror the same way, so Send, the mic and Save edit end
+    /// where the first control's hit area begins, seen from the other side.
+    #[test]
+    fn the_composers_text_and_tools_share_one_edge_and_its_mirror() {
+        use crate::ui::focus::Stop;
+        for width in [1180.0_f32, 420.0] {
+            let mut hit_inset = None;
+            let mut mic_centre = None;
+            for state in [ComposerState::Empty, ComposerState::EmptyWithDrafts] {
+                let (app, ctx, g) = composer_geometry(state, width);
+                let edge = g.text.left() - g.pill.left();
+                let first = g.icons.first().expect("the row has icons");
+                let last = g.icons.last().expect("the row has icons");
+                assert!(
+                    (first.left() - g.pill.left() - edge).abs() <= 0.5,
+                    "{state:?} at {width}: the text starts {edge} into the field, the first \
+                     icon {}",
+                    first.left() - g.pill.left()
+                );
+                assert!(
+                    (g.pill.right() - last.right() - edge).abs() <= 0.5,
+                    "{state:?} at {width}: the last icon ends {} from the field's right, \
+                     the text starts {edge} from its left",
+                    g.pill.right() - last.right()
+                );
+                let chat = app.open_chat.clone().expect("a chat is open");
+                let first_hit = match state {
+                    ComposerState::EmptyWithDrafts => ctx
+                        .data(|data| {
+                            data.get_temp::<egui::Rect>(crate::ui::conversation::draft_button_id(
+                                &chat,
+                            ))
+                        })
+                        .expect("the Drafts icon is drawn"),
+                    _ => tool_rect(&ctx, Stop::Attach).expect("the paperclip is drawn"),
+                };
+                let mic = tool_rect(&ctx, Stop::Send).expect("the mic is drawn");
+                let left = first_hit.left() - g.pill.left();
+                let right = g.pill.right() - mic.right();
+                assert!(
+                    (left - right).abs() <= 0.5,
+                    "{state:?} at {width}: the first hit area starts {left} into the field, \
+                     the mic's ends {right} from its right"
+                );
+                hit_inset = Some(left);
+                mic_centre = Some(g.pill.right() - mic.center().x);
+            }
+            let (hit_inset, mic_centre) = (hit_inset.unwrap(), mic_centre.unwrap());
+            // Send takes the mic's place exactly: typing moves nothing.
+            let (_, ctx, g) = composer_geometry(ComposerState::Draft, width);
+            let send = tool_rect(&ctx, Stop::Send).expect("Send is drawn");
+            assert!(
+                (g.pill.right() - send.center().x - mic_centre).abs() <= 0.5,
+                "at {width}: Send's centre is {} from the field's right, the mic's {mic_centre}",
+                g.pill.right() - send.center().x
+            );
+            let (_, ctx, g) = composer_geometry(ComposerState::Editing, width);
+            let save = tool_rect(&ctx, Stop::Send).expect("Save edit is drawn");
+            assert!(
+                (g.pill.right() - save.right() - hit_inset).abs() <= 0.5,
+                "at {width}: Save edit ends {} from the field's right, the first control's \
+                 hit area starts {hit_inset} from its left",
+                g.pill.right() - save.right()
+            );
+        }
+    }
+
+    /// Every icon in the empty composer's tool row (Drafts, paperclip,
+    /// emoji, More and the mic) is painted at one size in one size of hit
+    /// area, and neighbours in a group stand equally far apart.
+    #[test]
+    fn every_composer_tool_has_one_icon_size_one_hit_area_and_even_gaps() {
+        use crate::ui::focus::Stop;
+        for width in [1180.0_f32, 420.0] {
+            let (app, ctx, g) = composer_geometry(ComposerState::EmptyWithDrafts, width);
+            let chat = app.open_chat.clone().expect("a chat is open");
+            let drafts = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(crate::ui::conversation::draft_button_id(&chat))
+                })
+                .expect("the Drafts icon is drawn");
+            let mut hits = vec![drafts];
+            for stop in [Stop::Attach, Stop::Emoji, Stop::More, Stop::Send] {
+                hits.push(tool_rect(&ctx, stop).unwrap_or_else(|| panic!("{stop:?} is drawn")));
+            }
+            for hit in &hits {
+                assert!(
+                    (hit.size() - hits[0].size()).length() <= 0.5,
+                    "at {width}: hit areas differ: {:?}",
+                    hits.iter().map(|hit| hit.size()).collect::<Vec<_>>()
+                );
+            }
+            assert_eq!(
+                g.icons.len(),
+                5,
+                "at {width}: five icons in the row: {:?}",
+                g.icons
+            );
+            for icon in &g.icons {
+                assert!(
+                    (icon.size() - g.icons[0].size()).length() <= 0.5,
+                    "at {width}: icon sizes differ: {:?}",
+                    g.icons.iter().map(|icon| icon.size()).collect::<Vec<_>>()
+                );
+            }
+            // Drafts, paperclip and emoji on the left; More and the mic on
+            // the right. The stretch between the groups is free.
+            let gaps: Vec<f32> = g
+                .icons
+                .windows(2)
+                .map(|pair| pair[1].left() - pair[0].right())
+                .collect();
+            let hit_gaps: Vec<f32> = hits
+                .windows(2)
+                .map(|pair| pair[1].left() - pair[0].right())
+                .collect();
+            for (name, gaps) in [("icon", &gaps), ("hit area", &hit_gaps)] {
+                assert!(
+                    (gaps[0] - gaps[1]).abs() <= 0.5 && (gaps[3] - gaps[0]).abs() <= 0.5,
+                    "at {width}: uneven {name} gaps: {gaps:?}"
+                );
+            }
+        }
+    }
+
+    /// With the field focused and empty, the caret stands just before the
+    /// placeholder instead of on its first letter.
+    #[test]
+    fn the_caret_stands_before_the_placeholder() {
+        for width in [1180.0_f32, 420.0] {
+            let (_, _, g) = composer_geometry(ComposerState::Empty, width);
+            let field =
+                egui::Rect::from_min_max(g.pill.min, egui::pos2(g.pill.right(), g.tools.top()));
+            let mut caret: Option<(f32, f32)> = None;
+            let mut ink_left: Option<f32> = None;
+            let mut stack: Vec<&egui::Shape> =
+                g.shapes.iter().map(|clipped| &clipped.shape).collect();
+            while let Some(shape) = stack.pop() {
+                match shape {
+                    egui::Shape::Vec(shapes) => stack.extend(shapes.iter()),
+                    egui::Shape::LineSegment { points, stroke }
+                        if (points[0].x - points[1].x).abs() < 0.01
+                            && field.contains(points[0].lerp(points[1], 0.5)) =>
+                    {
+                        caret = Some((points[0].x, stroke.width));
+                    }
+                    egui::Shape::Text(text) if text.galley.text() == "Type a message" => {
+                        let glyph = text.galley.rows.iter().flat_map(|row| {
+                            row.glyphs
+                                .iter()
+                                .filter(|glyph| !glyph.uv_rect.is_nothing())
+                                .map(move |glyph| {
+                                    text.pos.x + row.pos.x + glyph.pos.x + glyph.uv_rect.offset.x
+                                })
+                        });
+                        ink_left = glyph.reduce(f32::min);
+                    }
+                    _ => {}
+                }
+            }
+            let (caret_x, caret_width) = caret.expect("the caret is drawn in the focused field");
+            let ink_left = ink_left.expect("the placeholder is painted");
+            assert!(
+                ink_left >= caret_x + caret_width / 2.0 + 1.0,
+                "at {width}: the caret at {caret_x} ({caret_width} wide) touches the \
+                 placeholder's first letter at {ink_left}"
+            );
+        }
+    }
+
     /// The composer has two tiers: the text field takes the pill's whole
     /// width on its own row, and every control sits in a row beneath it.
     #[test]
