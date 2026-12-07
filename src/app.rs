@@ -2045,6 +2045,7 @@ impl App {
             self.open_draft_priority = self.parked_draft(&id);
             self.composer = self.drafts.remove(&id).unwrap_or_default();
             self.composer_mentions = self.draft_mentions.remove(&id).unwrap_or_default();
+            self.open_draft_priority |= self.adopt_linked_drafts(&id);
             let attachments = self.attachment_drafts.remove(&id).unwrap_or_default();
             self.pending = attachments.pending;
             self.pending_view_once = attachments.view_once;
@@ -4095,6 +4096,46 @@ impl App {
         list.contains(&self.later_key(chat))
     }
 
+    /// The keys an older chat-level mark of this row can sit under: the
+    /// chat's own and, for a linked person's row, every unlocked linked
+    /// chat's. The list shows the person as one row carrying whichever
+    /// member sorts first, so the mark may be on another member.
+    fn deal_later_keys(&self, chat: &Chat) -> Vec<crate::merged::Member> {
+        let mut keys = vec![self.later_key(chat)];
+        if chat.locked {
+            return keys;
+        }
+        let Some(person) = self
+            .settings
+            .beeper
+            .people
+            .iter()
+            .find(|person| person.members.iter().any(|m| m.matches(chat)))
+        else {
+            return keys;
+        };
+        for member in self
+            .chats
+            .iter()
+            .filter(|c| !c.locked && person.members.iter().any(|m| m.matches(c)))
+        {
+            let key = self.later_key(member);
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        keys
+    }
+
+    /// Whether this row carries an older chat-level reply-later or
+    /// read-later mark, on its own chat or on any chat linked to it.
+    pub fn deal_later_marked(&self, chat: &Chat) -> bool {
+        let beeper = &self.settings.beeper;
+        self.deal_later_keys(chat)
+            .iter()
+            .any(|key| beeper.reply_later.contains(key) || beeper.read_later.contains(key))
+    }
+
     /// The active chip's test. The later filters are per-chat marks in
     /// settings, which ChatFilter::matches cannot see.
     fn filter_matches(&self, filter: ChatFilter, chat: &Chat) -> bool {
@@ -5090,18 +5131,32 @@ impl App {
     /// its row in the chat list. The open chat's draft is in the composer,
     /// where the reader sees it.
     pub fn draft_preview(&self, chat: &str) -> Option<String> {
-        if self.open_chat.as_deref() == Some(chat) {
+        // A linked person's row may stand on any member chat, but the
+        // person's draft is kept under one of them, the key opening the row
+        // reads. While the person is open, that draft is in the composer.
+        let key = self.linked_draft_owner(chat);
+        if self
+            .open_chat
+            .as_deref()
+            .is_some_and(|open| open == chat || open == key)
+        {
             return None;
         }
-        let line = self
-            .drafts
-            .get(chat)
+        // The key's draft first; text still parked under this member moves
+        // to the composer when the row opens (`adopt_linked_drafts`).
+        let line = [key.as_str(), chat]
+            .into_iter()
+            .filter_map(|id| self.drafts.get(id))
             .map(|draft| draft.split_whitespace().collect::<Vec<_>>().join(" "))
-            .unwrap_or_default();
-        if !line.is_empty() {
-            return Some(line);
+            .find(|line| !line.is_empty());
+        if line.is_some() {
+            return line;
         }
-        let attachment = &self.attachment_drafts.get(chat)?.pending.first()?.item;
+        let attachment = &[key.as_str(), chat]
+            .into_iter()
+            .filter_map(|id| self.attachment_drafts.get(id))
+            .find_map(|draft| draft.pending.first())?
+            .item;
         Some(match attachment {
             Pending::File(path) | Pending::Document(path) => path.file_name().map_or_else(
                 || "📎".to_owned(),
@@ -5542,12 +5597,19 @@ impl App {
                 // Unsent text stored by an earlier session. Text typed in
                 // this session wins over the stored copy.
                 for (chat, text) in drafts {
-                    // The chat reopened at startup shows its draft at once.
+                    // The chat reopened at startup shows its draft at once,
+                    // also when it is a member of the linked person open.
+                    let owner = self.linked_draft_owner(&chat);
                     if live
-                        && self.open_chat.as_deref() == Some(chat.as_str())
+                        && self.open_chat.as_deref() == Some(owner.as_str())
                         && self.editing.is_none()
                         && self.composer.is_empty()
                     {
+                        if owner != chat {
+                            // The stored copy moves to the person's key.
+                            self.store_draft(&chat, "");
+                            self.store_draft(&owner, &text);
+                        }
                         // Startup restoration may establish priority, but a
                         // late answer must not move a chat where the reader
                         // has already started composing with attachments.
@@ -8524,12 +8586,67 @@ impl App {
             .unwrap_or_else(|| chat.to_owned())
     }
 
+    /// Moves text parked under the other member chats of a linked person
+    /// into the open composer, which reads only the person's draft key
+    /// (`owner`). Such text was stored by an earlier session, before the
+    /// chats were linked, or while another member was the key; the row
+    /// showed it, so opening the row must show it too. Locked members keep
+    /// theirs. Returns whether anything was taken.
+    fn adopt_linked_drafts(&mut self, owner: &str) -> bool {
+        let others: Vec<ChatId> = self
+            .settings
+            .beeper
+            .people
+            .iter()
+            .filter(|p| {
+                p.members
+                    .iter()
+                    .any(|m| m.chat == owner && self.chat(owner).is_some_and(|c| m.matches(c)))
+            })
+            .flat_map(|p| &p.members)
+            .filter(|m| {
+                m.chat != owner
+                    && self
+                        .chat(&m.chat)
+                        .is_some_and(|c| m.matches(c) && !c.locked)
+            })
+            .map(|m| m.chat.clone())
+            .collect();
+        let mut adopted = false;
+        for other in others {
+            let Some(text) = self.drafts.remove(&other) else {
+                continue;
+            };
+            let mentions = self.draft_mentions.remove(&other).unwrap_or_default();
+            // The stored copy goes too, or it comes back at the next start.
+            self.store_draft(&other, "");
+            if text.trim().is_empty() || self.composer.contains(text.trim()) {
+                continue;
+            }
+            if self.composer.trim().is_empty() {
+                self.composer = text;
+            } else {
+                // Two drafts for one person: keep both, visibly.
+                self.composer = format!("{}\n\n{}", self.composer.trim_end(), text.trim());
+            }
+            self.composer_mentions.extend(mentions);
+            adopted = true;
+        }
+        if adopted {
+            let text = self.composer.clone();
+            self.store_draft(owner, &text);
+        }
+        adopted
+    }
+
     /// A late Beeper failure must not overwrite a newer draft or discard the old text.
     /// Conflicts stay in the existing copyable, dismissible error surface.
     fn restore_beeper_text(&mut self, chat: &str, text: String) -> Option<String> {
         if text.trim().is_empty() {
             return None;
         }
+        // A linked person's text belongs to the draft its composer reads.
+        let chat = &self.linked_draft_owner(chat);
         let conflict = if !self.events_hidden && self.open_chat.as_deref() == Some(chat) {
             !self.composer.trim().is_empty() || self.editing.is_some()
         } else {
@@ -8553,6 +8670,9 @@ impl App {
         if text.trim().is_empty() {
             return;
         }
+        // A send to any member of a linked person comes back to the one
+        // draft its composer and row read, not to that member's own key.
+        let chat = &self.linked_draft_owner(chat);
         if !self.events_hidden && self.open_chat.as_deref() == Some(chat) {
             if self.composer.trim().is_empty() && self.editing.is_none() {
                 self.composer = text;
@@ -9368,6 +9488,7 @@ impl App {
             self.composer = self.drafts.remove(&id).unwrap_or_default();
             self.prefilled = None;
             self.composer_mentions = self.draft_mentions.remove(&id).unwrap_or_default();
+            self.open_draft_priority |= self.adopt_linked_drafts(&id);
             let attachments = self.attachment_drafts.remove(&id).unwrap_or_default();
             self.pending = attachments.pending;
             self.pending_view_once = attachments.view_once;
@@ -13437,10 +13558,19 @@ impl App {
                 let Some(chat) = self.chat(&id) else {
                     return;
                 };
-                let queued = self.reply_later_contains(chat) || self.read_later_contains(chat);
+                // A linked row clears the old marks of every linked chat:
+                // any one left would keep the person in Needs me.
+                let queued = self.deal_later_marked(chat);
+                let keys = self.deal_later_keys(chat);
                 let member = self.later_key(chat);
-                self.settings.beeper.reply_later.retain(|m| m != &member);
-                self.settings.beeper.read_later.retain(|m| m != &member);
+                self.settings
+                    .beeper
+                    .reply_later
+                    .retain(|m| !keys.contains(m));
+                self.settings
+                    .beeper
+                    .read_later
+                    .retain(|m| !keys.contains(m));
                 if !queued {
                     self.settings.beeper.read_later.push(member);
                 }
@@ -28614,6 +28744,207 @@ mod tests {
         }
     }
 
+    /// Ada on WhatsApp and Telegram, linked as one row. The WhatsApp chat is
+    /// listed first, so it keys the person's drafts when the row opens; the
+    /// Telegram chat is the primary, so new text goes there by default.
+    fn linked_ada() -> (tempfile::TempDir, App, Chat, Chat) {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(root.path()), Settings::default());
+        let (backend, _) = Backend::recording();
+        app.backend = backend;
+        let mut wa = Chat::new("ada-wa".into(), "Ada WhatsApp".into());
+        wa.kind = ChatKind::Direct;
+        wa.backend_origin = Some("local".into());
+        wa.backend_account = Some("whatsapp".into());
+        wa.last_activity = 20;
+        let mut tg = wa.clone();
+        tg.id = "ada-tg".into();
+        tg.backend_account = Some("telegram".into());
+        tg.last_activity = 10;
+        app.settings.beeper.people.push(crate::merged::Person {
+            name: "Ada".into(),
+            members: vec![
+                crate::merged::Member::of(&wa).unwrap(),
+                crate::merged::Member::of(&tg).unwrap(),
+            ],
+            primary: crate::merged::Member::of(&tg),
+        });
+        app.chats = vec![wa.clone(), tg.clone()];
+        app.page = Page::Chats;
+        app.link = LinkStatus::Connected;
+        (root, app, wa, tg)
+    }
+
+    /// The chat list rows that stand for linked Ada (one, when linking works).
+    fn ada_rows(app: &App) -> Vec<ChatId> {
+        app.visible_chats()
+            .into_iter()
+            .filter(|chat| chat.id.starts_with("ada-"))
+            .map(|chat| chat.id.clone())
+            .collect()
+    }
+
+    /// Issue #642: a draft stored under the member chat that is not the
+    /// person's draft key (here written by an earlier session) put `Draft:`
+    /// on the linked row, but opening the row read the other member's key and
+    /// showed an empty composer.
+    #[test]
+    fn a_draft_parked_under_a_linked_member_opens_in_the_composer() {
+        let (_root, mut app, wa, tg) = linked_ada();
+        let ctx = egui::Context::default();
+        app.apply_backend_event(
+            Event::Drafts(vec![(tg.id.clone(), "Half written".into())]),
+            true,
+        );
+        let rows = ada_rows(&app);
+        assert_eq!(rows.len(), 1, "linked Ada is one row");
+        assert_eq!(
+            app.draft_preview(&rows[0]).as_deref(),
+            Some("Half written"),
+            "the row shows the parked draft"
+        );
+        app.apply(Action::OpenChat(rows[0].clone()), &ctx);
+        assert_eq!(app.open_chat.as_deref(), Some(wa.id.as_str()));
+        assert_eq!(
+            app.composer, "Half written",
+            "opening the row shows the draft the row showed"
+        );
+        for member in [&wa, &tg] {
+            assert_eq!(
+                app.draft_preview(&member.id),
+                None,
+                "while Ada is open her row claims no draft outside the composer"
+            );
+        }
+        app.apply(Action::CloseChat, &ctx);
+        let rows = ada_rows(&app);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            app.draft_preview(&rows[0]).as_deref(),
+            Some("Half written"),
+            "after leaving, the row shows the composer's text again"
+        );
+        assert!(
+            !app.drafts.contains_key(&tg.id),
+            "the draft is kept once, under the key the composer reads"
+        );
+        app.apply(Action::OpenChat(tg.id.clone()), &ctx);
+        assert_eq!(app.composer, "Half written", "and it opens again");
+    }
+
+    /// A stored draft that arrives after linked Ada is already open goes to
+    /// her composer, as it would for an ordinary open chat.
+    #[test]
+    fn a_member_draft_arriving_while_the_linked_chat_is_open_fills_the_composer() {
+        let (_root, mut app, wa, tg) = linked_ada();
+        app.apply(Action::OpenChat(tg.id.clone()), &egui::Context::default());
+        assert_eq!(app.open_chat.as_deref(), Some(wa.id.as_str()));
+        app.apply_backend_event(
+            Event::Drafts(vec![(tg.id.clone(), "From last time".into())]),
+            true,
+        );
+        assert_eq!(app.composer, "From last time");
+        for member in [&wa, &tg] {
+            assert_eq!(app.draft_preview(&member.id), None);
+        }
+    }
+
+    /// Text a linked send could not deliver comes back to the composer the
+    /// reader is writing in, not to a member chat's hidden draft.
+    #[test]
+    fn unsent_text_to_a_linked_member_returns_to_the_open_composer() {
+        let (_root, mut app, wa, tg) = linked_ada();
+        app.apply(Action::OpenChat(wa.id.clone()), &egui::Context::default());
+        app.apply_backend_event(
+            Event::BeeperSendUncertain {
+                chat: tg.id.clone(),
+                text: "Did this go?".into(),
+                message: "Delivery unconfirmed".into(),
+            },
+            true,
+        );
+        assert_eq!(app.composer, "Did this go?");
+        assert!(!app.drafts.contains_key(&tg.id));
+        for member in [&wa, &tg] {
+            assert_eq!(app.draft_preview(&member.id), None);
+        }
+    }
+
+    /// In the linked view the composer writes to the primary (Telegram) chat,
+    /// but its text belongs to the open chat's draft. The Drafts button and
+    /// panel, and the composer's own edits, must use that same draft, or the
+    /// panel says "No saved drafts" beside drafts saved for this person.
+    #[test]
+    fn linked_composer_and_drafts_panel_use_the_open_chats_draft() {
+        let (_root, mut app, wa, tg) = linked_ada();
+        app.open_chat = Some(wa.id.clone());
+        app.conversations.insert(
+            wa.id.clone(),
+            Conversation {
+                messages: vec![message(&wa.id, "original", 10)],
+                complete: true,
+                ..Default::default()
+            },
+        );
+        app.draft_shelves_loaded = true;
+        let state = app.draft_states.entry(wa.id.clone()).or_default();
+        state.loaded = true;
+        state.shelf = vec![crate::draft_state::Parked {
+            id: 1,
+            text: "Saved for Ada".into(),
+            auto: false,
+            seen: true,
+        }];
+        app.composer = "Typing".into();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let marker = egui::Id::new("draft-controls-rendered");
+        let frame = |app: &mut App, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 600.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    assert!(crate::ui::merged::show(app, ui, &wa));
+                },
+            );
+            output.textures_delta.clear();
+        };
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        let rendered = ctx.data(|d| d.get_temp::<(String, String, usize, bool)>(marker));
+        let (chat, _, shelf, _) = rendered.expect("the composer drew its draft controls");
+        assert_eq!(chat, wa.id, "the draft controls show the open chat's draft");
+        assert_eq!(shelf, 1, "the saved draft is on the panel's shelf");
+        assert!(
+            ctx.data(|d| d
+                .get_temp::<egui::Rect>(crate::ui::conversation::draft_button_id(&wa.id))
+                .is_some()),
+            "the Drafts button offers the saved draft"
+        );
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("composer-text")));
+        frame(&mut app, vec![egui::Event::Text("!".into())]);
+        assert_eq!(
+            app.composer, "Typing!",
+            "the fixture typed into the composer"
+        );
+        assert_eq!(
+            app.draft_states[&wa.id].text, "Typing!",
+            "typing updates the open chat's draft"
+        );
+        assert!(
+            app.draft_states
+                .get(&tg.id)
+                .is_none_or(|state| state.text.is_empty()),
+            "and stores nothing under the destination member"
+        );
+    }
+
     #[test]
     fn locking_a_chat_drops_it_from_the_open_starred_list() {
         let mut app = app();
@@ -37210,6 +37541,155 @@ mod whatsapp_handoff_tests {
             );
             assert_eq!(app.open_chat.as_deref(), Some("!real-chat"), "{url}");
             assert_eq!(app.composer, "hello there", "{url}");
+        }
+    }
+    /// The fixture plus the chat the reader is in, which shows the link.
+    fn reading_fixture() -> App {
+        let mut app = fixture();
+        let mut reading = app.chats[0].clone();
+        reading.id = "!reading".into();
+        reading.name = "Someone else".into();
+        reading.handles = vec!["+358401234567".into()];
+        app.chats.push(reading);
+        app.open_chat("!reading".into());
+        app
+    }
+    /// Clicks `url` as a message link does and returns the URLs that went
+    /// to the system.
+    fn click(app: &mut App, url: &str) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |_| {
+            app.apply(Action::OpenUrl(url.into()), &ctx);
+        });
+        output.textures_delta.clear();
+        output
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+    /// A `whatsapp://send` link in a message body is found as a link, and
+    /// that link opens the chat here (#576). Before, the text was not a link
+    /// at all, so there was nothing to click.
+    #[test]
+    fn a_whatsapp_send_uri_in_a_message_is_a_link_that_opens_the_chat() {
+        let uri = "whatsapp://send?phone=16508702892&text=hello%20there";
+        let body = format!("Write to me: {uri}");
+        let at = body.find(uri).unwrap() + 3;
+        let ctx = egui::Context::default();
+        let mut found = None;
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let style = crate::markup::Style {
+                size: 16.0,
+                color: egui::Color32::WHITE,
+                secondary: egui::Color32::GRAY,
+                link: egui::Color32::LIGHT_BLUE,
+                mention: egui::Color32::WHITE,
+            };
+            let laid = crate::markup::layout(ui, &body, &[], &style, 400.0, false);
+            found = laid.link_at(at).map(str::to_owned);
+        });
+        output.textures_delta.clear();
+        let url = found.expect("the URI is a link in the bubble");
+        assert_eq!(url, uri);
+        let mut app = reading_fixture();
+        assert!(click(&mut app, &url).is_empty(), "{url} stays in Solmu");
+        assert_eq!(app.open_chat.as_deref(), Some("!real-chat"));
+        assert_eq!(app.composer, "hello there");
+    }
+    /// Every link shape `target::parse` reads opens the chat when clicked,
+    /// also with link tracking removal on.
+    #[test]
+    fn every_send_link_shape_opens_the_chat_when_clicked() {
+        for remove_tracking in [false, true] {
+            for url in [
+                "https://wa.me/16508702892?text=hello%20there",
+                "https://wa.me/+16508702892?text=hello%20there&utm_source=x",
+                "https://api.whatsapp.com/send?phone=16508702892&text=hello%20there",
+                "https://web.whatsapp.com/send?phone=16508702892&text=hello%20there",
+                "whatsapp://send?phone=%2B16508702892&text=hello%20there",
+            ] {
+                let mut app = reading_fixture();
+                app.settings.remove_link_tracking = remove_tracking;
+                assert!(click(&mut app, url).is_empty(), "{url}");
+                assert_eq!(app.open_chat.as_deref(), Some("!real-chat"), "{url}");
+                assert_eq!(app.composer, "hello there", "{url}");
+            }
+        }
+    }
+    /// The draft of the chat the link was clicked in is kept, a draft in the
+    /// target chat wins over the link's text, and an untouched template is
+    /// not stored as the reader's draft.
+    #[test]
+    fn a_clicked_send_link_keeps_both_chats_drafts() {
+        let mut app = reading_fixture();
+        app.composer = "half-written reply".into();
+        assert!(click(&mut app, "https://wa.me/16508702892?text=hello").is_empty());
+        assert_eq!(app.open_chat.as_deref(), Some("!real-chat"));
+        assert_eq!(app.composer, "hello");
+        assert_eq!(
+            app.drafts.get("!reading").map(String::as_str),
+            Some("half-written reply")
+        );
+        app.open_chat("!reading".into());
+        assert_eq!(app.composer, "half-written reply");
+        assert!(
+            !app.drafts.contains_key("!real-chat"),
+            "an untouched template is not a draft"
+        );
+
+        app.drafts
+            .insert("!real-chat".into(), "my own words".into());
+        assert!(click(&mut app, "https://wa.me/16508702892?text=hello").is_empty());
+        assert_eq!(app.open_chat.as_deref(), Some("!real-chat"));
+        assert_eq!(app.composer, "my own words");
+        assert_eq!(
+            app.drafts.get("!reading").map(String::as_str),
+            Some("half-written reply")
+        );
+    }
+    /// No loaded WhatsApp chat has the number: the click behaves as an
+    /// incoming handoff does. Nothing goes to the system, no placeholder
+    /// chat is made, the reader stays where they are with their draft, and
+    /// after the inventory wait the reader is told to open the chat.
+    #[test]
+    fn a_clicked_send_link_without_a_loaded_chat_opens_nothing_and_says_so() {
+        let mut app = reading_fixture();
+        app.composer = "half-written reply".into();
+        let chats = app.chats.len();
+        assert!(click(&mut app, "https://wa.me/15550001111?text=hello").is_empty());
+        assert_eq!(app.open_chat.as_deref(), Some("!reading"));
+        assert_eq!(app.composer, "half-written reply");
+        assert_eq!(app.chats.len(), chats, "no placeholder chat");
+        assert!(app.pending_whatsapp.is_some(), "waits for the inventory");
+        assert!(app.toasts.is_empty());
+
+        let pending = app.pending_whatsapp.as_mut().unwrap();
+        pending.1 = std::time::Instant::now() - std::time::Duration::from_secs(31);
+        app.resolve_whatsapp(&egui::Context::default());
+        assert!(app.pending_whatsapp.is_none());
+        assert!(app.toasts.iter().any(|toast| toast.kind == ToastKind::Error
+            && toast.message.starts_with("WhatsApp chat unavailable")));
+        assert_eq!(app.open_chat.as_deref(), Some("!reading"));
+        assert_eq!(app.composer, "half-written reply");
+        assert_eq!(app.chats.len(), chats);
+    }
+    /// A link that only looks like a send link names no chat and keeps its
+    /// way to the system.
+    #[test]
+    fn a_wa_me_link_without_a_number_still_goes_to_the_system() {
+        for url in [
+            "https://wa.me/message/ABCDEFGHIJKL1",
+            "https://wa.me/?text=hello",
+        ] {
+            let mut app = reading_fixture();
+            assert_eq!(click(&mut app, url), [url], "{url}");
+            assert_eq!(app.open_chat.as_deref(), Some("!reading"), "{url}");
+            assert!(app.pending_whatsapp.is_none(), "{url}");
         }
     }
     #[test]

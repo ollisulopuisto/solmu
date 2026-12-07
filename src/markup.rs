@@ -1217,13 +1217,16 @@ pub fn paint_selectable_height(
 
 /// The web addresses in `text`, each once, in reading order, found the way
 /// a bubble underlines them. A clean URL used as a link label resolves to
-/// the full destination once, just like a named title. Mail addresses do not open
-/// in a browser.
+/// the full destination once, just like a named title. Mail addresses and
+/// WhatsApp send links do not open in a browser.
 pub fn links(text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for span in display_spans(parse(text, &[])) {
         if let Some(link) = span.link
             && !link.starts_with("mailto:")
+            && !link
+                .get(..9)
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("whatsapp:"))
             && !found.contains(&link)
         {
             found.push(link);
@@ -2210,6 +2213,11 @@ fn link_at(text: &str, at: usize) -> Option<(usize, String)> {
     if lower.starts_with("http://") || lower.starts_with("https://") {
         return (token.len() > 8).then(|| (end, token.to_owned()));
     }
+    if lower.starts_with("whatsapp:") {
+        // A send link opens its chat in Solmu (#576). Any other `whatsapp:`
+        // URI would have nowhere to go, so it stays text.
+        return crate::target::parse(token).map(|_| (end, token.to_owned()));
+    }
     if lower.starts_with("www.") {
         return Some((end, format!("https://{token}")));
     }
@@ -2238,7 +2246,8 @@ fn bare_after_word_character(text: &str, at: usize, token: &str) -> bool {
     let explicit = lower.starts_with("http://")
         || lower.starts_with("https://")
         || lower.starts_with("www.")
-        || lower.starts_with("mailto:");
+        || lower.starts_with("mailto:")
+        || lower.starts_with("whatsapp:");
     !explicit && text[..at].ends_with('_')
 }
 
@@ -4316,5 +4325,61 @@ mod fence_language_regression {
         assert!(code_blocks("```hello```").is_empty());
         assert_eq!(code_blocks("```zsh\n```\n```bash\nnext\n```"), ["next"]);
         assert_eq!(code_blocks("```zsh\nnot closed"), ["not closed"]);
+    }
+}
+
+#[cfg(test)]
+mod whatsapp_link_tests {
+    use super::*;
+
+    /// The click targets a bubble underlines in `text`.
+    fn span_links(text: &str) -> Vec<String> {
+        display_spans(parse(text, &[]))
+            .into_iter()
+            .filter_map(|span| span.link)
+            .collect()
+    }
+
+    /// A WhatsApp send link in a message is a link, so clicking it can open
+    /// that chat in Solmu (#576). `wa.me` and the web send link already were.
+    #[test]
+    fn a_whatsapp_send_uri_in_a_message_is_a_link() {
+        let uri = "whatsapp://send?phone=16508702892&text=hello_there%20now";
+        assert_eq!(span_links(&format!("Try {uri}, please")), [uri]);
+        assert_eq!(span_links(&format!("see:{uri}")), [uri]);
+        assert_eq!(
+            span_links("WhatsApp://send?phone=16508702892"),
+            ["WhatsApp://send?phone=16508702892"]
+        );
+        assert_eq!(
+            span_links("wa.me/16508702892?text=hi and api.whatsapp.com/send?phone=16508702892"),
+            [
+                "https://wa.me/16508702892?text=hi",
+                "https://api.whatsapp.com/send?phone=16508702892"
+            ]
+        );
+    }
+
+    /// Only a send link that names a chat is one: another `whatsapp:` URI
+    /// would have nowhere to go, as Solmu does not hand that scheme to the
+    /// system.
+    #[test]
+    fn a_whatsapp_uri_that_names_no_chat_stays_text() {
+        for text in [
+            "whatsapp://chat?code=AbCdEf",
+            "whatsapp://send?text=hello",
+            "whatsapp://send?phone=112",
+            "whatsapp:",
+        ] {
+            assert!(span_links(text).is_empty(), "{text}");
+        }
+    }
+
+    /// Like a mail address, a send link is not a web address: it is not
+    /// fetched for a preview or listed among a chat's web links.
+    #[test]
+    fn a_whatsapp_send_uri_is_not_a_web_address() {
+        let text = "whatsapp://send?phone=16508702892 and https://example.com/a";
+        assert_eq!(links(text), ["https://example.com/a"]);
     }
 }
