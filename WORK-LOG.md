@@ -1,7 +1,9 @@
 ## 2026-12-07: Name a chat yourself and find it by other names (PR #692, issue #688)
 
 Owner-approved #688. "Name in Solmu" (own name) and "Also find by" (other
-names) in group/contact info, after the Section row, above the members.
+names) in group/contact info, directly above the members (after the
+description, media and permissions rows; right under Section it pushed
+the description out of a 600 pt window, CI job 146841956142).
 One display-name function: `App::chat_title` = `chat_own_name` or
 `chat_real_title` (the old body: group subject, person name, ...). Every
 display site already read `chat_title`; the delete/clear confirmations and
@@ -18,8 +20,12 @@ rename never touches the own name. Actions `SetChatName`,
 `AddChatOtherName`, `RemoveChatOtherName` only edit settings. The hero's
 pencil editor for Beeper direct chats (`merged::hero_name`, "Local name
 only" tooltip) is gone; the field replaces it and the chat menu's Rename…
-focuses the field. Info Tab stops: name 10, add 11, media row and later
-overview stops +1. Demo pages `chat-names`, `chat-names-search` (synthetic
+focuses the field. Info Tab stops: media 10, permissions 11, name 12,
+add 13, then Add members 14 as before. Two group-panel tests
+(`the_invite_link_is_copied_and_reset_from_the_panel`,
+`the_member_menu_follows_each_members_role`) draw 1000 pt instead of 780
+pt, since the spec puts two fields above the members; their assertions are
+unchanged. Demo pages `chat-names`, `chat-names-search` (synthetic
 `#vikasietotila` group). Tests: `app::chat_names_tests`,
 `demo::chat_names_tests`, `chat_search_names::tests`. Red run: job
 146811619631 (test, ubuntu-latest) on 558f32d, 12 new tests failed on
