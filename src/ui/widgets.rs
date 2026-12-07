@@ -47,8 +47,10 @@ impl Line {
     }
 }
 
-/// Given reactions are large, unframed emoji; counts stay small.
-pub const REACTION_EMOJI_SIZE: f32 = 36.0;
+/// Font size of a given reaction's emoji, which paints one row tall (about
+/// 21 pt) in its 30 pt chip; counts stay small. Only the chips use it, not
+/// the reaction picker.
+pub const REACTION_EMOJI_SIZE: f32 = 17.25;
 pub fn reaction_line(ui: &Ui, emoji_text: &str, count: usize, color: Color32) -> Line {
     let mut job = egui::text::LayoutJob::default();
     let mut placements = Vec::new();

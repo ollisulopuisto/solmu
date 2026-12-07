@@ -22,6 +22,42 @@ system-initiated terminate reaches main's exit line (if AppKit exits the
 process directly, a clean quit would read as "did not end cleanly"). No merge
 without owner yes.
 
+## 2026-12-07: Compact given-reaction chips (PR #687)
+
+Owner: "fix the reaction chip size". Chips were 50 pt tall against an 18 pt
+body line (36 px emoji). Now a WhatsApp-like pill as tall as the hover
+reaction control: `GIVEN_REACTION_HEIGHT` = `REACTION_AFFORDANCE_SIZE` (26,
+was line height + 6 = 50); `widgets::REACTION_EMOJI_SIZE` 36 ->
+`MESSAGE_TEXT_SIZE` (14.5, the emoji paints one body row, 17.6 pt; the
+constant is used only by `reaction_line`, i.e. the chips; the picker and
+hover control do not use it); counts stay 13 px; `GIVEN_REACTION_PADDING_X`
+12 -> 10; `GIVEN_REACTION_RADIUS` 8 -> height / 2 (13); `GIVEN_REACTION_RING`
+3 -> 2; `GIVEN_REACTION_GAP` 6 -> 2 x ring (4); `GIVEN_REACTION_TUCK` 12 ->
+10 (also the reacted bubble's extra bottom margin); `GIVEN_REACTION_INSET` 8
+unchanged. Tests first: new `demo::reaction_chip_tests` (chip height equals
+the control and is at most 1.5 body lines; it crosses the bubble edge by at
+most half its height; chips touch neither each other nor the next message;
+clock pinned). `given_reactions_use_36px_emoji_and_keep_13px_counts` renamed
+`given_reactions_use_body_size_emoji_and_keep_13px_counts` (owner override
+of 36 px); `large_given_reactions_wrap_and_keep_exact_targets` asserted
+height >= 36 and wrapped at 220 pt, now the chip height at 120 pt. Bubble
+shapes, shadows and overlap (PR #683) untouched. macOS look not checked.
+No merge without owner yes.
+
+Owner review of the 26 pt chips: "circles around emojis are good. can we
+make em a BIT bigger"; the emoji picker stays large. Chips are now 30 pt:
+`GIVEN_REACTION_HEIGHT` 30 (its own value, no longer the control's 26);
+`REACTION_EMOJI_SIZE` 17.25 (paints a 20.9 pt row, about 21 pt; 17.5 would
+make a 21.19 pt row that the galley rounds down to 21, below the emoji);
+padding 10 -> 11.5; ring 2 -> 2.5, so gap 4 -> 5; tuck 10 -> 12; radius
+stays half the height (15). The emoji picker never read
+`REACTION_EMOJI_SIZE` and is unchanged. Tests first again: the control test
+became `a_reaction_chip_is_thirty_points_tall` (30 pt, taller than the
+control, at most 1.75 body lines), the emoji test
+`given_reactions_use_21pt_emoji_and_keep_13px_counts`. Owner: "ok 30pt
+chips look good, go". Merged main (#685, #686) into the branch; merge left
+to the owner's side once CI is green.
+
 ## 2026-12-07: Punakynä proofreading in the composer (PR #686, issue #681)
 
 Issue #681, owner-approved, suggestions as underlines in the composer text.
