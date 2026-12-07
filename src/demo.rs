@@ -13385,7 +13385,26 @@ mod tests {
         app.attach(&ctx);
         app.backend.record_demo_commands();
         apply_flags(&mut app, Some("group-admin"));
-        render(&mut app, &ctx);
+        // Tall enough for the invite link under the chat's names (#688),
+        // which sit above the members.
+        const HEIGHT: f32 = 1000.0;
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, HEIGHT),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+        }
         let mut copied = Vec::new();
         let mut click =
             |app: &mut App, id: egui::Id| {
@@ -13408,7 +13427,7 @@ mod tests {
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(
                                 egui::Pos2::ZERO,
-                                egui::vec2(1180.0, 780.0),
+                                egui::vec2(1180.0, HEIGHT),
                             )),
                             events,
                             ..Default::default()
@@ -13575,8 +13594,10 @@ mod tests {
         );
         let ctx = egui::Context::default();
         app.attach(&ctx);
+        // Tall enough for the member rows under the chat's names (#688),
+        // which sit above the members.
         let shapes = (0..3)
-            .map(|_| frame_sized(&mut app, &ctx, 780.0, Vec::new()))
+            .map(|_| frame_sized(&mut app, &ctx, 1000.0, Vec::new()))
             .last()
             .unwrap();
         let mut drawn = Vec::new();

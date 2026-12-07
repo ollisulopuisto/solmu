@@ -9,7 +9,7 @@ use egui::accesskit::Role;
 use egui::epaint::Shape;
 
 const WIDTH: f32 = 1180.0;
-const HEIGHT: f32 = 860.0;
+const HEIGHT: f32 = 1200.0;
 const PANEL: f32 = 340.0;
 
 struct Node {

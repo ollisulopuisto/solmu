@@ -36,19 +36,19 @@ const GAP: f32 = 4.0;
 const ROW_HEIGHT: f32 = 60.0;
 /// The panel's Tab stops after its close button, in reading order: the
 /// group photo, the rename pencil, the name editor's check, the action
-/// buttons, the "Name in Solmu" field, the "Add a name" field, the media
-/// row, the group's permissions row, Add members, the invite link's
-/// buttons, the media view's tabs (or the permission switches), Leave, and
-/// Try again. The other names' remove buttons are pointer and
-/// accessibility targets, like the members.
+/// buttons, the media row, the group's permissions row, the "Name in Solmu"
+/// field, the "Add a name" field, Add members, the invite link's buttons,
+/// the media view's tabs (or the permission switches), Leave, and Try
+/// again. The other names' remove buttons are pointer and accessibility
+/// targets, like the members.
 const PHOTO_STOP: u8 = 0;
 const PENCIL_STOP: u8 = 2;
 const NAME_CHECK_STOP: u8 = 3;
 const ACTION_STOP: u8 = 4;
-const OWN_NAME_STOP: u8 = 10;
-const ADD_NAME_STOP: u8 = 11;
-pub const MEDIA_ROW_STOP: u8 = 12;
-const PERMISSIONS_STOP: u8 = 13;
+pub const MEDIA_ROW_STOP: u8 = 10;
+const PERMISSIONS_STOP: u8 = 11;
+const OWN_NAME_STOP: u8 = 12;
+const ADD_NAME_STOP: u8 = 13;
 const ADD_MEMBERS_STOP: u8 = 14;
 const COPY_LINK_STOP: u8 = 15;
 const RESET_LINK_STOP: u8 = 16;
@@ -643,7 +643,6 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     }
     ui.add_space(4.0);
     actions(app, ui, shown, mine, editable);
-    names(app, ui, shown);
     // Person linking lives here, out of the conversation's way.
     if let Some(chat) = app.chat(id).cloned() {
         super::merged::sidebar(app, ui, &chat);
@@ -683,6 +682,9 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             app.actions.push(Action::ShowInfo(InfoView::Permissions));
         }
     }
+    // The chat's names, under what describes it and above its members, so
+    // the description stays in a short window's first screen.
+    names(app, ui, shown);
     if shown.group && shown.members > 0 {
         ui.add_space(8.0);
         members(app, ui, shown, window, photo);
