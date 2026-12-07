@@ -27,6 +27,14 @@ the remote Mac, pins it to loopback23374, then owns a private SSH tunnel while
 the GUI runs. An unexpected endpoint or failed SSH request is an error, not a
 reason to reset or relink accounts. No Server installer or account setup runs.
 
+When the tunnel drops while Solmu runs (the Mac sleeps, Wi-Fi changes, the
+Server Mac restarts), Solmu stays open and shows itself offline. The launcher
+reopens the tunnel with the same forwards and the same checks, waiting 1, 2,
+4, 8, 16 and then 30 seconds between attempts, for as long as Solmu runs; a
+wake from sleep retries at once. Each loss, failed attempt and recovery is one
+line in `dock-diagnostic.log` in the profile folder, with no host, user or
+token. Quitting Solmu, or the app from the Dock, ends the tunnel.
+
 Only host, username and the explicit write-mode choice are saved in a private
 launcher.json beside the existing `.zapfast-beeper-prototype` profile. API tokens
 are not in the app or saved launcher configuration. They are passed in process

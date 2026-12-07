@@ -1,3 +1,28 @@
+## 2026-12-07: Reopen the launcher's SSH tunnel instead of quitting Solmu (PR #693, part of #640)
+
+Owner's debug log for #640 showed `signal 15 (SIGTERM)` with the Mac awake:
+`packaging/macos/BeeperLauncher.swift` polled the tunnel every 0.25 s and,
+once ssh exited (ServerAlive 15 s x 2 after sleep or a network change), sent
+SIGTERM to the client and quit. Now a `TunnelKeeper` waits on ssh's exit on a
+background thread (no polling), logs `tunnel lost`, ends the old ssh (SIGTERM,
+SIGKILL after 3 s) so nothing stale holds 23374, and reopens through the one
+`openTunnel` (same READY handshake, 15 s timeout, ExitOnForwardFailure) with
+the forwards it had at launch (never 23376 if that was not ours), backoff
+`tunnelRetryDelay` 1, 2, 4, 8, 16, then 30 s, forever; a wake notification
+retries at once. Diag lines: `tunnel lost`, `tunnel reopen attempt N failed`,
+`tunnel recovered on attempt N`, no host/user/token. Quit path:
+`applicationWillTerminate` stops the keeper's tunnel and the client; client
+exit still quits the launcher. Rust side already treats the unreachable
+endpoint as transient (`refresh_inventory` emits `LinkStatus::Disconnected`
+and the 15 s chat poll retries; startup `accounts()` loop retries), no change.
+Tests first: `contrib/beeper-tools/test_launcher_tunnel.py` (7 source-contract
+tests) and macOS-only `the_tunnel_backoff_doubles_from_one_second_to_a_thirty_second_cap`
+in `tests/packaging_macos.rs`, which compiles and runs the Swift backoff
+function. Red run: job 146850619011 (Portable adapter and packaging) on
+8440501, the 7 new tests failed on their assertions, 109 others passed. Swift
+not compiled locally; CI's macOS test leg typechecks the launcher. Not
+verified natively: an actual sleep/wake reconnect. No merge without owner yes.
+
 ## 2026-12-07: Keep the previous run's log and say how it ended (PR #691, issue #641, part of #640)
 
 Production version of the run record from the throwaway debug PR #674 (not
