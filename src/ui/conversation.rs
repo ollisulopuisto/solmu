@@ -1740,6 +1740,7 @@ pub(crate) fn composer_with_capabilities(
             app.prepare_composer_undo(ui.ctx());
             let id = egui::Id::new("composer-text");
             let has_focus = ui.memory(|memory| memory.has_focus(id));
+            super::proofread::observe(app, ui.ctx(), id, has_focus);
             let enter_sends = app.settings.enter_sends;
             let (typed_colon, typed_at, typed_text) = ui.input(|input| {
                 let typed = |needle: &str| {
@@ -2114,6 +2115,7 @@ pub(crate) fn composer_with_capabilities(
                                     let rect = bounds.translate(output.galley_pos.to_vec2());
                                     crate::emoji::paint_cluster(ui, cluster, rect);
                                 }
+                                super::proofread::decorate(app, ui, &output, &palette);
                                 // The row was sized from last frame's text. When a
                                 // keystroke wraps or unwraps a line, lay the frame
                                 // out again instead of showing the field a frame

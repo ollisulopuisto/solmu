@@ -508,6 +508,8 @@ pub struct App {
     /// on screen, and a chat's picture keeps one file name across changes.
     stale_images: Vec<String>,
     pub composer: String,
+    /// Finnish proofreading of the composer through Punakynä.
+    pub proofread: crate::proofread::Proofreader,
     watched_beeper_chats: Vec<ChatId>,
     pub beeper_history_errors: HashMap<ChatId, String>,
     pub beeper_live_errors: HashMap<ChatId, String>,
@@ -1670,6 +1672,10 @@ impl App {
             scroll_chats_to_top: false,
             stale_images: Vec::new(),
             composer: String::new(),
+            proofread: {
+                let waker = waker.clone();
+                crate::proofread::Proofreader::new(move || waker.wake())
+            },
             watched_beeper_chats: Vec::new(),
             beeper_history_errors: HashMap::new(),
             beeper_live_errors: HashMap::new(),
@@ -10272,6 +10278,17 @@ impl App {
             quoting: None,
         });
         self.follow_outgoing();
+    }
+
+    /// Proofreads the composer with `check` instead of Punakynä: the demo's
+    /// synthetic checker, and the tests'.
+    #[cfg(any(test, feature = "demo"))]
+    pub fn fake_proofreader(
+        &mut self,
+        check: impl Fn(&str) -> Vec<crate::proofread::Suggestion> + Send + Sync + 'static,
+    ) {
+        let waker = self.waker.clone();
+        self.proofread = crate::proofread::Proofreader::fake(check, move || waker.wake());
     }
 
     pub fn refresh_local_whisper_presence(&self) {

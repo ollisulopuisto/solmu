@@ -30,7 +30,40 @@ stays half the height (15). The emoji picker never read
 `REACTION_EMOJI_SIZE` and is unchanged. Tests first again: the control test
 became `a_reaction_chip_is_thirty_points_tall` (30 pt, taller than the
 control, at most 1.75 body lines), the emoji test
-`given_reactions_use_21pt_emoji_and_keep_13px_counts`.
+`given_reactions_use_21pt_emoji_and_keep_13px_counts`. Owner: "ok 30pt
+chips look good, go". Merged main (#685, #686) into the branch; merge left
+to the owner's side once CI is green.
+
+## 2026-12-07: Punakynä proofreading in the composer (PR #686, issue #681)
+
+Issue #681, owner-approved, suggestions as underlines in the composer text.
+New `src/proofread.rs` (client, no UI) and `src/ui/proofread.rs` (underlines,
+popup); composer hooks are two calls in `composer_with_capabilities`, no
+bubble painting touched. Discovery mirrors Postilaatikko's
+`internal/proofread/manager.go` (read from its repo): `PUNAKYNA_BIN`, the two
+`Punakynä.app` launchers, absolute `PATH` entries, `~/.local/bin`,
+`/opt/homebrew/bin`, `/usr/local/bin`; Homebrew libvoikko env when unset.
+A worker thread starts `punakyna --serve --port 0 --token-stdin
+--exit-with-parent` on the first check after a 700 ms typing pause, writes a
+32-byte hex token to stdin, reads the ready line within 10 s, keeps stdin
+open, coalesces queued texts, stops it after 5 idle minutes, when the
+setting goes off, and on exit (`on_exit` waits up to 2 s). HTTP: existing
+blocking reqwest with `no_proxy()`. Any failure disables checking for the
+session with one log line naming the failure kind only; turning the
+setting off and on retries. Answers for changed text are dropped; IME
+preedit is neither checked nor underlined. Offsets: code points = `char`
+indices (tests with ä, flag, ZWJ family, combining mark). Wavy underline in
+palette danger/warning/accent/secondary; click opens an egui Popup with
+the message and up to six replacements; only a click on one changes the
+text (exact range, cursor after it). Setting `proofreading`, off by
+default, in Settings > Chats; "Punakynä is not installed" from a background
+probe. Demo pages `proofread`, `proofread-popup`, `proofread-draft` use a
+synthetic fake checker. Tests: `proofread::tests` (fake fs, fake script
+process, fake HTTP server) and `demo::proofread_tests`. Scene map: two
+full-coverage modules with contracts, two test-only modules. Not verified:
+real Punakynä on macOS, a real IME, popup look on macOS. Red run: CI job
+146574249872 (test, ubuntu-latest) on 0d964de, 25 proofread tests failed on
+their assertions, 3030 others passed. No merge without owner yes.
 
 ## 2026-12-07: AGENTS.md UI rules
 
@@ -2722,3 +2755,6 @@ Tests first (red CI run on the test-only commit, assertion failures): `the_verti
 Owner report with a screenshot (own bubble, masonry album): the first row, one wide picture, was narrower than the two pictures below it. Measured before the fix (tests `demo::album_flush_tests`, 1800 pt window, album width 540): `[1.8, 1.35, 1.35]` gave rows of 409 and 472 pt, a panorama above a square 455 and 219, two tall pictures 263 on a 540 album. Cause: `album_layout` picks each row's height and `album_content` then sized the row as `sum(aspect * height) + gaps`. Two things lower that height under the justified one, so the row ends short: the 260 pt cap `ALBUM_ROW_MAX` (a lone wide picture justifies to 300 pt and is cut to 260) and the budget scale (the window's `0.6 * height - 64` shrinks every row evenly: the example went 260 to 227 and 199 to 174). The floors (`ALBUM_MIN_SIDE`) only ever raise a row, so they are not the cause here. In an own bubble the rows lay out from the right, so the ragged edge shows on the left.
 Owner's decision: flush edges. `album_tile_widths` now shares the width (less the gaps) among a row's tiles in proportion to their aspects, so every row is exactly the album's width; the row height is unchanged (cap, budget, floors, aspect clamp as before). `album_tile` already draws cover-fit (centred, crops the overflow, never stretches), so a short row crops the picture's top and bottom; a tighter budget shrinks the height and grows the crop. Reply chains, selection, hit areas, `source_reply_chip` and the returned tile rects are as before (the rects are now wider). The split chooser (`album_layout`) is untouched, so the approved sketch heights are the same; it still scores splits by uncropped area, so two same-shaped pictures can now stack as two full-width rows (cropped) rather than sit side by side when the heights tie; not changed here.
 Tests first (red CI run on the test-only commit, on the tests' own assertions): six tests in `demo::album_flush_tests` (wide-then-pair incoming and own, panorama over a square, two tall pictures, four to six mixed pictures incoming and own, tight budget). No existing test asserted the narrow rows, none changed. New unit test `album_tiles_share_the_whole_width_in_proportion_to_their_aspects`. Not verified: macOS look, a real album with real pictures.
+
+## 2026-12-07 Linked chat header: plain, translated copy (#685)
+Owner-approved, following the AGENTS.md UI rules. The linked-chat header's subtitle was `format!("{} linked chats · local only")`: untranslated and leaking where the link is stored. Now `ngettext` with the same msgids as Contact info's sub line ("{} linked chat" / "{} linked chats"). The link's scope is one sentence appended to Contact info's "About linked chats" tooltip, as its own gettext entry ("These chats are linked on this computer only."); the existing tooltip text is unchanged but now goes through gettext. Header buttons: Load older is labelled "Load older messages" (was "Load older messages from each linked chat"), its extra tooltip is only "{n} messages loaded" (ngettext; was "Load older from each chat. {n} loaded messages · Each member pages independently; this is not the full remote history."); search is "Search messages", the plain chat header's translated entry (was "Search all linked sources through Beeper"). Only src/ui/merged.rs changed. Tests first in `ui::merged::linked_header_copy_tests` (5 tests: rendered subtitle for 2-4 chats, ngettext source check with the singular form, German search label from the catalog, Load older tooltip by hover, Contact info tooltip by hover), red on CI on their own assertions before the fix. New msgids await catalog extraction: "Load older messages", "{} message loaded"/"{} messages loaded", "These chats are linked on this computer only.", and the existing Contact info explanation. Not touched: the routing and older-note warnings under the header, the "Local link only..." tooltip for an unlinked chat, and the other header-adjacent literals (search field hint, "All sources", "Clear search"). Not verified on macOS; the 1-chat singular is never shown in the header (it needs two valid members), so it is covered by the source check only.

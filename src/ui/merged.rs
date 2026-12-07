@@ -443,7 +443,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
     // Contact info panel, so the timeline keeps its room.
     let searching =
         state.search_open || !state.search.trim().is_empty() || state.source_filter.is_some();
-    let tail = format!("{} linked chats · local only", valid.len());
+    // Where the link is kept is said once, in Contact info's notes.
+    let tail = crate::i18n::ngettext(
+        app.locale,
+        "{} linked chat",
+        "{} linked chats",
+        valid.len() as u32,
+    )
+    .replace("{}", &valid.len().to_string());
+    let load_older = crate::i18n::gettext(app.locale, "Load older messages");
+    let loaded = crate::i18n::ngettext(
+        app.locale,
+        "{} message loaded",
+        "{} messages loaded",
+        message_count as u32,
+    )
+    .replace("{}", &message_count.to_string());
+    let search = crate::i18n::gettext(app.locale, "Search messages");
     let actions = |ui: &mut egui::Ui, app: &mut App, state: &mut State| {
         // A load over the tunnel is otherwise invisible: while one runs, the
         // button rests and a spinner beside it says the fetch is on its way.
@@ -455,11 +471,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
             });
         if ui
             .add_enabled_ui(!fetching, |ui| {
-                super::conversation::header_icon(ui, &app.conversation_palette(), crate::theme::Icon::Clock, fetching, "Load older messages from each linked chat")
-            }).inner
-            .on_hover_text(format!(
-                "Load older from each chat. {message_count} loaded messages · Each member pages independently; this is not the full remote history."
-            ))
+                super::conversation::header_icon(
+                    ui,
+                    &app.conversation_palette(),
+                    crate::theme::Icon::Clock,
+                    fetching,
+                    &load_older,
+                )
+            })
+            .inner
+            .on_hover_text(&loaded)
             .clicked()
         {
             let oldest = valid
@@ -478,7 +499,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
             &app.conversation_palette(),
             crate::theme::Icon::Search,
             searching,
-            "Search all linked sources through Beeper",
+            &search,
         )
         .clicked()
         {
@@ -2194,11 +2215,16 @@ pub(crate) fn sidebar(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
             }
             return true;
         }
-        linked_label(
-            app,
-            ui,
-            "One timeline. Reply keeps its source. Choosing another destination sends a new message.\nText sends only in linked view. Attachments and typing indicators are disabled here until source routing is verified.",
+        // The link's scope belongs here, not in the conversation header.
+        let notes = format!(
+            "{}\n{}",
+            crate::i18n::gettext(
+                locale,
+                "One timeline. Reply keeps its source. Choosing another destination sends a new message.\nText sends only in linked view. Attachments and typing indicators are disabled here until source routing is verified.",
+            ),
+            crate::i18n::gettext(locale, "These chats are linked on this computer only."),
         );
+        linked_label(app, ui, &notes);
         let width = ui.available_width();
         let open_key = egui::Id::new(("linked-expanded", &person.members));
         let mut expanded =
@@ -3372,5 +3398,273 @@ mod hover_grid_localization_regression {
         for locale in crate::i18n::Locale::ALL {
             assert!(!crate::i18n::gettext(locale, "\u{2193} Jump to latest").is_empty());
         }
+    }
+}
+
+/// The linked-chat header speaks from the user's side, through gettext
+/// (AGENTS.md UI rules): a counted subtitle with no "local only", plain
+/// button labels, and the link's scope stated once in Contact info.
+#[cfg(test)]
+mod linked_header_copy_tests {
+    use super::*;
+    use crate::i18n::Locale;
+
+    /// `count` direct chats of one person on different networks.
+    fn people(count: usize) -> (Vec<Chat>, Person) {
+        let chats: Vec<Chat> = ["WhatsApp", "Telegram", "Signal", "Matrix"]
+            .iter()
+            .take(count)
+            .map(|network| {
+                let account = network.to_lowercase();
+                Chat {
+                    kind: ChatKind::Direct,
+                    backend_origin: Some("local".into()),
+                    poll_capability: None,
+                    backend_account: Some(account.clone()),
+                    backend_network: Some((*network).into()),
+                    ..Chat::new(format!("ada-{account}"), "Ada Lovelace".into())
+                }
+            })
+            .collect();
+        let members: Vec<Member> = chats.iter().map(|c| Member::of(c).unwrap()).collect();
+        let person = Person {
+            name: "Ada Lovelace".into(),
+            primary: members.first().cloned(),
+            members,
+        };
+        (chats, person)
+    }
+
+    fn app_with(count: usize, locale: Locale) -> (tempfile::TempDir, App, egui::Context, Chat) {
+        let (chats, person) = people(count);
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _events) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        let open = chats[0].clone();
+        app.chats = chats;
+        app.settings.beeper.people = vec![person];
+        app.open_chat = Some(open.id.clone());
+        app.locale = locale;
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        ctx.all_styles_mut(|style| {
+            style.interaction.tooltip_delay = 0.0;
+            style.interaction.show_tooltips_only_when_still = false;
+            style.animation_time = 0.0;
+        });
+        (directory, app, ctx, open)
+    }
+
+    /// Every painted text and every accessible label or value of one frame.
+    struct Seen {
+        painted: Vec<String>,
+        labels: Vec<(String, egui::Rect)>,
+    }
+
+    impl Seen {
+        fn all(&self) -> impl Iterator<Item = &str> {
+            self.painted
+                .iter()
+                .map(String::as_str)
+                .chain(self.labels.iter().map(|(label, _)| label.as_str()))
+        }
+
+        fn rect_of(&self, label: &str) -> egui::Rect {
+            self.labels
+                .iter()
+                .find(|(seen, _)| seen == label)
+                .map(|(_, rect)| *rect)
+                .unwrap_or_else(|| panic!("no node labelled {label:?}: {:?}", self.labels))
+        }
+    }
+
+    fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, out)),
+            _ => {}
+        }
+    }
+
+    fn frame(
+        app: &mut App,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        draw: impl FnOnce(&mut App, &mut egui::Ui),
+    ) -> Seen {
+        ctx.enable_accesskit();
+        let mut draw = Some(draw);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 700.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                if let Some(draw) = draw.take() {
+                    draw(app, ui);
+                }
+            },
+        );
+        output.textures_delta.clear();
+        let mut painted = Vec::new();
+        for clipped in &output.shapes {
+            texts(&clipped.shape, &mut painted);
+        }
+        let labels = output
+            .platform_output
+            .accesskit_update
+            .map(|tree| {
+                tree.nodes
+                    .iter()
+                    .filter_map(|(_, node)| {
+                        let label = node.label().or_else(|| node.value())?;
+                        let rect = node.bounds().map_or(egui::Rect::NOTHING, |b| {
+                            egui::Rect::from_min_max(
+                                egui::pos2(b.x0 as f32, b.y0 as f32),
+                                egui::pos2(b.x1 as f32, b.y1 as f32),
+                            )
+                        });
+                        Some((label.to_owned(), rect))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Seen { painted, labels }
+    }
+
+    fn header(app: &mut App, ctx: &egui::Context, chat: &Chat, events: Vec<egui::Event>) -> Seen {
+        let chat = chat.clone();
+        frame(app, ctx, events, move |app, ui| {
+            assert!(show(app, ui, &chat), "the linked view must own this chat");
+        })
+    }
+
+    /// The header after the pointer rests on the control labelled `label`.
+    fn hovered_header(app: &mut App, ctx: &egui::Context, chat: &Chat, label: &str) -> Seen {
+        let target = header(app, ctx, chat, Vec::new()).rect_of(label).center();
+        header(app, ctx, chat, vec![egui::Event::PointerMoved(target)]);
+        // The first pass opens the tooltip; the next lays it out.
+        header(app, ctx, chat, Vec::new())
+    }
+
+    #[test]
+    fn the_header_counts_linked_chats_with_a_plural_and_no_local_only() {
+        for count in [2, 3, 4] {
+            let (_directory, mut app, ctx, chat) = app_with(count, Locale::English);
+            let seen = header(&mut app, &ctx, &chat, Vec::new());
+            let expected = format!("{count} linked chats");
+            assert!(
+                seen.all().any(|text| text == expected),
+                "subtitle {expected:?} missing: {:?}",
+                seen.painted
+            );
+            for text in seen.all() {
+                assert!(
+                    !text.to_lowercase().contains("local only"),
+                    "{text:?} leaks how the link is stored"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_header_subtitle_is_one_ngettext_plural_with_a_singular_form() {
+        let source = include_str!("merged.rs");
+        let product: String = source
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        assert!(
+            !product.contains(concat!("format!(\"{}", "linkedchats")),
+            "the subtitle is still a bare format!"
+        );
+        let plural = concat!("\"{}", "linkedchat\",\"{}", "linkedchats\"");
+        let at = product
+            .find(plural)
+            .expect("the subtitle's singular and plural msgids");
+        assert!(
+            product[..at].ends_with("ngettext(app.locale,"),
+            "the subtitle must go through ngettext with the app's locale"
+        );
+        // The same msgids as Contact info's sub line, so both read alike.
+        let one = crate::i18n::ngettext(Locale::English, "{} linked chat", "{} linked chats", 1);
+        assert_eq!(one.replace("{}", "1"), "1 linked chat");
+    }
+
+    #[test]
+    fn header_buttons_use_short_translated_labels_without_internals() {
+        let (_directory, mut app, ctx, chat) = app_with(2, Locale::German);
+        let seen = header(&mut app, &ctx, &chat, Vec::new());
+        // The same label and catalog entry as a plain chat's search button.
+        let search = crate::i18n::gettext(Locale::German, "Search messages");
+        assert_ne!(search, "Search messages", "German has this entry");
+        assert!(
+            seen.labels.iter().any(|(label, _)| *label == search),
+            "search button not translated: {:?}",
+            seen.labels
+        );
+        let (_directory, mut app, ctx, chat) = app_with(2, Locale::English);
+        let seen = header(&mut app, &ctx, &chat, Vec::new());
+        assert!(
+            seen.labels
+                .iter()
+                .any(|(label, _)| label == "Load older messages"),
+            "{:?}",
+            seen.labels
+        );
+        for text in seen.all() {
+            assert!(!text.contains("Beeper"), "{text:?} names a transport");
+        }
+    }
+
+    #[test]
+    fn the_load_older_tooltip_states_the_loaded_count_and_nothing_internal() {
+        let (_directory, mut app, ctx, chat) = app_with(2, Locale::English);
+        let seen = hovered_header(&mut app, &ctx, &chat, "Load older messages");
+        assert!(
+            seen.painted.iter().any(|text| text == "0 messages loaded"),
+            "tooltip: {:?}",
+            seen.painted
+        );
+        for text in &seen.painted {
+            for internal in ["member", "pages independently", "remote history", "Beeper"] {
+                assert!(!text.contains(internal), "{text:?} mentions {internal:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn contact_info_says_the_link_is_on_this_computer_only() {
+        let (_directory, mut app, ctx, chat) = app_with(2, Locale::English);
+        let draw = |chat: Chat| {
+            move |app: &mut App, ui: &mut egui::Ui| {
+                sidebar(app, ui, &chat);
+            }
+        };
+        let info = frame(&mut app, &ctx, Vec::new(), draw(chat.clone()))
+            .rect_of("About linked chats")
+            .center();
+        frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(info)],
+            draw(chat.clone()),
+        );
+        let seen = frame(&mut app, &ctx, Vec::new(), draw(chat));
+        assert!(
+            seen.painted
+                .iter()
+                .any(|text| text.contains("These chats are linked on this computer only.")),
+            "tooltip: {:?}",
+            seen.painted
+        );
     }
 }
