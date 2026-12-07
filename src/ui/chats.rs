@@ -932,7 +932,13 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
 /// distinct network of a linked person's chats. The unread, mute and
 /// disappearing marks keep their places; the first badge shifts left of the
 /// disappearing-timer mark when one is drawn.
-fn network_badges(app: &App, ui: &egui::Ui, palette: &Palette, avatar: Rect, chat: &Chat) {
+pub(super) fn network_badges(
+    app: &App,
+    ui: &egui::Ui,
+    palette: &Palette,
+    avatar: Rect,
+    chat: &Chat,
+) {
     let members = app
         .settings
         .beeper
@@ -2609,7 +2615,7 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
         });
 }
 
-fn section(ui: &mut egui::Ui, palette: &Palette, label: &str) {
+pub(super) fn section(ui: &mut egui::Ui, palette: &Palette, label: &str) {
     ui.add_space(10.0);
     Frame::new()
         .inner_margin(Margin {

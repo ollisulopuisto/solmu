@@ -1,3 +1,36 @@
+## 2026-12-07: New message dialog redesign (PR #704, issue #702)
+
+Owner-approved design (canvas https://claude.ai/artifact/SBFRpoq2wt8YFferKGjuYi).
+`src/ui/new_message.rs` rewritten: header with close (`dialogs::title`),
+a To field with the chosen recipients as removable chips (scrolls past
+three lines, so 50 fit), pill buttons New group / Add contact / Note to
+self (`Action::MessageYourself`, shown when `offers_self`), and one list
+that fills the dialog: "Chats" (bridge chats, most recent first, plus
+WhatsApp chats from `contact_choices`) and "Contacts, no chat yet". A
+linked person (`settings.beeper.people`) is one row whose network pills
+choose the chat (primary first); avatars and badges reuse
+`chats::network_badges`. A click or Enter opens (`PrepareNewMessage`, or
+`StartChat` for a contact); the round check or Space selects. The list is
+one `list_nav` ListBox Tab stop (arrows, Home/End, PgUp/PgDn, Left/Right
+switch a linked row's network); in the To field the arrows move the
+cursor and Enter opens it. The message field, attachments, "Keep as
+audience for 7 days", "Send to N chats" and the separate-copies note show
+only with 2+ selected; that path, the 50 limit, the audience name, the
+picker thread and "Selected chat unavailable" are unchanged.
+Field styling: `conversation::text_field` (the composer's `composer_pill`,
+raised, with its keyboard focus ring) now serves the composer and the
+dialog's fields. Note: on main the composer is radius 10
+(`BUBBLE_RADIUS`) with a 1 pt outline at rest, not 24 and borderless; the
+dialog follows the composer. `widgets::paint_round_check` split out of
+`round_check`. New demo pages `new-message`, `new-message-several`. Tests
+first in `ui::new_message::tests`; red run on 68ca844 (after merging main
+for `Person::other_names`; the first test commit 913819c failed to
+compile in CI's merge build): jobs 147047707557 (test, ubuntu-latest)
+and 147047707495 (test, macos-latest) failed only those 5, on their
+assertions; quality green. Locally `demo::tests::the_send_caret_menu_sends_now_and_saves_a_draft`
+failed once in the full lib run under load and passed alone. No merge
+without owner yes.
+
 ## 2026-12-07: Name a chat yourself and find it by other names (PR #692, issue #688)
 
 Owner-approved #688. "Name in Solmu" (own name) and "Also find by" (other

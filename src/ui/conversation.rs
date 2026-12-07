@@ -2421,12 +2421,7 @@ pub(crate) fn composer_with_capabilities(
             ui.ctx().data_mut(|data| data.insert_temp(composer_tools_id(), tools_row.response.rect));
             });
             });
-            // Keyboard focus rings the whole field in the app's focus
-            // colour. Focus from the pointer or a shortcut leaves the field
-            // its neutral border; the caret shows where typing goes.
-            if ui.ctx().data(|data| data.get_temp::<bool>(theme::keyboard_focus_id()).unwrap_or(false)) {
-                theme::focus_outline(ui, id, pill.response.rect, f32::from(COMPOSER_RADIUS));
-            }
+            field_focus_ring(ui, id, pill.response.rect);
             ui.ctx()
                 .data_mut(|data| data.insert_temp(composer_pill_id(), pill.response.rect));
             if (send_key || send_click)
@@ -2584,6 +2579,39 @@ fn composer_pill(palette: &Palette) -> Frame {
         // adds to its margin, so the edge comes out of the inset: the
         // content sits as far in with an edge as without one.
         .inner_margin(Margin::same(edge_inset(edge)))
+}
+
+/// A text field drawn as the composer's is: its rounded field, raised the
+/// same way, with `margin` inside, and its focus ring around the whole
+/// field. `id` is the field's text editor. The New message dialog's fields
+/// use it, so they cannot drift from the composer.
+pub(crate) fn text_field<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: egui::Id,
+    margin: Margin,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let shown = widgets::raised(
+        ui,
+        palette,
+        composer_pill(palette).inner_margin(margin),
+        add,
+    );
+    field_focus_ring(ui, id, shown.response.rect);
+    shown
+}
+
+/// Keyboard focus rings the whole field in the app's focus colour. Focus
+/// from the pointer or a shortcut leaves the field its neutral border; the
+/// caret shows where typing goes.
+fn field_focus_ring(ui: &egui::Ui, id: egui::Id, rect: egui::Rect) {
+    if ui.ctx().data(|data| {
+        data.get_temp::<bool>(theme::keyboard_focus_id())
+            .unwrap_or(false)
+    }) {
+        theme::focus_outline(ui, id, rect, f32::from(COMPOSER_RADIUS));
+    }
 }
 
 /// The field's inner margin once its edge, which a frame adds to its margin,

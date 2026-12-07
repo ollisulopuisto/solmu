@@ -1651,7 +1651,7 @@ fn account_name(app: &App, chat: &Chat) -> String {
 /// The network a Beeper chat shows: the canonical API name first, then the
 /// decorated bridge label, then the generic fallback. Matches the field the
 /// bubble tint reads, so colour and text never disagree.
-fn network_label(chat: &Chat) -> &str {
+pub(crate) fn network_label(chat: &Chat) -> &str {
     chat.backend_network
         .as_deref()
         .or(chat.network.as_deref())

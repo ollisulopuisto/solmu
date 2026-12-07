@@ -1172,25 +1172,31 @@ pub fn round_check(
         egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, checked, label)
     });
     if ui.is_rect_visible(rect) {
-        let radius = rect.width() / 2.0 - 1.0;
-        if checked {
-            ui.painter()
-                .circle_filled(rect.center(), radius, palette.accent);
-            theme::paint_icon(ui, Icon::Check, rect, rect.width() * 0.7, Color32::WHITE);
-        } else {
-            let color = if enabled && response.hovered() {
-                palette.text
-            } else {
-                palette.secondary
-            };
-            ui.painter()
-                .circle_stroke(rect.center(), radius - 0.75, egui::Stroke::new(1.5, color));
-        }
+        paint_round_check(ui, palette, rect, checked, enabled && response.hovered());
     }
     enabled
         && response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
+}
+
+/// Paints [`round_check`]'s circle, for a check whose row handles the
+/// keyboard and the screen reader itself.
+pub fn paint_round_check(ui: &Ui, palette: &Palette, rect: Rect, checked: bool, hovered: bool) {
+    let radius = rect.width() / 2.0 - 1.0;
+    if checked {
+        ui.painter()
+            .circle_filled(rect.center(), radius, palette.accent);
+        theme::paint_icon(ui, Icon::Check, rect, rect.width() * 0.7, Color32::WHITE);
+    } else {
+        let color = if hovered {
+            palette.text
+        } else {
+            palette.secondary
+        };
+        ui.painter()
+            .circle_stroke(rect.center(), radius - 0.75, egui::Stroke::new(1.5, color));
+    }
 }
 
 /// The hover behind a row in a dialog's list: flat, since the dialog itself
