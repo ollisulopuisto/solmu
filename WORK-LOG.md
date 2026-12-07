@@ -1,3 +1,37 @@
+## 2026-12-07: A linked chat's draft shows where its row says it is (PR #694, issue #642)
+
+Cause: a linked person's drafts are keyed by one member, the first
+unlocked member in the saved list (`open_chat`, app.rs:9296 on main), but
+three places used another member's key. (1) The linked composer is drawn
+for the destination member (merged.rs:727, the primary by default,
+merged.rs:388), and conversation.rs keyed its edits, Drafts button and
+panel by that chat (`chat.id`, conversation.rs:1699, 2153, 2246, 2488):
+typing saved the text under the destination member too, and the panel
+read that member's shelf, so it said "No saved drafts". (2) `restore_text`
+/ `restore_beeper_text` (app.rs:8552, 8529) put unsent text under the
+member it was sent to. (3) Stored drafts from an earlier session stay
+under whatever key they were saved with (app.rs:5559). Any such draft
+makes that member the row (draft priority sort, app.rs:4739), so the row
+showed `Draft: ...` (`draft_preview`, app.rs:5092), while opening the row
+read the key member's draft: an empty composer.
+Fix: the composer keys draft state by `linked_draft_owner(chat)`; restored
+text goes to that owner; opening a linked person moves text parked under
+its other unlocked members into the composer (two drafts are kept both,
+joined by a blank line) and clears their stored copies; a stored draft
+arriving while the person is open fills the composer; the row shows no
+draft while its person is open, and otherwise reads the person's key first
+(the row can stand on any member: in Recent order members tie on the
+person's activity and the lower id wins, so CI's first fix run, job
+146910150809, showed an empty row after leaving). Attachment drafts were already keyed by
+the owner (`restore_attachments`); a member's saved Drafts shelf is not
+merged. Not visual. Tests first in `app::tests`:
+`a_draft_parked_under_a_linked_member_opens_in_the_composer`,
+`a_member_draft_arriving_while_the_linked_chat_is_open_fills_the_composer`,
+`unsent_text_to_a_linked_member_returns_to_the_open_composer`,
+`linked_composer_and_drafts_panel_use_the_open_chats_draft`. Red run on bfc7c9b:
+jobs 146892312440 (test, macos-latest) and 146892312433 (test,
+ubuntu-latest), those 4 failed on their assertions, 3068 passed (macOS). No merge without owner yes.
+
 ## 2026-12-07: WhatsApp send links clicked in a message open the Solmu chat (PR #695, issue #576)
 
 The `Action::OpenUrl` -> `target::parse` -> `Action::OpenWhatsApp` route was
