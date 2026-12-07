@@ -7666,10 +7666,12 @@ fn stack_pair(view: &View<'_>, previous: &Message, next: &Message) -> bool {
         && !bubbleless(&view.palette, next)
 }
 
-const STREAK_OVERLAP: f32 = 6.0;
-/// The newer bubble's top edge and the shadow it casts upward reach this far
-/// into the older bubble of a run.
-const STREAK_COVER_INSET: f32 = STREAK_OVERLAP + 3.0;
+/// How far the newer bubble of a run lies over the older one.
+const STREAK_OVERLAP: f32 = 3.0;
+/// A text bubble's bottom padding. The newer bubble of a run (3 points) and
+/// the shadow it casts upward (5 more) stay inside it, and 6 points of fill
+/// stay visible under the text, as over the text of the bubble on top.
+const STREAK_COVER_INSET: f32 = 9.0;
 
 /// Room around a bubble's contents: none around a picture that stands
 /// without one, Messages' insets in its style, WhatsApp's otherwise.
@@ -7889,9 +7891,6 @@ fn bubble_frame(
     if reacted && !bare_picture(&palette, message) {
         margin.bottom += GIVEN_REACTION_TUCK as i8;
     }
-    if view.covered_top.is_some() {
-        margin.top += STREAK_OVERLAP as i8;
-    }
     ui.ctx()
         .data_mut(|d| d.remove::<Rect>(bubble_id.with("sender-name")));
     let inner = Frame::new().inner_margin(margin).show(ui, |ui| {
@@ -8106,7 +8105,7 @@ fn bubble_frame(
             color.r(),
             color.g(),
             color.b(),
-            if palette.dark { 170 } else { 130 },
+            if palette.dark { 150 } else { 105 },
         );
         let shape = widgets::bubble_shape_with_shadow(
             &palette,

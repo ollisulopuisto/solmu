@@ -6299,12 +6299,12 @@ mod tests {
         };
         let older = rect(2);
         let newer = rect(3);
-        let point = egui::pos2(older.left() + 20.0, older.bottom() - 2.0);
+        let point = egui::pos2(older.left() + 20.0, older.bottom() - 1.5);
         assert!(
             newer.contains(point),
             "the newer bubble lies over the older one's lower edge"
         );
-        assert!((older.bottom() - newer.top() - 6.).abs() < 1.);
+        assert!((older.bottom() - newer.top() - 3.).abs() < 1.);
         for pressed in [true, false] {
             streak_test_frame(
                 &mut app,
@@ -6379,14 +6379,16 @@ mod tests {
         group_stacks_sample(&mut app);
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        for _ in 0..4 {
+        // The footer-beside decision reads last frame's chip rects: let the
+        // transcript stop moving before aiming at the 3 point overlap.
+        for _ in 0..30 {
             streak_test_frame(&mut app, &ctx, 1180.0, 2000.0, vec![]);
         }
         let id = crate::ui::conversation::bubble_id(SAMPLES[0].id, "group-stack-2");
         let older = ctx
             .data(|data| data.get_temp::<egui::Rect>(id.with("rect")))
             .unwrap();
-        let point = egui::pos2(older.left() + 20.0, older.bottom() - 2.0);
+        let point = egui::pos2(older.left() + 20.0, older.bottom() - 1.5);
         for pressed in [true, false] {
             streak_test_frame(
                 &mut app,
@@ -6420,14 +6422,16 @@ mod tests {
         group_stacks_sample(&mut app);
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        for _ in 0..4 {
+        // The footer-beside decision reads last frame's chip rects: let the
+        // transcript stop moving before aiming at the 3 point overlap.
+        for _ in 0..30 {
             streak_test_frame(&mut app, &ctx, 1180.0, 2000.0, vec![]);
         }
         let id = crate::ui::conversation::bubble_id(SAMPLES[0].id, "group-stack-2");
         let older = ctx
             .data(|data| data.get_temp::<egui::Rect>(id.with("rect")))
             .unwrap();
-        let point = egui::pos2(older.left() + 20.0, older.bottom() - 2.0);
+        let point = egui::pos2(older.left() + 20.0, older.bottom() - 1.5);
         for _ in 0..2 {
             for pressed in [true, false] {
                 streak_test_frame(

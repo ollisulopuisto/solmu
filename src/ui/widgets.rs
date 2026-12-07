@@ -1383,20 +1383,38 @@ pub struct BubbleEffects {
     pub flat_edge: bool,
     /// Absolute tip position for an avatar-aligned incoming tail.
     pub tail_tip_y: Option<f32>,
-    /// The bubble lies over the lower edge of the older bubble of its run and
-    /// casts a shadow up onto it, so the stacking reads at a glance.
+    /// The bubble lies over the lower edge of the older bubble of its run.
+    /// It marks that seam (the owner's pick, B3): a raised top edge, and a
+    /// soft neutral shadow cast up onto the older bubble.
     pub covers_older: bool,
 }
 
-/// The shadow a bubble casts up onto the older bubble it lies over. Its blur
-/// stays within `STREAK_COVER_INSET` of the older bubble's padding.
-fn cast_shadow(color: Color32) -> egui::epaint::Shadow {
-    egui::epaint::Shadow {
-        offset: [0, -1],
-        blur: 4,
+/// A sender-coloured drop shadow falls this far below its bubble...
+const SENDER_SHADOW_DROP: i8 = 3;
+/// ...this soft...
+const SENDER_SHADOW_BLUR: u8 = 10;
+/// ...and starts this far inside the bubble's edges, so it shows below the
+/// bubble, never as a coloured rim around it.
+const SENDER_SHADOW_TUCK: f32 = 2.0;
+/// The tail's drop shadow stays tight, so it does not flare past the tip.
+const SENDER_TAIL_SHADOW_BLUR: f32 = 4.0;
+
+/// The soft neutral shadow a bubble casts up onto the older bubble it lies
+/// over, from its own top `SEAM_CAST_DEPTH` points with the sides tucked
+/// in. Its reach stays inside the older bubble's bottom padding.
+fn seam_cast(palette: &Palette, rect: Rect, corners: CornerRadius) -> egui::Shape {
+    const SEAM_CAST_DEPTH: f32 = 14.0;
+    const SEAM_CAST_TUCK: f32 = 3.0;
+    let shadow = egui::epaint::Shadow {
+        offset: [0, -2],
+        blur: 6,
         spread: 0,
-        color,
-    }
+        color: Color32::from_black_alpha(if palette.dark { 55 } else { 40 }),
+    };
+    let top = rect
+        .with_max_y(rect.top() + SEAM_CAST_DEPTH)
+        .shrink2(vec2(SEAM_CAST_TUCK, 0.0));
+    egui::Shape::Rect(shadow.as_shape(top, corners))
 }
 
 /// A sender identity colour, when given, colours the drop shadow, including
@@ -1426,12 +1444,13 @@ pub fn bubble_shape_with_shadow(
         };
         let outline = top_tail_outline(rect, tail);
         let body = egui::Shape::mesh(fill_outline(&outline, color, 1.0 / pixels_per_point));
-        // Messages draws no drop shadows; a neutral one still shows which
-        // bubble of a run lies on top.
+        // Messages draws no drop shadows; the faint seam cast still shows
+        // which bubble of a run lies on top.
         return if effects.covers_older {
-            let cast = cast_shadow(palette.bubble_shadow().color)
-                .as_shape(rect, CornerRadius::same(BUBBLE_RADIUS));
-            egui::Shape::Vec(vec![egui::Shape::Rect(cast), body])
+            egui::Shape::Vec(vec![
+                seam_cast(palette, rect, CornerRadius::same(BUBBLE_RADIUS)),
+                body,
+            ])
         } else {
             body
         };
@@ -1442,26 +1461,31 @@ pub fn bubble_shape_with_shadow(
         tail
     });
     let mut shadow = palette.bubble_shadow();
+    let mut tail_blur = f32::from(shadow.blur);
+    let mut shadow_rect = rect;
     if let Some(color) = effects.sender_shadow {
         shadow.color = color;
+        shadow.offset = [0, SENDER_SHADOW_DROP];
+        shadow.blur = SENDER_SHADOW_BLUR;
+        shadow_rect = rect.shrink(SENDER_SHADOW_TUCK);
+        tail_blur = SENDER_TAIL_SHADOW_BLUR;
     }
-    let mut shapes = vec![egui::Shape::Rect(shadow.as_shape(rect, corners))];
+    let mut shapes = vec![egui::Shape::Rect(shadow.as_shape(shadow_rect, corners))];
     // The tail overlaps the bubble by a few points so no seam shows where
     // the two anti-aliased edges meet.
     let tail_points = tail.map(|side| bubble_tail_points(rect, side, effects.tail_tip_y));
     if let Some(points) = &tail_points {
         let offset = vec2(shadow.offset[0].into(), shadow.offset[1].into());
         let points: Vec<_> = points.iter().map(|point| *point + offset).collect();
-        shapes.push(soft_triangle(&points, shadow.color, shadow.blur.into()));
+        shapes.push(soft_triangle(&points, shadow.color, tail_blur));
     }
     if effects.covers_older {
-        shapes.push(egui::Shape::Rect(
-            cast_shadow(shadow.color).as_shape(rect, corners),
-        ));
+        shapes.push(seam_cast(palette, rect, corners));
     }
     // The raised edge: the same outline a hair higher, under the fill, so
-    // only its top shows, thinning out down the rounded corners.
-    if !effects.flat_edge {
+    // only its top shows, thinning out down the rounded corners. A bubble
+    // lying over an older one always has it: it marks the seam.
+    if !effects.flat_edge || effects.covers_older {
         let edge = palette.raised_edge(fill);
         let lift = vec2(0.0, -theme::RAISED_EDGE);
         shapes.push(egui::Shape::rect_filled(
