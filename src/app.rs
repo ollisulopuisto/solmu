@@ -21378,6 +21378,108 @@ mod tests {
         assert!(!app.settings_dirty, "nothing changed, nothing to save");
     }
 
+    /// A failed older page is not asked for again on every frame (#699).
+    /// Each request anchors the view, and the anchor lays out every row, so
+    /// the loop pinned a core. Only fresh scroll input from the reader
+    /// retries, once per gesture, not once per frame after it.
+    #[test]
+    fn a_failed_older_page_is_not_requested_again_every_frame() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(root.path()), Settings::default());
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        app.link = LinkStatus::Connected;
+        let chat = "history-fixture";
+        app.chats
+            .push(Chat::new(chat.into(), "Synthetic history".into()));
+        let conversation = app.conversations.entry(chat.into()).or_default();
+        conversation.merge(
+            (0..800)
+                .map(|n| message(chat, &format!("m{n:03}"), 1_000 + n))
+                .collect(),
+            false,
+        );
+        conversation.complete = false;
+        conversation.requested = true;
+        app.open_chat(chat.into());
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        app.attach(&ctx);
+        // Answers each older page as the Beeper worker does when the
+        // service fails: an error, then an empty, incomplete page.
+        let mut frame = |app: &mut App, input: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, 780.0),
+                    )),
+                    events: input,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.background_frame(ui.ctx());
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            let mut asked = 0;
+            while let Ok(command) = commands.try_recv() {
+                if let Command::LoadChat {
+                    chat: id,
+                    before: Some(_),
+                } = command
+                {
+                    asked += 1;
+                    events
+                        .send(Event::BeeperHistoryState {
+                            chat: id.clone(),
+                            error: Some("Synthetic history failure".into()),
+                        })
+                        .unwrap();
+                    events
+                        .send(Event::Messages {
+                            chat: id,
+                            messages: Vec::new(),
+                            older: true,
+                            complete: false,
+                        })
+                        .unwrap();
+                }
+            }
+            asked
+        };
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        // Go to the top as a jump does, without scroll input.
+        app.scroll_to_bottom = false;
+        app.scroll_anchor = Some("m000".into());
+        let asked: usize = (0..30).map(|_| frame(&mut app, Vec::new())).sum();
+        assert!(
+            app.beeper_history_errors.contains_key(chat),
+            "the failure is recorded"
+        );
+        assert!(
+            asked <= 1,
+            "the failed page was asked for {asked} times in 30 frames"
+        );
+
+        // The reader scrolling up at the top asks again.
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            phase: egui::TouchPhase::Move,
+            delta: egui::vec2(0.0, 40.0),
+            modifiers: Default::default(),
+        };
+        let pointer = egui::Event::PointerMoved(egui::pos2(700.0, 300.0));
+        let retried = frame(&mut app, vec![pointer, wheel]);
+        let after: usize = (0..30).map(|_| frame(&mut app, Vec::new())).sum();
+        assert!(retried + after >= 1, "scrolling up retries");
+        let settled: usize = (0..20).map(|_| frame(&mut app, Vec::new())).sum();
+        assert_eq!(settled, 0, "the retry stops when its gesture does");
+    }
+
     /// A short chat asks the phone by itself; only the reader scrolling to
     /// the top makes a request theirs, so only then may a silent phone be
     /// reported (#325). Scrolling up during an automatic request claims it
