@@ -1195,6 +1195,27 @@ pub fn icon(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) -> Respons
 pub fn paint_icon(ui: &egui::Ui, icon: Icon, rect: egui::Rect, size: f32, color: Color32) {
     let icon_rect = egui::Rect::from_center_size(rect.center(), Vec2::splat(size));
     icon.image(color, size).paint_at(ui, icon_rect);
+    #[cfg(test)]
+    record_painted_icon(ui.ctx(), icon_rect);
+}
+
+/// Where icons were painted in the latest pass, for layout tests: headless
+/// tests load no icon textures, so the icons leave no shapes to measure.
+#[cfg(test)]
+pub(crate) fn painted_icons_id() -> egui::Id {
+    egui::Id::new("test-painted-icons")
+}
+
+#[cfg(test)]
+fn record_painted_icon(ctx: &egui::Context, rect: egui::Rect) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| {
+        let painted = data.get_temp_mut_or_default::<(u64, Vec<egui::Rect>)>(painted_icons_id());
+        if painted.0 != pass {
+            *painted = (pass, Vec::new());
+        }
+        painted.1.push(rect);
+    });
 }
 
 /// The room an icon button keeps around its icon: one is this much wider
@@ -1262,6 +1283,8 @@ pub fn circle_button(
         let icon_size = diameter * 0.46;
         let icon_rect = egui::Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
         icon.image(icon_color, icon_size).paint_at(ui, icon_rect);
+        #[cfg(test)]
+        record_painted_icon(ui.ctx(), icon_rect);
     }
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if tooltip.is_empty() {
