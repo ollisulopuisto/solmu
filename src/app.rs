@@ -28831,6 +28831,7 @@ mod tests {
                 crate::merged::Member::of(&tg).unwrap(),
             ],
             primary: crate::merged::Member::of(&tg),
+            other_names: Vec::new(),
         });
         app.chats = vec![wa.clone(), tg.clone()];
         app.page = Page::Chats;
