@@ -18148,9 +18148,9 @@ mod tests {
         let ctx = egui::Context::default();
         app.attach(&ctx);
         for _ in 0..3 {
-            frame_sized(&mut app, &ctx, 360.0, Vec::new());
+            frame_sized(&mut app, &ctx, 368.0, Vec::new());
         }
-        frame_sized(&mut app, &ctx, 360.0, tab());
+        frame_sized(&mut app, &ctx, 368.0, tab());
         let (message, pick) = app.conversations[&chat]
             .messages
             .iter()
@@ -18170,7 +18170,7 @@ mod tests {
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(1180.0, 360.0),
+                    egui::vec2(1180.0, 368.0),
                 )),
                 ..Default::default()
             },
@@ -18182,7 +18182,7 @@ mod tests {
         );
         output.textures_delta.clear();
         for _ in 0..3 {
-            frame_sized(&mut app, &ctx, 360.0, Vec::new());
+            frame_sized(&mut app, &ctx, 368.0, Vec::new());
         }
         assert_eq!(ctx.memory(|memory| memory.focused()), Some(pick.id));
         assert!(
@@ -18203,8 +18203,8 @@ mod tests {
         assert!(outline.width() < check.width() + 12.0);
         let mut next_message = None;
         for _ in 0..50 {
-            frame_sized(&mut app, &ctx, 360.0, tab());
-            frame_sized(&mut app, &ctx, 360.0, Vec::new());
+            frame_sized(&mut app, &ctx, 368.0, tab());
+            frame_sized(&mut app, &ctx, 368.0, Vec::new());
             let focused = ctx.memory(|memory| memory.focused());
             next_message = app.conversations[&chat].messages.iter().find_map(|row| {
                 let id = crate::ui::conversation::bubble_id(&chat, &row.id).with("pick");
@@ -18218,7 +18218,7 @@ mod tests {
         frame_sized(
             &mut app,
             &ctx,
-            360.0,
+            368.0,
             vec![key(egui::Key::Space, egui::Modifiers::NONE)],
         );
         assert_eq!(selected_ids(&app), [next_message]);
@@ -24728,7 +24728,10 @@ mod tests {
             apply_flags(&mut app, Some("quotes"));
             let ctx = egui::Context::default();
             app.attach(&ctx);
-            for _ in 0..3 {
+            // With the composer's 16 pt margin the list is still moving by a
+            // few points after three frames, so source rects read then are
+            // stale. Six frames lets it settle.
+            for _ in 0..6 {
                 frame_sized(&mut app, &ctx, 1600.0, Vec::new());
             }
             let chat = app.open_chat.clone().unwrap();

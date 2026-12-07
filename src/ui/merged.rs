@@ -736,10 +736,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 egui::Frame::new()
                     .fill(egui::Color32::TRANSPARENT)
                     .inner_margin(egui::Margin {
-                        left: 8,
-                        right: 8,
+                        left: super::conversation::COMPOSER_MARGIN,
+                        right: super::conversation::COMPOSER_MARGIN,
                         top: 0,
-                        bottom: 8,
+                        bottom: super::conversation::COMPOSER_MARGIN,
                     }),
             )
             .show(ui, |ui| {
@@ -749,7 +749,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 let palette = app.conversation_palette();
                 egui::Frame::new()
                     .fill(palette.bubble_in)
-                    .stroke(egui::Stroke::NONE)
+                    .stroke(egui::Stroke::new(1.0, palette.outline))
                     .corner_radius(egui::CornerRadius::same(
                         super::conversation::COMPOSER_RADIUS,
                     ))

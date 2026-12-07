@@ -2416,7 +2416,12 @@ pub(crate) fn composer_with_capabilities(
             ui.ctx().data_mut(|data| data.insert_temp(composer_tools_id(), tools_row.response.rect));
             });
             });
-            theme::focus_outline(ui, id, pill.response.rect, f32::from(COMPOSER_RADIUS));
+            // Keyboard focus rings the whole field in the app's focus
+            // colour. Focus from the pointer or a shortcut leaves the field
+            // its neutral border; the caret shows where typing goes.
+            if ui.ctx().data(|data| data.get_temp::<bool>(theme::keyboard_focus_id()).unwrap_or(false)) {
+                theme::focus_outline(ui, id, pill.response.rect, f32::from(COMPOSER_RADIUS));
+            }
             ui.ctx()
                 .data_mut(|data| data.insert_temp(composer_pill_id(), pill.response.rect));
             if (send_key || send_click)
@@ -2487,7 +2492,7 @@ fn send_options_shown_id() -> egui::Id {
 
 /// Space between the composer's rounded field and the window at the left,
 /// the right and the bottom. Its top meets the message list.
-const COMPOSER_MARGIN: i8 = 8;
+pub(crate) const COMPOSER_MARGIN: i8 = 16;
 /// Corner radius of the composer's rounded field: the message bubbles', so
 /// the field reads as one of them rather than a pill.
 pub(crate) const COMPOSER_RADIUS: u8 = widgets::BUBBLE_RADIUS;
@@ -2558,24 +2563,28 @@ fn last_line<R>(ui: &mut egui::Ui, line: f32, add: impl FnOnce(&mut egui::Ui) ->
 
 /// The rounded field that holds the composer's controls, or the recorder.
 fn composer_pill(palette: &Palette) -> Frame {
-    // Glass over a vibrant conversation, as the header's.
+    // Glass over a vibrant conversation, as the header's. Either way a thin
+    // neutral edge, as Slack's field has, never the accent.
     let (fill, edge) = if palette.vibrant() {
         (palette.glass(), palette.glass_edge())
     } else {
-        (palette.bubble_in, Stroke::NONE)
+        (palette.bubble_in, Stroke::new(1.0, palette.outline))
     };
     Frame::new()
         .fill(fill)
         .stroke(edge)
         .corner_radius(CornerRadius::same(COMPOSER_RADIUS))
         // The end buttons are inset by as much at the sides as above and
-        // below, so they sit evenly in the rounded ends.
-        .inner_margin(Margin {
-            left: COMPOSER_INSET,
-            right: COMPOSER_INSET,
-            top: COMPOSER_INSET,
-            bottom: COMPOSER_INSET,
-        })
+        // below, so they sit evenly in the rounded ends. A frame's stroke
+        // adds to its margin, so the edge comes out of the inset: the
+        // content sits as far in with an edge as without one.
+        .inner_margin(Margin::same(edge_inset(edge)))
+}
+
+/// The field's inner margin once its edge, which a frame adds to its margin,
+/// is taken out of `COMPOSER_INSET`.
+fn edge_inset(edge: Stroke) -> i8 {
+    (f32::from(COMPOSER_INSET) - edge.width).round().max(0.0) as i8
 }
 
 /// The plus menu beside the composer: send files, documents or a location,

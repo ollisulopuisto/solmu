@@ -18,8 +18,16 @@ slot. Placeholder starts 4 pt after the caret. Tests:
 `the_composers_text_and_tools_share_one_edge_and_its_mirror`,
 `every_composer_tool_has_one_icon_size_one_hit_area_and_even_gaps`,
 `the_caret_stands_before_the_placeholder` (test hook: painted icon rects in
-cfg(test)). Old pair/drafts-placement assertions updated. macOS look not
-checked. No merge without owner yes.
+cfg(test)). Old pair/drafts-placement assertions updated. Owner follow-ups
+in the same PR: corner radius 24 -> `widgets::BUBBLE_RADIUS` (10; the
+suggestion strip keeps 16); window margin 8 -> 16; a 1 pt neutral border
+(`palette.outline`, or `glass_edge()` on vibrant) instead of the accent
+ring every focused text field got (`focus_ring` in ui/mod.rs paints any
+registered `FocusOutline` while a text edit has focus; the composer now
+registers its field outline only under keyboard focus). The frame's
+stroke is taken out of `COMPOSER_INSET` so content does not move. Test
+`the_composer_has_a_thin_neutral_border_unless_the_keyboard_focused_it`.
+macOS look not checked. No merge without owner yes.
 
 ## 2026-12-06: Reply line on hover from the body of either end (PR #556)
 
