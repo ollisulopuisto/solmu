@@ -60,45 +60,63 @@ pub fn route(source: Box2, target: Box2, others: &[Box2], viewport: Box2) -> Opt
         x: end.x - sign * (PAD + 1.0),
         y: end.y,
     };
-    route_ports(source, target, others, viewport, start, end, a, b)
+    route_ports(source, target, others, viewport, 0.0, start, end, a, b)
 }
 
-/// Route to the top of the reply's chain, not a guessed body midpoint.
-pub fn route_to_chain(
+/// How far from either side of the viewport a line may run vertically: a
+/// column nearer the edge than this is hard to see.
+pub const EDGE_INSET: f32 = 24.0;
+
+/// Route from a source's stub to the tip of a reply's tail, as in the
+/// owner's sketch: out of the source, down a column just outside the tail,
+/// onto the tip. `source` already includes the room for the icon beyond its
+/// edge; `exit_left` says which edge the line leaves (the one away from the
+/// source's tail). The column is at the tip's x, held at least
+/// `EDGE_INSET` inside the viewport; when held back, a short last piece
+/// along the tail's top edge reaches the tip. `None` when no route keeps
+/// clear of the other bubbles.
+pub fn route_to_tip(
     source: Box2,
+    exit_left: bool,
     target: Box2,
-    chain: Box2,
+    tip: Point,
     others: &[Box2],
     viewport: Box2,
 ) -> Option<Vec<Point>> {
-    if [source, target, chain]
+    if [source, target]
         .iter()
         .any(|r| r.l < viewport.l || r.r > viewport.r || r.t < viewport.t || r.b > viewport.b)
     {
         return None;
     }
-    let end = Point {
-        x: (chain.l + chain.r) / 2.0,
-        y: chain.t,
-    };
-    // Always the right edge, level with the source's stub: the stub says
-    // "there are replies" there, and the line grows out of it.
+    let sign = if exit_left { -1.0 } else { 1.0 };
     let start = Point {
-        x: source.r,
+        x: if exit_left { source.l } else { source.r },
         y: (source.t + STUB_DROP).min((source.t + source.b) / 2.0),
     };
-    // A source in the right-hand column leaves only a narrow margin to its
-    // right: the first corridor then runs just inside the viewport instead
-    // of giving up, or nothing would be drawn from such a source at all.
     let a = Point {
-        x: (start.x + PAD + 1.0).min(viewport.r - 2.0).max(start.x),
+        x: (start.x + sign * (PAD + 1.0)).clamp(viewport.l + 2.0, viewport.r - 2.0),
         y: start.y,
     };
-    let b = Point {
-        x: end.x,
-        y: end.y - PAD - 1.0,
+    // The column keeps off the viewport's edge, and clear of the target's
+    // own body on the tail's side.
+    let column = tip
+        .x
+        .clamp(viewport.l + EDGE_INSET, viewport.r - EDGE_INSET);
+    if (tip.x > target.r && column < target.r + 1.0)
+        || (tip.x < target.l && column > target.l - 1.0)
+    {
+        return None;
+    }
+    let end = Point {
+        x: column,
+        y: tip.y,
     };
-    if [start, end, a, b]
+    let b = Point {
+        x: column,
+        y: tip.y - PAD - 1.0,
+    };
+    if [start, end, a, b, tip]
         .iter()
         .any(|p| p.x < viewport.l || p.x > viewport.r || p.y < viewport.t || p.y > viewport.b)
     {
@@ -106,16 +124,31 @@ pub fn route_to_chain(
     }
     // The box the line must keep clear of ends a padding short of its first
     // corridor, which a narrow margin may have squeezed against the edge.
-    let source = Box2 {
-        r: source.r.min(a.x - PAD - 1.0),
-        ..source
+    let source = if exit_left {
+        Box2 {
+            l: source.l.max(a.x + PAD + 1.0),
+            ..source
+        }
+    } else {
+        Box2 {
+            r: source.r.min(a.x - PAD - 1.0),
+            ..source
+        }
     };
-    route_ports(source, target, others, viewport, start, end, a, b).or_else(|| {
-        // A nearby bubble may leave room for the chain but not for the
-        // extra eight-pixel approach above it. End at the same visible
-        // chain port rather than silently dropping an otherwise safe route.
-        route_ports(source, target, others, viewport, start, end, a, end)
-    })
+    let mut path = route_ports(
+        source, target, others, viewport, EDGE_INSET, start, end, a, b,
+    )
+    .or_else(|| {
+        // A nearby bubble may leave room for the tail but not for the
+        // eight-pixel approach above it.
+        route_ports(
+            source, target, others, viewport, EDGE_INSET, start, end, a, end,
+        )
+    })?;
+    if (column - tip.x).abs() > 0.01 {
+        path.push(tip);
+    }
+    Some(path)
 }
 
 /// Clearance kept between the line up to the edge and the bubbles it passes.
@@ -172,12 +205,14 @@ pub fn route_to_edge(chain: Box2, others: &[Box2], viewport: Box2) -> Option<Vec
     (end.y - stop >= 4.0).then(|| vec![end, Point { x: end.x, y: stop }])
 }
 
+/// `inset` keeps vertical runs that far from both sides of the viewport.
 #[allow(clippy::too_many_arguments)]
 fn route_ports(
     source: Box2,
     target: Box2,
     others: &[Box2],
     viewport: Box2,
+    inset: f32,
     start: Point,
     end: Point,
     a: Point,
@@ -251,6 +286,9 @@ fn route_ports(
             if blocked(p, q, &obs) {
                 continue;
             }
+            if nd == 1 && (p.x < viewport.l + inset || p.x > viewport.r - inset) {
+                continue;
+            }
             let cost =
                 cost + (p.x - q.x).abs() + (p.y - q.y).abs() + if dir != nd { 16.0 } else { 0.0 };
             let ns = j * 2 + nd;
@@ -292,99 +330,168 @@ mod tests {
     fn view() -> Box2 {
         r(0., 0., 800., 800.)
     }
-    #[test]
-    fn chain_port_is_exact_and_outer_route_avoids_reply_body() {
-        let source = r(350., 20., 600., 90.);
-        let target = r(90., 300., 400., 410.);
-        let chain = r(60., 264., 90., 294.);
-        let p = route_to_chain(source, target, chain, &[], view()).unwrap();
-        assert_eq!(*p.last().unwrap(), Point { x: 75., y: 264. });
-        assert!(p.windows(2).all(|p| p[0].x == p[1].x || p[0].y == p[1].y));
-        assert!(p.windows(2).all(|p| !blocked(p[0], p[1], &[target])));
+    fn tip_of(target: Box2, own: bool) -> Point {
+        Point {
+            x: if own { target.r + 8.0 } else { target.l - 8.0 },
+            y: target.t,
+        }
     }
+    fn orthogonal(p: &[Point]) -> bool {
+        p.windows(2).all(|p| p[0].x == p[1].x || p[0].y == p[1].y)
+    }
+    fn verticals(p: &[Point]) -> Vec<(f32, f32, f32)> {
+        p.windows(2)
+            .filter(|p| p[0].x == p[1].x)
+            .map(|p| (p[0].x, p[0].y, p[1].y))
+            .collect()
+    }
+
+    /// The owner's sketch: an incoming source above, an own reply below
+    /// to the right. Out of the source, down a column at the tail's tip.
     #[test]
-    fn a_line_always_leaves_the_right_edge_even_when_both_ends_are_on_the_left() {
-        // Both bubbles on the left, the reply's chain at its left edge.
-        let source = r(70., 100., 320., 200.);
-        let target = r(70., 260., 320., 340.);
-        let chain = r(70., 224., 100., 254.);
-        let path = route_to_chain(source, target, chain, &[], view()).expect("a route");
-        assert_eq!(path[0].x, source.r, "leaves the source's right edge");
-        assert_eq!(path.last(), Some(&Point { x: 85., y: 224. }));
-        assert!(
-            path.windows(2)
-                .all(|p| p[0].x == p[1].x || p[0].y == p[1].y)
+    fn the_sketch_route_is_out_down_and_in_on_the_tip() {
+        let source = r(186., 170., 470., 400.);
+        let target = r(340., 480., 620., 670.);
+        let tip = tip_of(target, true);
+        let path = route_to_tip(
+            Box2 {
+                r: source.r + 22.,
+                ..source
+            },
+            false,
+            target,
+            tip,
+            &[],
+            view(),
+        )
+        .expect("a route");
+        assert_eq!(
+            path[0],
+            Point { x: 492., y: 192. },
+            "out of the stub's height"
         );
+        assert_eq!(path.last(), Some(&tip), "ends on the tip");
+        assert!(orthogonal(&path));
+        assert_eq!(path.len(), 3, "out, down: {path:?}");
+        assert_eq!(verticals(&path), vec![(tip.x, 192., 480.)]);
+    }
+
+    /// An own source leaves its left edge and reaches an incoming reply's
+    /// left tail from the left, the mirror of the sketch.
+    #[test]
+    fn an_own_source_leaves_its_left_edge_for_a_left_tail() {
+        let source = r(300., 100., 700., 200.);
+        let target = r(150., 300., 500., 360.);
+        let tip = tip_of(target, false);
+        let path = route_to_tip(
+            Box2 {
+                l: source.l - 22.,
+                ..source
+            },
+            true,
+            target,
+            tip,
+            &[],
+            view(),
+        )
+        .expect("a route");
+        assert_eq!(path[0], Point { x: 278., y: 122. });
+        assert_eq!(path.last(), Some(&tip));
+        assert!(orthogonal(&path));
         assert!(
             path.windows(2)
                 .all(|p| !blocked(p[0], p[1], &[source, target]))
         );
     }
+
+    /// A column never sits within the inset of the viewport's edge: a tip
+    /// too near it is reached by a short last piece along the tail's top.
     #[test]
-    fn a_right_side_parent_with_a_left_side_reply_also_leaves_its_right_edge() {
-        let source = r(350., 20., 600., 90.);
-        let target = r(90., 300., 400., 410.);
-        let chain = r(60., 264., 90., 294.);
-        let path = route_to_chain(source, target, chain, &[], view()).expect("a route");
-        assert_eq!(path[0].x, source.r);
-    }
-    #[test]
-    fn the_line_starts_level_with_the_stub_not_at_the_middle() {
-        // Level with the stub: 22 px below the top, or the middle of a short bubble.
-        let tall = r(70., 100., 320., 300.);
-        let short = r(70., 100., 320., 130.);
-        let target = r(70., 400., 320., 480.);
-        let chain = r(70., 364., 100., 394.);
-        let from_tall = route_to_chain(tall, target, chain, &[], view()).unwrap();
-        let from_short = route_to_chain(short, target, chain, &[], view()).unwrap();
-        assert_eq!(from_tall[0], Point { x: tall.r, y: 122. });
+    fn the_column_keeps_its_distance_from_the_viewport_edge() {
+        let source = r(100., 100., 400., 200.);
+        let target = r(500., 300., 770., 380.);
+        let tip = tip_of(target, true);
+        assert!(tip.x > 800. - EDGE_INSET);
+        let path = route_to_tip(
+            Box2 {
+                r: source.r + 22.,
+                ..source
+            },
+            false,
+            target,
+            tip,
+            &[],
+            view(),
+        )
+        .expect("a route");
+        assert_eq!(path.last(), Some(&tip));
+        assert!(orthogonal(&path));
+        for (x, _, _) in verticals(&path) {
+            assert!(
+                (EDGE_INSET..=800. - EDGE_INSET).contains(&x),
+                "column at {x}"
+            );
+        }
+        let n = path.len();
         assert_eq!(
-            from_short[0],
+            path[n - 2],
             Point {
-                x: short.r,
-                y: 115.
+                x: 800. - EDGE_INSET,
+                y: tip.y
             }
-        );
-    }
-    #[test]
-    fn tight_reply_stack_can_reach_the_chain_without_extra_approach_space() {
-        let source = r(50., 50., 350., 100.);
-        let target = r(300., 300., 500., 350.);
-        let chain = r(470., 264., 500., 294.);
-        let previous = r(300., 210., 500., 251.);
-        let path = route_to_chain(source, target, chain, &[previous], view())
-            .expect("the visible chain has a clear route around the preceding reply");
-        assert_eq!(path.last(), Some(&Point { x: 485., y: 264. }));
-        assert!(
-            path.windows(2)
-                .all(|p| !blocked(p[0], p[1], &[previous.inflate(PAD), target]))
         );
     }
 
     #[test]
-    fn fallback_never_crosses_a_bubble_covering_the_chain() {
+    fn a_route_to_a_tip_crosses_no_other_bubble() {
+        let source = r(100., 100., 400., 160.);
+        let target = r(100., 420., 400., 480.);
+        let between = r(100., 220., 600., 300.);
+        let tip = tip_of(target, false);
+        let path = route_to_tip(
+            Box2 {
+                r: source.r + 22.,
+                ..source
+            },
+            false,
+            target,
+            tip,
+            &[between],
+            view(),
+        )
+        .expect("a route around");
+        assert_eq!(path.last(), Some(&tip));
+        assert!(path.windows(2).all(|p| !blocked(p[0], p[1], &[between])));
         assert!(
-            route_to_chain(
-                r(50., 50., 350., 100.),
-                r(300., 300., 500., 350.),
-                r(470., 264., 500., 294.),
-                &[r(300., 210., 500., 270.)],
+            route_to_tip(
+                Box2 {
+                    r: source.r + 22.,
+                    ..source
+                },
+                false,
+                target,
+                tip,
+                &[r(0., 220., 800., 300.)],
+                view()
+            )
+            .is_none(),
+            "a wall across the view seals it"
+        );
+    }
+
+    #[test]
+    fn a_tip_outside_the_viewport_is_not_routed_to() {
+        assert!(
+            route_to_tip(
+                r(100., 10., 300., 50.),
+                false,
+                r(100., 100., 300., 200.),
+                Point { x: -8., y: 100. },
+                &[],
                 view()
             )
             .is_none()
         );
-    }
-
-    #[test]
-    fn a_source_in_the_right_margin_still_routes_down_to_its_reply() {
-        // The parent-end icon leaves only 4 px before the edge of the view.
-        let source = r(1000., 200., 1176., 260.);
-        let target = r(414., 500., 700., 560.);
-        let chain = r(414., 464., 444., 494.);
-        let path = route_to_chain(source, target, chain, &[], r(0., 0., 1180., 800.))
-            .expect("a route through the margin");
-        assert_eq!(path.last(), Some(&Point { x: 429., y: 464. }));
-        assert!(path.iter().all(|p| p.x <= 1180.));
     }
 
     #[test]
@@ -419,19 +526,6 @@ mod tests {
         assert!(route_to_edge(r(414., 402., 444., 432.), &[wall], view()).is_none());
     }
 
-    #[test]
-    fn chain_outside_viewport_is_not_routed_to() {
-        assert!(
-            route_to_chain(
-                r(100., 10., 300., 50.),
-                r(100., 100., 300., 200.),
-                r(-40., 64., -10., 94.),
-                &[],
-                view()
-            )
-            .is_none()
-        );
-    }
     #[test]
     fn endpoints_touch_inner_borders_and_segments_are_orthogonal() {
         let p = route(
