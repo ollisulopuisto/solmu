@@ -61,6 +61,35 @@ current head and the owner has said so for that PR (owner's standing rule).
 Devin review is no longer part of the gate: the owner has no access to it, so
 do not wait for it or cite it.
 
+## UI rules (owner, 2026-12-07)
+
+Every element must do one of three things: orient the user, show a state
+the user needs, or remove friction. If it does none of these, cut it. These
+rules apply to UI strings, layouts, demo content and review sketches alike.
+
+- Copy is literal and written from the user's side. It says what happens to
+  the user's messages, not how Solmu does it: no transports, tunnels,
+  bridges, loopback, tokens, caches, servers or "local only" in user-facing
+  text unless the user must act on it. Every string goes through `gettext`,
+  never `format!` alone.
+- No marketing voice: no "seamless", "powerful", "supercharge" or slogans.
+  A hint does not repeat its button's label. A disabled control does not
+  carry instructions in its label.
+- Status marks are for exceptions and work in flight (failed, offline,
+  sending, syncing with a count). Never show a badge for an always-true
+  state such as "connected", "ready" or "synced". Animate only work that is
+  actually running.
+- No emoji in controls, headings or labels. Use one icon set, and use an
+  icon only where it is clearer than text.
+- No decorative chrome: no small uppercase monospace labels above headings,
+  no cards inside cards, no gradients or glow unless they carry meaning
+  (for example, the sender colour of a bubble's shadow).
+- Match the platform and the existing app, not a generic template or a
+  "tasteful" indie look. Reuse existing palette colours, radii and
+  constants instead of new literals.
+
+Source: "LLM UI Smells", https://gist.github.com/birep/bb865b2799d3f86d55fde62d7911afbb
+
 Loop guard: if the same check fails twice with the same error, stop. Report
 the command, the error and what you tried instead of retrying a third time or
 patching blind.
