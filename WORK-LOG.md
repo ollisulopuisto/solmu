@@ -1,3 +1,31 @@
+## 2026-12-07: WhatsApp send links clicked in a message open the Solmu chat (PR #695, issue #576)
+
+The `Action::OpenUrl` -> `target::parse` -> `Action::OpenWhatsApp` route was
+already on main from PR #577 (merged Dec 1, "Refs #576", so the issue stayed
+open); that PR's test covered only the happy path. Remaining gap found: a
+`whatsapp://send?phone=...` URI in message text was not a link at all, and
+its digits were underlined as a `tel:` link instead, so the issue's second
+repro had nothing to click. `markup::link_at` now links a `whatsapp:` token
+only when `target::parse` accepts it (other `whatsapp:` URIs stay text);
+`bare_after_word_character` treats it as explicit; `markup::links` (web
+addresses: previews, info panel, copy) leaves it out like `mailto:`. No
+change to `OpenUrl` or the handoff route. New tests pin, through the click
+path: every send link shape (wa.me, wa.me/+, api/web.whatsapp.com,
+whatsapp://send, with link tracking removal on and off); the reading chat's
+draft is kept and a target chat draft wins over `text=`; an untouched
+template is not stored as a draft; no loaded matching chat = nothing goes to
+the system, no placeholder, reader stays in place with their draft, toast
+"WhatsApp chat unavailable..." after the existing 30 s inventory wait
+(handoff behaviour kept as is); wa.me links without a number
+(`wa.me/message/...`, `wa.me/?text=`) still go to the browser. Docs:
+whatsapp-handoff.md "Links clicked in Solmu". Red run: job 146892594995
+(test, ubuntu-latest) on e52af08: 3 failed on assertions
+(`app::whatsapp_handoff_tests::a_whatsapp_send_uri_in_a_message_is_a_link_that_opens_the_chat`,
+`markup::whatsapp_link_tests::a_whatsapp_send_uri_in_a_message_is_a_link`,
+`markup::whatsapp_link_tests::a_whatsapp_send_uri_is_not_a_web_address`),
+3080 passed; quality green. Not visual for demo content (no demo message
+holds a `whatsapp:` URI). Not run on a Mac. No merge without owner yes.
+
 ## 2026-12-07: Keep the previous run's log and say how it ended (PR #691, issue #641, part of #640)
 
 Production version of the run record from the throwaway debug PR #674 (not

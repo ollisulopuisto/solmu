@@ -1217,13 +1217,16 @@ pub fn paint_selectable_height(
 
 /// The web addresses in `text`, each once, in reading order, found the way
 /// a bubble underlines them. A clean URL used as a link label resolves to
-/// the full destination once, just like a named title. Mail addresses do not open
-/// in a browser.
+/// the full destination once, just like a named title. Mail addresses and
+/// WhatsApp send links do not open in a browser.
 pub fn links(text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for span in display_spans(parse(text, &[])) {
         if let Some(link) = span.link
             && !link.starts_with("mailto:")
+            && !link
+                .get(..9)
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("whatsapp:"))
             && !found.contains(&link)
         {
             found.push(link);
@@ -2210,6 +2213,11 @@ fn link_at(text: &str, at: usize) -> Option<(usize, String)> {
     if lower.starts_with("http://") || lower.starts_with("https://") {
         return (token.len() > 8).then(|| (end, token.to_owned()));
     }
+    if lower.starts_with("whatsapp:") {
+        // A send link opens its chat in Solmu (#576). Any other `whatsapp:`
+        // URI would have nowhere to go, so it stays text.
+        return crate::target::parse(token).map(|_| (end, token.to_owned()));
+    }
     if lower.starts_with("www.") {
         return Some((end, format!("https://{token}")));
     }
@@ -2238,7 +2246,8 @@ fn bare_after_word_character(text: &str, at: usize, token: &str) -> bool {
     let explicit = lower.starts_with("http://")
         || lower.starts_with("https://")
         || lower.starts_with("www.")
-        || lower.starts_with("mailto:");
+        || lower.starts_with("mailto:")
+        || lower.starts_with("whatsapp:");
     !explicit && text[..at].ends_with('_')
 }
 
