@@ -3318,7 +3318,7 @@ struct View<'a> {
     show_timestamp: bool,
     /// Current planned content width from the shared run pre-pass.
     neighbour_width: Option<f32>,
-    /// Older body covers this row above this edge.
+    /// This row lies over the older bubble of its run above this edge.
     covered_top: Option<f32>,
     footer_right: Option<f32>,
     palette: Palette,
@@ -5540,7 +5540,7 @@ fn finish_hover_grid(ctx: &egui::Context, actions: &mut Vec<Action>) {
             snapshot.tail_tip_y,
         );
         let stroke = Stroke::new(
-            2.0,
+            2.0 * HOVER_OUTLINE_HALF_WIDTH,
             theme::readable_on(
                 snapshot.palette.bubble_in,
                 snapshot.palette.accent,
@@ -5562,11 +5562,28 @@ fn finish_hover_grid(ctx: &egui::Context, actions: &mut Vec<Action>) {
                 })
             })
             .collect();
+        // The outline stays on its foreground layer, above later rows, but a
+        // newer bubble lying over the target hides the edge it covers: those
+        // parts of the stroke are left out (#683).
+        let cover = ctx
+            .data(|d| {
+                d.get_temp::<(u64, Vec<egui::Pos2>)>(snapshot.bubble_id.with("covered-by-shape"))
+            })
+            .filter(|(painted, _)| *painted == frame)
+            .and_then(|(_, cover)| uncovered_runs(&silhouette, &cover));
+        let lines = match cover {
+            Some(runs) => runs
+                .into_iter()
+                .map(|run| egui::Shape::line(run, stroke))
+                .collect(),
+            None => vec![egui::Shape::closed_line(silhouette, stroke)],
+        };
         let painter = ctx.layer_painter(hover_actions::target_outline_layer(snapshot.bubble_id));
         for piece in outline_clip_pieces(snapshot.bounds, outline, &chips) {
-            painter
-                .with_clip_rect(piece)
-                .add(egui::Shape::closed_line(silhouette.clone(), stroke));
+            let painter = painter.with_clip_rect(piece);
+            for line in &lines {
+                painter.add(line.clone());
+            }
         }
     }
     let before = actions.len();
@@ -6502,43 +6519,15 @@ fn bubble(
             if data.get_temp::<u64>(id.with("paint-pass")) != Some(paint_pass) {
                 return None;
             }
-            Some((
-                data.get_temp::<Rect>(id.with("rect"))?,
-                data.get_temp::<egui::Shape>(id.with("backdrop-shape"))?,
-            ))
+            // Only a painted older bubble is overlapped.
+            data.get_temp::<egui::Shape>(id.with("backdrop-shape"))
+                .and_then(|_| data.get_temp::<Rect>(id.with("rect")))
         })
     });
     let view = &View {
-        covered_top: overlap.as_ref().map(|(rect, _)| rect.bottom()),
+        covered_top: overlap.map(|rect| rect.bottom()),
         ..*view
     };
-    if let (Some(previous_id), Some((previous, _))) = (overlap_previous, &overlap) {
-        let seam = Rect::from_min_max(
-            pos2(previous.left(), previous.bottom() - STREAK_OVERLAP),
-            previous.right_bottom(),
-        );
-        let hit = ui.interact(seam, previous_id.with("overlap-seam"), Sense::click());
-        if hit.double_clicked() {
-            if let Some(id) = ui
-                .ctx()
-                .data(|d| d.get_temp::<String>(previous_id.with("message-id")))
-            {
-                actions.push(Action::Reply(id));
-            }
-        } else if hit.clicked() && ui.input(|i| i.modifiers.command) {
-            // Resolve from the predecessor's stable UI id, without guessing
-            // another chat's same-named message.
-            if let Some(id) = ui
-                .ctx()
-                .data(|d| d.get_temp::<String>(previous_id.with("message-id")))
-            {
-                // Jump when the predecessor is reply-linked, select otherwise.
-                if !super::reply_threads::command_click(ui.ctx(), &message.chat, &id, actions) {
-                    actions.push(Action::SelectMessage(id));
-                }
-            }
-        }
-    }
     if overlap.is_some() {
         ui.add_space(-STREAK_OVERLAP - ui.spacing().item_spacing.y);
     }
@@ -6640,27 +6629,30 @@ fn bubble(
                     actions,
                 ));
             }
-            if let Some((previous, shape)) = &overlap {
-                // Include the older bubble's shadow below its body: clipping
-                // at its bottom erased the depth cue and looked like touching.
-                let seam = Rect::from_min_max(
-                    pos2(
-                        previous.left() - widgets::TAIL_WIDTH - 4.0,
-                        previous.bottom()
-                            - overlap_previous
-                                .and_then(|id| {
-                                    ui.ctx()
-                                        .data(|d| d.get_temp::<f32>(id.with("repaint-inset")))
-                                })
-                                .unwrap_or(0.0),
-                    ),
-                    pos2(
-                        previous.right() + widgets::TAIL_WIDTH + 4.0,
-                        previous.bottom() + 4.0,
-                    ),
+            // This newer bubble lies over the older one's lower edge. The
+            // older row reads this next pass, so its secondary-click area
+            // stops where this bubble starts.
+            if let Some(previous) = overlap_previous.filter(|_| overlap.is_some())
+                && let Some(covering) = ui.ctx().data(|d| d.get_temp::<Rect>(id.with("rect")))
+            {
+                // The older bubble's hover outline is cut where this one
+                // lies over it, this frame.
+                let ctx = ui.ctx();
+                let tail = ctx
+                    .data(|d| d.get_temp::<Option<widgets::Side>>(id.with("tail")))
+                    .flatten();
+                let tip = ctx.data(|d| d.get_temp::<f32>(id.with("avatar-tail-y")));
+                let silhouette = widgets::bubble_outline_points(
+                    &view.palette,
+                    covering.expand(HOVER_OUTLINE_HALF_WIDTH),
+                    tail,
+                    tip,
                 );
-                let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(seam));
-                painter.add(shape.clone());
+                let frame = ctx.cumulative_frame_nr();
+                ctx.data_mut(|d| {
+                    d.insert_temp(previous.with("covered-by"), covering);
+                    d.insert_temp(previous.with("covered-by-shape"), (frame, silhouette));
+                });
             }
             for member in album.unwrap_or(std::slice::from_ref(message)) {
                 if !super::reply_threads::has_replies(ui.ctx(), member)
@@ -7713,8 +7705,12 @@ fn stack_pair(view: &View<'_>, previous: &Message, next: &Message) -> bool {
         && !bubbleless(&view.palette, next)
 }
 
-const STREAK_OVERLAP: f32 = 6.0;
-const STREAK_REPAINT_INSET: f32 = STREAK_OVERLAP + 3.0;
+/// How far the newer bubble of a run lies over the older one.
+const STREAK_OVERLAP: f32 = 3.0;
+/// A text bubble's bottom padding. The newer bubble of a run (3 points) and
+/// the shadow it casts upward (5 more) stay inside it, and 6 points of fill
+/// stay visible under the text, as over the text of the bubble on top.
+const STREAK_COVER_INSET: f32 = 9.0;
 
 /// Room around a bubble's contents: none around a picture that stands
 /// without one, Messages' insets in its style, WhatsApp's otherwise.
@@ -7731,10 +7727,11 @@ fn bubble_margin(palette: &Palette, message: &Message, over_picture: bool) -> Ma
             bottom: if over_picture { 6 } else { 5 },
         }
     };
-    // The older edge is replayed above a later overlapping background. Keep
-    // that whole strip inside padding, never over glyphs, highlights or media.
+    // A newer bubble of the run lies over this one's lower edge and casts its
+    // shadow upward. Keep that whole strip inside padding, never over glyphs,
+    // highlights or media.
     if matches!(&message.content, Content::Text { .. }) {
-        margin.bottom = margin.bottom.max(STREAK_REPAINT_INSET as i8);
+        margin.bottom = margin.bottom.max(STREAK_COVER_INSET as i8);
     }
     margin
 }
@@ -7884,8 +7881,30 @@ fn bubble_frame(
     // the first frame's rect.
     let rect_id = bubble_id.with("rect");
     let previous = ui.ctx().data(|data| data.get_temp::<Rect>(rect_id));
-    let exposed =
-        |rect: Rect| rect.with_min_y(view.covered_top.unwrap_or(rect.top()).max(rect.top()));
+    // A newer bubble of the run lies over this one's lower edge and owns it.
+    // Registered later, it wins primary clicks there by itself; the newer row
+    // left its rect last pass so the secondary click, read from input, stops
+    // there too. Taking it clears it once the rows no longer stack.
+    let covering = ui
+        .ctx()
+        .data_mut(|d| {
+            let rect = d.get_temp::<Rect>(bubble_id.with("covered-by"));
+            d.remove::<Rect>(bubble_id.with("covered-by"));
+            // The newer row stores this frame's shape again after this one.
+            d.remove::<(u64, Vec<egui::Pos2>)>(bubble_id.with("covered-by-shape"));
+            rect
+        })
+        .filter(|_| !view.selecting);
+    // The whole body, the strip this bubble lies over above an older one
+    // included: the newer bubble is on top there. Never above that strip: a
+    // last-pass rect from a still-moving transcript must not reach up over
+    // the older bubble's contents.
+    let exposed = |rect: Rect| {
+        rect.with_min_y(
+            view.covered_top
+                .map_or(rect.top(), |top| (top - STREAK_OVERLAP).max(rect.top())),
+        )
+    };
     let early = previous.map(|rect| ui.interact(exposed(rect), bubble_id, Sense::CLICK));
     // Painted once the contents are measured, beneath them.
     let backdrop = ui.painter().add(egui::Shape::Noop);
@@ -7903,12 +7922,6 @@ fn bubble_frame(
         .data_mut(|data| data.insert_temp(bubble_id.with("tail"), tail));
     let mut tiles: Vec<(Rect, String)> = Vec::new();
     let mut margin = bubble_margin(&palette, message, false);
-    ui.ctx().data_mut(|d| {
-        d.insert_temp(
-            bubble_id.with("repaint-inset"),
-            f32::from(margin.bottom).min(STREAK_REPAINT_INSET),
-        )
-    });
     // A reacted bubble grows the bottom padding its attached reaction chips
     // tuck into, so a chip crosses the edge without covering content (R3).
     // Bare pictures keep their zero margin: chips overlay the picture corner.
@@ -7918,9 +7931,6 @@ fn bubble_frame(
         .any(|member| !member.reactions.is_empty());
     if reacted && !bare_picture(&palette, message) {
         margin.bottom += GIVEN_REACTION_TUCK as i8;
-    }
-    if view.covered_top.is_some() {
-        margin.top += STREAK_OVERLAP as i8;
     }
     ui.ctx()
         .data_mut(|d| d.remove::<Rect>(bubble_id.with("sender-name")));
@@ -8119,18 +8129,25 @@ fn bubble_frame(
         ));
     }
     if fill != Color32::TRANSPARENT && ui.is_rect_visible(inner.response.rect) {
-        let sender_shadow = (view.chat.is_group() && !own).then(|| {
-            let color = palette.sender(
-                view.sender_hue
-                    .unwrap_or_else(|| crate::util::hue(&message.sender)),
-            );
-            Color32::from_rgba_unmultiplied(
-                color.r(),
-                color.g(),
-                color.b(),
-                if palette.dark { 170 } else { 130 },
-            )
-        });
+        // Every bubble's shadow carries its sender's identity colour: ours
+        // too, in groups, direct and linked chats alike. A group keeps
+        // neighbouring runs' colours apart (`sender_hue`); elsewhere the hue
+        // is the sender's own, or our account's for our messages.
+        let identity = if own {
+            view.me.unwrap_or(&message.sender)
+        } else {
+            &message.sender
+        };
+        let color = palette.sender(
+            view.sender_hue
+                .unwrap_or_else(|| crate::util::hue(identity)),
+        );
+        let sender_shadow = Color32::from_rgba_unmultiplied(
+            color.r(),
+            color.g(),
+            color.b(),
+            if palette.dark { 150 } else { 105 },
+        );
         let shape = widgets::bubble_shape_with_shadow(
             &palette,
             inner.response.rect,
@@ -8139,10 +8156,10 @@ fn bubble_frame(
             ui.ctx().pixels_per_point(),
             ui.clip_rect().y_range(),
             widgets::BubbleEffects {
-                sender_shadow,
-                flat_edge: sender_shadow.is_some()
-                    || view.hide_grouped_status
-                    || view.covered_top.is_some(),
+                sender_shadow: Some(sender_shadow),
+                // The coloured shadow is the bubble's edge: no raised rim.
+                flat_edge: true,
+                covers_older: view.covered_top.is_some(),
                 tail_tip_y: (!own && tail.is_some())
                     .then(|| {
                         ui.ctx()
@@ -8233,8 +8250,7 @@ fn bubble_frame(
     }
     ui.ctx()
         .data_mut(|d| d.insert_temp(bubble_id.with("painted-rect"), painted_with_replies));
-    let bubble =
-        early.unwrap_or_else(|| ui.interact(exposed(inner.response.rect), bubble_id, Sense::CLICK));
+    let bubble = early.unwrap_or_else(|| ui.interact(inner.response.rect, bubble_id, Sense::CLICK));
     if view.selecting
         || view.pending_media.is_some_and(|records| {
             records
@@ -8279,15 +8295,24 @@ fn bubble_frame(
     // viewport: the chat header shares this layer, and a bubble scrolled under
     // it is hidden there. Open only when no floating layer covers the chat
     // panel.
+    // Where this bubble lies over an older one, only the body counts: the
+    // row beside it in that strip stays the older row's. Where a newer bubble
+    // lies over this one, nothing of it counts.
     let viewport = ui.clip_rect();
-    let shown =
-        Rect::from_x_y_ranges(viewport.x_range(), bubble.rect.y_range()).intersect(viewport);
+    let row_top = view
+        .covered_top
+        .map_or(bubble.rect.top(), |top| top.max(bubble.rect.top()));
+    let row = Rect::from_x_y_ranges(
+        viewport.x_range(),
+        egui::Rangef::new(row_top, bubble.rect.bottom()),
+    )
+    .intersect(viewport);
+    let body = bubble.rect.intersect(viewport);
+    let shown = |pos: egui::Pos2| {
+        (row.contains(pos) || body.contains(pos)) && !covering.is_some_and(|r| r.contains(pos))
+    };
     let right_clicked = ui.input(|input| {
-        input.pointer.secondary_clicked()
-            && input
-                .pointer
-                .interact_pos()
-                .is_some_and(|pos| shown.contains(pos))
+        input.pointer.secondary_clicked() && input.pointer.interact_pos().is_some_and(shown)
     }) && ui
         .input(|input| input.pointer.interact_pos())
         .is_some_and(|pos| {
@@ -8318,7 +8343,7 @@ fn bubble_frame(
     if album.is_some() {
         let pointer = ui.input(|input| input.pointer.interact_pos());
         let owned = pointer.is_some_and(|pos| {
-            shown.contains(pos)
+            shown(pos)
                 && ui
                     .ctx()
                     .layer_id_at(pos)
@@ -9885,6 +9910,57 @@ fn outline_clip_pieces(bounds: Rect, outline: Rect, chips: &[Rect]) -> Vec<Rect>
             .collect();
     }
     pieces
+}
+
+/// Half the hover target outline's stroke: the covering bubble's silhouette
+/// grows by this much, so no part of the stroke lands on that bubble.
+const HOVER_OUTLINE_HALF_WIDTH: f32 = 1.0;
+
+/// The parts of the closed outline `path` that run outside `cover`, as open
+/// polylines in path order, or `None` when the cover misses the outline.
+/// Edges are walked in steps of at most half a point, so a cut lands within
+/// half a point of the cover's edge.
+fn uncovered_runs(path: &[egui::Pos2], cover: &[egui::Pos2]) -> Option<Vec<Vec<egui::Pos2>>> {
+    let mut samples = Vec::new();
+    for (index, &start) in path.iter().enumerate() {
+        let end = path[(index + 1) % path.len()];
+        let steps = ((end - start).length() / 0.5).ceil().max(1.0) as usize;
+        samples.extend((0..steps).map(|step| start + (end - start) * (step as f32 / steps as f32)));
+    }
+    let covered: Vec<bool> = samples
+        .iter()
+        .map(|&point| polygon_contains(cover, point))
+        .collect();
+    // Start the walk on a covered sample, so every run ends where it is cut.
+    let first = covered.iter().position(|&hidden| hidden)?;
+    let mut runs = Vec::new();
+    let mut run = Vec::new();
+    for offset in 1..=samples.len() {
+        let index = (first + offset) % samples.len();
+        if covered[index] {
+            if run.len() > 1 {
+                runs.push(std::mem::take(&mut run));
+            }
+            run.clear();
+        } else {
+            run.push(samples[index]);
+        }
+    }
+    Some(runs)
+}
+
+/// Even-odd point-in-polygon test.
+fn polygon_contains(polygon: &[egui::Pos2], point: egui::Pos2) -> bool {
+    let mut inside = false;
+    for (index, &a) in polygon.iter().enumerate() {
+        let b = polygon[(index + polygon.len() - 1) % polygon.len()];
+        if (a.y > point.y) != (b.y > point.y)
+            && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x
+        {
+            inside = !inside;
+        }
+    }
+    inside
 }
 
 /// A given-reaction chip is a compact pill like WhatsApp's, a little taller
@@ -16570,6 +16646,32 @@ mod tests {
     }
 
     #[test]
+    fn a_cover_cuts_the_outline_into_the_runs_left_outside_it() {
+        let square = [
+            pos2(0.0, 0.0),
+            pos2(10.0, 0.0),
+            pos2(10.0, 10.0),
+            pos2(0.0, 10.0),
+        ];
+        // Over the bottom edge and the lower half of both sides.
+        let cover = [
+            pos2(-5.0, 5.0),
+            pos2(15.0, 5.0),
+            pos2(15.0, 15.0),
+            pos2(-5.0, 15.0),
+        ];
+        let runs = uncovered_runs(&square, &cover).unwrap();
+        assert_eq!(runs.len(), 1, "one run over the top: {runs:?}");
+        let run = &runs[0];
+        assert!(run.iter().all(|point| point.y < 5.0), "{run:?}");
+        assert!((run[0] - pos2(0.0, 4.5)).length() < 0.6, "{:?}", run[0]);
+        assert!((run[run.len() - 1] - pos2(10.0, 4.5)).length() < 0.6);
+        // A cover away from the outline leaves it whole.
+        let far = cover.map(|point| point + vec2(100.0, 0.0));
+        assert_eq!(uncovered_runs(&square, &far), None);
+    }
+
+    #[test]
     fn caption_wrap_floors_slim_pictures_but_never_overflows_the_bubble() {
         // Portrait picture in a roomy bubble: the caption gets the floor.
         assert_eq!(caption_wrap(140., 320., false), 200.);
@@ -19422,13 +19524,13 @@ mod tests {
     }
 
     #[test]
-    fn overlap_repaint_stays_in_bottom_padding_for_both_skins() {
+    fn overlap_cover_stays_in_bottom_padding_for_both_skins() {
         let message = crate::archive::tests::message("1@s.whatsapp.net", "padding", 0, false);
         for style in [theme::BubbleStyle::WhatsApp, theme::BubbleStyle::Messages] {
             let mut palette = theme::Palette::dark();
             palette.bubbles = style;
             assert!(
-                f32::from(bubble_margin(&palette, &message, false).bottom) >= STREAK_REPAINT_INSET
+                f32::from(bubble_margin(&palette, &message, false).bottom) >= STREAK_COVER_INSET
             );
         }
     }
