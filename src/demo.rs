@@ -31980,6 +31980,253 @@ mod bubble_layer_tests {
             }
         }
     }
+
+    /// Rests the pointer on `id`'s bubble until its hover target outline
+    /// shows, and returns the settled frame.
+    fn hover(app: &mut App, ctx: &egui::Context, chat: &str, id: &str) -> egui::FullOutput {
+        let point = rect(ctx, chat, id).center();
+        frame(app, ctx, vec![egui::Event::PointerMoved(point)]);
+        // Past the open delay (frames advance by the predicted 1/60 s).
+        for _ in 0..30 {
+            frame(app, ctx, vec![]);
+        }
+        assert!(
+            crate::ui::conversation::hover_grid_open(ctx),
+            "hovering {id} opens its target"
+        );
+        frame(app, ctx, vec![])
+    }
+
+    /// The silhouette of `id`'s bubble, tail included, traced round `around`.
+    fn silhouette(
+        app: &App,
+        ctx: &egui::Context,
+        chat: &str,
+        id: &str,
+        around: egui::Rect,
+    ) -> Vec<egui::Pos2> {
+        let key = bubble_id(chat, id);
+        let tail = ctx
+            .data(|d| d.get_temp::<Option<crate::ui::widgets::Side>>(key.with("tail")))
+            .flatten();
+        let tip = ctx.data(|d| d.get_temp::<f32>(key.with("avatar-tail-y")));
+        crate::ui::widgets::bubble_outline_points(&app.conversation_palette(), around, tail, tip)
+    }
+
+    fn inside(polygon: &[egui::Pos2], point: egui::Pos2) -> bool {
+        let mut inside = false;
+        let mut j = polygon.len() - 1;
+        for i in 0..polygon.len() {
+            let (a, b) = (polygon[i], polygon[j]);
+            if (a.y > point.y) != (b.y > point.y)
+                && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x
+            {
+                inside = !inside;
+            }
+            j = i;
+        }
+        inside
+    }
+
+    /// Every pixel position the hover target outline of `bubble` reaches,
+    /// as (painted shape index, centre point, the two stroke edges), within
+    /// each shape's clip rect.
+    fn outline_samples(
+        app: &App,
+        output: &egui::FullOutput,
+        bubble: egui::Rect,
+    ) -> Vec<(usize, egui::Pos2, [egui::Pos2; 2])> {
+        let palette = app.conversation_palette();
+        let colour =
+            crate::theme::readable_on(palette.bubble_in, palette.accent, palette.text, 3.0);
+        let mut samples = Vec::new();
+        for (index, clipped) in output.shapes.iter().enumerate() {
+            let egui::Shape::Path(path) = &clipped.shape else {
+                continue;
+            };
+            let near = bubble.expand(4.0);
+            if path.fill != egui::Color32::TRANSPARENT
+                || path.stroke.width != 2.0
+                || path.stroke.color != egui::epaint::ColorMode::Solid(colour)
+                || path.points.len() < 2
+                || !path.points.iter().all(|point| near.contains(*point))
+            {
+                continue;
+            }
+            let mut segments: Vec<_> = path.points.windows(2).map(|w| (w[0], w[1])).collect();
+            if path.closed {
+                segments.push((*path.points.last().unwrap(), path.points[0]));
+            }
+            for (a, b) in segments {
+                let length = (b - a).length();
+                if length == 0.0 {
+                    continue;
+                }
+                let normal = (b - a).normalized().rot90() * path.stroke.width / 2.0;
+                let steps = (length / 0.25).ceil() as usize;
+                for step in 0..=steps {
+                    let point = a + (b - a) * (step as f32 / steps as f32);
+                    if clipped.clip_rect.contains(point) {
+                        samples.push((index, point, [point + normal, point - normal]));
+                    }
+                }
+            }
+        }
+        samples
+    }
+
+    /// Owner: the target outline cannot draw the parts of the hovered bubble
+    /// that a newer bubble covers. Hovering the middle bubble of a run of
+    /// three, no outline stroke lands inside the newest bubble, while the
+    /// outline still runs along the middle bubble's visible edge.
+    #[test]
+    fn the_hover_outline_hides_where_the_newer_bubble_covers_it() {
+        let _clock = clock();
+        let chat = SAMPLES[0].id;
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let (mut app, ctx) = open(Scene::Group, theme);
+            let (older, middle, newer) = ("group-stack-2", "group-stack-3", "group-stack-4");
+            let output = hover(&mut app, &ctx, chat, middle);
+            let hovered = rect(&ctx, chat, middle);
+            let covering = rect(&ctx, chat, newer);
+            assert!(
+                hovered.bottom() > covering.top()
+                    && rect(&ctx, chat, older).bottom() > hovered.top(),
+                "{theme:?}: the three bubbles stack"
+            );
+            let samples = outline_samples(&app, &output, hovered);
+            assert!(!samples.is_empty(), "{theme:?}: {middle} is outlined");
+            // Half a point inside the covering bubble's edge, for antialiasing.
+            let painted = silhouette(&app, &ctx, chat, newer, covering.shrink(0.5));
+            let covered: Vec<_> = samples
+                .iter()
+                .filter(|(_, centre, edges)| {
+                    inside(&painted, *centre) || edges.iter().any(|edge| inside(&painted, *edge))
+                })
+                .map(|(_, centre, _)| *centre)
+                .collect();
+            assert!(
+                covered.is_empty(),
+                "{theme:?}: {middle}'s outline is drawn over {newer} ({covering:?}) at {} \
+                 points, first {:?}",
+                covered.len(),
+                covered.first()
+            );
+            // The visible edge keeps its outline: the top, both sides, and
+            // both sides just above the newer bubble.
+            let near = |target: egui::Pos2| {
+                samples
+                    .iter()
+                    .any(|(_, centre, _)| (*centre - target).length() < 1.5)
+            };
+            for (what, target) in [
+                ("top", egui::pos2(hovered.center().x, hovered.top() - 1.0)),
+                (
+                    "left side",
+                    egui::pos2(hovered.left() - 1.0, hovered.center().y),
+                ),
+                (
+                    "right side",
+                    egui::pos2(hovered.right() + 1.0, hovered.center().y),
+                ),
+            ] {
+                assert!(
+                    near(target),
+                    "{theme:?}: {middle}'s outline keeps its {what} at {target:?}"
+                );
+            }
+            let above = (covering.top() - 4.0)..(covering.top() - 1.0);
+            for (what, left_half) in [("left", true), ("right", false)] {
+                assert!(
+                    samples
+                        .iter()
+                        .any(|(_, centre, _)| above.contains(&centre.y)
+                            && (centre.x < hovered.center().x) == left_half),
+                    "{theme:?}: {middle}'s {what} side stays outlined down to {newer}"
+                );
+            }
+        }
+    }
+
+    /// The target outline sits on a foreground layer so later message rows
+    /// (their shadows, the next sender's bubble) never paint over its edges
+    /// where they do not cover the bubble. The last bubble of a run, which
+    /// nothing covers, keeps its whole outline above every message row; its
+    /// reaction chips keep their gaps.
+    #[test]
+    fn the_hover_outline_stays_above_later_rows_where_nothing_covers_it() {
+        let _clock = clock();
+        let chat = SAMPLES[0].id;
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let (mut app, ctx) = open(Scene::Group, theme);
+            // The last of Sara's run, with reactions, before another sender.
+            let id = "group-stack-7";
+            let output = hover(&mut app, &ctx, chat, id);
+            let hovered = rect(&ctx, chat, id);
+            let samples = outline_samples(&app, &output, hovered);
+            assert!(!samples.is_empty(), "{theme:?}: {id} is outlined");
+            let backdrops: Vec<_> = (0..12)
+                .filter_map(|index| {
+                    ctx.data(|d| {
+                        d.get_temp::<egui::Shape>(
+                            bubble_id(chat, &format!("group-stack-{index}")).with("backdrop-shape"),
+                        )
+                    })
+                })
+                .collect();
+            let last_row = output
+                .shapes
+                .iter()
+                .rposition(|clipped| backdrops.contains(&clipped.shape))
+                .expect("message rows are painted");
+            assert!(
+                samples.iter().all(|(index, _, _)| *index > last_row),
+                "{theme:?}: {id}'s outline is painted above every message row"
+            );
+            let chips: Vec<egui::Rect> = app.conversations[chat]
+                .messages
+                .iter()
+                .find(|row| row.id == id)
+                .unwrap()
+                .reactions
+                .iter()
+                .filter_map(|reaction| {
+                    ctx.data(|d| {
+                        d.get_temp::<egui::Rect>(
+                            bubble_id(chat, id).with(("reaction", &reaction.emoji)),
+                        )
+                    })
+                })
+                .collect();
+            assert!(!chips.is_empty(), "{id} shows its reaction chips");
+            assert!(
+                samples
+                    .iter()
+                    .all(|(_, centre, _)| chips.iter().all(|chip| !chip.contains(*centre))),
+                "{theme:?}: the outline stops short of {id}'s chips"
+            );
+            // Away from the chips the whole silhouette is outlined.
+            let outline = silhouette(&app, &ctx, chat, id, hovered.expand(1.0));
+            let points = outline
+                .iter()
+                .zip(outline.iter().cycle().skip(1))
+                .flat_map(|(a, b)| {
+                    let steps = ((*b - *a).length() / 4.0).ceil().max(1.0) as usize;
+                    (0..steps).map(move |step| *a + (*b - *a) * (step as f32 / steps as f32))
+                });
+            for point in points {
+                if chips.iter().any(|chip| chip.expand(12.0).contains(point)) {
+                    continue;
+                }
+                assert!(
+                    samples
+                        .iter()
+                        .any(|(_, centre, _)| (*centre - point).length() < 1.0),
+                    "{theme:?}: {id}'s outline keeps {point:?}"
+                );
+            }
+        }
+    }
 }
 
 /// An album is a clean rectangle: every row fills the same width, however
