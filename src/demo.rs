@@ -25237,6 +25237,262 @@ mod tests {
         );
     }
 
+    /// The long vertical pieces of a drawn line (the column it runs down),
+    /// leaving out the short pieces beside the chain icons and the corners.
+    fn columns(pieces: &[Piece]) -> Vec<[egui::Pos2; 2]> {
+        pieces
+            .iter()
+            .filter(|(p, alpha)| {
+                (p[0].x - p[1].x).abs() < 0.01 && p[0].distance(p[1]) > 12.0 && *alpha == 255
+            })
+            .map(|(p, _)| *p)
+            .collect()
+    }
+
+    /// Whether the message `id` is the user's own.
+    fn is_own(t: &Linked, id: &str) -> bool {
+        t.app.conversations[&t.chat]
+            .messages
+            .iter()
+            .find(|m| m.id == id)
+            .unwrap()
+            .from_me
+    }
+
+    /// Every pairing of a reply and its source the quotes scene offers, in
+    /// both window widths, with the source on either side.
+    fn every_linked(mut check: impl FnMut(&mut Linked, String, f32)) {
+        let mut checked = 0;
+        for own in [false, true] {
+            for (separated, flip) in [(true, false), (false, false), (true, true), (false, true)] {
+                for (width, nth) in [1180.0, 700.0]
+                    .into_iter()
+                    .flat_map(|w| (0..4).map(move |n| (w, n)))
+                {
+                    let Some(mut t) = Linked::new(own, separated, width, nth) else {
+                        continue;
+                    };
+                    if flip {
+                        t.flip_source();
+                    }
+                    checked += 1;
+                    let what = format!(
+                        "source {} of {} (reply own: {own}, separated: {separated}, flipped: {flip}, width {width}, #{nth})",
+                        t.source, t.reply
+                    );
+                    check(&mut t, what, width);
+                }
+            }
+        }
+        assert!(
+            checked > 0,
+            "the demo has replies with their source in view"
+        );
+    }
+
+    /// The owner's report: an own parent with an incoming reply drew its
+    /// line down a column a few points from the window's edge, where it
+    /// could hardly be seen. The vertical part of any drawn line stays at
+    /// least 24 pt inside the window, whichever sides the bubbles are on.
+    #[test]
+    fn the_vertical_part_of_a_hover_line_stays_clear_of_the_window_edge() {
+        let _clock = connector_clock();
+        let mut failures: Vec<String> = Vec::new();
+        every_linked(|t, what, width| {
+            let chain = t.rect(&t.reply, "quote");
+            let (added, _) = t.hover(chain.center());
+            if added.is_empty() {
+                failures.push(format!("no line is drawn: {what}"));
+                return;
+            }
+            for [a, _] in columns(&added) {
+                if a.x < 24.0 || a.x > width - 24.0 {
+                    failures.push(format!("a column at x {} of {width}: {what}", a.x));
+                }
+            }
+        });
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// The owner's sketch (image 27): the line comes out of the source,
+    /// runs down a column just outside the reply's tail and lands on the
+    /// tip of that tail. The column is at the tip's x (or the nearest x
+    /// 24 pt inside the window), and the line's last long piece ends on the
+    /// tail's top edge.
+    #[test]
+    fn a_hover_line_runs_down_a_column_and_lands_on_the_replys_tail_tip() {
+        let _clock = connector_clock();
+        let mut failures: Vec<String> = Vec::new();
+        every_linked(|t, what, width| {
+            let body = t.rect(&t.reply, "rect");
+            let tip_x = if is_own(t, &t.reply) {
+                body.right() + crate::ui::widgets::TAIL_WIDTH
+            } else {
+                body.left() - crate::ui::widgets::TAIL_WIDTH
+            };
+            let column = tip_x.clamp(24.0, width - 24.0);
+            let chain = t.rect(&t.reply, "quote");
+            let (added, _) = t.hover(chain.center());
+            let lands = columns(&added).iter().any(|[a, b]| {
+                (a.x - column).abs() < 1.5 && (a.y.max(b.y) - body.top()).abs() < 1.5
+            });
+            if !lands {
+                failures.push(format!(
+                    "no column at x {column} ends on the tail's top edge y {}: {what}: {:?}",
+                    body.top(),
+                    columns(&added)
+                ));
+            }
+            if (column - tip_x).abs() > 0.01 && !solid_at(&added, egui::pos2(tip_x, body.top())) {
+                failures.push(format!("the held-back line does not reach the tip: {what}"));
+            }
+        });
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// The sketch's own layout: an incoming source above and a reply of
+    /// one's own below it, nothing between. The route is exactly out of the
+    /// source, down one column, and onto the tail: one long vertical piece,
+    /// which starts at the height of the source's stub.
+    #[test]
+    fn the_sketch_layout_is_out_down_and_in_with_one_column() {
+        let _clock = connector_clock();
+        let mut checked = 0;
+        for width in [1180.0, 700.0] {
+            for nth in 0..4 {
+                let Some(mut t) = Linked::new(true, false, width, nth) else {
+                    continue;
+                };
+                let source = t.rect(&t.source, "rect");
+                let body = t.rect(&t.reply, "rect");
+                if is_own(&t, &t.source) || source.bottom() > body.top() {
+                    continue;
+                }
+                checked += 1;
+                let chain = t.rect(&t.reply, "quote");
+                let (added, _) = t.hover(chain.center());
+                let cols = columns(&added);
+                assert_eq!(
+                    cols.len(),
+                    1,
+                    "one column (width {width}, #{nth}): {cols:?}"
+                );
+                let stub_y = crate::ui::reply_tail::source_stub(source).solid[0].y;
+                assert!(
+                    cols[0][0].y.min(cols[0][1].y) <= stub_y + 4.5,
+                    "the column starts at the height of the stub's line (width {width}, #{nth})"
+                );
+                assert!(
+                    cols[0][0].y.max(cols[0][1].y) >= body.top() - 0.5,
+                    "and runs down to the tail (width {width}, #{nth})"
+                );
+            }
+        }
+        assert!(
+            checked > 0,
+            "the demo has an incoming source above an own reply"
+        );
+    }
+
+    /// An own source's handle, icon and line leave the edge away from its
+    /// own tail (the left), as an incoming source's leave the right: the
+    /// margin beside an own bubble is too narrow to run a line down.
+    #[test]
+    fn an_own_source_leaves_its_left_edge() {
+        let _clock = connector_clock();
+        let mut checked = 0;
+        every_linked(|t, what, _| {
+            if !is_own(t, &t.source) {
+                return;
+            }
+            checked += 1;
+            let source = t.rect(&t.source, "rect");
+            let stub_y = crate::ui::reply_tail::source_stub(source).solid[0].y;
+            let chain = t.rect(&t.reply, "quote");
+            let (added, _) = t.hover(chain.center());
+            assert!(
+                solid_at(&added, egui::pos2(source.left(), stub_y)),
+                "the line leaves the left edge: {what}"
+            );
+        });
+        assert!(checked > 0);
+    }
+
+    /// Owner's decision: the thread opens from both ends of the chain. The
+    /// icon at the parent end and the icon at the reply end are both drawn
+    /// fully inside the window while the line is up, and a click on either
+    /// opens the thread, for an own parent with an incoming reply and an
+    /// incoming parent with an own reply alike.
+    #[test]
+    fn the_thread_opens_from_the_icon_at_either_end_of_a_drawn_line() {
+        let _clock = connector_clock();
+        let mut seen = std::collections::BTreeSet::new();
+        every_linked(|t, what, width| {
+            let reply_own = is_own(t, &t.reply);
+            let source_own = is_own(t, &t.source);
+            seen.insert((source_own, reply_own));
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, t.size);
+            let chain = t.rect(&t.reply, "quote");
+            let stub = t.rect(&t.source, "source-stub");
+            let (added, shapes) = t.hover(chain.center());
+            assert!(!added.is_empty(), "a line is drawn: {what}");
+            let glyphs = chain_glyphs(&shapes);
+            for (end, rect) in [("reply", chain), ("parent", stub)] {
+                assert!(
+                    window.shrink(4.0).contains_rect(rect),
+                    "the {end} end's target {rect:?} lies inside the window of {width}: {what}"
+                );
+                assert!(
+                    glyphs
+                        .iter()
+                        .any(|g| rect.expand(3.0).contains(*g) && window.shrink(8.0).contains(*g)),
+                    "the {end} end shows its chain icon inside the window: {what}"
+                );
+            }
+            for (end, rect) in [("reply", chain), ("parent", stub)] {
+                assert!(
+                    !crate::ui::reply_threads::active(&t.ctx),
+                    "no thread is open before the click: {what}"
+                );
+                let at = rect.center();
+                let size = t.size;
+                for events in [
+                    vec![egui::Event::PointerMoved(at)],
+                    vec![egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    vec![egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    Vec::new(),
+                    Vec::new(),
+                ] {
+                    frame_box(&mut t.app, &t.ctx, size, events);
+                }
+                assert!(
+                    crate::ui::reply_threads::active(&t.ctx),
+                    "a click on the {end} end's icon opens the thread: {what}"
+                );
+                crate::ui::reply_threads::close(&t.ctx);
+                for _ in 0..4 {
+                    frame_box(&mut t.app, &t.ctx, size, Vec::new());
+                }
+            }
+        });
+        for pair in [(true, false), (false, true)] {
+            assert!(
+                seen.contains(&pair),
+                "covered (own source, own reply) {pair:?}"
+            );
+        }
+    }
+
     /// A reply whose original is not loaded draws its line up the free
     /// gutter, or stops short, but never through the bubbles above it.
     #[test]
