@@ -31082,8 +31082,6 @@ mod info_grid_tests {
     }
 }
 
-/// An album is a clean rectangle: every row fills the same width, however
-/// tall the row would be left by the height cap or the window's budget.
 #[cfg(test)]
 mod bubble_layer_tests {
     //! Same-sender runs overlap by a few points. The newer bubble lies on
@@ -31290,12 +31288,11 @@ mod bubble_layer_tests {
     #[test]
     fn a_command_click_in_the_overlap_selects_the_newer_message() {
         let _clock = clock();
-        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
-            // Signal rows are not the open chat's, so they never select.
-            for pair in pairs(scene)
-                .iter()
-                .filter(|pair| pair.chat == SAMPLES[0].id)
-            {
+        // A linked person's timeline refuses selection by design
+        // (`merged::requires_source_conversation`), so it has no command-click
+        // owner to test.
+        for scene in [Scene::Group, Scene::Direct] {
+            for pair in &pairs(scene) {
                 let (mut app, ctx) = open(scene, ThemeChoice::Dark);
                 let point = overlap_point(&ctx, pair, scene);
                 click(
@@ -31454,6 +31451,8 @@ mod bubble_layer_tests {
     }
 }
 
+/// An album is a clean rectangle: every row fills the same width, however
+/// tall the row would be left by the height cap or the window's budget.
 #[cfg(test)]
 mod album_flush_tests {
     use super::*;
