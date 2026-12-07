@@ -26880,8 +26880,8 @@ mod tests {
             )
             .unwrap()
             .rect;
-        // The icon is 22 points wide, drawn 13 points from the button's left.
-        let icon_left = button.left() + 13.0 - 11.0;
+        // The icon is 22 points wide, centred in the button as in the others.
+        let icon_left = button.center().x - 11.0;
         let inset = icon_left - pill.left();
         let emoji = ctx
             .read_response(
@@ -26900,8 +26900,7 @@ mod tests {
             (right.left() + (right.width() - 22.0) / 2.0)
                 - (left.right() - (left.width() - 22.0) / 2.0)
         };
-        let drafts_gap =
-            (attach.left() + (attach.width() - 22.0) / 2.0) - (button.left() + 13.0 + 11.0);
+        let drafts_gap = glyph_gap(button, attach);
         let rhythm = glyph_gap(attach, emoji);
         assert!(
             inset >= 8.0,
@@ -27406,13 +27405,13 @@ mod tests {
 
     /// The text and the first tool icon start at one left edge inside the
     /// field, and the last icon ends as far from the field's right edge.
-    /// Hit areas mirror the same way, so Send, the mic and Save edit end
-    /// where the first control's hit area begins, seen from the other side.
+    /// Hit areas mirror the same way: the mic's ends where the first
+    /// control's begins, seen from the other side. Send takes the mic's
+    /// place, and Save edit ends where Send's circle does.
     #[test]
     fn the_composers_text_and_tools_share_one_edge_and_its_mirror() {
         use crate::ui::focus::Stop;
         for width in [1180.0_f32, 420.0] {
-            let mut hit_inset = None;
             let mut mic_centre = None;
             for state in [ComposerState::Empty, ComposerState::EmptyWithDrafts] {
                 let (app, ctx, g) = composer_geometry(state, width);
@@ -27450,10 +27449,9 @@ mod tests {
                     "{state:?} at {width}: the first hit area starts {left} into the field, \
                      the mic's ends {right} from its right"
                 );
-                hit_inset = Some(left);
                 mic_centre = Some(g.pill.right() - mic.center().x);
             }
-            let (hit_inset, mic_centre) = (hit_inset.unwrap(), mic_centre.unwrap());
+            let mic_centre = mic_centre.unwrap();
             // Send takes the mic's place exactly: typing moves nothing.
             let (_, ctx, g) = composer_geometry(ComposerState::Draft, width);
             let send = tool_rect(&ctx, Stop::Send).expect("Send is drawn");
@@ -27462,12 +27460,12 @@ mod tests {
                 "at {width}: Send's centre is {} from the field's right, the mic's {mic_centre}",
                 g.pill.right() - send.center().x
             );
+            let send_inset = g.pill.right() - send.right();
             let (_, ctx, g) = composer_geometry(ComposerState::Editing, width);
             let save = tool_rect(&ctx, Stop::Send).expect("Save edit is drawn");
             assert!(
-                (g.pill.right() - save.right() - hit_inset).abs() <= 0.5,
-                "at {width}: Save edit ends {} from the field's right, the first control's \
-                 hit area starts {hit_inset} from its left",
+                (g.pill.right() - save.right() - send_inset).abs() <= 0.5,
+                "at {width}: Save edit ends {} from the field's right, Send {send_inset}",
                 g.pill.right() - save.right()
             );
         }
@@ -27699,9 +27697,9 @@ mod tests {
             );
         }
         for pair in rects.windows(2) {
-            // Plus and emoji deliberately share four points of hit area.
+            // Neighbouring hit areas meet; none overlaps the next.
             assert!(
-                pair[0].right() <= pair[1].left() + 4.5,
+                pair[0].right() <= pair[1].left() + 0.5,
                 "{:?} and {:?} overlap",
                 pair[0],
                 pair[1]
@@ -27857,7 +27855,11 @@ mod tests {
             .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::draft_button_id(chat)))
             .unwrap();
         assert!(pill.contains_rect(drafts), "drafts stays inside composer");
-        assert!(drafts.right() < plus.left(), "drafts precedes Attach");
+        // Neighbouring tools' hit areas meet.
+        assert!(
+            drafts.right() <= plus.left() + 0.5,
+            "drafts precedes Attach"
+        );
         // The icon keeps a small inset from the pill's rounded end instead of
         // hugging the border (#645); it still belongs to the left end.
         assert!(
@@ -27865,7 +27867,7 @@ mod tests {
             "drafts is at the left end"
         );
         let apart = emoji.center().x - plus.center().x;
-        assert!(apart <= 32.0, "plus and emoji are {apart} apart");
+        assert!(apart <= 34.5, "plus and emoji are {apart} apart");
     }
 
     /// The recorder runs discard, time, waveform and send from left to right,

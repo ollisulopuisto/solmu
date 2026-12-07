@@ -1,3 +1,26 @@
+## 2026-12-07: Composer tidy: window margins, one content edge (PR #682)
+
+Owner: "clean up the composer ui, align items, leave space between window
+border". Root cause of the field touching the window's right edge: with an
+empty field the hidden Send options still got an empty `last_line` band,
+which cost one 8 pt item gap the row's width budget did not count, so the
+row (and the bottom panel) laid out 8 pt wider than the window (panel
+352..1188 in a 1180 window). Send options are now allocated only when shown.
+One `COMPOSER_MARGIN` (8) for left/right/bottom. Tools: one `TOOL_ICON` (22)
+in one `TOOL_HIT` (34) for Drafts, paperclip, emoji, More, mic, view-once,
+schedule; hit areas meet (`TOOL_GAP` 0, icons 12 apart; paperclip/emoji used
+to share 4 pt). Icon centres sit as far from the field's side as from its
+bottom; text starts at the first icon's edge (9 pt in, was 14; icons were 9),
+the mic mirrors it. Mic is a plain icon in a tool hit area (was a 30 pt
+surface disc with a 13.8 pt icon); Send's 30 pt circle centres in the same
+slot. Placeholder starts 4 pt after the caret. Tests:
+`demo::tests::the_composer_keeps_one_margin_from_the_window_on_three_sides`,
+`the_composers_text_and_tools_share_one_edge_and_its_mirror`,
+`every_composer_tool_has_one_icon_size_one_hit_area_and_even_gaps`,
+`the_caret_stands_before_the_placeholder` (test hook: painted icon rects in
+cfg(test)). Old pair/drafts-placement assertions updated. macOS look not
+checked. No merge without owner yes.
+
 ## 2026-12-06: Reply line on hover from the body of either end (PR #556)
 
 Revived the old #556 branch on top of main's #669 to #673 reply-line code. Main
