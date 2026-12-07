@@ -5091,24 +5091,32 @@ impl App {
     /// its row in the chat list. The open chat's draft is in the composer,
     /// where the reader sees it.
     pub fn draft_preview(&self, chat: &str) -> Option<String> {
-        // A linked person's row may stand on any member chat; while the
-        // person is open, their draft is in the composer.
+        // A linked person's row may stand on any member chat, but the
+        // person's draft is kept under one of them, the key opening the row
+        // reads. While the person is open, that draft is in the composer.
+        let key = self.linked_draft_owner(chat);
         if self
             .open_chat
             .as_deref()
-            .is_some_and(|open| open == chat || open == self.linked_draft_owner(chat))
+            .is_some_and(|open| open == chat || open == key)
         {
             return None;
         }
-        let line = self
-            .drafts
-            .get(chat)
+        // The key's draft first; text still parked under this member moves
+        // to the composer when the row opens (`adopt_linked_drafts`).
+        let line = [key.as_str(), chat]
+            .into_iter()
+            .filter_map(|id| self.drafts.get(id))
             .map(|draft| draft.split_whitespace().collect::<Vec<_>>().join(" "))
-            .unwrap_or_default();
-        if !line.is_empty() {
-            return Some(line);
+            .find(|line| !line.is_empty());
+        if line.is_some() {
+            return line;
         }
-        let attachment = &self.attachment_drafts.get(chat)?.pending.first()?.item;
+        let attachment = &[key.as_str(), chat]
+            .into_iter()
+            .filter_map(|id| self.attachment_drafts.get(id))
+            .find_map(|draft| draft.pending.first())?
+            .item;
         Some(match attachment {
             Pending::File(path) | Pending::Document(path) => path.file_name().map_or_else(
                 || "📎".to_owned(),

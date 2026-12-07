@@ -19,7 +19,10 @@ text goes to that owner; opening a linked person moves text parked under
 its other unlocked members into the composer (two drafts are kept both,
 joined by a blank line) and clears their stored copies; a stored draft
 arriving while the person is open fills the composer; the row shows no
-draft while its person is open. Attachment drafts were already keyed by
+draft while its person is open, and otherwise reads the person's key first
+(the row can stand on any member: in Recent order members tie on the
+person's activity and the lower id wins, so CI's first fix run, job
+146910150809, showed an empty row after leaving). Attachment drafts were already keyed by
 the owner (`restore_attachments`); a member's saved Drafts shelf is not
 merged. Not visual. Tests first in `app::tests`:
 `a_draft_parked_under_a_linked_member_opens_in_the_composer`,
