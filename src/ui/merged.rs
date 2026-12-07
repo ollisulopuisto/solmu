@@ -443,7 +443,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
     // Contact info panel, so the timeline keeps its room.
     let searching =
         state.search_open || !state.search.trim().is_empty() || state.source_filter.is_some();
-    let tail = format!("{} linked chats · local only", valid.len());
+    // Where the link is kept is said once, in Contact info's notes.
+    let tail = crate::i18n::ngettext(
+        app.locale,
+        "{} linked chat",
+        "{} linked chats",
+        valid.len() as u32,
+    )
+    .replace("{}", &valid.len().to_string());
+    let load_older = crate::i18n::gettext(app.locale, "Load older messages");
+    let loaded = crate::i18n::ngettext(
+        app.locale,
+        "{} message loaded",
+        "{} messages loaded",
+        message_count as u32,
+    )
+    .replace("{}", &message_count.to_string());
+    let search = crate::i18n::gettext(app.locale, "Search messages");
     let actions = |ui: &mut egui::Ui, app: &mut App, state: &mut State| {
         // A load over the tunnel is otherwise invisible: while one runs, the
         // button rests and a spinner beside it says the fetch is on its way.
@@ -455,11 +471,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
             });
         if ui
             .add_enabled_ui(!fetching, |ui| {
-                super::conversation::header_icon(ui, &app.conversation_palette(), crate::theme::Icon::Clock, fetching, "Load older messages from each linked chat")
-            }).inner
-            .on_hover_text(format!(
-                "Load older from each chat. {message_count} loaded messages · Each member pages independently; this is not the full remote history."
-            ))
+                super::conversation::header_icon(
+                    ui,
+                    &app.conversation_palette(),
+                    crate::theme::Icon::Clock,
+                    fetching,
+                    &load_older,
+                )
+            })
+            .inner
+            .on_hover_text(&loaded)
             .clicked()
         {
             let oldest = valid
@@ -478,7 +499,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
             &app.conversation_palette(),
             crate::theme::Icon::Search,
             searching,
-            "Search all linked sources through Beeper",
+            &search,
         )
         .clicked()
         {
@@ -2194,11 +2215,16 @@ pub(crate) fn sidebar(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
             }
             return true;
         }
-        linked_label(
-            app,
-            ui,
-            "One timeline. Reply keeps its source. Choosing another destination sends a new message.\nText sends only in linked view. Attachments and typing indicators are disabled here until source routing is verified.",
+        // The link's scope belongs here, not in the conversation header.
+        let notes = format!(
+            "{}\n{}",
+            crate::i18n::gettext(
+                locale,
+                "One timeline. Reply keeps its source. Choosing another destination sends a new message.\nText sends only in linked view. Attachments and typing indicators are disabled here until source routing is verified.",
+            ),
+            crate::i18n::gettext(locale, "These chats are linked on this computer only."),
         );
+        linked_label(app, ui, &notes);
         let width = ui.available_width();
         let open_key = egui::Id::new(("linked-expanded", &person.members));
         let mut expanded =
