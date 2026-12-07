@@ -3574,6 +3574,7 @@ mod linked_header_view_group_tests {
             name: "Ada Lovelace".into(),
             primary: members.first().cloned(),
             members,
+            other_names: Vec::new(),
         };
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _events) = App::headless(
