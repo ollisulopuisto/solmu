@@ -25,6 +25,10 @@ pub struct Person {
     pub members: Vec<Member>,
     #[serde(default)]
     pub primary: Option<Member>,
+    /// More names to find the linked view by ("Also find by"). They belong
+    /// to the linked view, not to its member chats.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_names: Vec<String>,
 }
 impl Person {
     /// Avatar candidates are local, exact identities: primary first, then the
@@ -309,6 +313,7 @@ mod tests {
                 name: "Synthetic person".into(),
                 primary: Some(members[1].clone()),
                 members,
+                other_names: Vec::new(),
             },
             chats,
         )
@@ -591,6 +596,7 @@ mod tests {
             name: "A".into(),
             members: vec![first.clone(), second.clone()],
             primary: None,
+            other_names: Vec::new(),
         };
         assert_eq!(
             person

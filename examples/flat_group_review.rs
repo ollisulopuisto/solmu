@@ -31,6 +31,7 @@ fn main() {
                 .map(|chat| solmu::merged::Member::of(chat).unwrap())
                 .collect(),
             primary: None,
+            other_names: Vec::new(),
         })
         .collect();
     app.settings.beeper.people = people;

@@ -70,6 +70,10 @@ dialog with a spot pasted in. `typing`, `mention`, and
 `emoji-complete` preview the multiline field and inline suggestions.
 `mention-everyone` shows the group's synthetic `@all` message with the
 everyone suggestion at the top of the composer list.
+`--demo-page chat-names` opens a group everyone else calls `#vikasietotila`
+under the name "vikis", with two more names to find it by; add `,info` for
+its Name in Solmu and Also find by fields. `chat-names-search` searches the
+chat list for one of those other names.
 Use `--demo-page chat-menu` to preview the compact chat context menu,
 `--demo-page chat-header-menu` for the menu at the top of an open chat, and
 `--demo-page chat,voice,voice-menu` for a voice message's menu with its speeds.

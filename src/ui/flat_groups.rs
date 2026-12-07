@@ -1545,6 +1545,7 @@ mod tests {
                 crate::merged::Member::of(&b).unwrap(),
             ],
             primary: None,
+            other_names: Vec::new(),
         });
         app.chats = vec![a.clone(), b.clone()];
         (app, root, a, b)
@@ -1724,6 +1725,7 @@ mod tests {
                 crate::merged::Member::of(&locked).unwrap(),
             ],
             primary: None,
+            other_names: Vec::new(),
         });
         app.chats = vec![a, b, locked];
         let group = app.settings.flat_groups.create("Work").unwrap();
@@ -1760,6 +1762,7 @@ mod tests {
                 crate::merged::Member::of(&b).unwrap(),
             ],
             primary: None,
+            other_names: Vec::new(),
         });
         app.chats = vec![a.clone(), b.clone()];
         let group = app.settings.flat_groups.create("Work").unwrap();
@@ -1824,6 +1827,7 @@ mod tests {
                 crate::merged::Member::of(&b).unwrap(),
             ],
             primary: None,
+            other_names: Vec::new(),
         });
         app.chats = vec![a.clone(), b.clone()];
         // Only the alias is saved in the group; the row shows the first one.
@@ -1902,6 +1906,7 @@ mod tests {
                 crate::merged::Member::of(&b).unwrap(),
             ],
             primary: None,
+            other_names: Vec::new(),
         });
         app.chats = vec![a.clone(), b.clone()];
         let private_key = member(&app, &a);
@@ -2222,6 +2227,7 @@ mod tests {
                 crate::merged::Member::of(&ada_alt).unwrap(),
             ],
             primary: None,
+            other_names: Vec::new(),
         });
         app.chats = vec![ada, ada_alt, ben];
         let work = app.settings.flat_groups.create("Work").unwrap();
