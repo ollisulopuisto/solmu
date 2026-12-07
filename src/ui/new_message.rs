@@ -38,8 +38,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         && !chat.locked
                         && chat.backend_origin.is_some()
                         && chat.backend_account.is_some()
-                        && (needle.is_empty()
-                            || crate::util::search_key(&app.chat_title(chat)).contains(&needle))
+                        && app.chat_name_matches(chat, &needle)
                 })
                 .map(|chat| {
                     (

@@ -658,7 +658,7 @@ fn forward(app: &mut App, ui: &mut egui::Ui, messages: &[String]) {
         .filter(|chat| forwardable(chat))
         .filter(|chat| {
             needle.is_empty()
-                || app.chat_title(chat).to_lowercase().contains(&needle)
+                || app.chat_name_matches(chat, &needle)
                 || chat.phone().is_some_and(|phone| phone.contains(&needle))
         })
         .cloned()
@@ -1210,7 +1210,7 @@ fn confirm_delete_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {
     let locale = app.locale;
     let name = app.chat(id).map_or_else(
         || crate::i18n::gettext(locale, "this chat").into_owned(),
-        |chat| chat.name.clone(),
+        |chat| app.chat_title(chat),
     );
     let body = crate::i18n::gettext(
         locale,
@@ -1231,7 +1231,7 @@ fn confirm_clear_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {
     let locale = app.locale;
     let name = app.chat(id).map_or_else(
         || crate::i18n::gettext(locale, "this chat").into_owned(),
-        |chat| chat.name.clone(),
+        |chat| app.chat_title(chat),
     );
     let body = crate::i18n::gettext(
         locale,
@@ -2614,7 +2614,7 @@ fn send_later(app: &mut App, ui: &mut egui::Ui) {
     let recipient = app.send_later_chat.as_deref().and_then(|id| app.chat(id));
     if let Some(chat) = recipient {
         ui.label(
-            egui::RichText::new(schedule_recipient(chat))
+            egui::RichText::new(schedule_recipient(&app.chat_title(chat), chat))
                 .size(18.0)
                 .strong(),
         );
@@ -2941,11 +2941,11 @@ fn repeat_controls(app: &mut App, ui: &mut egui::Ui) {
     );
 }
 
-fn schedule_recipient(chat: &crate::model::Chat) -> String {
+fn schedule_recipient(title: &str, chat: &crate::model::Chat) -> String {
     let network = chat.backend_network.as_deref().or(chat.network.as_deref());
     match network {
-        Some(network) => format!("{} · {network}", chat.name),
-        None => chat.name.clone(),
+        Some(network) => format!("{title} · {network}"),
+        None => title.to_owned(),
     }
 }
 
@@ -3106,7 +3106,7 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
                             ui.label(egui::RichText::new(due).size(24.0).strong());
                             let recipient = app
                                 .chat(&m.chat_id)
-                                .map(schedule_recipient)
+                                .map(|chat| schedule_recipient(&app.chat_title(chat), chat))
                                 .unwrap_or_else(|| m.chat_id.clone());
                             ui.add(
                                 egui::Label::new(

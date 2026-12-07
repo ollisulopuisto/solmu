@@ -21,6 +21,45 @@ scroll retries and stops with the gesture). Red run on 10b8914: jobs
 "asked for 30 times in 30 frames", all other tests passed; quality green.
 No merge without owner yes.
 
+## 2026-12-07: Name a chat yourself and find it by other names (PR #692, issue #688)
+
+Owner-approved #688. "Name in Solmu" (own name) and "Also find by" (other
+names) in group/contact info, directly above the members (after the
+description, media and permissions rows; right under Section it pushed
+the description out of a 600 pt window, CI job 146841956142).
+One display-name function: `App::chat_title` = `chat_own_name` or
+`chat_real_title` (the old body: group subject, person name, ...). Every
+display site already read `chat_title`; the delete/clear confirmations and
+Send Later's recipient read `chat.name` and now read it too. Search:
+`chat_names_text` (real + own + other names) feeds `chat_search_names`
+(chat list, quick switcher) and `chat_name_matches` (forward picker, new
+message), all through `util::search_key`. Storage, keyed by chat id in
+settings next to sections: own name reuses `settings.beeper.chat_names`
+(the existing local name of Beeper direct chats, so there is one own name),
+other names in new `beeper.chat_other_names`. A linked view's names are the
+person's: `Person.name` and new `Person.other_names` (serde default; every
+`Person` literal names it). The server's subject lives in `Chat.name`, so a
+rename never touches the own name. Actions `SetChatName`,
+`AddChatOtherName`, `RemoveChatOtherName` only edit settings. The hero's
+pencil editor for Beeper direct chats (`merged::hero_name`, "Local name
+only" tooltip) is gone; the field replaces it and the chat menu's Rename…
+focuses the field. Info Tab stops: media 10, permissions 11, name 12,
+add 13, then Add members 14 as before. Two group-panel tests
+(`the_invite_link_is_copied_and_reset_from_the_panel`,
+`the_member_menu_follows_each_members_role`) draw 1000 pt instead of 780
+pt, since the spec puts two fields above the members; their assertions are
+unchanged. Demo pages `chat-names`, `chat-names-search` (synthetic
+`#vikasietotila` group). Tests: `app::chat_names_tests`,
+`demo::chat_names_tests`, `chat_search_names::tests`. Red run: job
+146811619631 (test, ubuntu-latest) on 558f32d, 12 new tests failed on
+assertions, 3064 passed (the first tests-only head 4b0bcda missed the
+examples' `Person` literals and did not compile: shared-target clippy was
+stale; touch the crate roots before trusting a local check). Locally,
+`cargo test --lib linked` fails `linked_read::tests::
+every_operation_is_defined_for_every_state` by test order (global token
+counter vs literal 17); `--lib linked_read` alone passes. Not verified: a
+real Discord/Beeper account, macOS look. No merge without owner yes.
+
 ## 2026-12-07: Clear an older Needs me mark from any chat of a linked row (PR #697, issue #696)
 
 Owner: a linked person's row sat in Needs me through an old chat-level
