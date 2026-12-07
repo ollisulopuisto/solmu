@@ -1,3 +1,26 @@
+## 2026-12-07: A failed older history page is not re-requested every frame (PR #700, issue #699)
+
+Cause: after a Beeper older page fails, the worker replies
+`BeeperHistoryState { error }` and `Messages { older, [], complete: false }`
+(backend/beeper.rs ~5005, ~5083); both clear `loading_older` and leave
+`complete` false, so the conversation view's `near_top || fits` block
+(ui/conversation.rs ~5149) pushed `Action::LoadOlder` again on every frame.
+Each `load_older` sets `scroll_anchor` (app.rs ~9112), which turns on
+`lay_out_all`: 100% CPU, 270-950 ms frames.
+Fix: while `beeper_history_errors` holds the chat, the view does not ask
+for older pages by itself; reader scroll input at the top
+(`reader_scrolled`) retries. A successful page clears the error as before.
+The linked-person catch-up (ui/merged.rs ~410) does not loop: a request
+that brings nothing older stops that chat (`Stopped::NoProgress`), and its
+Retry button is unchanged. Not visual.
+Test first: `app::tests::a_failed_older_page_is_not_requested_again_every_frame`
+(800 messages, complete=false, at the top, each older page answered with an
+error and an empty incomplete page; at most one request in 30 frames; a wheel
+scroll retries and stops with the gesture). Red run on 10b8914: jobs
+147013887456 (test, ubuntu-latest) and 147013887568 (test, macos-latest),
+"asked for 30 times in 30 frames", all other tests passed; quality green.
+No merge without owner yes.
+
 ## 2026-12-07: Clear an older Needs me mark from any chat of a linked row (PR #697, issue #696)
 
 Owner: a linked person's row sat in Needs me through an old chat-level

@@ -5146,8 +5146,12 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let explicit = near_top && !fits && !scroll_to_bottom;
     // A reader reaching the top while an automatic request waits claims it.
     let claim = fetching && explicit && !fetching_explicit;
+    // After an older page failed, asking again by itself would repeat the
+    // failure every frame (#699); only the reader scrolling retries.
+    let failed = app.beeper_history_errors.contains_key(&chat.id);
     if (near_top || fits)
-        && ((!complete && !loading) || (complete && (!fetching || claim) && !exhausted))
+        && ((!complete && !loading && (!failed || reader_scrolled))
+            || (complete && (!fetching || claim) && !exhausted))
     {
         actions.push(Action::LoadOlder {
             chat: chat.id.clone(),
