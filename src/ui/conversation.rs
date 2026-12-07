@@ -21249,7 +21249,7 @@ mod reaction_tests {
     }
 
     #[test]
-    fn given_reactions_use_36px_emoji_and_keep_13px_counts() {
+    fn given_reactions_use_body_size_emoji_and_keep_13px_counts() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -21273,6 +21273,17 @@ mod reaction_tests {
             );
             assert_eq!(sizes.last(), Some(&13.0));
             assert!(line.size().y >= expected);
+            // The emoji paints as tall as its row: about a body text line
+            // (owner, 2026-12-07; it was 36 px), and it fits the chip, which
+            // is as tall as the hover reaction control.
+            let body_line = ui.fonts_mut(|fonts| {
+                fonts.row_height(&crate::theme::regular(widgets::MESSAGE_TEXT_SIZE))
+            });
+            assert!(
+                expected >= body_line - 0.5 && expected <= 1.2 * body_line,
+                "emoji row {expected} is not about a body line of {body_line}"
+            );
+            assert!(line.size().y <= REACTION_AFFORDANCE_SIZE);
         });
         output.textures_delta.clear();
     }
