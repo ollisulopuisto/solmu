@@ -546,6 +546,10 @@
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
+    "src/run_log.rs": {
+      "coverage": "full",
+      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
+    },
     "src/run_widths.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
@@ -1015,6 +1019,7 @@
     "src/recurrence.rs": "3d9934989301436270008e2f585be023c3b69f9f6180f4c9e6c7a85ba7744e20",
     "src/reply_graph.rs": "4ca6c448bcfba699a73da41f4478db8c17860c59024ccbddb39fda3527dbb614",
     "src/rich_edit.rs": "20364ae66eaa01f5414bfd826a811d765cac01598787163017e2313b30ff8d05",
+    "src/run_log.rs": "99099d89ce4d628799f1692878d494c9df427208bad6d6554c5c88134c6fa7e1",
     "src/run_widths.rs": "199498d05f3271beb2f716db7eaa38c2330ab0d39077fd2a93d8a6f1d00516ee",
     "src/safety.rs": "bf9220940300bdf0f0fd5747b74b1343e70fe151186e4952b1d110b6148b9da6",
     "src/saved.rs": "f737e9baa70082b6e6010a255637cb161941d692cedc480422a3a44ffcf9b511",
