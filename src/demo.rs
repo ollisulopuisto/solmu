@@ -31583,16 +31583,18 @@ mod bubble_layer_tests {
     fn overlap_point(ctx: &egui::Context, pair: &Pair, scene: Scene) -> egui::Pos2 {
         let older = rect(ctx, pair.chat, pair.older);
         let newer = rect(ctx, pair.chat, pair.newer);
+        // The exact amount is `a_run_steps_evenly`'s business.
+        let overlap = older.bottom() - newer.top();
         assert!(
-            (older.bottom() - newer.top() - 6.0).abs() < 1.0,
-            "{scene:?} {}: {older:?} and {}: {newer:?} must overlap by 6 points",
+            (2.0..=7.0).contains(&overlap),
+            "{scene:?} {}: {older:?} and {}: {newer:?} must overlap",
             pair.older,
             pair.newer
         );
         let left = older.left().max(newer.left());
         let right = older.right().min(newer.right());
         assert!(right - left > 24.0, "{scene:?}: bubbles share a column");
-        egui::pos2(left + 12.0, older.bottom() - 2.0)
+        egui::pos2(left + 12.0, older.bottom() - overlap / 2.0)
     }
 
     #[test]
@@ -31765,7 +31767,7 @@ mod bubble_layer_tests {
             colour.r(),
             colour.g(),
             colour.b(),
-            if palette.dark { 170 } else { 130 },
+            if palette.dark { 150 } else { 105 },
         )
     }
 
@@ -31797,6 +31799,136 @@ mod bubble_layer_tests {
                             pair.own
                         );
                     }
+                }
+            }
+        }
+    }
+
+    /// The text measured inside a bubble, stored by the selectable text.
+    fn body(ctx: &egui::Context, chat: &str, id: &str) -> egui::Rect {
+        ctx.data(|data| data.get_temp::<egui::Rect>(bubble_id(chat, id).with("body")))
+            .unwrap_or_else(|| panic!("{id} has no text body"))
+    }
+
+    /// The approved rhythm (owner's pick B3): the newer bubble lies 3 points
+    /// over the older one, and each bubble of a run shows 6 points of its
+    /// fill over and under its text, so every step of a run looks the same.
+    #[test]
+    fn a_run_steps_evenly() {
+        let _clock = clock();
+        for scene in [
+            Scene::Group,
+            Scene::GroupMessages,
+            Scene::Direct,
+            Scene::Linked,
+        ] {
+            let (_app, ctx) = open(scene, ThemeChoice::Dark);
+            for pair in pairs(scene) {
+                let older = rect(&ctx, pair.chat, pair.older);
+                let newer = rect(&ctx, pair.chat, pair.newer);
+                let under = (newer.top() - body(&ctx, pair.chat, pair.older).bottom()).round();
+                let over = (body(&ctx, pair.chat, pair.newer).top() - newer.top()).round();
+                assert_eq!(
+                    (older.bottom() - newer.top()).round(),
+                    3.0,
+                    "{scene:?}: {} lies 3 points over {}",
+                    pair.newer,
+                    pair.older
+                );
+                if !matches!(scene, Scene::GroupMessages) {
+                    assert_eq!(
+                        (under, over),
+                        (6.0, 6.0),
+                        "{scene:?}: visible fill under {}'s text and over {}'s",
+                        pair.older,
+                        pair.newer
+                    );
+                }
+            }
+        }
+    }
+
+    /// Bubble fill and the parts drawn under it, from a WhatsApp backdrop.
+    fn parts(ctx: &egui::Context, chat: &str, id: &str) -> Vec<egui::Shape> {
+        let egui::Shape::Vec(parts) = backdrop(ctx, chat, id) else {
+            panic!("{id}: bubble shape");
+        };
+        parts
+    }
+
+    fn rects(parts: &[egui::Shape]) -> impl DoubleEndedIterator<Item = &egui::epaint::RectShape> {
+        parts.iter().filter_map(|part| match part {
+            egui::Shape::Rect(rect) => Some(rect),
+            _ => None,
+        })
+    }
+
+    /// The seam the owner picked (B3): only a bubble lying over an older one
+    /// gets a 1 point raised top edge, lighter than its fill, and casts a
+    /// soft neutral shadow up onto the older bubble from its top 14 points,
+    /// sides tucked in 3.
+    #[test]
+    fn only_a_covering_bubble_marks_its_seam() {
+        let _clock = clock();
+        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
+            for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+                let (app, ctx) = open(scene, theme);
+                let dark = app.conversation_palette().dark;
+                for pair in pairs(scene) {
+                    for (id, covering) in [(pair.older, false), (pair.newer, true)] {
+                        let bubble = rect(&ctx, pair.chat, id);
+                        let parts = parts(&ctx, pair.chat, id);
+                        let fill = rects(&parts)
+                            .rfind(|part| part.rect == bubble && part.blur_width == 0.0)
+                            .unwrap_or_else(|| panic!("{scene:?} {id}: fill"))
+                            .fill;
+                        let edge = rects(&parts).any(|part| {
+                            part.rect == bubble.translate(egui::vec2(0.0, -1.0))
+                                && part.blur_width == 0.0
+                                && part.fill == app.conversation_palette().raised_edge(fill)
+                        });
+                        let cast = rects(&parts).any(|part| {
+                            (part.blur_width - 6.0).abs() < 0.01
+                                && part.fill
+                                    == egui::Color32::from_black_alpha(if dark { 55 } else { 40 })
+                                && (part.rect.top() - (bubble.top() - 2.0)).abs() < 0.01
+                                && (part.rect.height() - 14.0).abs() < 0.01
+                                && (part.rect.left() - (bubble.left() + 3.0)).abs() < 0.01
+                                && (part.rect.right() - (bubble.right() - 3.0)).abs() < 0.01
+                        });
+                        assert_eq!(
+                            (edge, cast),
+                            (covering, covering),
+                            "{scene:?} {theme:?}: {id} (covers an older bubble: {covering}) \
+                             raised edge and upward cast: {parts:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The drop shadow falls below the bubble: 3 points down, blur 10, the
+    /// sides tucked in 2, so no coloured rim shows around it. Own bubbles
+    /// included, in every kind of chat.
+    #[test]
+    fn the_drop_shadow_falls_below_every_bubble() {
+        let _clock = clock();
+        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
+            let (_app, ctx) = open(scene, ThemeChoice::Dark);
+            for pair in pairs(scene) {
+                for id in [pair.older, pair.newer] {
+                    let bubble = rect(&ctx, pair.chat, id);
+                    let parts = parts(&ctx, pair.chat, id);
+                    let egui::Shape::Rect(shadow) = &parts[0] else {
+                        panic!("{scene:?} {id}: body shadow first");
+                    };
+                    assert_eq!(
+                        (shadow.rect, shadow.blur_width),
+                        (bubble.shrink(2.0).translate(egui::vec2(0.0, 3.0)), 10.0),
+                        "{scene:?} {id} (own: {})",
+                        pair.own
+                    );
                 }
             }
         }
