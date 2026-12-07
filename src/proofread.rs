@@ -19,7 +19,7 @@
 //! points, which are Rust `char`s and the composer's `CCursor` indices.
 
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -145,9 +145,7 @@ impl std::fmt::Display for Failure {
 /// The composer's `char` range for a suggestion's code point offsets, or
 /// `None` when the range is empty or runs past the text.
 pub fn char_range(text: &str, start: usize, end: usize) -> Option<Range<usize>> {
-    // Not written yet: the tests come first.
-    let _ = (text, start, end);
-    None
+    (start < end && end <= text.chars().count()).then_some(start..end)
 }
 
 /// The byte range for a suggestion's code point offsets.
@@ -175,16 +173,49 @@ pub fn apply(text: &mut String, suggestion: &Suggestion, replacement: &str) -> O
 
 /// The port in Punakynä's ready line, `{"punakyna": "ready", "port": N}`.
 pub fn parse_ready(line: &str) -> Option<u16> {
-    // Not written yet: the tests come first.
-    let _ = line;
-    None
+    let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    if value.get("punakyna")?.as_str()? != "ready" {
+        return None;
+    }
+    let port = u16::try_from(value.get("port")?.as_u64()?).ok()?;
+    (port > 0).then_some(port)
 }
 
 /// The suggestions in an answer from `POST /check`.
 pub fn parse_suggestions(body: &[u8]) -> Result<Vec<Suggestion>, Failure> {
-    // Not written yet: the tests come first.
-    let _ = (body, Severity::parse, Category::parse);
-    Err(Failure::BadResponse)
+    #[derive(serde::Deserialize)]
+    struct Body {
+        suggestions: Vec<Raw>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Raw {
+        #[serde(default)]
+        rule: String,
+        #[serde(default)]
+        category: String,
+        #[serde(default)]
+        severity: String,
+        start: usize,
+        end: usize,
+        #[serde(default)]
+        message: String,
+        #[serde(default)]
+        replacements: Vec<String>,
+    }
+    let body: Body = serde_json::from_slice(body).map_err(|_| Failure::BadResponse)?;
+    Ok(body
+        .suggestions
+        .into_iter()
+        .map(|raw| Suggestion {
+            rule: raw.rule,
+            category: Category::parse(&raw.category),
+            severity: Severity::parse(&raw.severity),
+            start: raw.start,
+            end: raw.end,
+            message: raw.message,
+            replacements: raw.replacements,
+        })
+        .collect())
 }
 
 /// Reads the ready line from Punakynä's stdout on its own thread, waiting at
@@ -194,10 +225,27 @@ pub(crate) fn read_ready(
     stdout: impl Read + Send + 'static,
     timeout: Duration,
 ) -> Result<u16, Failure> {
-    // Not written yet: the tests come first.
-    let _ = timeout;
-    drop(stdout);
-    Err(Failure::NoReadyLine)
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("punakyna-stdout".into())
+        .spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            let port = match reader.read_line(&mut line) {
+                Ok(read) if read > 0 => parse_ready(&line),
+                _ => None,
+            };
+            let _ = tx.send(port);
+            if port.is_some() {
+                let _ = std::io::copy(&mut reader, &mut std::io::sink());
+            }
+        })
+        .map_err(|error| Failure::Start(error.kind()))?;
+    match rx.recv_timeout(timeout) {
+        Ok(Some(port)) => Ok(port),
+        Ok(None) | Err(RecvTimeoutError::Disconnected) => Err(Failure::NoReadyLine),
+        Err(RecvTimeoutError::Timeout) => Err(Failure::ReadyTimeout),
+    }
 }
 
 /// Sends one check to Punakynä on `port`.
@@ -207,9 +255,33 @@ pub(crate) fn post(
     token: &str,
     text: &str,
 ) -> Result<Vec<Suggestion>, Failure> {
-    // Not written yet: the tests come first.
-    let _ = (client, port, token, text, MAX_RESPONSE);
-    Err(Failure::Request("not written yet"))
+    let body = serde_json::to_vec(&serde_json::json!({ "text": text }))
+        .map_err(|_| Failure::Request("encoding"))?;
+    let response = client
+        .post(format!("http://127.0.0.1:{port}/check"))
+        .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .send()
+        .map_err(|error| {
+            Failure::Request(if error.is_timeout() {
+                "timed out"
+            } else if error.is_connect() {
+                "no connection"
+            } else {
+                "transport error"
+            })
+        })?;
+    let status = response.status();
+    let mut bytes = Vec::new();
+    response
+        .take(MAX_RESPONSE)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failure::Request("reading the answer"))?;
+    if !status.is_success() {
+        return Err(Failure::Status(status.as_u16()));
+    }
+    parse_suggestions(&bytes)
 }
 
 // ---------------------------------------------------------------------------
@@ -239,9 +311,37 @@ pub fn find() -> Option<PathBuf> {
 }
 
 pub(crate) fn find_with(probe: &Probe) -> Option<PathBuf> {
-    // Not written yet: the tests come first.
-    let _ = (probe.var, &probe.home, probe.executable, COMMAND, APP_NAME);
-    None
+    if let Some(bin) = (probe.var)("PUNAKYNA_BIN").filter(|bin| !bin.is_empty()) {
+        return Some(bin.into());
+    }
+    let mut apps = vec![Path::new("/Applications").join(APP_NAME)];
+    if let Some(home) = &probe.home {
+        apps.push(home.join("Applications").join(APP_NAME));
+    }
+    for app in apps {
+        let launcher = app.join("Contents").join("MacOS").join("punakyna");
+        if (probe.executable)(&launcher) {
+            return Some(launcher);
+        }
+    }
+    if let Some(path) = (probe.var)("PATH") {
+        // A relative entry would run whatever sits in the current folder.
+        for dir in std::env::split_paths(&path).filter(|dir| dir.is_absolute()) {
+            let candidate = dir.join(COMMAND);
+            if (probe.executable)(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    let mut fallbacks = Vec::new();
+    if let Some(home) = &probe.home {
+        fallbacks.push(home.join(".local").join("bin").join(COMMAND));
+    }
+    fallbacks.push(PathBuf::from("/opt/homebrew/bin/punakyna"));
+    fallbacks.push(PathBuf::from("/usr/local/bin/punakyna"));
+    fallbacks
+        .into_iter()
+        .find(|candidate| (probe.executable)(candidate))
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -265,9 +365,25 @@ pub(crate) fn voikko_env(
     var: &dyn Fn(&str) -> Option<OsString>,
     exists: &dyn Fn(&Path) -> bool,
 ) -> Vec<(&'static str, PathBuf)> {
-    // Not written yet: the tests come first.
-    let _ = (var, exists);
-    Vec::new()
+    let unset = |name: &str| var(name).is_none_or(|value| value.is_empty());
+    let mut env = Vec::new();
+    if unset("PUNAKYNA_LIBVOIKKO_PATH")
+        && let Some(dir) = ["/opt/homebrew/lib", "/usr/local/lib"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|dir| exists(&dir.join("libvoikko.1.dylib")))
+    {
+        env.push(("PUNAKYNA_LIBVOIKKO_PATH", dir));
+    }
+    if unset("PUNAKYNA_VOIKKO_DICTIONARY_PATH")
+        && let Some(dir) = ["/opt/homebrew/lib/voikko", "/usr/local/lib/voikko"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|dir| exists(dir))
+    {
+        env.push(("PUNAKYNA_VOIKKO_DICTIONARY_PATH", dir));
+    }
+    env
 }
 
 // ---------------------------------------------------------------------------
@@ -443,9 +559,25 @@ impl Composer {
     /// Looks at the composer's text this frame. `composing` is true while an
     /// input method is composing text, which is not checked.
     pub fn observe(&mut self, text: &str, composing: bool, now: Instant) -> Step {
-        // Not written yet: the tests come first.
-        let _ = (&self.changed, text, composing, now, DEBOUNCE);
-        Step::Idle
+        if text != self.text {
+            text.clone_into(&mut self.text);
+            self.changed = Some(now);
+        }
+        let changed = *self.changed.get_or_insert(now);
+        if composing || text.trim().is_empty() || text.chars().count() > MAX_CHARS {
+            return Step::Idle;
+        }
+        if self.shown.as_ref().is_some_and(|(shown, _)| shown == text)
+            || self.asked.as_deref() == Some(text)
+        {
+            return Step::Idle;
+        }
+        let due = changed + DEBOUNCE;
+        if now < due {
+            return Step::Wait(due);
+        }
+        self.asked = Some(text.to_owned());
+        Step::Check(text.to_owned())
     }
 
     /// Takes an answer for `text`. An answer for text that has changed

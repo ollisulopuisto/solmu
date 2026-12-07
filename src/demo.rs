@@ -4783,6 +4783,21 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.composer_tools_open = true;
                 app.focus_composer = true;
             }
+            // A synthetic draft underlined by a fake proofreader, never
+            // Punakynä itself; `proofread-popup` opens the first word's popup
+            // and `proofread-draft` shows the draft with proofreading off.
+            "proofread" | "proofread-popup" | "proofread-draft" => {
+                app.open_chat = Some(SAMPLES[0].id.to_owned());
+                app.composer = crate::proofread::SYNTHETIC_DRAFT.to_owned();
+                app.focus_composer = true;
+                if part != "proofread-draft" {
+                    app.settings.proofreading = true;
+                    app.fake_proofreader(crate::proofread::synthetic);
+                }
+                if part == "proofread-popup" {
+                    app.proofread.request_popup();
+                }
+            }
             "mention" => {
                 let group = SAMPLES[1].id;
                 app.open_chat = Some(group.to_owned());

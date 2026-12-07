@@ -1085,8 +1085,8 @@
     "Cargo.toml": "54e3b5f12e7cd5c28f9aac7a793dff6ac313a3f4a96c594db139dc27dd51a615",
     "src/ui/settings_grid.rs": "15abd8634ca36f0072d7f81a87fcdeb06356ed0b0b71a2add3c963707694905e",
     "src/backend/beeper/linked_search.rs": "50e75e635c3f4506fad98c208b62d18065a2f08e0680cc4b0dc50196938a02b9",
-    "src/proofread.rs": "abf53cf2012adf39856396b8a29dab72966fc7d743ea5a8e3c0b1171800a69a1",
-    "src/ui/proofread.rs": "268a0b46e0467aa2f1d27e2519e250405d4ddf197b1b19f9dd5c40a5f1ee77e2"
+    "src/proofread.rs": "842d62f40c3df29c02bf56299069cbb9364fd929995c9f1f35a8e5f080ac6862",
+    "src/ui/proofread.rs": "2dd42212bf3ca475a9dc67e4ddac77df1ea3be10a6eae6113eec6ab55f704840"
   },
   "scene_reviews": {
     "translation-review,dark": {

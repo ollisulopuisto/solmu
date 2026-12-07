@@ -212,6 +212,8 @@ impl Section {
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    // Whether Punakynä is installed is looked up off this thread.
+    app.proofread.probe_installed();
     if theme::chrome_in_headers(ui.ctx()) {
         super::banner(app, ui);
     }
@@ -598,6 +600,11 @@ fn sections(app: &App) -> Vec<Section> {
         translated(locale, "Enter sends"),
         keyed(translated(locale, "When off, Ctrl+Enter sends.")),
         |settings| &mut settings.enter_sends,
+    );
+    chats.toggle(
+        translated(locale, "Proofreading"),
+        proofreading_description(locale, app.proofread.installed()),
+        |settings| &mut settings.proofreading,
     );
     chats.account_toggle(
         translated(locale, "Download files automatically"),
@@ -1830,6 +1837,19 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
 
 /// A translated description that names keys, with Cmd and Option on macOS.
 /// The search still finds it by its English source.
+/// What the proofreading switch does, and whether Punakynä is missing.
+fn proofreading_description(locale: Locale, installed: Option<bool>) -> Text {
+    let does = translated(locale, "Check Finnish spelling and grammar with Punakynä.");
+    if installed != Some(false) {
+        return does;
+    }
+    let missing = translated(locale, "Punakynä is not installed.");
+    Text {
+        shown: format!("{} {}", does.shown, missing.shown).into(),
+        source: format!("{} {}", does.source, missing.source).into(),
+    }
+}
+
 fn keyed(text: Text) -> Text {
     Text {
         shown: super::keys::label(&text.shown).into(),

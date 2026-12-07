@@ -830,6 +830,11 @@ impl eframe::App for Shell {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         log::info!("exit: window closing, saving state");
         self.app.save_state();
+        // Closing Punakynä's stdin makes it leave in any case; this also
+        // waits briefly so it is gone before Solmu is.
+        self.app
+            .proofread
+            .shutdown(std::time::Duration::from_secs(2));
     }
 }
 

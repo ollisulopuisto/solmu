@@ -106,9 +106,28 @@ pub(crate) fn underlines(
     suggestions: &[Suggestion],
     palette: &Palette,
 ) -> Vec<Underline> {
-    // Not written yet: the tests come first.
-    let _ = (galley, origin, text, suggestions, palette, color, WAVE);
-    Vec::new()
+    let mut marks = Vec::new();
+    for (index, suggestion) in suggestions.iter().enumerate() {
+        let Some(range) = crate::proofread::char_range(text, suggestion.start, suggestion.end)
+        else {
+            continue;
+        };
+        for (_, rect) in crate::bidi::char_bounds_by_row(galley, range.start, range.end) {
+            let word = rect.translate(origin.to_vec2());
+            let line = Rect::from_min_max(
+                pos2(word.left(), word.bottom() - WAVE),
+                pos2(word.right(), word.bottom()),
+            );
+            marks.push(Underline {
+                index,
+                range: range.clone(),
+                word,
+                line,
+                color: color(suggestion.severity, palette),
+            });
+        }
+    }
+    marks
 }
 
 /// A zigzag along `line`, like the squiggle under a misspelt word.

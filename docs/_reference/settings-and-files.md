@@ -155,6 +155,21 @@ name or description, in the interface language or in English.
 
 - **Enter sends**: when off, Enter adds a line and `Ctrl+Enter` (Command+Enter
   on macOS) sends.
+- **Proofreading**: off by default. When on, Solmu checks Finnish spelling and
+  grammar in the message field with [Punakynä](https://github.com/ollisulopuisto/punakyna)
+  after you pause typing, and draws a wavy line under each suggestion in the
+  theme's error, warning or accent colour for errors, warnings and style. Click an
+  underlined word to see Punakynä's note and its replacements; the text
+  changes only when you click a replacement. Text being composed with an
+  input method is not checked. Solmu never installs or updates Punakynä. It
+  uses `PUNAKYNA_BIN` if set, then `Punakynä.app` in `/Applications` or
+  `~/Applications`, then `punakyna` on the search path, in `~/.local/bin`,
+  `/opt/homebrew/bin` or `/usr/local/bin`. It starts Punakynä on this
+  computer the first time a draft is checked, stops it after five minutes
+  without a check and when Solmu quits, and sends the draft to nothing else.
+  If Punakynä is missing or fails, checking stops without a message until
+  Solmu restarts or the setting is turned off and on; Settings says when
+  Punakynä is not installed.
 - **Download files automatically**: attachments up to 64 MiB download as they
   come into view. When off, click one to download it. Visible stickers still
   download automatically. Larger attachments download only when clicked.
