@@ -527,7 +527,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 let has_error = valid
                     .iter()
                     .any(|member| app.beeper_live_errors.contains_key(&member.chat));
-                let actions_width = if has_error { 224.0 } else { 192.0 };
+                let palette = app.conversation_palette();
+                let actions_width = if has_error { 224.0 } else { 192.0 }
+                    + super::conversation::view_group_width(&palette);
                 let identity_width = (ui.available_width() - actions_width).max(30.0);
                 ui.allocate_ui_with_layout(
                     egui::vec2(identity_width, 40.0),
@@ -543,6 +545,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
+                    // The view group, Info and More, as a plain chat's
+                    // header draws it: the same helper, at the right end.
+                    super::conversation::view_group(app, ui, &palette, chat);
                     actions(ui, app, &mut state);
                     super::conversation::chat_actions_toolbar(app, ui, chat, true);
                     super::conversation::connection_status(
