@@ -26450,7 +26450,7 @@ mod tests {
         crate::theme::install(&ctx);
         app.attach(&ctx);
         render(&mut app, &ctx);
-        let input = crate::ui::conversation::composer_text_id();
+        let input = egui::Id::new("composer-text");
         ctx.memory_mut(|memory| memory.surrender_focus(input));
         frame_sized(&mut app, &ctx, 780.0, Vec::new());
         let text = ctx.read_response(input).expect("the composer is drawn");
