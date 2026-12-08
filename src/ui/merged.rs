@@ -527,7 +527,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 let has_error = valid
                     .iter()
                     .any(|member| app.beeper_live_errors.contains_key(&member.chat));
-                let actions_width = if has_error { 224.0 } else { 192.0 };
+                let palette = app.conversation_palette();
+                let actions_width = if has_error { 224.0 } else { 192.0 }
+                    + super::conversation::view_group_width(&palette);
                 let identity_width = (ui.available_width() - actions_width).max(30.0);
                 ui.allocate_ui_with_layout(
                     egui::vec2(identity_width, 40.0),
@@ -543,6 +545,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
+                    // The view group, Info and More, as a plain chat's
+                    // header draws it: the same helper, at the right end.
+                    super::conversation::view_group(app, ui, &palette, chat);
                     actions(ui, app, &mut state);
                     super::conversation::chat_actions_toolbar(app, ui, chat, true);
                     super::conversation::connection_status(
@@ -3528,5 +3533,290 @@ mod linked_header_copy_tests {
             "tooltip: {:?}",
             seen.painted
         );
+    }
+}
+
+/// A linked chat's header carries the same view group as a plain chat's
+/// (issue #643, sketch A): Info opens the sidebar and shows it open, More
+/// holds the chat's actions, and both sit at the right end in one order.
+#[cfg(test)]
+mod linked_header_view_group_tests {
+    use super::*;
+    use egui::accesskit::{Role, Toggled};
+
+    /// Two direct chats of one person, linked, the first one open, beside
+    /// one plain direct chat of somebody else.
+    fn app_with_plain() -> (tempfile::TempDir, App, egui::Context, Chat, Chat) {
+        let linked: Vec<Chat> = ["WhatsApp", "Telegram"]
+            .iter()
+            .map(|network| {
+                let account = network.to_lowercase();
+                Chat {
+                    kind: ChatKind::Direct,
+                    backend_origin: Some("local".into()),
+                    poll_capability: None,
+                    backend_account: Some(account.clone()),
+                    backend_network: Some((*network).into()),
+                    ..Chat::new(format!("ada-{account}"), "Ada Lovelace".into())
+                }
+            })
+            .collect();
+        let plain = Chat {
+            kind: ChatKind::Direct,
+            backend_origin: Some("local".into()),
+            poll_capability: None,
+            backend_account: Some("signal".into()),
+            backend_network: Some("Signal".into()),
+            ..Chat::new("grace-signal".into(), "Grace Hopper".into())
+        };
+        let members: Vec<Member> = linked.iter().map(|c| Member::of(c).unwrap()).collect();
+        let person = Person {
+            name: "Ada Lovelace".into(),
+            primary: members.first().cloned(),
+            members,
+            other_names: Vec::new(),
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _events) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        let open = linked[0].clone();
+        app.chats = linked;
+        app.chats.push(plain.clone());
+        app.settings.beeper.people = vec![person];
+        app.open_chat = Some(open.id.clone());
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        ctx.all_styles_mut(|style| {
+            style.interaction.tooltip_delay = 0.0;
+            style.animation_time = 0.0;
+        });
+        (directory, app, ctx, open, plain)
+    }
+
+    /// One accessible control of a frame.
+    #[derive(Debug, Clone)]
+    struct Node {
+        label: String,
+        rect: egui::Rect,
+        button: bool,
+        toggled: Option<bool>,
+    }
+
+    /// One frame of the open chat's conversation view, plain or linked,
+    /// with every labelled accessible node it produced.
+    fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<Node> {
+        ctx.enable_accesskit();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 700.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| crate::ui::conversation::show(app, ui),
+        );
+        output.textures_delta.clear();
+        output
+            .platform_output
+            .accesskit_update
+            .map(|tree| {
+                tree.nodes
+                    .iter()
+                    .filter_map(|(_, node)| {
+                        let label = node.label().or_else(|| node.value())?.to_owned();
+                        let rect = node.bounds().map_or(egui::Rect::NOTHING, |b| {
+                            egui::Rect::from_min_max(
+                                egui::pos2(b.x0 as f32, b.y0 as f32),
+                                egui::pos2(b.x1 as f32, b.y1 as f32),
+                            )
+                        });
+                        Some(Node {
+                            label,
+                            rect,
+                            button: node.role() == Role::Button,
+                            toggled: node.toggled().map(|t| t == Toggled::True),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Clicks the centre of `rect`, then runs the actions the click queued.
+    /// Returns the actions, for the tests to check what was asked for.
+    fn click(app: &mut App, ctx: &egui::Context, rect: egui::Rect) -> Vec<Action> {
+        let at = rect.center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(app, ctx, vec![egui::Event::PointerMoved(at)]);
+        frame(app, ctx, vec![button(true)]);
+        frame(app, ctx, vec![button(false)]);
+        let actions = std::mem::take(&mut app.actions);
+        for action in actions.clone() {
+            app.apply(action, ctx);
+        }
+        actions
+    }
+
+    /// The header's buttons, left to right: the controls in the header's
+    /// band, above the first message.
+    fn header_buttons(nodes: &[Node]) -> Vec<Node> {
+        let mut buttons: Vec<Node> = nodes
+            .iter()
+            .filter(|node| node.button && node.rect.is_positive() && node.rect.bottom() < 80.0)
+            .cloned()
+            .collect();
+        buttons.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
+        buttons
+    }
+
+    /// The Info button's label in a plain chat's header: Info and its chord.
+    fn info_tip() -> String {
+        match crate::ui::keys::hint("info-sidebar") {
+            Some(chord) => format!("Info ({chord})"),
+            None => "Info".to_owned(),
+        }
+    }
+
+    fn find<'a>(nodes: &'a [Node], label: &str) -> Option<&'a Node> {
+        nodes.iter().find(|node| node.label == label)
+    }
+
+    fn labels(nodes: &[Node]) -> Vec<&str> {
+        nodes.iter().map(|node| node.label.as_str()).collect()
+    }
+
+    #[test]
+    fn the_linked_header_info_button_opens_and_closes_the_sidebar_and_shows_it_open() {
+        let (_directory, mut app, ctx, open, _plain) = app_with_plain();
+        let tip = info_tip();
+        let buttons = header_buttons(&frame(&mut app, &ctx, Vec::new()));
+        let info = find(&buttons, &tip).cloned();
+        assert!(
+            info.is_some(),
+            "the linked header has no {tip:?} button: {:?}",
+            labels(&buttons)
+        );
+        let info = info.unwrap();
+        assert_eq!(info.toggled, Some(false), "Info rests while closed");
+        assert!(!app.info_visible());
+
+        let actions = click(&mut app, &ctx, info.rect);
+        assert!(
+            actions
+                .iter()
+                .any(|action| matches!(action, Action::ToggleInfoSidebar)),
+            "Info toggles the sidebar like a plain chat's: {actions:?}"
+        );
+        assert!(app.info_visible(), "Info opens the sidebar");
+        assert_eq!(
+            app.info.as_ref().map(|info| info.chat.as_str()),
+            Some(open.id.as_str()),
+            "the sidebar is the open chat's, which holds the linked chats"
+        );
+        let buttons = header_buttons(&frame(&mut app, &ctx, Vec::new()));
+        let info = find(&buttons, &tip).cloned();
+        assert_eq!(
+            info.as_ref().and_then(|info| info.toggled),
+            Some(true),
+            "Info is marked active while the sidebar is open: {info:?}"
+        );
+
+        click(&mut app, &ctx, info.unwrap().rect);
+        assert!(!app.info_visible(), "Info closes the sidebar again");
+        let buttons = header_buttons(&frame(&mut app, &ctx, Vec::new()));
+        assert_eq!(
+            find(&buttons, &tip).and_then(|info| info.toggled),
+            Some(false),
+            "Info rests again once the sidebar is closed"
+        );
+    }
+
+    #[test]
+    fn the_linked_header_more_menu_holds_the_open_chats_actions() {
+        let (_directory, mut app, ctx, open, _plain) = app_with_plain();
+        let buttons = header_buttons(&frame(&mut app, &ctx, Vec::new()));
+        let more = find(&buttons, "More").cloned();
+        assert!(
+            more.is_some(),
+            "the linked header has no More button: {:?}",
+            labels(&buttons)
+        );
+        let more = more.unwrap().rect;
+        click(&mut app, &ctx, more);
+        let menu = frame(&mut app, &ctx, Vec::new());
+        let seen = labels(&menu);
+        for item in ["Info", "Add to favorites", "Archive", "Mute", "Close chat"] {
+            assert!(seen.contains(&item), "More lacks {item:?}: {seen:?}");
+        }
+        // The linked timeline has no message selection, and a Beeper chat
+        // cannot be cleared (the chat list does not offer it either).
+        for absent in ["Select messages", "Clear chat"] {
+            assert!(
+                !seen.contains(&absent),
+                "More offers {absent:?}, which a linked chat cannot do: {seen:?}"
+            );
+        }
+        let archive = find(&menu, "Archive").unwrap().rect;
+        let actions = click(&mut app, &ctx, archive);
+        assert!(
+            actions
+                .iter()
+                .any(|action| matches!(action, Action::SetArchived(id, true) if *id == open.id)),
+            "Archive archives the open chat: {actions:?}"
+        );
+
+        // The menu's Info item opens the sidebar, as the button does.
+        click(&mut app, &ctx, more);
+        let menu = frame(&mut app, &ctx, Vec::new());
+        let info = menu
+            .iter()
+            .find(|node| node.label == "Info" && node.rect.top() > more.bottom())
+            .map(|node| node.rect)
+            .expect("More's Info item");
+        let actions = click(&mut app, &ctx, info);
+        assert!(
+            actions
+                .iter()
+                .any(|action| matches!(action, Action::OpenInfo(id) if *id == open.id)),
+            "More's Info opens the open chat's sidebar: {actions:?}"
+        );
+        assert!(app.info_visible());
+    }
+
+    #[test]
+    fn both_headers_end_in_the_same_view_group_after_their_find_group() {
+        let (_directory, mut app, ctx, _open, plain) = app_with_plain();
+        let view = [info_tip(), "More".to_owned()];
+        let mut ends = Vec::new();
+        for linked in [true, false] {
+            if !linked {
+                app.open_chat = Some(plain.id.clone());
+            }
+            frame(&mut app, &ctx, Vec::new());
+            let buttons: Vec<String> = header_buttons(&frame(&mut app, &ctx, Vec::new()))
+                .into_iter()
+                .map(|button| button.label)
+                .collect();
+            assert!(
+                buttons.len() >= 3 && buttons[buttons.len() - 2..] == view,
+                "linked {linked}: the header ends in {view:?}: {buttons:?}"
+            );
+            let before = &buttons[buttons.len() - 3];
+            assert!(
+                before.starts_with("Search messages") || before == "Load older messages",
+                "linked {linked}: the find group sits just before the view group: {buttons:?}"
+            );
+            ends.push(buttons[buttons.len() - 2..].to_vec());
+        }
+        assert_eq!(ends[0], ends[1], "both headers order the view group alike");
     }
 }
