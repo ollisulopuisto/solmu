@@ -314,29 +314,45 @@ mod tests {
         }
     }
 
+    /// Owner's decision (#636): an own source's stub, icon and line leave
+    /// its right edge, as an incoming source's do, toward the right rail.
     #[test]
-    fn an_own_sources_stub_and_icon_leave_its_left_edge_and_mirror_the_incoming_ones() {
+    fn an_own_sources_stub_and_icon_leave_its_right_edge_like_an_incoming_ones() {
         let body = Rect::from_min_size(pos2(300., 100.), vec2(180., 100.));
         let incoming = source_stub(body, false);
         let own = source_stub(body, true);
-        assert_eq!(own.solid[0], pos2(body.left(), incoming.solid[0].y));
-        assert_eq!(own.solid[1].x, body.left() - STUB_SOLID);
-        for ((a, _), (b, _)) in incoming.dots.iter().zip(&own.dots) {
-            assert_eq!(a.x - body.right(), body.left() - b.x, "a mirror image");
-        }
+        assert_eq!(own.solid, incoming.solid, "the same stub on the right edge");
+        assert_eq!(own.solid[0].x, body.right());
+        assert!(own.solid[1].x > body.right());
         let target = source_stub_target(body, true);
         assert!(!target.intersects(body));
-        assert!(target.contains(own.solid[1]));
-        assert_eq!(body.left() - target.left(), 24.0);
-        let icon = parent_icon_centre(body, true);
-        assert_eq!(
-            body.left() - icon.x,
-            parent_icon_centre(body, false).x - body.right()
+        assert!(
+            target.left() >= body.right(),
+            "the target is right of the body"
         );
+        assert!(target.contains(own.solid[1]));
+        let icon = parent_icon_centre(body, true);
+        assert_eq!(icon, parent_icon_centre(body, false));
+        assert!(icon.x > body.right() && icon.x < body.right() + PARENT_ICON_REACH);
         assert!(
             target.contains(icon),
             "the icon sits inside the stub's target"
         );
+    }
+
+    /// The reply end's chain icon hangs over the tip of the tail, where the
+    /// line lands, not beside it over the body.
+    #[test]
+    fn the_reply_end_icon_hangs_over_the_tail_tip() {
+        let body = Rect::from_min_size(pos2(300., 100.), vec2(180., 100.));
+        for own in [false, true] {
+            let tip = tail_tip(body, own);
+            let chain = chain_geometry(body, own);
+            assert_eq!(chain.center().x, tip.x, "own: {own}");
+            assert!(chain.bottom() < tip.y, "above the tail (own: {own})");
+            let stub = reply_stub(body, own);
+            assert_eq!(stub.solid[0], tip, "the resting stub rises from the tip");
+        }
     }
 
     #[test]

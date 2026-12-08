@@ -376,42 +376,19 @@ mod tests {
         assert_eq!(verticals(&path), vec![(tip.x, 192., 480.)]);
     }
 
-    /// An own source leaves its left edge and reaches an incoming reply's
-    /// left tail from the left, the mirror of the sketch.
+    /// #636 and the owner's decision: an own source (right column) leaves
+    /// its right edge, runs down the right rail to just above an incoming
+    /// reply (left column), then along above it to its tail and down onto
+    /// the end there. Never across either bubble.
     #[test]
-    fn an_own_source_leaves_its_left_edge_for_a_left_tail() {
-        let source = r(300., 100., 700., 200.);
+    fn an_own_source_runs_down_the_right_rail_to_a_left_tail() {
+        let source = r(450., 100., 700., 160.);
         let target = r(150., 300., 500., 360.);
         let tip = tip_of(target, false);
-        let path = route_to_tip(
-            Box2 {
-                l: source.l - 22.,
-                ..source
-            },
-            true,
-            target,
-            tip,
-            &[],
-            view(),
-        )
-        .expect("a route");
-        assert_eq!(path[0], Point { x: 278., y: 122. });
-        assert_eq!(path.last(), Some(&tip));
-        assert!(orthogonal(&path));
-        assert!(
-            path.windows(2)
-                .all(|p| !blocked(p[0], p[1], &[source, target]))
-        );
-    }
-
-    /// A column never sits within the inset of the viewport's edge: a tip
-    /// too near it is reached by a short last piece along the tail's top.
-    #[test]
-    fn the_column_keeps_its_distance_from_the_viewport_edge() {
-        let source = r(100., 100., 400., 200.);
-        let target = r(500., 300., 770., 380.);
-        let tip = tip_of(target, true);
-        assert!(tip.x > 800. - EDGE_INSET);
+        let end = Point {
+            x: tip.x,
+            y: tip.y - 31.,
+        };
         let path = route_to_tip(
             Box2 {
                 r: source.r + 22.,
@@ -419,27 +396,71 @@ mod tests {
             },
             false,
             target,
-            tip,
+            end,
             &[],
             view(),
         )
         .expect("a route");
-        assert_eq!(path.last(), Some(&tip));
+        assert_eq!(path[0], Point { x: 722., y: 122. }, "out of the right edge");
+        assert_eq!(path.last(), Some(&end));
         assert!(orthogonal(&path));
-        for (x, _, _) in verticals(&path) {
+        let long: Vec<_> = verticals(&path)
+            .into_iter()
+            .filter(|(_, a, b)| (a - b).abs() > PAD + 1.)
+            .collect();
+        assert_eq!(long.len(), 1, "one rail: {path:?}");
+        let (x, top, bottom) = long[0];
+        assert!(
+            x > source.r + 22.,
+            "the rail is right of the source: {path:?}"
+        );
+        assert!(x <= 800. - EDGE_INSET);
+        assert_eq!(top.min(bottom), 122., "from the stub's height");
+        assert!(
+            top.max(bottom) < target.t,
+            "down to above the reply: {path:?}"
+        );
+        assert!(
+            path.windows(2)
+                .all(|p| !blocked(p[0], p[1], &[source, target]))
+        );
+    }
+
+    /// A column never sits within the inset of the viewport's edge: an end
+    /// too near it is reached by a horizontal approach and a short drop.
+    #[test]
+    fn the_column_keeps_its_distance_from_the_viewport_edge() {
+        let source = r(100., 100., 400., 200.);
+        let target = r(500., 300., 770., 380.);
+        let tip = tip_of(target, true);
+        assert!(tip.x > 800. - EDGE_INSET);
+        let end = Point {
+            x: tip.x,
+            y: tip.y - 31.,
+        };
+        let path = route_to_tip(
+            Box2 {
+                r: source.r + 22.,
+                ..source
+            },
+            false,
+            target,
+            end,
+            &[],
+            view(),
+        )
+        .expect("a route");
+        assert_eq!(path.last(), Some(&end));
+        assert!(orthogonal(&path));
+        let n = path.len();
+        assert_eq!(path[n - 2].x, end.x, "the last piece drops onto the end");
+        assert!(end.y - path[n - 2].y <= PAD + 1., "a short drop: {path:?}");
+        for (x, _, _) in verticals(&path[..n - 1]) {
             assert!(
                 (EDGE_INSET..=800. - EDGE_INSET).contains(&x),
                 "column at {x}"
             );
         }
-        let n = path.len();
-        assert_eq!(
-            path[n - 2],
-            Point {
-                x: 800. - EDGE_INSET,
-                y: tip.y
-            }
-        );
     }
 
     #[test]

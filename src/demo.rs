@@ -25344,13 +25344,8 @@ mod tests {
                 let source_body = t.rect(&t.source, "rect");
                 let source_own = is_own(&t, &t.source);
                 let stub_y = crate::ui::reply_tail::source_stub(source_body, source_own).solid[0].y;
-                let edge = if source_own {
-                    source_body.left()
-                } else {
-                    source_body.right()
-                };
                 assert!(
-                    solid_at(&added, egui::pos2(edge, stub_y)),
+                    solid_at(&added, egui::pos2(source_body.right(), stub_y)),
                     "and from the source's bubble: {what}"
                 );
                 let reply_stub = crate::ui::reply_tail::reply_stub(body, own);
@@ -25418,13 +25413,8 @@ mod tests {
                         let source_own = is_own(&t, &t.source);
                         let stub_y =
                             crate::ui::reply_tail::source_stub(source_body, source_own).solid[0].y;
-                        let edge = if source_own {
-                            source_body.left()
-                        } else {
-                            source_body.right()
-                        };
                         assert!(
-                            solid_at(&added, egui::pos2(edge, stub_y)),
+                            solid_at(&added, egui::pos2(source_body.right(), stub_y)),
                             "the line is solid at the parent: {what}"
                         );
                         // The reply's end is not left hanging above its bubble:
@@ -25580,8 +25570,8 @@ mod tests {
 
     /// The sketch's own layout: an incoming source above and a reply of
     /// one's own below it, nothing between. The route is exactly out of the
-    /// source, down one column, and onto the tail: one long vertical piece,
-    /// which starts at the height of the source's stub.
+    /// source, down one column, and onto the icon hanging over the tail: one
+    /// long vertical piece, which starts at the height of the source's stub.
     #[test]
     fn the_sketch_layout_is_out_down_and_in_with_one_column() {
         let _clock = connector_clock();
@@ -25611,8 +25601,8 @@ mod tests {
                     "the column starts at the height of the stub's line (width {width}, #{nth})"
                 );
                 assert!(
-                    cols[0][0].y.max(cols[0][1].y) >= body.top() - 5.0,
-                    "and runs down to the tail (width {width}, #{nth})"
+                    cols[0][0].y.max(cols[0][1].y) >= chain.top(),
+                    "and runs down to the reply's icon over the tail (width {width}, #{nth})"
                 );
             }
         }
@@ -25622,28 +25612,137 @@ mod tests {
         );
     }
 
-    /// An own source's handle, icon and line leave the edge away from its
-    /// own tail (the left), as an incoming source's leave the right: the
-    /// margin beside an own bubble is too narrow to run a line down.
+    /// Owner's decision (#636): an own source's line leaves its right edge,
+    /// as an incoming source's does, with the parent-end icon just beside
+    /// that edge. The margin beside an own bubble holds the icon and a rail
+    /// to its right kept `EDGE_INSET` from the window's edge; no column runs
+    /// down the source's left.
     #[test]
-    fn an_own_source_leaves_its_left_edge() {
+    fn an_own_source_leaves_its_right_edge_and_its_rail_fits_the_margin() {
         let _clock = connector_clock();
+        let inset = crate::reply_router::EDGE_INSET;
         let mut checked = 0;
-        every_linked(|t, what, _| {
+        let mut failures: Vec<String> = Vec::new();
+        every_linked(|t, what, width| {
             if !is_own(t, &t.source) {
                 return;
             }
             checked += 1;
             let source = t.rect(&t.source, "rect");
-            let stub_y = crate::ui::reply_tail::source_stub(source, true).solid[0].y;
+            let stub_y = crate::ui::reply_tail::source_stub(source, false).solid[0].y;
             let chain = t.rect(&t.reply, "quote");
-            let (added, _) = t.hover(chain.center());
-            assert!(
-                solid_at(&added, egui::pos2(source.left(), stub_y)),
-                "the line leaves the left edge: {what}"
-            );
+            let (added, shapes) = t.hover(chain.center());
+            if !solid_at(&added, egui::pos2(source.right(), stub_y)) {
+                failures.push(format!("the line does not leave the right edge: {what}"));
+            }
+            let Some(icon) = chain_glyphs(&shapes).into_iter().find(|g| {
+                (g.y - stub_y).abs() < 3.0
+                    && g.x > source.right()
+                    && g.x < source.right() + crate::ui::reply_tail::PARENT_ICON_REACH
+            }) else {
+                failures.push(format!("no parent-end icon beside the right edge: {what}"));
+                return;
+            };
+            let cols = columns(&added);
+            if !cols
+                .iter()
+                .any(|p| p[0].x > icon.x + 8.0 && p[0].x <= width - inset)
+            {
+                failures.push(format!(
+                    "no rail between the icon at {} and {} from the window's edge: {what}: {cols:?}",
+                    icon.x, inset
+                ));
+            }
+            if cols.iter().any(|p| p[0].x < source.left()) {
+                failures.push(format!(
+                    "a column runs down the source's left: {what}: {cols:?}"
+                ));
+            }
         });
-        assert!(checked > 0);
+        assert!(checked > 0, "the demo has an own source");
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// The owner's screenshot case: an own parent (right column) and an
+    /// incoming reply (left column). The line leaves the parent's right
+    /// edge, runs down the right rail to above the reply and lands on the
+    /// tip of the reply's tail from above, crossing no other bubble. Every
+    /// long vertical of it is the rail right of the parent.
+    #[test]
+    fn an_own_parent_reaches_an_incoming_replys_tail_tip_down_the_right_rail() {
+        let _clock = connector_clock();
+        let mut checked = 0;
+        let mut failures: Vec<String> = Vec::new();
+        every_linked(|t, what, _| {
+            if !is_own(t, &t.source) || is_own(t, &t.reply) {
+                return;
+            }
+            checked += 1;
+            let source = t.rect(&t.source, "rect");
+            let body = t.rect(&t.reply, "rect");
+            let tip = crate::ui::reply_tail::tail_tip(body, false);
+            let stub = t.rect(&t.source, "source-stub");
+            let (added, _) = t.hover(stub.center());
+            if !solid_at(&added, tip) || !lands_on(&added, tip.x, body.top()) {
+                failures.push(format!(
+                    "the line does not come down onto the tail tip {tip:?}: {what}: {added:?}"
+                ));
+            }
+            let cols = columns(&added);
+            if cols.is_empty()
+                || cols
+                    .iter()
+                    .any(|p| p[0].x <= source.right() || p[0].y.max(p[1].y) >= body.top())
+            {
+                failures.push(format!(
+                    "the long verticals are not one rail right of the parent, above the reply: {what}: {cols:?}"
+                ));
+            }
+            let others = t.others(&[&t.reply, &t.source]);
+            if let Err(err) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                assert_clear_of(&added, &others, &what)
+            })) {
+                failures.push(err.downcast_ref::<String>().cloned().unwrap_or_default());
+            }
+        });
+        assert!(
+            checked > 0,
+            "the demo has an own parent with an incoming reply"
+        );
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// Owner's report: the reply end's icon sat away from the tip with its
+    /// own little stub along the tail's top, a bracket. The icon hangs over
+    /// the tail's tip where the line lands, and no piece runs along the
+    /// tail's top edge.
+    #[test]
+    fn the_reply_end_icon_hangs_at_the_tail_tip() {
+        let _clock = connector_clock();
+        let mut failures: Vec<String> = Vec::new();
+        every_linked(|t, what, _| {
+            let body = t.rect(&t.reply, "rect");
+            let tip = crate::ui::reply_tail::tail_tip(body, is_own(t, &t.reply));
+            let stub = t.rect(&t.source, "source-stub");
+            let (added, shapes) = t.hover(stub.center());
+            if !chain_glyphs(&shapes)
+                .iter()
+                .any(|g| (g.x - tip.x).abs() < 1.5 && g.y < body.top() && g.y > body.top() - 36.0)
+            {
+                failures.push(format!("no chain icon over the tail tip {tip:?}: {what}"));
+            }
+            if added.iter().any(|(p, _)| {
+                (p[0].y - p[1].y).abs() < 0.01
+                    && (p[0].y - body.top()).abs() < 1.0
+                    && (p[0].x - p[1].x).abs() > 1.0
+            }) {
+                failures.push(format!("a piece runs along the tail's top: {what}"));
+            }
+            if !solid_at(&added, tip) {
+                failures.push(format!("the line does not end at the tip {tip:?}: {what}"));
+            }
+        });
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     /// Owner's decision: the thread opens from both ends of the chain. The
