@@ -1,3 +1,56 @@
+## 2026-12-08: Reply lines leave an own bubble's right edge and run down the right rail (PR #709, refs #636)
+
+Owner's report (own parent on the right, incoming reply below on the left):
+the line left the parent's left edge (the 12-07 own->left rule), ran a long
+horizontal across empty space, and the reply-end icon sat beside the tip with
+its own little stub along the tail's top, a bracket. Owner's decision: the
+line leaves from the right; add the margin that takes.
+Now: (1) every source's stub, parent-end icon and line leave its right edge
+(`reply_tail::source_dir` and the `own` parameter of `source_stub`,
+`source_stub_target`, `parent_icon_centre`, `paint_parent_icon`,
+`paint_source_stub` are gone). An own bubble's right margin is
+`reply_tail::SOURCE_RAIL_ROOM` = `PARENT_ICON_REACH` (22) +
+`reply_router::CLEARANCE` (8, the router's padding plus one) + `EDGE_INSET`
+(24) = 54 pt from the viewport's right edge, was 26 (18 side margin + 8 tail
+room): own bubbles move 28 pt left, their width is unchanged (the 0.72 share
+fits). Applied in `conversation::bubble` outside the thread pass (the thread
+view draws no lines). (2) `reply_router::route_to_tip` (no `exit_left`) tries
+the sketch (straight out to the end's column, down it) when that column lies
+beyond the source, then the right rail (down beside the source to just above
+the reply, across above it, an 8 pt drop), then the old cheapest route. No long
+vertical within `EDGE_INSET` of either side; only the last drop may be.
+(3) The reply's chain target (`chain_geometry`) is centred over its tail's tip;
+the line ends on the icon's top (`CHAIN_ICON_HALF`), and one solid piece runs
+from the icon straight down onto the tip (`connector-end`); the resting reply
+stub rises from the tip. Album tiles keep the old column
+(`album_chain_geometry`, `album_reply_stub`). Kept: icon at both ends, a click
+on either opens the thread, tooltips and labels, solid line, never across
+other bubbles.
+Tests first (red CI run on a65ec68): `an_own_source_leaves_its_right_edge_and_its_rail_fits_the_margin`,
+`an_own_parent_reaches_an_incoming_replys_tail_tip_down_the_right_rail`,
+`the_reply_end_icon_hangs_at_the_tail_tip` (demo), router
+`an_own_source_runs_down_the_right_rail_to_a_left_tail`,
+`the_column_keeps_its_distance_from_the_viewport_edge`, reply_tail
+`the_reply_end_icon_hangs_over_the_tail_tip` and the own/right stub test.
+Changed on purpose: `an_own_source_leaves_its_left_edge` (demo) and
+`an_own_sources_stub_and_icon_leave_its_left_edge_and_mirror_the_incoming_ones`,
+`an_own_source_leaves_its_left_edge_for_a_left_tail` (the own->left rule is
+gone); the router's held-back-column test (a near-edge end is now reached by
+a horizontal approach and a short drop, not a piece along the tail's top);
+`the_sketch_layout_is_out_down_and_in_with_one_column` (the column ends on the
+icon over the tail); the two connector tests now expect the line at the
+source's right edge always; `a_line_to_an_unloaded_original_crosses_no_bubble`
+picks replies whose chain span (not centre) is under a bubble, since the
+centre now sits beside the bubble; `sender_bubbles_share_left_edge_with_and_without_reply_chain`
+lays the bubbles inside the transcript's side margin, as a chat does, because
+the chain now reaches into it; `refined_reply_tails_belong_to_each_exact_reply_outside_the_body`
+now wants the chain over the tail tip inside the view, not within the body's
+span; `messages_skin_keeps_its_sender_edge_without_whatsapp_tail_insets` wants
+54 pt on the own side (it measures the margin: exactly `SOURCE_RAIL_ROOM`);
+album tests use `album_chain_geometry`. The
+demo has no natural own-parent/incoming-reply pair in view, so that case is
+covered by flipping the source in the tests, as #677 did.
+
 ## 2026-12-07: A failed older history page is not re-requested every frame (PR #700, issue #699)
 
 Cause: after a Beeper older page fails, the worker replies

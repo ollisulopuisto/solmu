@@ -15,8 +15,17 @@ pub fn geometry(body: Rect, own: bool) -> Rect {
 
 pub const SLOT_HEIGHT: f32 = 48.0;
 
-/// The chain is separate from the filled tail and never covers its message.
+/// The chain target above a reply, centred over the tip of its tail, where
+/// a drawn line lands: the icon hangs there with nothing beside it. It is
+/// separate from the filled tail and never covers its message.
 pub fn chain_geometry(body: Rect, own: bool) -> Rect {
+    let x = tail_tip(body, own).x;
+    Rect::from_min_size(pos2(x - 15.0, body.top() - 36.0), vec2(30.0, 30.0))
+}
+
+/// An album tile's chain: albums have no filled tail and tiles stand only
+/// 3 pt apart, so the chain stays inside its own tile's column.
+pub fn album_chain_geometry(body: Rect, own: bool) -> Rect {
     let x = if own {
         body.right() - 30.0
     } else {
@@ -24,6 +33,10 @@ pub fn chain_geometry(body: Rect, own: bool) -> Rect {
     };
     Rect::from_min_size(pos2(x, body.top() - 36.0), vec2(30.0, 30.0))
 }
+
+/// How far above and below its centre the drawn chain icon reaches, with a
+/// hair of air: a drawn line stops this far from the icon's centre.
+pub const CHAIN_ICON_HALF: f32 = 10.0;
 
 /// Source handles point down from the right edge, opposite the incoming reply cue.
 /// Kept inside the body's horizontal span so narrow chats need no new gutter.
@@ -69,7 +82,7 @@ pub fn paint_source(painter: &Painter, anchor: Rect, badge: Color32, glyph: Colo
 
 /// Albums connect straight to their own tile top, with no filled side tail.
 pub fn album_connector(body: Rect, own: bool) -> [egui::Pos2; 2] {
-    let chain = chain_geometry(body, own);
+    let chain = album_chain_geometry(body, own);
     [
         pos2(chain.center().x, chain.bottom()),
         pos2(chain.center().x, body.top()),
@@ -84,24 +97,21 @@ fn paint_stub(painter: &Painter, stub: &Stub, ink: Color32) {
     }
 }
 
-pub fn paint_resting_stub(painter: &Painter, body: Rect, own: bool, ink: Color32) {
-    paint_stub(painter, &reply_stub(body, own), ink);
+pub fn paint_resting_stub(painter: &Painter, body: Rect, own: bool, album: bool, ink: Color32) {
+    let stub = if album {
+        album_reply_stub(body, own)
+    } else {
+        reply_stub(body, own)
+    };
+    paint_stub(painter, &stub, ink);
 }
 
-pub fn paint_source_stub(painter: &Painter, body: Rect, own: bool, ink: Color32) {
-    paint_stub(painter, &source_stub(body, own), ink);
+pub fn paint_source_stub(painter: &Painter, body: Rect, ink: Color32) {
+    paint_stub(painter, &source_stub(body), ink);
 }
 
-pub fn paint(painter: &Painter, body: Rect, own: bool, ink: Color32) {
-    // The bubble renderer owns the regular filled tail. Do not paint a
-    // second, differently shaped extension here.
-    // Two interlocking links above the tail, with their own exact-source target.
-    let centre = chain_geometry(body, own).center();
-    paint_chain(painter, centre, ink);
-}
-
-/// The chain icon in a reply's chain slot, for a line that arrives from the
-/// parent's side while the pointer is not on the icon itself.
+/// The chain icon in a reply's chain slot: two interlocking links. The
+/// bubble renderer owns the filled tail; this adds no second one.
 pub fn paint_chain_in(painter: &Painter, chain: Rect, ink: Color32) {
     paint_chain(painter, chain.center(), ink);
 }
@@ -112,33 +122,29 @@ pub const PARENT_ICON_REACH: f32 = 22.0;
 /// The solid piece between the source's edge and the parent-end icon.
 const PARENT_ICON_LEAD: f32 = 6.0;
 
-/// The sign of the direction a source's handle points: right (+1) for an
-/// incoming bubble, left (-1) for an own one. The handle leaves the edge
-/// away from the bubble's tail, so an own bubble, whose right-hand margin
-/// is too narrow to hold an icon and a visible line, leaves on its left.
-pub fn source_dir(own: bool) -> f32 {
-    if own { -1.0 } else { 1.0 }
-}
+/// The room a source needs between its right edge and the viewport's edge
+/// for a drawn line (owner's decision, #636): the parent-end icon, the
+/// router's clearance beyond it, and a rail held `EDGE_INSET` inside the
+/// viewport. An own bubble's right margin is at least this wide.
+pub const SOURCE_RAIL_ROOM: f32 =
+    PARENT_ICON_REACH + crate::reply_router::CLEARANCE + crate::reply_router::EDGE_INSET;
 
 /// Centre of the chain icon at a source's end of a drawn line: level with
-/// its stub, just beyond the edge it leaves.
-pub fn parent_icon_centre(body: Rect, own: bool) -> egui::Pos2 {
-    let stub = source_stub(body, own);
-    pos2(
-        stub.solid[0].x + source_dir(own) * (PARENT_ICON_REACH - 8.0),
-        stub.solid[0].y,
-    )
+/// its stub, just beyond its right edge.
+pub fn parent_icon_centre(body: Rect) -> egui::Pos2 {
+    let stub = source_stub(body);
+    pos2(stub.solid[0].x + PARENT_ICON_REACH - 8.0, stub.solid[0].y)
 }
 
 /// The reply end's chain icon at the source's end of a drawn line, with the
 /// short solid piece joining it to the source's edge.
-pub fn paint_parent_icon(painter: &Painter, body: Rect, own: bool, ink: Color32, line: Color32) {
-    let centre = parent_icon_centre(body, own);
-    let edge = source_stub(body, own).solid[0].x;
+pub fn paint_parent_icon(painter: &Painter, body: Rect, ink: Color32, line: Color32) {
+    let centre = parent_icon_centre(body);
+    let edge = source_stub(body).solid[0].x;
     painter.line_segment(
         [
             pos2(edge, centre.y),
-            pos2(edge + source_dir(own) * PARENT_ICON_LEAD, centre.y),
+            pos2(edge + PARENT_ICON_LEAD, centre.y),
         ],
         Stroke::new(1.8, line),
     );
@@ -175,44 +181,43 @@ pub struct Stub {
     pub dots: Vec<(egui::Pos2, f32)>,
 }
 
-/// Rises from the top edge of a reply, in the chain's column.
+/// Rises from the tip of a reply's tail, under its chain.
 pub fn reply_stub(body: Rect, own: bool) -> Stub {
-    let x = chain_geometry(body, own).center().x;
-    let top = body.top();
+    rising_stub(chain_geometry(body, own).center().x, body.top())
+}
+
+/// Rises from the top edge of an album tile, under its chain.
+pub fn album_reply_stub(body: Rect, own: bool) -> Stub {
+    rising_stub(album_chain_geometry(body, own).center().x, body.top())
+}
+
+fn rising_stub(x: f32, top: f32) -> Stub {
     Stub {
         solid: [pos2(x, top), pos2(x, top - STUB_SOLID)],
         dots: stub_dots(|d| pos2(x, top - STUB_SOLID - d)),
     }
 }
 
-/// Leaves the edge of a source away from its tail (the right for an
-/// incoming bubble, the left for an own one), level with its first line.
-pub fn source_stub(body: Rect, own: bool) -> Stub {
+/// Leaves the right edge of a source, own or incoming, level with its
+/// first line.
+pub fn source_stub(body: Rect) -> Stub {
     // The router starts its line here too (`reply_router::STUB_DROP`).
     let y = (body.top() + 22.0).min(body.center().y);
-    let dir = source_dir(own);
-    let edge = if own { body.left() } else { body.right() };
+    let edge = body.right();
     Stub {
-        solid: [pos2(edge, y), pos2(edge + dir * STUB_SOLID, y)],
-        dots: stub_dots(|d| pos2(edge + dir * (STUB_SOLID + d), y)),
+        solid: [pos2(edge, y), pos2(edge + STUB_SOLID, y)],
+        dots: stub_dots(|d| pos2(edge + STUB_SOLID + d, y)),
     }
 }
 
 /// The hover and click target of a source's stub: the stub plus a margin
 /// that stays inside the margin it points into.
-pub fn source_stub_target(body: Rect, own: bool) -> Rect {
-    let y = source_stub(body, own).solid[0].y;
-    if own {
-        Rect::from_min_max(
-            pos2(body.left() - 24.0, y - 10.0),
-            pos2(body.left() - 0.5, y + 10.0),
-        )
-    } else {
-        Rect::from_min_max(
-            pos2(body.right() + 0.5, y - 10.0),
-            pos2(body.right() + 24.0, y + 10.0),
-        )
-    }
+pub fn source_stub_target(body: Rect) -> Rect {
+    let y = source_stub(body).solid[0].y;
+    Rect::from_min_max(
+        pos2(body.right() + 0.5, y - 10.0),
+        pos2(body.right() + 24.0, y + 10.0),
+    )
 }
 
 /// The tip of a reply's tail: where a drawn line lands (the sketch's end
@@ -269,7 +274,7 @@ mod tests {
     fn source_stub_leaves_the_right_edge_and_fits_the_pane_margin() {
         for width in [40.0, 180.0] {
             let body = Rect::from_min_size(pos2(80., 100.), vec2(width, 100.));
-            let stub = source_stub(body, false);
+            let stub = source_stub(body);
             assert_eq!(stub.solid[0].x, body.right());
             assert!(
                 stub.solid[1].x >= body.right() + 6.0,
@@ -298,8 +303,8 @@ mod tests {
     fn source_stub_target_covers_the_whole_stub_and_stays_outside_the_body() {
         for width in [40.0, 180.0] {
             let body = Rect::from_min_size(pos2(80., 100.), vec2(width, 100.));
-            let target = source_stub_target(body, false);
-            let stub = source_stub(body, false);
+            let target = source_stub_target(body);
+            let stub = source_stub(body);
             assert!(target.contains(stub.solid[0] + vec2(1.0, 0.0)));
             assert!(target.contains(stub.solid[1]));
             for (dot, _) in &stub.dots {
@@ -314,30 +319,35 @@ mod tests {
         }
     }
 
-    /// Owner's decision (#636): an own source's stub, icon and line leave
-    /// its right edge, as an incoming source's do, toward the right rail.
+    /// Owner's decision (#636): a source's stub, icon and line leave its
+    /// right edge whether it is one's own or incoming, toward the right
+    /// rail, and the margin an own bubble keeps holds the icon and the rail.
     #[test]
-    fn an_own_sources_stub_and_icon_leave_its_right_edge_like_an_incoming_ones() {
+    fn a_sources_stub_and_icon_leave_its_right_edge_within_the_rail_room() {
         let body = Rect::from_min_size(pos2(300., 100.), vec2(180., 100.));
-        let incoming = source_stub(body, false);
-        let own = source_stub(body, true);
-        assert_eq!(own.solid, incoming.solid, "the same stub on the right edge");
-        assert_eq!(own.solid[0].x, body.right());
-        assert!(own.solid[1].x > body.right());
-        let target = source_stub_target(body, true);
+        let stub = source_stub(body);
+        assert_eq!(stub.solid[0].x, body.right());
+        assert!(stub.solid[1].x > body.right());
+        let target = source_stub_target(body);
         assert!(!target.intersects(body));
         assert!(
             target.left() >= body.right(),
             "the target is right of the body"
         );
-        assert!(target.contains(own.solid[1]));
-        let icon = parent_icon_centre(body, true);
-        assert_eq!(icon, parent_icon_centre(body, false));
+        assert!(target.contains(stub.solid[1]));
+        let icon = parent_icon_centre(body);
         assert!(icon.x > body.right() && icon.x < body.right() + PARENT_ICON_REACH);
         assert!(
             target.contains(icon),
             "the icon sits inside the stub's target"
         );
+        // The icon's far side, the router's clearance, then a rail held
+        // EDGE_INSET from the viewport's edge.
+        assert_eq!(
+            SOURCE_RAIL_ROOM,
+            PARENT_ICON_REACH + crate::reply_router::CLEARANCE + crate::reply_router::EDGE_INSET
+        );
+        assert!(target.right() - body.right() < SOURCE_RAIL_ROOM - crate::reply_router::EDGE_INSET);
     }
 
     /// The reply end's chain icon hangs over the tip of the tail, where the
@@ -413,8 +423,8 @@ mod tests {
         let body = Rect::from_min_size(pos2(80., 80.), vec2(180., 132.));
         let next = body.translate(vec2(0., body.height() + SLOT_HEIGHT + 3.));
         for own in [false, true] {
-            assert!(!chain_geometry(next, own).intersects(body));
-            assert!(!chain_geometry(body, own).intersects(next));
+            assert!(!album_chain_geometry(next, own).intersects(body));
+            assert!(!album_chain_geometry(body, own).intersects(next));
         }
     }
     #[test]
@@ -422,11 +432,16 @@ mod tests {
         let first = Rect::from_min_size(pos2(80., 80.), vec2(180., 132.));
         let second = first.translate(vec2(first.width() + 3., 0.));
         for own in [false, true] {
-            for chain in [chain_geometry(first, own), chain_geometry(second, own)] {
+            for chain in [
+                album_chain_geometry(first, own),
+                album_chain_geometry(second, own),
+            ] {
                 assert!(!chain.intersects(first));
                 assert!(!chain.intersects(second));
             }
-            assert!(!chain_geometry(first, own).intersects(chain_geometry(second, own)));
+            assert!(
+                !album_chain_geometry(first, own).intersects(album_chain_geometry(second, own))
+            );
         }
     }
     #[test]
@@ -463,10 +478,12 @@ mod tests {
     fn chain_paint_does_not_add_a_second_filled_tail() {
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            paint(
+            paint_chain_in(
                 ui.painter(),
-                Rect::from_min_size(pos2(80.0, 80.0), vec2(180.0, 80.0)),
-                true,
+                chain_geometry(
+                    Rect::from_min_size(pos2(80.0, 80.0), vec2(180.0, 80.0)),
+                    true,
+                ),
                 Color32::WHITE,
             );
         });

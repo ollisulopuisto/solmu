@@ -6592,6 +6592,15 @@ fn bubble(
     let tail_room = widgets::TAIL_WIDTH;
     area.min.x += tail_room;
     area.max.x -= tail_room;
+    if own && !in_thread_pass() {
+        // Owner's decision (#636): a reply line leaves an own bubble's right
+        // edge too, so the margin beside it holds the parent-end icon and a
+        // rail kept clear of the window's edge.
+        area.max.x = area
+            .max
+            .x
+            .min(ui.clip_rect().right() - super::reply_tail::SOURCE_RAIL_ROOM);
+    }
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(area)
@@ -9089,7 +9098,7 @@ fn source_reply_chip(
     });
     // The stub on the right edge is a target of its own: hovering it draws the
     // lines to the replies, clicking it opens the thread.
-    let stub_rect = super::reply_tail::source_stub_target(body, message.from_me);
+    let stub_rect = super::reply_tail::source_stub_target(body);
     let stub = super::reply_tail::interact(ui, stub_rect, id.with("source-stub-open-thread"))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(label.as_ref());
@@ -9136,7 +9145,11 @@ fn quote_chip(
     // Album tiles are separated by only3pt. A normal8pt filled tail
     // would cover the adjacent tile, so album chains connect to the tile's
     // top edge instead. Ordinary message bubbles retain their filled tail.
-    let rect = super::reply_tail::chain_geometry(body, message.from_me);
+    let rect = if album_tail {
+        super::reply_tail::album_chain_geometry(body, message.from_me)
+    } else {
+        super::reply_tail::chain_geometry(body, message.from_me)
+    };
     let connector = palette.raised_edge(fill);
     ui.ctx().data_mut(|data| {
         data.insert_temp(
@@ -9165,7 +9178,13 @@ fn quote_chip(
     }
     if quoted.is_some() {
         // The stub is the bubble's own tail: it leaves in the bubble's colour.
-        super::reply_threads::reply_stub(ui, message, body, stub_ink(view, message.from_me));
+        super::reply_threads::reply_stub(
+            ui,
+            message,
+            body,
+            album_tail,
+            stub_ink(view, message.from_me),
+        );
     }
     ui.ctx().data_mut(|data| {
         data.insert_temp(bubble_id(&view.chat.id, &message.id).with("quote"), rect);
@@ -9208,26 +9227,21 @@ fn quote_chip(
     let focused = focused || crate::demo::chain_hover_shot(&message.id);
     if response.hovered() || focused {
         // The chain link icon appears only on hover or focus.
-        super::reply_tail::paint(ui.painter(), body, message.from_me, ink);
+        super::reply_tail::paint_chain_in(ui.painter(), rect, ink);
     }
     if quoted.is_some() {
-        // The solid piece joining the chain icon to the bubble. It is kept
-        // for `reply_threads::finish`, which paints it (with the icon) at the
-        // end of a line drawn from the parent's side too.
+        // The solid piece joining the chain icon to the bubble: straight
+        // down from the icon onto the tip of the tail it hangs over. It is
+        // kept for `reply_threads::finish`, which paints it (with the icon)
+        // at the end of a line drawn from the parent's side too.
         let lines: Vec<[egui::Pos2; 2]> = if album_tail {
             vec![super::reply_tail::album_connector(body, message.from_me)]
         } else {
-            let tail = super::reply_tail::geometry(body, message.from_me);
-            let x = rect.center().x;
-            let tip = if message.from_me {
-                tail.right()
-            } else {
-                tail.left()
-            };
-            vec![
-                [egui::pos2(x, rect.bottom()), egui::pos2(x, tail.top())],
-                [egui::pos2(x, tail.top()), egui::pos2(tip, tail.top())],
-            ]
+            let tip = super::reply_tail::tail_tip(body, message.from_me);
+            vec![[
+                egui::pos2(tip.x, rect.center().y + super::reply_tail::CHAIN_ICON_HALF),
+                tip,
+            ]]
         };
         if response.hovered() || focused {
             for line in &lines {
@@ -20719,12 +20733,25 @@ mod tests {
                         tailed: true,
                         overlap_previous: None,
                     };
-                    let plain = bubble(ui, view, &ordinary, None, place, &mut Vec::new()).unwrap();
-                    let quoted = bubble(ui, view, &reply, None, place, &mut Vec::new()).unwrap();
-                    assert!((plain.rect.left() - quoted.rect.left()).abs() < 0.5);
-                    let chain = super::super::reply_tail::chain_geometry(quoted.rect, false);
-                    assert!(chain.left() >= ui.clip_rect().left());
-                    assert!(chain.bottom() <= quoted.rect.top());
+                    // Inside the transcript's side margin, as in a chat.
+                    let side = if view.palette.bubbles == theme::BubbleStyle::Messages {
+                        MESSAGES_SIDE_MARGIN
+                    } else {
+                        WHATSAPP_SIDE_MARGIN
+                    };
+                    Frame::new()
+                        .inner_margin(Margin::symmetric(side, 0))
+                        .show(ui, |ui| {
+                            let plain =
+                                bubble(ui, view, &ordinary, None, place, &mut Vec::new()).unwrap();
+                            let quoted =
+                                bubble(ui, view, &reply, None, place, &mut Vec::new()).unwrap();
+                            assert!((plain.rect.left() - quoted.rect.left()).abs() < 0.5);
+                            let chain =
+                                super::super::reply_tail::chain_geometry(quoted.rect, false);
+                            assert!(chain.left() >= ui.clip_rect().left());
+                            assert!(chain.bottom() <= quoted.rect.top());
+                        });
                 },
             );
             output.textures_delta.clear();

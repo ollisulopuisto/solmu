@@ -53,11 +53,11 @@ pub fn route(source: Box2, target: Box2, others: &[Box2], viewport: Box2) -> Opt
         y: (target.t + target.b) / 2.0,
     };
     let a = Point {
-        x: start.x + sign * (PAD + 1.0),
+        x: start.x + sign * CLEARANCE,
         y: start.y,
     };
     let b = Point {
-        x: end.x - sign * (PAD + 1.0),
+        x: end.x - sign * CLEARANCE,
         y: end.y,
     };
     route_ports(source, target, others, viewport, 0.0, start, end, a, b)
@@ -67,19 +67,24 @@ pub fn route(source: Box2, target: Box2, others: &[Box2], viewport: Box2) -> Opt
 /// column nearer the edge than this is hard to see.
 pub const EDGE_INSET: f32 = 24.0;
 
-/// Route from a source's stub to the tip of a reply's tail, as in the
-/// owner's sketch: out of the source, down a column just outside the tail,
-/// onto the tip. `source` already includes the room for the icon beyond its
-/// edge; `exit_left` says which edge the line leaves (the one away from the
-/// source's tail). The column is at the tip's x, held at least
-/// `EDGE_INSET` inside the viewport; when held back, a short last piece
-/// along the tail's top edge reaches the tip. `None` when no route keeps
+/// How far the line runs out of the box it leaves before it may turn, and
+/// how far above its end it may last turn: the router's clearance plus one.
+pub const CLEARANCE: f32 = PAD + 1.0;
+
+/// Route from a source's stub to the reply's end of the line (the top of the
+/// chain icon hanging over its tail's tip). The line leaves the source's
+/// right edge; `source` already includes the room for the icon beyond it.
+/// The routes tried, in order: the owner's sketch (straight out to the end's
+/// column and down it, when that column lies beyond the source), then the
+/// right rail of #636 (down beside the source to just above the end, across,
+/// and down onto it), then the cheapest route that keeps clear. No long
+/// vertical run comes within `EDGE_INSET` of either side of the viewport;
+/// only the last short drop onto the end may. `None` when no route keeps
 /// clear of the other bubbles.
 pub fn route_to_tip(
     source: Box2,
-    exit_left: bool,
     target: Box2,
-    tip: Point,
+    end: Point,
     others: &[Box2],
     viewport: Box2,
 ) -> Option<Vec<Point>> {
@@ -89,34 +94,19 @@ pub fn route_to_tip(
     {
         return None;
     }
-    let sign = if exit_left { -1.0 } else { 1.0 };
     let start = Point {
-        x: if exit_left { source.l } else { source.r },
+        x: source.r,
         y: (source.t + STUB_DROP).min((source.t + source.b) / 2.0),
     };
     let a = Point {
-        x: (start.x + sign * (PAD + 1.0)).clamp(viewport.l + 2.0, viewport.r - 2.0),
+        x: (start.x + CLEARANCE).min(viewport.r - 2.0),
         y: start.y,
     };
-    // The column keeps off the viewport's edge, and clear of the target's
-    // own body on the tail's side.
-    let column = tip
-        .x
-        .clamp(viewport.l + EDGE_INSET, viewport.r - EDGE_INSET);
-    if (tip.x > target.r && column < target.r + 1.0)
-        || (tip.x < target.l && column > target.l - 1.0)
-    {
-        return None;
-    }
-    let end = Point {
-        x: column,
-        y: tip.y,
-    };
     let b = Point {
-        x: column,
-        y: tip.y - PAD - 1.0,
+        x: end.x,
+        y: end.y - CLEARANCE,
     };
-    if [start, end, a, b, tip]
+    if [start, end, a, b]
         .iter()
         .any(|p| p.x < viewport.l || p.x > viewport.r || p.y < viewport.t || p.y > viewport.b)
     {
@@ -124,31 +114,59 @@ pub fn route_to_tip(
     }
     // The box the line must keep clear of ends a padding short of its first
     // corridor, which a narrow margin may have squeezed against the edge.
-    let source = if exit_left {
-        Box2 {
-            l: source.l.max(a.x + PAD + 1.0),
-            ..source
-        }
-    } else {
-        Box2 {
-            r: source.r.min(a.x - PAD - 1.0),
-            ..source
-        }
+    let source = Box2 {
+        r: source.r.min(a.x - CLEARANCE),
+        ..source
     };
-    let mut path = route_ports(
+    let near: Vec<_> = others.iter().copied().map(|r| r.inflate(PAD)).collect();
+    let with = |extra: &[Box2]| {
+        let mut obs = near.clone();
+        obs.extend(extra.iter().map(|r| r.inflate(PAD)));
+        obs
+    };
+    let (leaving, landing, between) = (with(&[target]), with(&[source]), with(&[source, target]));
+    let column = |x: f32| x >= viewport.l + EDGE_INSET && x <= viewport.r - EDGE_INSET;
+    // No piece crosses another bubble. The first piece may touch the
+    // source's padding and the last the target's; the rest keep clear of
+    // both.
+    let clear = |path: &[Point]| {
+        let n = path.len();
+        path.windows(2).enumerate().all(|(i, s)| {
+            let obs = if i == 0 {
+                &leaving
+            } else if i == n - 2 {
+                &landing
+            } else {
+                &between
+            };
+            !blocked(s[0], s[1], obs)
+        })
+    };
+    let sketch = tidy(vec![
+        start,
+        Point {
+            x: end.x,
+            y: start.y,
+        },
+        end,
+    ]);
+    let rail = tidy(vec![start, a, Point { x: a.x, y: b.y }, b, end]);
+    if end.x >= a.x && column(end.x) && clear(&sketch) {
+        return Some(sketch);
+    }
+    if column(a.x) && clear(&rail) {
+        return Some(rail);
+    }
+    route_ports(
         source, target, others, viewport, EDGE_INSET, start, end, a, b,
     )
     .or_else(|| {
-        // A nearby bubble may leave room for the tail but not for the
+        // A nearby bubble may leave room for the end but not for the
         // eight-pixel approach above it.
         route_ports(
             source, target, others, viewport, EDGE_INSET, start, end, a, end,
         )
-    })?;
-    if (column - tip.x).abs() > 0.01 {
-        path.push(tip);
-    }
-    Some(path)
+    })
 }
 
 /// Clearance kept between the line up to the edge and the bubbles it passes.
@@ -308,7 +326,16 @@ fn route_ports(
     path.push(a);
     path.push(start);
     path.reverse();
+    Some(tidy(path))
+}
+
+/// The path without repeated points or points in the middle of a straight
+/// piece, so every point left is an end or a corner.
+fn tidy(mut path: Vec<Point>) -> Vec<Point> {
     path.dedup();
+    if path.len() < 3 {
+        return path;
+    }
     let mut simplified = vec![path[0]];
     for i in 1..path.len() - 1 {
         let a = *simplified.last().unwrap();
@@ -318,8 +345,8 @@ fn route_ports(
             simplified.push(b);
         }
     }
-    simplified.push(end);
-    Some(simplified)
+    simplified.push(*path.last().unwrap());
+    simplified
 }
 #[cfg(test)]
 mod tests {
@@ -358,7 +385,6 @@ mod tests {
                 r: source.r + 22.,
                 ..source
             },
-            false,
             target,
             tip,
             &[],
@@ -394,7 +420,6 @@ mod tests {
                 r: source.r + 22.,
                 ..source
             },
-            false,
             target,
             end,
             &[],
@@ -443,7 +468,6 @@ mod tests {
                 r: source.r + 22.,
                 ..source
             },
-            false,
             target,
             end,
             &[],
@@ -474,7 +498,6 @@ mod tests {
                 r: source.r + 22.,
                 ..source
             },
-            false,
             target,
             tip,
             &[between],
@@ -489,7 +512,6 @@ mod tests {
                     r: source.r + 22.,
                     ..source
                 },
-                false,
                 target,
                 tip,
                 &[r(0., 220., 800., 300.)],
@@ -505,7 +527,6 @@ mod tests {
         assert!(
             route_to_tip(
                 r(100., 10., 300., 50.),
-                false,
                 r(100., 100., 300., 200.),
                 Point { x: -8., y: 100. },
                 &[],
