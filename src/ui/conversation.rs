@@ -871,104 +871,10 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             .push(Action::SetFavorite(chat.id.clone(), !chat.favorite));
                     }
                 }
-                // The item and the width that has to hold it are measured from
-                // the same localized label: a translation wider than the
-                // English one would otherwise be clipped.
-                let leave_label = if chat.is_channel() {
-                    crate::i18n::gettext(app.locale, "Leave channel")
-                } else {
-                    crate::i18n::gettext(app.locale, "Leave group")
-                };
-                let select_messages_label = crate::i18n::gettext(app.locale, "Select messages");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     ui.add_space(room.right);
-                    // Each button on a vibrant window floats on its own glass,
-                    // with room around it.
-                    if palette.vibrant() {
-                        ui.add_space(BUTTON_GAP / 2.0);
-                    }
-                    let more_glass = ui.painter().add(egui::Shape::Noop);
-                    let more = theme::icon_button(
-                        ui,
-                        Icon::Ellipsis,
-                        18.0,
-                        palette.secondary,
-                        palette.text,
-                        &crate::i18n::gettext(app.locale, "More"),
-                    );
-                    if palette.vibrant() {
-                        ui.painter()
-                            .set(more_glass, glass_button(&palette, more.rect));
-                    }
-                    let info_label = crate::i18n::gettext(app.locale, "Info");
-                    if palette.vibrant() {
-                        ui.add_space(BUTTON_GAP);
-                    }
-                    let info_glass = ui.painter().add(egui::Shape::Noop);
-                    let info_tip = match super::keys::hint("info-sidebar") {
-                        Some(chord) => format!("{} ({chord})", info_label),
-                        None => info_label.to_string(),
-                    };
-                    let info_button =
-                        header_icon(ui, &palette, Icon::Info, app.info_visible(), &info_tip);
-                    if palette.vibrant() {
-                        ui.painter()
-                            .set(info_glass, glass_button(&palette, info_button.rect));
-                    }
-                    if info_button.clicked() {
-                        app.actions.push(Action::ToggleInfoSidebar);
-                    }
-                    let favorite_label = if chat.favorite {
-                        crate::i18n::gettext(app.locale, "Remove from favorites")
-                    } else {
-                        crate::i18n::gettext(app.locale, "Add to favorites")
-                    };
-                    let archive_label = if chat.archived {
-                        crate::i18n::gettext(app.locale, "Unarchive")
-                    } else {
-                        crate::i18n::gettext(app.locale, "Archive")
-                    };
-                    let clear_label = crate::i18n::gettext(app.locale, "Clear chat");
-                    let copy_number_label = crate::i18n::gettext(app.locale, "Copy number");
-                    let close_label = crate::i18n::gettext(app.locale, "Close chat");
-                    let info_hint = super::keys::hint("info-sidebar");
-                    let archive_hint = super::keys::hint("archive");
-                    let close_hint =
-                        cfg!(target_os = "macos").then(|| super::keys::label("Control+W"));
-                    let hinted = |label: &str, hint: &Option<String>| match hint {
-                        Some(hint) => format!("{label}    {hint}"),
-                        None => label.to_owned(),
-                    };
-                    let info_row = hinted(info_label.as_ref(), &info_hint);
-                    let archive_row = hinted(archive_label.as_ref(), &archive_hint);
-                    let close_row = hinted(close_label.as_ref(), &close_hint);
-                    let width = widgets::menu_width(
-                        ui,
-                        &[
-                            info_row.as_str(),
-                            select_messages_label.as_ref(),
-                            "Assign section",
-                            favorite_label.as_ref(),
-                            archive_row.as_str(),
-                            "Mute",
-                            "Labels",
-                            clear_label.as_ref(),
-                            leave_label.as_ref(),
-                            copy_number_label.as_ref(),
-                            close_row.as_str(),
-                        ],
-                        true,
-                    );
-                    // Demo/test: hold this menu open for a screenshot.
-                    #[cfg(any(test, feature = "demo"))]
-                    if app.open_header_menu.as_deref() == Some(chat.id.as_str()) {
-                        egui::Popup::open_id(ui.ctx(), more.id.with("popup"));
-                    }
-                    egui::Popup::menu(&more)
-                        .width(width)
-                        .frame(widgets::menu_frame(&palette))
-                        .show(|ui| header_menu_items(app, ui, chat, &palette));
+                    view_group(app, ui, &palette, chat);
                     let searching = app.chat_search_open;
                     let tip = format!(
                         "{} ({})",
@@ -1030,6 +936,116 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
         })
         .response
         .rect
+}
+
+/// The width `view_group` takes in a row whose items sit 2 points apart:
+/// two 30-point buttons, and on a vibrant window the room around their glass.
+pub(crate) fn view_group_width(palette: &Palette) -> f32 {
+    let buttons = 2.0 * (30.0 + 2.0);
+    if palette.vibrant() {
+        buttons + BUTTON_GAP * 1.5
+    } else {
+        buttons
+    }
+}
+
+/// The header's view group, Info and More, drawn into a right-to-left row so
+/// More lands at the right end with Info before it. A plain chat's header and
+/// a linked chat's both draw it, so the two cannot drift apart (#643).
+pub(crate) fn view_group(app: &mut App, ui: &mut egui::Ui, palette: &Palette, chat: &Chat) {
+    // Each button on a vibrant window floats on its own glass, with room
+    // around it.
+    if palette.vibrant() {
+        ui.add_space(BUTTON_GAP / 2.0);
+    }
+    let more_glass = ui.painter().add(egui::Shape::Noop);
+    let more = theme::icon_button(
+        ui,
+        Icon::Ellipsis,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &crate::i18n::gettext(app.locale, "More"),
+    );
+    if palette.vibrant() {
+        ui.painter()
+            .set(more_glass, glass_button(palette, more.rect));
+    }
+    let info_label = crate::i18n::gettext(app.locale, "Info");
+    if palette.vibrant() {
+        ui.add_space(BUTTON_GAP);
+    }
+    let info_glass = ui.painter().add(egui::Shape::Noop);
+    let info_tip = match super::keys::hint("info-sidebar") {
+        Some(chord) => format!("{} ({chord})", info_label),
+        None => info_label.to_string(),
+    };
+    let info_button = header_icon(ui, palette, Icon::Info, app.info_visible(), &info_tip);
+    if palette.vibrant() {
+        ui.painter()
+            .set(info_glass, glass_button(palette, info_button.rect));
+    }
+    if info_button.clicked() {
+        app.actions.push(Action::ToggleInfoSidebar);
+    }
+    // The item and the width that has to hold it are measured from the same
+    // localized label: a translation wider than the English one would
+    // otherwise be clipped.
+    let leave_label = if chat.is_channel() {
+        crate::i18n::gettext(app.locale, "Leave channel")
+    } else {
+        crate::i18n::gettext(app.locale, "Leave group")
+    };
+    let select_messages_label = crate::i18n::gettext(app.locale, "Select messages");
+    let favorite_label = if chat.favorite {
+        crate::i18n::gettext(app.locale, "Remove from favorites")
+    } else {
+        crate::i18n::gettext(app.locale, "Add to favorites")
+    };
+    let archive_label = if chat.archived {
+        crate::i18n::gettext(app.locale, "Unarchive")
+    } else {
+        crate::i18n::gettext(app.locale, "Archive")
+    };
+    let clear_label = crate::i18n::gettext(app.locale, "Clear chat");
+    let copy_number_label = crate::i18n::gettext(app.locale, "Copy number");
+    let close_label = crate::i18n::gettext(app.locale, "Close chat");
+    let info_hint = super::keys::hint("info-sidebar");
+    let archive_hint = super::keys::hint("archive");
+    let close_hint = cfg!(target_os = "macos").then(|| super::keys::label("Control+W"));
+    let hinted = |label: &str, hint: &Option<String>| match hint {
+        Some(hint) => format!("{label}    {hint}"),
+        None => label.to_owned(),
+    };
+    let info_row = hinted(info_label.as_ref(), &info_hint);
+    let archive_row = hinted(archive_label.as_ref(), &archive_hint);
+    let close_row = hinted(close_label.as_ref(), &close_hint);
+    let width = widgets::menu_width(
+        ui,
+        &[
+            info_row.as_str(),
+            select_messages_label.as_ref(),
+            "Assign section",
+            favorite_label.as_ref(),
+            archive_row.as_str(),
+            "Mute",
+            "Labels",
+            clear_label.as_ref(),
+            leave_label.as_ref(),
+            copy_number_label.as_ref(),
+            close_row.as_str(),
+        ],
+        true,
+    );
+    // Demo/test: hold this menu open for a screenshot.
+    #[cfg(any(test, feature = "demo"))]
+    if app.open_header_menu.as_deref() == Some(chat.id.as_str()) {
+        egui::Popup::open_id(ui.ctx(), more.id.with("popup"));
+    }
+    egui::Popup::menu(&more)
+        .width(width)
+        .frame(widgets::menu_frame(palette))
+        .show(|ui| header_menu_items(app, ui, chat, palette));
 }
 
 /// Chat-level controls use the open chat's exact existing actions, not list selection.
@@ -7458,6 +7474,10 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
     let close_label = crate::i18n::gettext(app.locale, "Close chat");
     let archive_hint = super::keys::hint("archive");
     let close_hint = cfg!(target_os = "macos").then(|| super::keys::label("Control+W"));
+    // A linked chat's header shows this menu for its open chat. Its
+    // timeline has no message selection, and its chats are Beeper chats,
+    // which cannot be cleared (the chat list does not offer it either).
+    let linked = super::merged::person_for_view(app, chat).is_some();
     if widgets::menu_item_hinted(
         ui,
         palette,
@@ -7468,12 +7488,14 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
     ) {
         app.actions.push(Action::OpenInfo(chat.id.clone()));
     }
-    if widgets::menu_item(
-        ui,
-        palette,
-        Some(Icon::Check),
-        select_messages_label.as_ref(),
-    ) {
+    if !linked
+        && widgets::menu_item(
+            ui,
+            palette,
+            Some(Icon::Check),
+            select_messages_label.as_ref(),
+        )
+    {
         app.actions.push(Action::StartSelection);
     }
     widgets::menu_separator(ui, palette);
@@ -7525,10 +7547,11 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
     ) {
         app.actions.push(Action::CloseChat);
     }
-    widgets::menu_separator(ui, palette);
-    if chat.can_leave(&app.our_ids())
-        && widgets::menu_item(ui, palette, Some(Icon::LogOut), leave_label.as_ref())
-    {
+    let can_leave = chat.can_leave(&app.our_ids());
+    if can_leave || !linked {
+        widgets::menu_separator(ui, palette);
+    }
+    if can_leave && widgets::menu_item(ui, palette, Some(Icon::LogOut), leave_label.as_ref()) {
         app.actions
             .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(
                 chat.id.clone(),
@@ -7536,13 +7559,15 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
     }
     // Clearing reaches the phone, so it waits for a
     // connection, as deleting does in the chat list.
-    if widgets::menu_item_enabled(
-        ui,
-        palette,
-        Some(Icon::Eraser),
-        clear_label.as_ref(),
-        app.is_connected(),
-    ) {
+    if !linked
+        && widgets::menu_item_enabled(
+            ui,
+            palette,
+            Some(Icon::Eraser),
+            clear_label.as_ref(),
+            app.is_connected(),
+        )
+    {
         app.actions
             .push(Action::ShowDialog(Dialog::ConfirmClearChat(
                 chat.id.clone(),
