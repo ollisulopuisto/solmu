@@ -1,3 +1,32 @@
+## 2026-12-07: Retry the scheduled queue after a quiet failure (PR #703, issue #701)
+
+Owner: a message was scheduled, but the composer's clock appeared only
+after opening "Scheduled messages", whose queue took about 15 s. Cause: the
+composer asked for the queue once per session (`scheduled_requested` set for
+good by `Action::RefreshScheduled`), and the Beeper worker dropped a quiet
+`ListScheduled` error (`Err(_) if quiet => {}`), so a failed first request,
+or a failed re-list after `ScheduledAccepted`, left the mark stale or hidden
+for the session. While Beeper was not connected yet, a queued
+`ListScheduled` was also swallowed with the generic "not connected" toast.
+Fix: the worker emits `Event::ScheduledListFailed { quiet }` (non-quiet
+requests keep their toast; quiet ones log one `warn` without error text or
+URL). The app clears the in-flight mark, marks the queue stale and waits
+30 s, doubling, at most 5 min (`scheduled_backoff`) before
+`App::scheduled_refresh_due` lets the composer ask again; a success resets
+it. The `ScheduledAccepted` re-list uses the same path. Coming back to the
+window 60 s or more after the last list marks the queue stale. The 15 s:
+`ListScheduled` runs serially on the Beeper control worker (beeper.rs main
+command loop), whose Beeper API calls each have a 30 s timeout, and the
+scheduler client gives up after 10 s (scheduler_client.rs:13). A list that
+appeared after ~15 s without an error toast therefore spent at least ~5 s
+queued behind other worker commands before the scheduler was contacted.
+Moving scheduler calls off the worker is left for a follow-up. Not visual.
+Tests first in `app::tests`:
+`a_failed_quiet_queue_request_is_retried_after_a_backoff`,
+`a_failed_relist_after_scheduling_is_retried_until_the_mark_shows`. Red run
+on 413357e: jobs 147031926781 (test, ubuntu-latest) and 147031926824
+(test, macos-latest) failed only those two on their assertions. No merge without owner yes.
+
 ## 2026-12-07: Linked chat header gets Info and More (PR #698, part of #643)
 
 Owner: "no info button in the ui to open the chat sidebar, only kb shortcut?".
