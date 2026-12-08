@@ -528,6 +528,22 @@ fn sample_files(app: &App) -> (std::path::PathBuf, std::path::PathBuf) {
     (photo, sticker)
 }
 
+/// How long before now the first chat's sample rows reach: its last
+/// activity is 3 minutes ago and its four lines are 7 minutes apart.
+const SAMPLE_SPAN: i64 = 30 * 60;
+
+/// The time the sample counts back from: now, or the last second before
+/// today's local midnight in a day's first [`SAMPLE_SPAN`]. Otherwise the
+/// newest rows, seconds to minutes old, straddle midnight just after it and
+/// the transcript gains a day separator.
+fn sample_now() -> i64 {
+    let now = crate::util::now();
+    match crate::util::day_key(now).and_then(crate::util::day_bounds) {
+        Some((midnight, _)) if now - midnight < SAMPLE_SPAN => midnight - 1,
+        _ => now,
+    }
+}
+
 /// Loads the sample account and opens its first chat.
 pub fn populate(app: &mut App) {
     app.backend.set_offline(true);
@@ -541,7 +557,7 @@ pub fn populate(app: &mut App) {
     app.me_name = Some("Carmine".to_owned());
     app.chats.clear();
     app.conversations.clear();
-    let now = crate::util::now();
+    let now = sample_now();
     let group_members = [
         ("491701111111@s.whatsapp.net", "Jonas"),
         ("491702222222@s.whatsapp.net", "Mira"),
