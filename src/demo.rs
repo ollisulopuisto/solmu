@@ -27935,11 +27935,13 @@ mod tests {
         }
     }
 
-    /// The field has a thin neutral border, as Slack's does, resting or
-    /// focused by the pointer: one point of the palette's outline colour (the
-    /// glass edge on a vibrant window), and no accent ring around it.
+    /// The field has a thin neutral border, as Slack's does: one point of
+    /// the palette's outline colour (the glass edge on a vibrant window).
+    /// While it has focus, even from the pointer, a one-point accent edge
+    /// lies over it (owner, 2026-12-08), as on the New message dialog's
+    /// fields; nothing else rings it.
     #[test]
-    fn the_composer_has_a_thin_neutral_border_unless_the_keyboard_focused_it() {
+    fn the_composer_has_a_thin_neutral_border_and_an_accent_edge_while_focused() {
         for state in [ComposerState::Empty, ComposerState::Draft] {
             let (app, ctx, g) = composer_geometry(state, 1180.0);
             assert!(
@@ -27968,10 +27970,12 @@ mod tests {
                     _ => {}
                 }
             }
+            let focus = egui::Stroke::new(crate::theme::FOCUS_STROKE_WIDTH, app.palette.accent);
+            borders.sort_by_key(|stroke| stroke.color == focus.color);
             assert_eq!(
                 borders,
-                vec![expected],
-                "{state:?}: the field's only border is one neutral point"
+                vec![expected, focus],
+                "{state:?}: one neutral point under one accent point"
             );
         }
     }

@@ -2584,7 +2584,7 @@ fn composer_pill(palette: &Palette) -> Frame {
     let (fill, edge) = if palette.vibrant() {
         (palette.glass(), palette.glass_edge())
     } else {
-        (palette.bubble_in, Stroke::new(1.0, palette.outline))
+        (palette.composer_fill(), Stroke::new(1.0, palette.outline))
     };
     Frame::new()
         .fill(fill)
@@ -2618,16 +2618,11 @@ pub(crate) fn text_field<R>(
     shown
 }
 
-/// Keyboard focus rings the whole field in the app's focus colour. Focus
-/// from the pointer or a shortcut leaves the field its neutral border; the
-/// caret shows where typing goes.
+/// While the field has focus, from the keyboard, the pointer or a
+/// shortcut, its whole edge turns the app's focus colour, so the field
+/// being typed in stands out; `ui::focus_ring` paints it.
 fn field_focus_ring(ui: &egui::Ui, id: egui::Id, rect: egui::Rect) {
-    if ui.ctx().data(|data| {
-        data.get_temp::<bool>(theme::keyboard_focus_id())
-            .unwrap_or(false)
-    }) {
-        theme::focus_outline(ui, id, rect, f32::from(COMPOSER_RADIUS));
-    }
+    theme::focus_outline(ui, id, rect, f32::from(COMPOSER_RADIUS));
 }
 
 /// The field's inner margin once its edge, which a frame adds to its margin,
@@ -2726,13 +2721,14 @@ fn strip_gap(ui: &mut egui::Ui) {
 const STRIP_RADIUS: u8 = COMPOSER_RADIUS;
 
 /// The frame of a strip above the composer (reply, edit, unsent voice).
-/// Like the composer it takes the incoming bubble's colour, which in the
-/// light theme is white on the chat rather than the grey interface surface.
+/// It takes the composer's colour, which in the light theme is white on the
+/// chat rather than the grey interface surface, so the two read as one
+/// stack.
 /// Its content starts 14 points in, so a reply's accent bar lines up with
 /// the composer's plus below it.
 fn strip_frame(palette: &Palette) -> Frame {
     Frame::new()
-        .fill(palette.bubble_in)
+        .fill(palette.composer_fill())
         .corner_radius(CornerRadius::same(STRIP_RADIUS))
         .inner_margin(Margin {
             left: 14,
@@ -2746,7 +2742,7 @@ fn strip_frame(palette: &Palette) -> Frame {
 /// the strips, with the same fill and corners.
 fn suggestion_frame(palette: &Palette) -> Frame {
     Frame::new()
-        .fill(palette.bubble_in)
+        .fill(palette.composer_fill())
         .corner_radius(CornerRadius::same(STRIP_RADIUS))
         .inner_margin(Margin::same(SUGGESTION_INSET))
 }

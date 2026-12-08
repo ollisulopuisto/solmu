@@ -1,3 +1,39 @@
+## 2026-12-08: Composer lifted in dark themes, accent edge while focused (PR #708)
+
+Owner-approved from a sketch (variants A, B, C). A: new
+`Palette::composer_fill` (theme.rs): in a dark palette `bubble_in` moved
+`DARK_COMPOSER_LIFT` (0.07) toward `text`, as `raised_edge` does; a light
+palette keeps `bubble_in` (white on the tinted chat, already lifted by its
+shadow), so the light theme is unchanged. `composer_pill` (normal and
+recording states, and through `text_field` the New message dialog's
+fields) uses it; the vibrant/glass branch is unchanged. `strip_frame`
+(reply, edit, unsent voice, private-reply-unavailable) and
+`suggestion_frame` (emoji and @mention lists) take the same fill, since
+they stack on the composer. C: `field_focus_ring` now registers the
+field's outline whenever it has focus, not only keyboard focus, so
+`ui::focus_ring` edges the whole field in 1 pt `palette.accent`
+(`FOCUS_STROKE_WIDTH`) over the neutral 1 pt edge, the same treatment as
+the dialog's fields; no glow. The demo focuses the composer on start, so
+the accent edge shows whenever a chat's composer holds focus. B was
+already on main: with non-whitespace text, pending attachments or an
+unsent voice message (`ready` in `composer_with_capabilities`) the last
+button is `theme::circle_button(Icon::Send)` in the accent; empty, the
+mic. Only a test was added for it.
+Tests first (`demo::tests`): `the_composer_is_lifted_above_the_bubbles_in_a_dark_theme`,
+`a_clicked_composer_is_edged_in_the_accent`,
+`the_composer_offers_send_only_with_something_to_send` (passes on main,
+guards B), and `composer_focus_uses_the_whole_field_and_tab_uses_a_circular_record_ring`
+flipped to expect the accent ring on pointer focus. Also updated with the
+fix: `the_composer_has_a_thin_neutral_border_and_an_accent_edge_while_focused`
+(was `..._unless_the_keyboard_focused_it`). Red run on 5881392 (b59a05b
+named the wrong editor id in the click test, so that one stopped before
+its assertions): jobs 147374142028 (test, ubuntu-latest) and
+147374142030 (test, macos-latest) failed only those three, each on its
+own assertion; quality green.
+Captures (Linux Xvfb, 2x, demo content):
+https://claude.ai/artifact/DKcq3vR49sEgcuwGuk6hJ6. No merge without
+owner yes.
+
 ## 2026-12-07: A failed older history page is not re-requested every frame (PR #700, issue #699)
 
 Cause: after a Beeper older page fails, the worker replies
