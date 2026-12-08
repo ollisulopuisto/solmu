@@ -6394,6 +6394,26 @@ mod tests {
         assert!(footer(2) > 0.0, "last 18:41 bubble keeps its clock");
     }
 
+    /// The test app pins its thread's clock to midday, so the first chat's
+    /// newest rows (seconds to minutes old) never straddle a midnight. Run
+    /// unpinned in the first minutes after 00:00 they gained a day separator
+    /// and the narrow search-pane and thread-picker tests failed.
+    #[test]
+    fn the_test_apps_newest_rows_share_one_day() {
+        let app = app();
+        let days: std::collections::BTreeSet<_> = app.conversations[SAMPLES[0].id]
+            .messages
+            .iter()
+            .filter(|row| row.timestamp > crate::util::now() - 3600)
+            .map(|row| crate::util::day_key(row.timestamp))
+            .collect();
+        assert_eq!(days.len(), 1, "{days:?}");
+        assert_eq!(
+            crate::util::today(),
+            days.into_iter().next().unwrap().unwrap()
+        );
+    }
+
     #[test]
     fn overlapping_bubbles_keep_their_own_menu_and_selection_targets() {
         let mut app = app();
@@ -7738,6 +7758,8 @@ mod tests {
     }
 
     pub(super) fn app() -> App {
+        // Demo rows are minutes old; keep them on one calendar day.
+        crate::util::fixed_clock::pin_midday();
         let root = tempfile::Builder::new()
             .prefix("solmu-demo-")
             .tempdir()
