@@ -3864,6 +3864,20 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 }
             }
             "new-chat" => app.dialog = Some(crate::model::Dialog::NewChat),
+            // New message over network chats with a linked person: the list
+            // alone, then with two chats picked and a message written.
+            "new-message" | "new-message-several" => {
+                linked_sample(app);
+                app.dialog = Some(crate::model::Dialog::NewChat);
+                if part == "new-message-several" {
+                    app.new_message.members = [SAMPLES[0].id, SAMPLES[3].id]
+                        .iter()
+                        .filter_map(|id| app.chats.iter().find(|chat| chat.id == *id))
+                        .map(|chat| crate::ui::flat_groups::member(app, chat))
+                        .collect();
+                    app.new_message.text = "Meet by the entrance at 18:00?".into();
+                }
+            }
             // New group: two people picked and a third being looked for,
             // then the group being named.
             "new-group" | "new-group-name" | "new-group-creating" => {
@@ -11450,6 +11464,8 @@ mod tests {
             "app-lock-settings",
             "app-lock-setup",
             "new-chat",
+            "new-message",
+            "new-message-several",
             "new-group",
             "new-group-name",
             "new-group-creating",
@@ -12522,9 +12538,6 @@ mod tests {
         label: &str,
         role: egui::accesskit::Role,
     ) {
-        if label == "New group" {
-            press_labelled(app, ctx, "Other actions", egui::accesskit::Role::Button);
-        }
         let nodes = accessible_nodes(app, ctx, Vec::new());
         let pos = nodes
             .iter()
@@ -12725,7 +12738,7 @@ mod tests {
         use egui::accesskit::Role;
         let (mut app, ctx) = new_group_dialog();
         let labels = accessible_labels(&mut app, &ctx);
-        for row in ["New message", "Other actions"] {
+        for row in ["New message", "New group", "Add contact"] {
             assert!(labels.iter().any(|label| label == row), "{labels:?}");
         }
         press_labelled(&mut app, &ctx, "New group", Role::Button);
