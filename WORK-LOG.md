@@ -1,3 +1,31 @@
+## 2026-12-07: Linked chat header gets Info and More (PR #698, part of #643)
+
+Owner: "no info button in the ui to open the chat sidebar, only kb shortcut?".
+Sketch A's view group for linked chats. The plain header's Info and More
+moved into `conversation::view_group` (plus `view_group_width`), and both
+headers call it at the right end of their right-to-left row, so the two
+cannot drift: same icons, tooltip with the `info-sidebar` chord, active
+state from `app.info_visible()`, glass on vibrant windows. Linked order,
+left to right: star, Search, Clock (find), Info, More (view); plain: Search,
+Info, More. Info is `Action::ToggleInfoSidebar` on the open member chat,
+whose Contact info already holds the Linked chats section
+(`merged::sidebar`). More is the same `header_menu_items` acting on the
+open chat (as the header star and the chat list row already do), minus
+Select messages (the linked timeline has no message selection) and Clear
+chat (Beeper chats; the chat list withholds it too); the separator before
+Leave/Clear shows only when something follows. Not added: Unlink (no
+Action variant; it stays in Contact info), Rename (renames the member chat,
+not the linked title), Hide and mute, Remind me (not in the plain More
+either). Tests first, `merged::linked_header_view_group_tests`:
+`the_linked_header_info_button_opens_and_closes_the_sidebar_and_shows_it_open`,
+`the_linked_header_more_menu_holds_the_open_chats_actions`,
+`both_headers_end_in_the_same_view_group_after_their_find_group`. Red run on
+504f851 (tests plus a merge of main): job 146927265269 (test, macos-latest),
+only these three failed, on their assertions; quality green. Still open in
+#643: the linked star beside the name (it is still a framed button), avatar
+and subtitle chrome, #651. Not verified on macOS natively; captures are
+Linux Xvfb at 2x. No merge without owner yes.
+
 ## 2026-12-07: Name a chat yourself and find it by other names (PR #692, issue #688)
 
 Owner-approved #688. "Name in Solmu" (own name) and "Also find by" (other
