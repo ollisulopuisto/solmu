@@ -6394,24 +6394,32 @@ mod tests {
         assert!(footer(2) > 0.0, "last 18:41 bubble keeps its clock");
     }
 
-    /// The test app pins its thread's clock to midday, so the first chat's
-    /// newest rows (seconds to minutes old) never straddle a midnight. Run
-    /// unpinned in the first minutes after 00:00 they gained a day separator
-    /// and the narrow search-pane and thread-picker tests failed.
+    /// The sample's newest rows lie on one calendar day whenever the app
+    /// is populated. Just after midnight they used to straddle it (the
+    /// first chat's last rows are 10 s to 24 min old), so the transcript
+    /// gained a day separator and the narrow search-pane and thread-picker
+    /// tests failed for the first two minutes of every UTC day.
     #[test]
-    fn the_test_apps_newest_rows_share_one_day() {
+    fn the_first_chats_rows_share_one_day_just_after_midnight() {
+        // 2026-12-08T00:00:30Z.
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_688_030,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
         let app = app();
-        let days: std::collections::BTreeSet<_> = app.conversations[SAMPLES[0].id]
-            .messages
+        let rows = &app.conversations[SAMPLES[0].id].messages;
+        let newest = rows.iter().map(|row| row.timestamp).max().unwrap();
+        assert!(
+            newest <= crate::util::now(),
+            "no sample row is in the future"
+        );
+        let days: std::collections::BTreeSet<_> = rows
             .iter()
-            .filter(|row| row.timestamp > crate::util::now() - 3600)
+            .filter(|row| row.timestamp > crate::util::now() - 30 * 60)
             .map(|row| crate::util::day_key(row.timestamp))
             .collect();
-        assert_eq!(days.len(), 1, "{days:?}");
-        assert_eq!(
-            crate::util::today(),
-            days.into_iter().next().unwrap().unwrap()
-        );
+        assert_eq!(days.len(), 1, "the newest rows span {days:?}");
     }
 
     #[test]
@@ -7758,8 +7766,6 @@ mod tests {
     }
 
     pub(super) fn app() -> App {
-        // Demo rows are minutes old; keep them on one calendar day.
-        crate::util::fixed_clock::pin_midday();
         let root = tempfile::Builder::new()
             .prefix("solmu-demo-")
             .tempdir()

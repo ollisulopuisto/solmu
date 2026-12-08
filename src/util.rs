@@ -921,24 +921,6 @@ pub mod fixed_clock {
     pub fn set(clock: Clock) -> Guard {
         Guard(CLOCK.with(|slot| slot.borrow_mut().replace(clock)))
     }
-
-    /// Pins the calling thread to noon UTC of today's UTC date, on a 24-hour
-    /// clock, unless a test already fixed its clock. The pin lasts until the
-    /// thread ends, so a sample built relative to now never straddles a
-    /// midnight (a demo row a few minutes old gains a day separator for the
-    /// first minutes after 00:00).
-    pub fn pin_midday() {
-        if get().is_some() {
-            return;
-        }
-        let now = jiff::Timestamp::now().as_second();
-        let noon = now - now.rem_euclid(86_400) + 12 * 3600;
-        std::mem::forget(set(Clock {
-            now: noon,
-            zone: jiff::tz::TimeZone::UTC,
-            twelve_hour: false,
-        }));
-    }
 }
 
 /// Case- and accent-insensitive matching without changing displayed names.
