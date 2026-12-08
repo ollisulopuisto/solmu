@@ -528,6 +528,22 @@ fn sample_files(app: &App) -> (std::path::PathBuf, std::path::PathBuf) {
     (photo, sticker)
 }
 
+/// How long before now the first chat's sample rows reach: its last
+/// activity is 3 minutes ago and its four lines are 7 minutes apart.
+const SAMPLE_SPAN: i64 = 30 * 60;
+
+/// The time the sample counts back from: now, or the last second before
+/// today's local midnight in a day's first [`SAMPLE_SPAN`]. Otherwise the
+/// newest rows, seconds to minutes old, straddle midnight just after it and
+/// the transcript gains a day separator.
+fn sample_now() -> i64 {
+    let now = crate::util::now();
+    match crate::util::day_key(now).and_then(crate::util::day_bounds) {
+        Some((midnight, _)) if now - midnight < SAMPLE_SPAN => midnight - 1,
+        _ => now,
+    }
+}
+
 /// Loads the sample account and opens its first chat.
 pub fn populate(app: &mut App) {
     app.backend.set_offline(true);
@@ -541,7 +557,7 @@ pub fn populate(app: &mut App) {
     app.me_name = Some("Carmine".to_owned());
     app.chats.clear();
     app.conversations.clear();
-    let now = crate::util::now();
+    let now = sample_now();
     let group_members = [
         ("491701111111@s.whatsapp.net", "Jonas"),
         ("491702222222@s.whatsapp.net", "Mira"),
@@ -6406,6 +6422,34 @@ mod tests {
         );
         assert_eq!(footer(1), 0.0);
         assert!(footer(2) > 0.0, "last 18:41 bubble keeps its clock");
+    }
+
+    /// The sample's newest rows lie on one calendar day whenever the app
+    /// is populated. Just after midnight they used to straddle it (the
+    /// first chat's last rows are 10 s to 24 min old), so the transcript
+    /// gained a day separator and the narrow search-pane and thread-picker
+    /// tests failed for the first two minutes of every UTC day.
+    #[test]
+    fn the_first_chats_rows_share_one_day_just_after_midnight() {
+        // 2026-12-08T00:00:30Z.
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_688_030,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        let app = app();
+        let rows = &app.conversations[SAMPLES[0].id].messages;
+        let newest = rows.iter().map(|row| row.timestamp).max().unwrap();
+        assert!(
+            newest <= crate::util::now(),
+            "no sample row is in the future"
+        );
+        let days: std::collections::BTreeSet<_> = rows
+            .iter()
+            .filter(|row| row.timestamp > crate::util::now() - 30 * 60)
+            .map(|row| crate::util::day_key(row.timestamp))
+            .collect();
+        assert_eq!(days.len(), 1, "the newest rows span {days:?}");
     }
 
     #[test]

@@ -54,7 +54,17 @@ Test failures observed on unrelated diffs:
   leg of the unrelated PR #363 (`footer(0)` was 31.5, expected 0.0) while macOS
   passed; the cause is not established, so do not assume it is flaky. If it
   fails on your PR, check whether main fails the same way and report that
-  evidence instead of patching around it.
+  evidence instead of patching around it. Its cause is still unknown: it
+  already fixes its own clock, so the midnight cause below does not explain it.
+- `demo::tour::tests::a_narrow_window_lays_the_search_pane_over_the_chat_and_folds_it_on_a_pick`
+  and `demo::tests::a_picker_from_the_thread_keeps_only_the_thread_menu_open`
+  failed on Ubuntu for #700, #703 and #704 (2026-12-08). Cause: the time of
+  day, not the platform. The demo's newest rows were built 10 s to 24 min
+  before the wall clock, so just after 00:00 UTC they straddled midnight and
+  gained a day separator. Fixed by `sample_now` in `src/demo.rs` (PR #707).
+  Demo fixtures that build rows from `crate::util::now()` outside `populate`
+  can still straddle midnight; a test whose layout depends on the date sets
+  `util::fixed_clock`.
 
 Merge gate: a PR merges only when the required CI checks are green on the
 current head and the owner has said so for that PR (owner's standing rule).
