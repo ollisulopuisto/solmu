@@ -26238,8 +26238,9 @@ mod tests {
         assert_eq!(ring(&ctx), None, "the pointer hides the outline");
     }
 
-    /// Any focus edges the composer's whole rounded field in the accent;
-    /// Tab moves on to the record button's circular ring.
+    /// Focus the app gives the composer leaves its neutral edge; keyboard
+    /// focus edges the whole rounded field in the accent, and Tab moves on
+    /// to the record button's circular ring.
     #[test]
     fn composer_focus_uses_the_whole_field_and_tab_uses_a_circular_record_ring() {
         let mut app = app();
@@ -26253,10 +26254,10 @@ mod tests {
         let pill = ctx
             .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
             .expect("the composer is drawn");
-        assert_eq!(
+        assert_ne!(
             ring(&ctx),
             Some(pill),
-            "a focused composer edges its whole field in the accent, keyboard or not"
+            "focus the app gave draws no accent edge around the field"
         );
         frame_sized(&mut app, &ctx, 780.0, tab());
         frame_sized(&mut app, &ctx, 780.0, Vec::new());
@@ -26440,9 +26441,132 @@ mod tests {
         );
     }
 
-    /// Owner (2026-12-08): a composer focused by the pointer, as a click
-    /// leaves it, is edged in the accent like a field of the New message
-    /// dialog; unfocused it keeps its neutral edge.
+    /// Whether this frame's shapes edge the composer's whole field in the
+    /// accent, one focus-stroke wide.
+    fn composer_edged(
+        app: &App,
+        ctx: &egui::Context,
+        shapes: &[egui::epaint::ClippedShape],
+    ) -> bool {
+        let pill = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
+            .expect("the composer is drawn");
+        let accent = app.palette.accent;
+        shapes.iter().any(|clipped| {
+            matches!(&clipped.shape,
+                egui::Shape::Rect(part)
+                    if part.rect == pill
+                        && part.stroke.color == accent
+                        && part.stroke.width == crate::theme::FOCUS_STROKE_WIDTH)
+        })
+    }
+
+    /// A press and release of the primary button at `pos`.
+    fn primary_click(pos: egui::Pos2) -> Vec<egui::Event> {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    }
+
+    /// Owner (2026-12-08): the accent edge shows only while the user has
+    /// put the composer in focus. Opening a chat focuses it for them, and
+    /// that leaves its neutral edge, also after switching chats.
+    #[test]
+    fn opening_a_chat_leaves_the_composer_its_neutral_edge() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let input = egui::Id::new("composer-text");
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert_eq!(
+            ctx.memory(|memory| memory.focused()),
+            Some(input),
+            "opening the chat focuses the composer"
+        );
+        assert!(
+            !composer_edged(&app, &ctx, &shapes),
+            "the app's own focus leaves the neutral edge"
+        );
+        // The user clicks into the field: accent.
+        let text = ctx.read_response(input).expect("the composer is drawn");
+        frame_sized(&mut app, &ctx, 780.0, primary_click(text.rect.center()));
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert!(
+            composer_edged(&app, &ctx, &shapes),
+            "a click lights the edge"
+        );
+        // Another chat opens with its composer focused by the app: neutral.
+        let other = app
+            .chats
+            .iter()
+            .map(|chat| chat.id.clone())
+            .find(|id| Some(id) != app.open_chat.as_ref())
+            .expect("a second chat");
+        app.apply(crate::model::Action::OpenChat(other), &ctx);
+        render(&mut app, &ctx);
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(input));
+        assert!(
+            !composer_edged(&app, &ctx, &shapes),
+            "a chat opened by the app starts neutral"
+        );
+    }
+
+    /// Typing into the composer the app focused is the user's own focus:
+    /// the edge turns the accent, and goes back to neutral with the focus.
+    #[test]
+    fn typing_in_the_composer_edges_it_in_the_accent() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let input = egui::Id::new("composer-text");
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(input));
+        assert!(
+            !composer_edged(&app, &ctx, &shapes),
+            "neutral before typing"
+        );
+        frame_sized(&mut app, &ctx, 780.0, vec![egui::Event::Text("H".into())]);
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert_eq!(app.composer, "H");
+        assert!(
+            composer_edged(&app, &ctx, &shapes),
+            "typing lights the edge"
+        );
+        ctx.memory_mut(|memory| memory.surrender_focus(input));
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert!(
+            !composer_edged(&app, &ctx, &shapes),
+            "neutral once focus leaves"
+        );
+        // Focus handed back by the app does not bring the accent back.
+        ctx.memory_mut(|memory| memory.request_focus(input));
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert!(
+            !composer_edged(&app, &ctx, &shapes),
+            "the app's focus after the user left stays neutral"
+        );
+    }
+
+    /// Owner (2026-12-08): a composer the user clicks into is edged in the
+    /// accent like a field of the New message dialog; unfocused it keeps
+    /// its neutral edge.
     #[test]
     fn a_clicked_composer_is_edged_in_the_accent() {
         let mut app = app();
@@ -26454,47 +26578,17 @@ mod tests {
         ctx.memory_mut(|memory| memory.surrender_focus(input));
         frame_sized(&mut app, &ctx, 780.0, Vec::new());
         let text = ctx.read_response(input).expect("the composer is drawn");
-        let pos = text.rect.center();
-        frame_sized(
-            &mut app,
-            &ctx,
-            780.0,
-            vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-        );
+        frame_sized(&mut app, &ctx, 780.0, primary_click(text.rect.center()));
         let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
         assert_eq!(ctx.memory(|memory| memory.focused()), Some(input));
-        let pill = ctx
-            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
-            .unwrap();
-        let accent = app.palette.accent;
-        let edged = |shapes: &[egui::epaint::ClippedShape]| {
-            shapes.iter().any(|clipped| {
-                matches!(&clipped.shape,
-                egui::Shape::Rect(part)
-                    if part.rect == pill
-                        && part.stroke.color == accent
-                        && part.stroke.width == crate::theme::FOCUS_STROKE_WIDTH)
-            })
-        };
-        assert!(edged(&shapes), "a focused composer is edged in the accent");
+        assert!(
+            composer_edged(&app, &ctx, &shapes),
+            "a clicked composer is edged in the accent"
+        );
         ctx.memory_mut(|memory| memory.surrender_focus(input));
         let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
         assert!(
-            !edged(&shapes),
+            !composer_edged(&app, &ctx, &shapes),
             "an unfocused composer keeps its neutral edge"
         );
     }
@@ -27937,11 +28031,11 @@ mod tests {
 
     /// The field has a thin neutral border, as Slack's does: one point of
     /// the palette's outline colour (the glass edge on a vibrant window).
-    /// While it has focus, even from the pointer, a one-point accent edge
-    /// lies over it (owner, 2026-12-08), as on the New message dialog's
-    /// fields; nothing else rings it.
+    /// Focused by the app, as on opening a chat, it keeps only that border;
+    /// the accent edge waits for the user's own click, Tab or typing
+    /// (owner, 2026-12-08).
     #[test]
-    fn the_composer_has_a_thin_neutral_border_and_an_accent_edge_while_focused() {
+    fn the_composer_has_a_thin_neutral_border_until_the_user_focuses_it() {
         for state in [ComposerState::Empty, ComposerState::Draft] {
             let (app, ctx, g) = composer_geometry(state, 1180.0);
             assert!(
@@ -27970,12 +28064,10 @@ mod tests {
                     _ => {}
                 }
             }
-            let focus = egui::Stroke::new(crate::theme::FOCUS_STROKE_WIDTH, app.palette.accent);
-            borders.sort_by_key(|stroke| stroke.color == focus.color);
             assert_eq!(
                 borders,
-                vec![expected, focus],
-                "{state:?}: one neutral point under one accent point"
+                vec![expected],
+                "{state:?}: the field's only border is one neutral point"
             );
         }
     }
