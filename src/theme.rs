@@ -1471,6 +1471,13 @@ pub fn keyboard_focus_id() -> egui::Id {
     egui::Id::new("keyboard-focus")
 }
 
+/// The pass (`cumulative_frame_nr`) in which Tab or Shift+Tab was last
+/// pressed, so a field can tell focus the user tabbed to from focus the
+/// app handed it.
+pub fn tab_frame_id() -> egui::Id {
+    egui::Id::new("tab-frame")
+}
+
 /// The visible control may be larger than its text editor, or circular rather
 /// than rectangular. Keep its outline geometry with the current frame only.
 #[derive(Clone, Copy, Debug)]

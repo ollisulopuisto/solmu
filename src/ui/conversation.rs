@@ -2437,7 +2437,9 @@ pub(crate) fn composer_with_capabilities(
             ui.ctx().data_mut(|data| data.insert_temp(composer_tools_id(), tools_row.response.rect));
             });
             });
-            field_focus_ring(ui, id, pill.response.rect);
+            // Keyed by chat: a chat opened with its composer focused by
+            // the app starts neutral, even if focus never left the field.
+            field_focus_ring(ui, id, id.with(&chat.id), pill.response.rect);
             ui.ctx()
                 .data_mut(|data| data.insert_temp(composer_pill_id(), pill.response.rect));
             if (send_key || send_click)
@@ -2614,15 +2616,69 @@ pub(crate) fn text_field<R>(
         composer_pill(palette).inner_margin(margin),
         add,
     );
-    field_focus_ring(ui, id, shown.response.rect);
+    field_focus_ring(ui, id, id, shown.response.rect);
     shown
 }
 
-/// While the field has focus, from the keyboard, the pointer or a
-/// shortcut, its whole edge turns the app's focus colour, so the field
-/// being typed in stands out; `ui::focus_ring` paints it.
-fn field_focus_ring(ui: &egui::Ui, id: egui::Id, rect: egui::Rect) {
-    theme::focus_outline(ui, id, rect, f32::from(COMPOSER_RADIUS));
+/// While the user has the field in focus, its whole edge turns the app's
+/// focus colour, so the field being typed in stands out; `ui::focus_ring`
+/// paints it. Focus the app hands the field, as on opening a chat, keeps
+/// the neutral edge until the user clicks or taps into the field, tabs to
+/// it or types in it; losing focus ends it. `key` scopes that memory: the
+/// composer's is per chat. Kept in egui's frame data, never saved.
+fn field_focus_ring(ui: &egui::Ui, id: egui::Id, key: egui::Id, rect: egui::Rect) {
+    let ctx = ui.ctx();
+    let state = key.with("user-focus");
+    let focused = ctx.memory(|memory| memory.has_focus(id));
+    let before = ctx
+        .data(|data| data.get_temp::<UserFocus>(state))
+        .unwrap_or_default();
+    let user = focused && (before.user || user_focuses(ctx, rect, !before.focused));
+    ctx.data_mut(|data| data.insert_temp(state, UserFocus { focused, user }));
+    if user {
+        theme::focus_outline(ui, id, rect, f32::from(COMPOSER_RADIUS));
+    }
+}
+
+/// A field's focus as last seen, and whether the user gave it.
+#[derive(Clone, Copy, Default)]
+struct UserFocus {
+    focused: bool,
+    user: bool,
+}
+
+/// Whether the user acts on the focused field at `rect` this pass: a press
+/// inside it, an edit, or, as focus arrives (`gained`), Tab just pressed.
+fn user_focuses(ctx: &egui::Context, rect: egui::Rect, gained: bool) -> bool {
+    let frame = ctx.cumulative_frame_nr();
+    // egui moves focus for Tab by the end of the pass that read it, so
+    // the field sees it in that pass or the next.
+    let tabbed = gained
+        && ctx
+            .data(|data| data.get_temp::<u64>(theme::tab_frame_id()))
+            .is_some_and(|tab| frame.saturating_sub(tab) <= 2);
+    tabbed
+        || ctx.input(|input| {
+            let pressed = input.pointer.any_pressed()
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| rect.contains(pos));
+            let edited = input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Text(_)
+                        | egui::Event::Paste(_)
+                        | egui::Event::Ime(egui::ImeEvent::Commit(_))
+                        | egui::Event::Key {
+                            key: Key::Backspace | Key::Delete,
+                            pressed: true,
+                            ..
+                        }
+                )
+            });
+            pressed || edited
+        })
 }
 
 /// The field's inner margin once its edge, which a frame adds to its margin,
