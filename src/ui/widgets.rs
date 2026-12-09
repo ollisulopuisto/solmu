@@ -1456,15 +1456,21 @@ pub fn bubble_shape_with_shadow(
         };
         let outline = top_tail_outline(rect, tail);
         let body = egui::Shape::mesh(fill_outline(&outline, color, 1.0 / pixels_per_point));
-        // Messages draws no drop shadows; a neutral hairline at the seam
-        // still parts the balloons of a run.
+        // Messages draws no drop shadows, so a balloon has no hairline to
+        // mirror; the faint seam cast it always had still shows which
+        // balloon of a run lies on top (a hairline vanished on its greys).
         return match effects.covers_older {
-            Some(older) => egui::Shape::Vec(vec![
+            Some(_) => egui::Shape::Vec(vec![
                 seam_cast(
-                    palette.bubble_shadow(),
+                    egui::epaint::Shadow {
+                        offset: [0, 2],
+                        blur: 6,
+                        spread: 0,
+                        color: Color32::from_black_alpha(if palette.dark { 55 } else { 40 }),
+                    },
                     rect,
-                    older,
-                    0.0,
+                    rect.x_range(),
+                    3.0,
                     CornerRadius::same(BUBBLE_RADIUS),
                 ),
                 body,
