@@ -1,3 +1,31 @@
+## 2026-12-09: A reply inside a thread is named once (PR #716)
+
+Owner: tidy the double naming ("kyllä"). Since #713 the thread view's
+composer (`composer_with_capabilities`, reused by
+`reply_threads::modal_overlay`) draws both the thread's own "Replying in
+this thread" label with its target's summary and the composer's reply
+line, so a reply to one message named it twice. The label block in
+src/ui/conversation.rs now also requires that the composer holds no
+reply line: it is skipped while `reply_to` resolves the same way the
+reply line does (a private reply, or `reply_preview` finds the
+original). Writing into the thread with no picked message keeps the
+label and the default target's summary unchanged; when the reply is
+sent or cancelled (`reply_to` cleared) the label returns. Which thread
+it is stays in the thread header (title from the root, "n / N").
+`reply_line` itself is untouched; no new strings or constants.
+Test first (619bcb5): `ui::reply_threads::tests::a_reply_to_one_message_in_a_thread_shows_it_once_in_the_composer`
+(no label while replying to one message; below the header its text
+appears only in the reply line and its own bubble; label back once
+`reply_to` is cleared). Red run on 619bcb5: jobs 148579681851 (test,
+ubuntu-latest) and 148579681997 (test, macos-latest) failed only that
+test, on its label assertion; quality 148579681761 green. Note for
+agents sharing `/home/user/solmu/target`: cargo treats another
+worktree's build as fresh for yours when your sources are older, so
+`touch` the changed files before building or you test someone else's
+binary. Captures (Linux Xvfb, 2x, demo content):
+https://claude.ai/artifact/Pgagud7LqKMvcK4G9P3REt. No merge without
+owner yes.
+
 ## 2026-12-09: The reply is the composer's top line (PR #713)
 
 Owner-approved sketch B. `reply_strip` (a raised `strip_frame` card with a
