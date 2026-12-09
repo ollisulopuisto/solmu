@@ -27,6 +27,29 @@ assertion; quality 148639312120 green. Captures:
 https://claude.ai/artifact/QhGW86Yd2PGNo5UkKsyPRF. No merge without
 owner yes.
 
+## 2026-12-09: The edit line's X sits over Save edit; the line jumps (PR #717)
+
+Owner's answers to #714 ("yes to all"): while editing, the edit row's X
+is centred over Save edit (the reply row's X stays over Send/mic); the
+grey pencil stays; clicking the edit row jumps to the original like the
+reply row. `top_line` takes `slot`, the width of the last control's hit
+area that the X centres over: `send_slot` (Save edit plus its padding)
+while editing, `TOOL_HIT` for a reply and in the recording composer.
+`TopLine::Edit` now carries the edited message's `id` (when loaded in the
+open chat) with the original; the row is then clickable, like a reply's
+(`jump_within_thread`, else `Action::ScrollTo`), only when the composer's
+chat is the open chat. The edit, its text and focus are kept. Save edit's
+rect is recorded under `save_edit_id()` for tests. No new strings.
+Tests first (fd31e70, `demo::strip_radius_tests`):
+`the_edit_lines_cross_sits_over_save_edit_and_a_replys_over_send`,
+`clicking_the_edit_line_jumps_to_the_original`; changed
+`the_edit_line_is_the_reply_line_with_a_pencil_and_the_original` (compares
+the pencil with the reply arrow and only the cross's row and size, since
+the cross now moves across). Red run on fd31e70: jobs 148628613384 (test,
+ubuntu-latest) and 148628613295 (test, macos-latest) failed only the two
+new tests, on their assertions; quality 148628613297 green. No merge
+without owner yes.
+
 ## 2026-12-09: The reply line comes down the reply's stub (PR #709, refs #636)
 
 First version (12-08, ffc3db3): every source left its right edge, own
