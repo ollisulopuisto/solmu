@@ -1,3 +1,40 @@
+## 2026-12-09: Flat message bubbles, lift only for floating surfaces (PR #712)
+
+Owner decision: bubbles lie flat (as macOS Messages draws them) with a
+WhatsApp-desktop-like hairline; floating surfaces keep their lift.
+`Palette::bubble_shadow` (theme.rs) is now offset [0,1], blur 2, spread 0,
+`lift_shadow()` (alpha at most 50); it was [0,2], blur 6,
+`denser(lift_shadow, 1.04)` (alpha 52). Those old values moved unchanged
+to the new `Palette::raised_shadow`, used by `widgets::raised` (composer,
+reply/edit/voice strips, suggestion lists), the pending attachment tiles
+(`pending_strip`) and the chat list's `highlight_card`; `float_shadow`,
+`modal_shadow` and the "Jump to latest" pill are untouched. Bubbles lose
+the raised top edge (`BubbleEffects::flat_edge` removed); date chips
+(`widgets::chip`) follow bubbles (hairline, no raised edge). The
+sender-coloured shadow (all WhatsApp-skin bubbles, as #683 decided) is
+the same hairline in the sender colour: offset 1, blur 2, sides tucked 1
+(was 3 down, blur 10, tucked 2, tail blur 4), alpha 150 in both themes
+(`SENDER_HAIRLINE_ALPHA`; light was 105, too faint for olive/yellow
+senders as a hairline). Seam: a covering bubble no longer gets a raised
+edge or a neutral soft cast; it casts its own hairline mirrored upward
+(same colour and blur, 1 up), clipped to the older bubble's span
+(`View::covered` is now the older bubble's rect, was `covered_top`), so
+every bubble of a run shows the same line under it. Messages (vibrant):
+balloons stay shadowless; the seam cast is the neutral hairline (was
+black alpha 55/40, blur 6, 2 up). message_info and the typing indicator
+use `bubble_shape`, so they follow.
+Tests first (ba14f8b): `theme::tests::a_bubble_casts_only_a_hairline_and_floating_surfaces_keep_their_lift`,
+`ui::widgets::tests::a_raised_frame_keeps_its_lift_and_a_bubble_lies_flat`,
+`demo::bubble_layer_tests::every_bubble_of_a_run_shows_the_same_hairline`,
+`demo::strip_radius_tests::the_composer_and_its_strip_keep_their_lift`
+(passes on main, guards the composer). Changed on purpose:
+`only_a_covering_bubble_marks_its_seam`, `the_drop_shadow_falls_below_every_bubble`,
+`every_bubble_casts_its_senders_coloured_shadow` (alpha 150),
+`the_newer_bubbles_shadow_falls_on_the_older_one` (reaches 2 pt up, not
+more), `whatsapp_bubbles_are_unchanged` (new fingerprint), and the
+bubble_shadow block moved out of `raised_surfaces_get_a_lit_edge_and_a_denser_shadow`.
+No merge without owner yes.
+
 ## 2026-12-08: Composer lifted in dark themes, accent edge while focused (PR #708)
 
 Owner-approved from a sketch (variants A, B, C). A: new
