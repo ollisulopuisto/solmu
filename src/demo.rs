@@ -26774,6 +26774,104 @@ mod tests {
         );
     }
 
+    /// The separate-send dialog's recipients, by the names its rows show.
+    fn separate_send_recipients(app: &App) -> Vec<String> {
+        app.ghost_ui
+            .compose
+            .as_ref()
+            .expect("the separate-send dialog is open")
+            .members
+            .iter()
+            .map(|member| {
+                let chat = app
+                    .chats
+                    .iter()
+                    .find(|chat| chat.id == member.chat)
+                    .unwrap_or_else(|| panic!("{} is a demo chat", member.chat));
+                app.chat_title(chat)
+            })
+            .collect()
+    }
+
+    /// Owner (2026-12-09, "korjaa"): a recipient row of the separate-send
+    /// dialog lets its chat go with the app's own X icon button, as the
+    /// New message dialog's attachment rows do, not a "✕" text glyph. Its
+    /// name for screen readers says whom it removes.
+    #[test]
+    fn a_separate_send_recipient_is_removed_with_the_x_icon_button() {
+        use egui::accesskit::Role;
+        let mut app = app();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("ghost-compose"));
+        render(&mut app, &ctx);
+        let names = separate_send_recipients(&app);
+        assert_eq!(names.len(), 2, "{names:?}");
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let icons: Vec<egui::Rect> = ctx
+            .data(|data| data.get_temp::<(u64, Vec<egui::Rect>)>(crate::theme::painted_icons_id()))
+            .map(|(_, icons)| icons)
+            .unwrap_or_default();
+        for name in &names {
+            let label = format!("Remove {name}");
+            let pos = nodes
+                .iter()
+                .find(|(found, role, _)| *found == label && *role == Role::Button)
+                .map(|(_, _, pos)| *pos)
+                .unwrap_or_else(|| panic!("no Button {label:?} in {nodes:?}"));
+            assert!(
+                icons.iter().any(|icon| icon.contains(pos)
+                    && (icon.width() - 12.0).abs() < 0.01
+                    && (icon.height() - 12.0).abs() < 0.01),
+                "{label:?} is a 12 pt icon button, as the New message dialog's \
+                 row removers: {pos:?} not in {icons:?}"
+            );
+        }
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        let mut texts = Vec::new();
+        for clipped in &shapes {
+            painted_texts(&clipped.shape, &mut texts);
+        }
+        for glyph in ["✕", "×", "✖"] {
+            assert!(
+                !texts.iter().any(|(text, _)| text == glyph),
+                "no {glyph:?} text glyph as a control: {texts:?}"
+            );
+        }
+    }
+
+    /// Clicking a recipient's X takes that chat, and only it, out of the
+    /// separate send; the count on Send follows.
+    #[test]
+    fn clicking_a_separate_send_recipients_x_removes_only_it() {
+        use egui::accesskit::Role;
+        let mut app = app();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("ghost-compose"));
+        render(&mut app, &ctx);
+        let names = separate_send_recipients(&app);
+        press_labelled(
+            &mut app,
+            &ctx,
+            &format!("Remove {}", names[0]),
+            Role::Button,
+        );
+        render(&mut app, &ctx);
+        assert_eq!(separate_send_recipients(&app), names[1..]);
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        assert!(
+            nodes
+                .iter()
+                .any(|(name, role, _)| name == "Send to 1 chat" && *role == Role::Button),
+            "Send counts the one chat left: {nodes:?}"
+        );
+    }
+
     #[test]
     fn filters_keep_their_columns_and_locked_is_only_shown_when_needed() {
         use crate::ui::rail::{Destination, destination_id};
