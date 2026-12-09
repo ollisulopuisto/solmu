@@ -30502,12 +30502,13 @@ mod strip_radius_tests {
                 .clone();
             let expected =
                 crate::markup::plain(&message.summary_in(app.locale), &app.mention_list(&message));
-            let palette = app.conversation_palette();
             let edit = top_row(
                 &mut app,
                 crate::ui::conversation::edit_strip_id(),
                 "the edit line",
             );
+            // The theme applies once the app is drawn.
+            let palette = app.conversation_palette();
             assert!(
                 same(edit.row, reply.row),
                 "{page}: the edit line {:?} sits where the reply line {:?} does",
