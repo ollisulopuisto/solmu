@@ -24,8 +24,9 @@ unchanged, pixel-identical in the demo capture: balloons stay shadowless
 and keep their seam cast (black alpha 55/40, blur 6, 2 up, tucked 3); a
 neutral hairline there vanished on the dark greys. message_info and the
 typing indicator use `bubble_shape`, so they follow. Red run on ba14f8b:
-job 148203441655 (test, ubuntu-latest) failed only the 7 new/changed
-tests, on their assertions; quality green.
+jobs 148203441655 (test, ubuntu-latest) and 148203441598 (test,
+macos-latest) failed only the 7 new/changed tests, on their assertions;
+quality green. Screenshots: https://claude.ai/artifact/MNcUWPajg4jeVYprwTWirv
 Tests first (ba14f8b): `theme::tests::a_bubble_casts_only_a_hairline_and_floating_surfaces_keep_their_lift`,
 `ui::widgets::tests::a_raised_frame_keeps_its_lift_and_a_bubble_lies_flat`,
 `demo::bubble_layer_tests::every_bubble_of_a_run_shows_the_same_hairline`,
