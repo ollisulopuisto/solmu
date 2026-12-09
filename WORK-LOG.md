@@ -21,6 +21,48 @@ ubuntu-latest) and 148628613295 (test, macos-latest) failed only the two
 new tests, on their assertions; quality 148628613297 green. No merge
 without owner yes.
 
+## 2026-12-09: The reply line comes down the reply's stub (PR #709, refs #636)
+
+First version (12-08, ffc3db3): every source left its right edge, own
+bubbles moved 28 pt left (`SOURCE_RAIL_ROOM`, 54 pt margin) to make a
+right rail, and the reply-end icon hung over the tail's tip. Owner on the
+captures: "line connecting bubbles in a thread should start where the STUB
+starts in the Before image; ie move the line to align with the STUB".
+Now (merged with main 81dc7a0): own bubbles are where main has them (26 pt
+from the right edge; `SOURCE_RAIL_ROOM` and the margin in
+`conversation::bubble` are gone). The reply's chain slot is main's
+(`chain_geometry`: 15 pt inside the corner on the tail's side, over the
+resting stub). The line ends on the icon's top (`reply_tail::CHAIN_ICON_HALF`)
+in that column, and the solid piece under the icon runs straight down onto
+the bubble's top where the stub rises; the old piece along the tail's top
+to its tip is gone. `reply_tail::tail_tip` removed; `geometry` is test-only.
+Router (`route_to_tip`, `exit_left` back): the sketch (out of the source
+and straight down the stub column) when that column lies beyond the
+source's exit edge and is clear; else the rail beside the source down to
+8 pt above the icon, across, and an 8 pt drop down the stub column; else
+the cheapest clear route. Never across a bubble. Consequence of dropping
+the margin: an own source has no room on its right (the icon alone takes
+22 of 26 pt), so its stub, icon and line leave its left edge again, as on
+main (main's `source_dir` and the `own` parameters are back). Owner
+decision pending: keep that, or bring back a margin for a right exit.
+Tests first (b8a6074): new `a_hover_line_comes_down_the_replys_stub_column`,
+`an_own_source_leaves_its_left_edge` (demo), `reply_tail::the_reply_end_icon_hangs_over_the_resting_stub`;
+changed `the_sketch_layout_is_out_down_and_in_with_one_column` (its column
+is the stub column), `hovering_a_sources_stub_draws_the_connector_to_its_reply`
+and `a_connector_to_a_separated_source_crosses_no_other_bubble` (land on the
+stub column; own sources leave left); main's versions back for
+`messages_skin_keeps_its_sender_edge_without_whatsapp_tail_insets` (26 pt),
+`refined_reply_tails_belong_to_each_exact_reply_outside_the_body`,
+`a_line_to_an_unloaded_original_crosses_no_bubble`,
+`sender_bubbles_share_left_edge_with_and_without_reply_chain`. Router tests
+(with the fix, signature change): `the_sketch_route_is_out_and_down_the_stubs_column`,
+`an_own_source_leaves_its_left_edge_for_a_left_reply`,
+`a_stub_column_under_the_source_is_reached_from_the_rail`. Removed with the
+fix: the right-rail and tail-tip tests of the first version.
+Red run on b8a6074: jobs 148455831847 (test, ubuntu-latest) and 148455831763 (test, macos-latest) failed only the 9 new/changed tests, each on its assertion; quality 148455831678 green. Green runs on the fix are in the PR description.
+Captures: https://claude.ai/artifact/6cNpJD82sxC5pzDYfmP12s. No merge
+without owner yes.
+
 ## 2026-12-09: The edit is the composer's top line (PR #714)
 
 Owner decision after #713: the edit-message strip (`edit_strip`, a raised

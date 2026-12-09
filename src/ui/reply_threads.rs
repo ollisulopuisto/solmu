@@ -940,21 +940,24 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
             continue;
         };
         // The line starts beyond the parent-end icon, not at the bubble
-        // edge, on the edge away from the parent's tail; it ends on the tip
-        // of the reply's tail.
-        let (parent_own, reply_own) = (f.own.contains(parent), f.own.contains(child));
+        // edge, on the edge away from the parent's tail. It ends on the top
+        // of the reply's chain icon, which hangs over the reply's resting
+        // stub: the line comes down the stub's column (owner, #709).
+        let parent_own = f.own.contains(parent);
         let mut start = rect(a);
         if parent_own {
             start.l -= super::reply_tail::PARENT_ICON_REACH;
         } else {
             start.r += super::reply_tail::PARENT_ICON_REACH;
         }
-        let tip = super::reply_tail::tail_tip(*b, reply_own);
         let Some(points) = crate::reply_router::route_to_tip(
             start,
             parent_own,
             rect(b),
-            crate::reply_router::Point { x: tip.x, y: tip.y },
+            crate::reply_router::Point {
+                x: chain.center().x,
+                y: chain.center().y - super::reply_tail::CHAIN_ICON_HALF,
+            },
             &obstacles,
             rect(&ui.clip_rect()),
         ) else {
