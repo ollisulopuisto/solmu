@@ -3414,8 +3414,8 @@ struct View<'a> {
     show_timestamp: bool,
     /// Current planned content width from the shared run pre-pass.
     neighbour_width: Option<f32>,
-    /// This row lies over the older bubble of its run above this edge.
-    covered_top: Option<f32>,
+    /// The older bubble of its run, which this row lies over.
+    covered: Option<Rect>,
     footer_right: Option<f32>,
     palette: Palette,
     /// The conversation's painted background colour. An attached reaction
@@ -3901,7 +3901,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         show_timestamp: true,
         footer_right: None,
         neighbour_width: None,
-        covered_top: None,
+        covered: None,
         editing: app.editing.as_deref(),
         edit_preview: app.editing.as_ref().map(|_| app.composer.as_str()),
         palette,
@@ -6625,7 +6625,7 @@ fn bubble(
         })
     });
     let view = &View {
-        covered_top: overlap.map(|rect| rect.bottom()),
+        covered: overlap,
         ..*view
     };
     if overlap.is_some() {
@@ -7817,9 +7817,11 @@ fn stack_pair(view: &View<'_>, previous: &Message, next: &Message) -> bool {
 /// How far the newer bubble of a run lies over the older one.
 const STREAK_OVERLAP: f32 = 3.0;
 /// A text bubble's bottom padding. The newer bubble of a run (3 points) and
-/// the shadow it casts upward (5 more) stay inside it, and 6 points of fill
-/// stay visible under the text, as over the text of the bubble on top.
+/// the hairline it casts upward (2 more) stay inside it, and 6 points of
+/// fill stay visible under the text, as over the text of the bubble on top.
 const STREAK_COVER_INSET: f32 = 9.0;
+/// The opacity of the sender-coloured hairline under a bubble.
+const SENDER_HAIRLINE_ALPHA: u8 = 150;
 
 /// Room around a bubble's contents: none around a picture that stands
 /// without one, Messages' insets in its style, WhatsApp's otherwise.
@@ -8010,7 +8012,8 @@ fn bubble_frame(
     // the older bubble's contents.
     let exposed = |rect: Rect| {
         rect.with_min_y(
-            view.covered_top
+            view.covered
+                .map(|older| older.bottom())
                 .map_or(rect.top(), |top| (top - STREAK_OVERLAP).max(rect.top())),
         )
     };
@@ -8251,12 +8254,10 @@ fn bubble_frame(
             view.sender_hue
                 .unwrap_or_else(|| crate::util::hue(identity)),
         );
-        let sender_shadow = Color32::from_rgba_unmultiplied(
-            color.r(),
-            color.g(),
-            color.b(),
-            if palette.dark { 150 } else { 105 },
-        );
+        // As dense in a light theme as in a dark one: a hairline is thin,
+        // and its colour must still read as the sender's.
+        let sender_shadow =
+            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), SENDER_HAIRLINE_ALPHA);
         let shape = widgets::bubble_shape_with_shadow(
             &palette,
             inner.response.rect,
@@ -8266,9 +8267,7 @@ fn bubble_frame(
             ui.clip_rect().y_range(),
             widgets::BubbleEffects {
                 sender_shadow: Some(sender_shadow),
-                // The coloured shadow is the bubble's edge: no raised rim.
-                flat_edge: true,
-                covers_older: view.covered_top.is_some(),
+                covers_older: view.covered.map(|older| older.x_range()),
                 tail_tip_y: (!own && tail.is_some())
                     .then(|| {
                         ui.ctx()
@@ -8409,7 +8408,8 @@ fn bubble_frame(
     // lies over this one, nothing of it counts.
     let viewport = ui.clip_rect();
     let row_top = view
-        .covered_top
+        .covered
+        .map(|older| older.bottom())
         .map_or(bubble.rect.top(), |top| top.max(bubble.rect.top()));
     let row = Rect::from_x_y_ranges(
         viewport.x_range(),
@@ -10331,7 +10331,7 @@ pub(crate) fn list_menu(
         show_timestamp: true,
         footer_right: None,
         neighbour_width: None,
-        covered_top: None,
+        covered: None,
         palette: app.conversation_palette(),
         chat_background: app.conversation_wallpaper().color,
         locale: app.locale,
@@ -10440,7 +10440,7 @@ pub(crate) fn linked_bubble(
         show_timestamp,
         footer_right: Some(footer_right),
         neighbour_width: run_width,
-        covered_top: None,
+        covered: None,
         palette,
         chat_background: app.conversation_wallpaper().color,
         locale: app.locale,
@@ -13499,7 +13499,8 @@ fn rich_body_full(
         })
         .unwrap_or(rect);
     let selection_rect = selection_rect.with_min_y(
-        view.covered_top
+        view.covered
+            .map(|older| older.bottom())
             .unwrap_or(selection_rect.top())
             .max(selection_rect.top()),
     );
@@ -20816,7 +20817,7 @@ mod tests {
             show_timestamp: true,
             footer_right: None,
             neighbour_width: None,
-            covered_top: None,
+            covered: None,
             saved: None,
             hidden: None,
             preview_worker,
@@ -22052,10 +22053,11 @@ fn pending_strip(app: &mut App, ui: &mut egui::Ui) {
             };
             let (rect, response) = ui.allocate_exact_size(Vec2::splat(tile), sense);
             if ui.is_rect_visible(rect) {
-                // Lifted off the chat like a bubble, with a bubble's corners.
+                // Lifted off the chat as the composer is, with a bubble's
+                // corners.
                 let radius = CornerRadius::same(widgets::BUBBLE_RADIUS);
                 ui.painter()
-                    .add(palette.bubble_shadow().as_shape(rect, radius));
+                    .add(palette.raised_shadow().as_shape(rect, radius));
                 ui.painter().rect_filled(
                     rect.translate(vec2(0.0, -theme::RAISED_EDGE)),
                     radius,
