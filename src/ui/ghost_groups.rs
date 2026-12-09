@@ -6,7 +6,7 @@ use crate::{
     ghost_groups::{Member, Refusal},
     i18n::{gettext, ngettext},
     model::Action,
-    theme,
+    theme::{self, Icon},
 };
 
 #[derive(Default)]
@@ -216,7 +216,18 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
                         } else {
                             format!("{title} ({})", gettext(app.locale, "cannot send"))
                         });
-                        if ui.small_button("✕").clicked() {
+                        // The app's X, as the New message dialog's rows.
+                        let label = gettext(app.locale, "Remove {name}").replace("{name}", title);
+                        if theme::icon_button(
+                            ui,
+                            Icon::X,
+                            12.0,
+                            palette.secondary,
+                            palette.text,
+                            &label,
+                        )
+                        .clicked()
+                        {
                             remove = Some(index);
                         }
                     });

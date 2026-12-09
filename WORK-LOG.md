@@ -1,3 +1,22 @@
+## 2026-12-09: Separate send removes a recipient with the X icon (PR #715)
+
+Owner: "korjaa". The separate-send dialog's recipient rows
+(src/ui/ghost_groups.rs) removed a chat with `ui.small_button("✕")`, a
+text glyph in a button frame. Now `theme::icon_button(ui, Icon::X, 12.0,
+palette.secondary, palette.text, "Remove {name}")`, as the New message
+dialog's attachment rows (`new_message.rs`, 12 pt) and its recipient
+chips' X; "Remove {name}" (gettext, existing msgid) is the tooltip and the
+accessible name. Behaviour unchanged: a click removes that recipient.
+Tests first (ef49df3): `a_separate_send_recipient_is_removed_with_the_x_icon_button`,
+`clicking_a_separate_send_recipients_x_removes_only_it`. Red on ef49df3,
+only those two on their own assertions: PR run jobs 148565581530 (test,
+ubuntu-latest) and 148565582706 (test, macos-latest), dispatch run jobs
+148565414359 and 148565414309; quality 148565581613 green. Other text
+glyphs still used as controls (not changed here):
+src/ui/reply_threads.rs:605 (`small_button("×")`, dismisses the jump-back chip). Captures:
+https://claude.ai/artifact/RBbvQoyg4fvNKgLiuVRJY8. No merge without
+owner yes.
+
 ## 2026-12-09: The reply is the composer's top line (PR #713)
 
 Owner-approved sketch B. `reply_strip` (a raised `strip_frame` card with a
