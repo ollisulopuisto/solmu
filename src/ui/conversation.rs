@@ -9441,23 +9441,20 @@ fn quote_chip(
         super::reply_tail::paint(ui.painter(), body, message.from_me, ink);
     }
     if quoted.is_some() {
-        // The solid piece joining the chain icon to the bubble. It is kept
-        // for `reply_threads::finish`, which paints it (with the icon) at the
-        // end of a line drawn from the parent's side too.
+        // The solid piece joining the chain icon to the bubble: straight
+        // down from the icon onto the top edge, where the resting stub
+        // rises, so a line drawn down the stub's column runs on through the
+        // icon into the bubble (owner, #709). It is kept for
+        // `reply_threads::finish`, which paints it (with the icon) at the end
+        // of a line drawn from the parent's side too.
         let lines: Vec<[egui::Pos2; 2]> = if album_tail {
             vec![super::reply_tail::album_connector(body, message.from_me)]
         } else {
-            let tail = super::reply_tail::geometry(body, message.from_me);
             let x = rect.center().x;
-            let tip = if message.from_me {
-                tail.right()
-            } else {
-                tail.left()
-            };
-            vec![
-                [egui::pos2(x, rect.bottom()), egui::pos2(x, tail.top())],
-                [egui::pos2(x, tail.top()), egui::pos2(tip, tail.top())],
-            ]
+            vec![[
+                egui::pos2(x, rect.center().y + super::reply_tail::CHAIN_ICON_HALF),
+                egui::pos2(x, body.top()),
+            ]]
         };
         if response.hovered() || focused {
             for line in &lines {
