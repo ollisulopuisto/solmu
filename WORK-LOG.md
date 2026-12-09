@@ -40,6 +40,56 @@ Red run on b8a6074: jobs 148455831847 (test, ubuntu-latest) and 148455831763 (te
 Captures: https://claude.ai/artifact/6cNpJD82sxC5pzDYfmP12s. No merge
 without owner yes.
 
+## 2026-12-09: The reply is the composer's top line (PR #713)
+
+Owner-approved sketch B. `reply_strip` (a raised `strip_frame` card with a
+3 pt accent bar, "Replying to {who}" via `format!` and the summary on a
+second row) is replaced by `reply_line` (src/ui/conversation.rs), drawn
+inside the composer pill as its first row, on its fill, in the normal and
+the voice-recording composer: `Icon::Reply` in secondary, the sender's
+name semibold 12.5 in `palette.sender(hue(sender))` ("You", via gettext,
+in the accent), then the summary (`markup::plain`, mentions resolved) in
+secondary, both `widgets::line` one row with an ellipsis; the X
+(`theme::icon_button`, gettext "Cancel reply (Esc)") centred over the
+Send/mic hit area; a hairline in `composer_pill(..).stroke` (the
+composer's own edge colour) under the row, from the text inset to the
+same inset on the right. The arrow starts at the typed text's inset. The
+"Original group message unavailable" case is the same row without a name.
+Clicking the row (not the X) jumps to the original (`jump_within_thread`,
+else `Action::ScrollTo`), same-chat replies only; a private reply's group
+original is not jumped to (it would leave the DM and its reply). Tooltip
+and accessible label: gettext "Replying to {name}: {message}". Composer
+metrics moved to `composer_line` / `composer_insets` (unchanged values).
+`reply_strip_id()` records the row's rect. `strip_frame` stays for the
+edit and unsent-voice strips (unchanged). The replied-to bubble wears the
+keyboard-focus look: `View::replying` (`replying_in`: same-chat reply, not
+while editing) makes `bubble_frame` paint `theme::paint_focus_ring` (new,
+now also used by `ui::focus_ring`) over the rect and radius the bubble
+registers with `focus_outline` (that call's literal 10.0 is now
+`BUBBLE_RADIUS`, same value), 1 pt `FOCUS_STROKE_WIDTH`, accent; focus
+stays in the composer. Thread view follows (it reuses `composer`), its
+"Replying in this thread" label unchanged. New demo pages `reply-group`
+and `reply-in-thread` (after `refined-thread,quick-look-reply`).
+Tests first (6ed2ee6): `the_reply_line_sits_in_the_composer_above_the_text`
+(replaces `the_reply_strip_sits_close_above_the_composer`),
+`the_reply_is_a_line_in_the_composer_not_a_card`,
+`the_reply_line_names_the_sender_then_the_message_on_one_row`,
+`clicking_the_reply_line_jumps_to_the_original`,
+`the_replied_message_wears_the_focus_outline_while_the_composer_keeps_focus`;
+changed: `the_composer_is_lifted_above_the_bubbles_in_a_dark_theme` (the
+line lies in the composer instead of a strip filled like it),
+`the_composer_and_its_strip_keep_their_lift` -> `the_composer_keeps_its_lift`
+(no strip to lift); removed `the_reply_strip_is_as_round_as_the_composer`
+(no card). With the fix two of my own new assertions were corrected: the
+one-line check compares with the composer's height (an empty field's text
+rect is 0 high) and the no-card check treats the composer's lit top edge
+(1 pt above its frame) as the composer. Red run on 6ed2ee6: jobs
+148424401336 (test, ubuntu-latest) and 148424401440 (test,
+macos-latest) failed only those six, on their assertions; quality
+148424401339 green. Screenshots:
+https://claude.ai/artifact/92yCFkEnbY5Hjmhb5SpjWm. Open: the edit strip
+is still a card. No merge without owner yes.
+
 ## 2026-12-09: Separate-send dialog writes and sends as the composer (PR #711)
 
 Owner: "we'll think about the reply chip separately, but otherwise

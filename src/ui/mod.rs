@@ -564,14 +564,12 @@ fn focus_ring(app: &App, ctx: &egui::Context) {
     if custom.is_some() || !ctx.text_edit_focused() {
         // Paint in the control's own layer. A global Tooltip layer would put
         // focus above dialogs, menus, and even toast notifications.
-        ctx.layer_painter(response.layer_id)
-            .with_clip_rect(clip)
-            .rect_stroke(
-                ring,
-                radius,
-                Stroke::new(theme::FOCUS_STROKE_WIDTH, color),
-                egui::StrokeKind::Inside,
-            );
+        theme::paint_focus_ring(
+            &ctx.layer_painter(response.layer_id).with_clip_rect(clip),
+            ring,
+            radius,
+            color,
+        );
     }
     ctx.data_mut(|data| data.insert_temp(focus_ring_id(), ring));
     ctx.data_mut(|data| data.insert_temp(focus_ring_id().with("layer"), response.layer_id));

@@ -1717,42 +1717,18 @@ pub(crate) fn composer_with_capabilities(
             if !app.draft_states.get(&draft_key).is_some_and(|s| s.shelf_open) {
                 draft_controls(app, ui, &draft_key);
             }
+            // A reply is the composer's own top row, drawn inside it below;
+            // an edit keeps its strip above.
+            let mut reply = None;
             if app.editing.is_some() {
                 edit_strip(app, ui);
             } else if let Some(reply_id) = app.reply_to.clone() {
-                let quoted = app.reply_preview(&reply_id, &chat.id).cloned();
-                match quoted {
-                    Some(quoted) => reply_strip(app, ui, &quoted),
-                    None if reply_id.chat.is_some() => {
-                        // Losing the source page must never silently turn a
-                        // private reply into an unquoted send. The worker
-                        // resolves the original from the archive on Send.
-                        let palette = app.conversation_palette();
-                        let strip = widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
-                            ui.set_width(ui.available_width().max(0.0));
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.set_max_width((ui.available_width() - 40.0).max(0.0));
-                                    widgets::rich_text(
-                                        ui,
-                                        &crate::i18n::gettext(app.locale, "Original group message unavailable"),
-                                        theme::regular(12.5),
-                                        palette.secondary,
-                                    );
-                                });
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if theme::icon_button(
-                                        ui, Icon::X, 16.0, palette.secondary, palette.text,
-                                        "Cancel reply (Esc)",
-                                    ).clicked() {
-                                        app.actions.push(Action::CancelReply);
-                                    }
-                                });
-                            });
-                        });
-                        ui.ctx().data_mut(|data| data.insert_temp(reply_strip_id(), strip.response.rect));
-                        strip_gap(ui);
-                    }
+                match app.reply_preview(&reply_id, &chat.id).cloned() {
+                    Some(quoted) => reply = Some(ReplyLine::Quote(Box::new(quoted))),
+                    // Losing the source page must never silently turn a
+                    // private reply into an unquoted send. The worker
+                    // resolves the original from the archive on Send.
+                    None if reply_id.chat.is_some() => reply = Some(ReplyLine::Unavailable),
                     None => app.reply_to = None,
                 }
             }
@@ -1786,8 +1762,15 @@ pub(crate) fn composer_with_capabilities(
                 pending_strip(app, ui);
             }
             if app.recording.is_some() {
+                let (_, line) = composer_line(ui, &palette);
                 widgets::raised(ui, &palette, composer_pill(&palette), |ui| {
-                    recording_strip(app, ui, send_extras.as_mut())
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        if let Some(reply) = &reply {
+                            reply_line(app, ui, chat, reply, line);
+                        }
+                        recording_strip(app, ui, send_extras.as_mut())
+                    })
                 });
                 return;
             }
@@ -1890,28 +1873,14 @@ pub(crate) fn composer_with_capabilities(
                 }
             }
             let mut send_click = false;
-            let line_height = ui
-                .painter()
-                .layout_no_wrap("x".to_owned(), theme::regular(BODY_SIZE), palette.text)
-                .size()
-                .y;
             // Every control sits in a band as tall as a one-line field at the
             // bottom of the row, centred on it. The field grows to six lines
             // above that band, so the buttons stay beside its last line.
-            // A one-line field, like the composer before the rounded field:
-            // the text line with padding, the send button as tall as that.
-            let line = (line_height + COMPOSER_PADDING)
-                .round()
-                .max(COMPOSER_CONTROL);
+            let (line_height, line) = composer_line(ui, &palette);
             // The space between text buttons (Cancel and Save edit), which the
             // tool row's icons do not use.
             let button_gap = ui.spacing().item_spacing.x;
-            // Every tool sits centred in the row, so in the field's rounded
-            // ends an icon's centre is as far from the side as from the
-            // bottom. The row keeps that room before its first hit area and
-            // after its last, and the text starts where the first icon does.
-            let tool_lead = ((line - TOOL_HIT) / 2.0).max(0.0);
-            let text_inset = tool_lead + theme::ICON_BUTTON_PAD / 2.0;
+            let (tool_lead, text_inset) = composer_insets(line);
             // The send circle is smaller than the row by a gap on each side,
             // so it never touches the field's border, even grown on hover.
             // Save edit is as wide as its label.
@@ -1990,6 +1959,9 @@ pub(crate) fn composer_with_capabilities(
             let pill = widgets::raised(ui, &palette, composer_pill(&palette), |ui| {
             ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            if let Some(reply) = &reply {
+                reply_line(app, ui, chat, reply, line);
+            }
             // The field takes the pill's whole width on its own row.
             ui.allocate_ui_with_layout(
                 vec2(ui.available_width(), row_height),
@@ -2572,6 +2544,31 @@ fn ink_middle(ui: &egui::Ui, line_height: f32) -> f32 {
     widgets::ink_middle(&galley).unwrap_or(line_height / 2.0)
 }
 
+/// The height of one line of composer text, and of a one-line composer
+/// row: like the composer before the rounded field, the text line with
+/// padding, the send button as tall as that.
+fn composer_line(ui: &egui::Ui, palette: &Palette) -> (f32, f32) {
+    let line_height = ui
+        .painter()
+        .layout_no_wrap("x".to_owned(), theme::regular(BODY_SIZE), palette.text)
+        .size()
+        .y;
+    let line = (line_height + COMPOSER_PADDING)
+        .round()
+        .max(COMPOSER_CONTROL);
+    (line_height, line)
+}
+
+/// The room before the composer's first hit area and after its last, and
+/// where its text starts, in a row `line` tall. Every tool sits centred in
+/// the row, so in the field's rounded ends an icon's centre is as far from
+/// the side as from the bottom, and the text starts where the first icon
+/// does.
+fn composer_insets(line: f32) -> (f32, f32) {
+    let tool_lead = ((line - TOOL_HIT) / 2.0).max(0.0);
+    (tool_lead, tool_lead + theme::ICON_BUTTON_PAD / 2.0)
+}
+
 /// Lays out a control centred in the composer's last-line band, however
 /// tall the draft has grown, so every control shares one vertical centre.
 fn last_line<R>(ui: &mut egui::Ui, line: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -2776,12 +2773,13 @@ fn strip_gap(ui: &mut egui::Ui) {
 /// lists: the composer's own, so they read as one stack with it.
 const STRIP_RADIUS: u8 = COMPOSER_RADIUS;
 
-/// The frame of a strip above the composer (reply, edit, unsent voice).
+/// The frame of a strip above the composer (edit, unsent voice); a reply
+/// is a line inside the composer instead (`reply_line`).
 /// It takes the composer's colour, which in the light theme is white on the
 /// chat rather than the grey interface surface, so the two read as one
 /// stack.
-/// Its content starts 14 points in, so a reply's accent bar lines up with
-/// the composer's plus below it.
+/// Its content starts 14 points in, so it lines up with the composer's
+/// first tool below it.
 fn strip_frame(palette: &Palette) -> Frame {
     Frame::new()
         .fill(palette.composer_fill())
@@ -3344,49 +3342,166 @@ fn edit_strip(app: &mut App, ui: &mut egui::Ui) {
     strip_gap(ui);
 }
 
-fn reply_strip(app: &mut App, ui: &mut egui::Ui, quoted: &Message) {
+/// A reply waiting in the composer.
+enum ReplyLine {
+    /// The message being replied to.
+    Quote(Box<Message>),
+    /// A private reply whose original group message is not loaded.
+    Unavailable,
+}
+
+/// Size of the reply line's arrow and of its cancel cross.
+const REPLY_ICON: f32 = 16.0;
+/// Size of the reply line's text, as the strip it replaced had.
+const REPLY_TEXT: f32 = 12.5;
+
+/// The composer's top row while replying (owner's sketch B, 2026-12-09): a
+/// reply arrow, the quoted sender's name in the colour it has in bubbles
+/// ("You" in the accent), then the start of the message in secondary text
+/// on the same line, cut to fit, and the cancel cross centred over Send.
+/// A hairline in the composer's own edge colour separates it from the
+/// text. It lies on the composer's fill: no card, shadow or accent bar of
+/// its own. Clicking it jumps to the original. `line` is the height of a
+/// one-line composer row, which sets the insets it shares with the field.
+fn reply_line(app: &mut App, ui: &mut egui::Ui, chat: &Chat, reply: &ReplyLine, line: f32) {
     let palette = app.conversation_palette();
-    let who = if quoted.from_me {
-        "You".to_owned()
-    } else {
-        app.display_name_or(&quoted.sender, quoted.sender_name.as_deref())
-    };
-    let summary = markup::plain(&quoted.summary_in(app.locale), &app.mention_list(quoted));
-    let strip = widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
-        ui.set_width(ui.available_width().max(0.0));
-        ui.horizontal(|ui| {
-            let (bar, _) = ui.allocate_exact_size(vec2(3.0, 34.0), Sense::hover());
-            ui.painter().rect_filled(bar, 2.0, palette.accent);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.set_max_width((ui.available_width() - 40.0).max(0.0));
-                widgets::rich_text(
-                    ui,
-                    &format!("Replying to {who}"),
-                    theme::semibold(12.5),
+    let (tool_lead, text_inset) = composer_insets(line);
+    let hit = REPLY_ICON + theme::ICON_BUTTON_PAD;
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), tool_lead + hit), Sense::hover());
+    // As far below the composer's top as its tools are above its bottom.
+    let middle = rect.top() + tool_lead + hit / 2.0;
+    // The cross sits over Send, or the mic, centred in its hit area.
+    let cross = Rect::from_center_size(
+        pos2(rect.right() - tool_lead - TOOL_HIT / 2.0, middle),
+        Vec2::splat(hit),
+    );
+    let gap = ui.spacing().item_spacing.x;
+    // The arrow starts where the typed text does.
+    let side = text_inset.round();
+    let (who, summary, jump) = match reply {
+        ReplyLine::Quote(quoted) => {
+            let who = if quoted.from_me {
+                (
+                    crate::i18n::gettext(app.locale, "You").into_owned(),
                     palette.accent,
-                );
-                widgets::rich_text(ui, &summary, theme::regular(12.5), palette.secondary);
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::icon_button(
-                    ui,
-                    Icon::X,
-                    16.0,
-                    palette.secondary,
-                    palette.text,
-                    "Cancel reply (Esc)",
                 )
-                .clicked()
-                {
-                    app.actions.push(Action::CancelReply);
-                }
-            });
-        });
+            } else {
+                (
+                    app.display_name_or(&quoted.sender, quoted.sender_name.as_deref()),
+                    palette.sender(crate::util::hue(&quoted.sender)),
+                )
+            };
+            let summary = markup::plain(&quoted.summary_in(app.locale), &app.mention_list(quoted));
+            // A private reply's original lives in another chat; leaving
+            // this one would leave the reply too.
+            let here = app
+                .reply_to
+                .as_ref()
+                .is_some_and(|target| target.chat.as_deref().is_none_or(|from| from == chat.id));
+            (Some(who), summary, here.then(|| quoted.id.clone()))
+        }
+        ReplyLine::Unavailable => (
+            None,
+            crate::i18n::gettext(app.locale, "Original group message unavailable").into_owned(),
+            None,
+        ),
+    };
+    let content = Rect::from_x_y_ranges(
+        rect.left() + side..=(cross.left() - gap).max(rect.left() + side),
+        cross.y_range(),
+    );
+    let label = match &who {
+        Some((who, _)) => crate::i18n::gettext(app.locale, "Replying to {name}: {message}")
+            .replace("{name}", who)
+            .replace("{message}", &summary),
+        None => summary.clone(),
+    };
+    let response = ui.interact(
+        content,
+        reply_strip_id().with("jump"),
+        if jump.is_some() {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            if jump.is_some() {
+                egui::WidgetType::Button
+            } else {
+                egui::WidgetType::Label
+            },
+            ui.is_enabled(),
+            &label,
+        )
     });
+    let response = response.on_hover_text(&label);
+    if let Some(id) = jump {
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.clicked() {
+            let target = crate::reply_graph::Key {
+                chat: chat.id.clone(),
+                id: id.clone(),
+            };
+            // Inside an open thread that shows it, the thread scrolls.
+            if !super::reply_threads::jump_within_thread(ui.ctx(), &target) {
+                app.actions.push(Action::ScrollTo(id));
+            }
+        }
+    }
+    if ui.is_rect_visible(rect) {
+        let arrow = Rect::from_min_size(
+            pos2(content.left(), middle - REPLY_ICON / 2.0),
+            Vec2::splat(REPLY_ICON),
+        );
+        theme::paint_icon(ui, Icon::Reply, arrow, REPLY_ICON, palette.secondary);
+        let mut x = arrow.right() + gap;
+        if let Some((who, ink)) = &who {
+            let name = widgets::line(
+                ui,
+                who,
+                theme::semibold(REPLY_TEXT),
+                *ink,
+                (content.right() - x).max(0.0),
+                1,
+            );
+            name.paint(ui, pos2(x, middle - name.size().y / 2.0), *ink);
+            x += name.size().x + gap;
+        }
+        let text = widgets::line(
+            ui,
+            &summary,
+            theme::regular(REPLY_TEXT),
+            palette.secondary,
+            (content.right() - x).max(0.0),
+            1,
+        );
+        if x < content.right() {
+            text.paint(ui, pos2(x, middle - text.size().y / 2.0), palette.secondary);
+        }
+        ui.painter().hline(
+            rect.left() + side..=rect.right() - side,
+            rect.bottom(),
+            composer_pill(&palette).stroke,
+        );
+    }
+    let cancel = ui.put(cross, |ui: &mut egui::Ui| {
+        theme::icon_button(
+            ui,
+            Icon::X,
+            REPLY_ICON,
+            palette.secondary,
+            palette.text,
+            &crate::i18n::gettext(app.locale, "Cancel reply (Esc)"),
+        )
+    });
+    if cancel.clicked() {
+        app.actions.push(Action::CancelReply);
+    }
     ui.ctx()
-        .data_mut(|data| data.insert_temp(reply_strip_id(), strip.response.rect));
-    strip_gap(ui);
+        .data_mut(|data| data.insert_temp(reply_strip_id(), rect));
 }
 
 /// Where the emoji or @mention suggestion list was drawn, for layout tests.
@@ -3394,7 +3509,17 @@ pub(crate) fn suggestion_list_id() -> egui::Id {
     egui::Id::new("suggestion-list")
 }
 
-/// Where the reply strip was drawn, for layout tests.
+/// The message in `chat` the open composer is replying to, shown in the
+/// composer's reply line; none while a message is edited, which hides it.
+fn replying_in<'a>(app: &'a App, chat: &str) -> Option<&'a str> {
+    app.reply_to
+        .as_ref()
+        .filter(|_| app.editing.is_none() && app.open_chat.as_deref() == Some(chat))
+        .filter(|target| target.chat.as_deref().is_none_or(|from| from == chat))
+        .map(|target| target.id.as_str())
+}
+
+/// Where the reply line was drawn in the composer, for layout tests.
 pub(crate) fn reply_strip_id() -> egui::Id {
     egui::Id::new("reply-strip")
 }
@@ -3446,6 +3571,9 @@ struct View<'a> {
     /// The message the composer is editing: its bubble keeps an accent
     /// outline, so what is being edited is unambiguous.
     editing: Option<&'a str>,
+    /// The message the composer is replying to: its bubble wears the
+    /// keyboard-focus outline while focus stays in the composer.
+    replying: Option<&'a str>,
     /// Local-only composer Markdown. Never written into stored messages.
     edit_preview: Option<&'a str>,
     /// Active pins of this chat, for the notices in the transcript.
@@ -3903,6 +4031,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         neighbour_width: None,
         covered: None,
         editing: app.editing.as_deref(),
+        replying: replying_in(app, &chat.id),
         edit_preview: app.editing.as_ref().map(|_| app.composer.as_str()),
         palette,
         chat_background: app.conversation_wallpaper().color,
@@ -8296,6 +8425,17 @@ fn bubble_frame(
     }
     ui.ctx()
         .data_mut(|data| data.insert_temp(bubble_id.with("being-edited"), being_edited));
+    // The message being replied to looks keyboard-focused, with the same
+    // ring the focused bubble gets (`focus_outline` below), while focus
+    // itself stays in the composer.
+    if view.replying == Some(message.id.as_str()) && ui.is_rect_visible(inner.response.rect) {
+        theme::paint_focus_ring(
+            ui.painter(),
+            inner.response.rect,
+            f32::from(widgets::BUBBLE_RADIUS),
+            outside_palette.accent,
+        );
+    }
     let mut painted = inner.response.rect;
     match tail {
         Some(widgets::Side::Left) => painted.min.x -= widgets::TAIL_WIDTH,
@@ -8369,7 +8509,12 @@ fn bubble_frame(
         return bubble;
     }
     theme::reveal_focus(&bubble);
-    theme::focus_outline(ui, bubble.id, inner.response.rect, 10.0);
+    theme::focus_outline(
+        ui,
+        bubble.id,
+        inner.response.rect,
+        f32::from(widgets::BUBBLE_RADIUS),
+    );
     if ui.ctx().data(|data| {
         data.get_temp::<bool>(theme::keyboard_focus_id())
             .unwrap_or(false)
@@ -10322,6 +10467,7 @@ pub(crate) fn list_menu(
         pending_media: None,
         link_menu_owner: None,
         editing: None,
+        replying: None,
         edit_preview: None,
         sender_hue: None,
         hide_grouped_status: false,
@@ -10431,6 +10577,7 @@ pub(crate) fn linked_bubble(
             .editing
             .as_deref()
             .filter(|_| app.open_chat.as_deref() == Some(chat.id.as_str())),
+        replying: replying_in(app, &chat.id),
         edit_preview: app.editing.as_ref().map(|_| app.composer.as_str()),
         sender_hue: None,
         hide_grouped_status: false,
@@ -20808,6 +20955,7 @@ mod tests {
             pending_media: None,
             link_menu_owner: None,
             editing: None,
+            replying: None,
             edit_preview: None,
             sender_hue: None,
             hide_grouped_status: false,
