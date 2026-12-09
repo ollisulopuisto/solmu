@@ -1504,6 +1504,18 @@ pub struct FocusOutline {
     pub fill: Color32,
 }
 
+/// Paints the keyboard-focus ring, as `ui::focus_ring` draws it around the
+/// focused control. A bubble being replied to borrows the same look while
+/// focus stays in the composer.
+pub fn paint_focus_ring(painter: &egui::Painter, rect: egui::Rect, radius: f32, color: Color32) {
+    painter.rect_stroke(
+        rect,
+        radius,
+        egui::Stroke::new(FOCUS_STROKE_WIDTH, color),
+        egui::StrokeKind::Inside,
+    );
+}
+
 pub fn focus_outline(ui: &egui::Ui, id: egui::Id, rect: egui::Rect, radius: f32) {
     focus_outline_on_fill(ui, id, rect, radius, Color32::TRANSPARENT);
 }

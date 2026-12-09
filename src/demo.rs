@@ -27263,9 +27263,10 @@ mod tests {
             "the reply line {line:?} spans the composer {pill:?}"
         );
         assert!(
-            line.height() < 2.0 * 12.5,
-            "the reply is one line, {} high",
-            line.height()
+            line.height() < pill.height() / 2.0,
+            "the reply is one line, {} high, in a composer {} high",
+            line.height(),
+            pill.height()
         );
     }
 
@@ -29954,8 +29955,9 @@ mod strip_radius_tests {
                 "the reply line",
             );
             let shadow = pill.translate(egui::vec2(0.0, 2.0));
+            // The composer's lit top edge lies a point above its frame.
             let same = |a: egui::Rect, b: egui::Rect| {
-                (a.min - b.min).length() < 0.5 && (a.max - b.max).length() < 0.5
+                (a.min - b.min).length() < 1.5 && (a.max - b.max).length() < 1.5
             };
             let own: Vec<_> = rects
                 .iter()
