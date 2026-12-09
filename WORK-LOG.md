@@ -47,6 +47,40 @@ assertions; quality green. Screenshots:
 https://claude.ai/artifact/92yCFkEnbY5Hjmhb5SpjWm. Open: the edit strip
 is still a card. No merge without owner yes.
 
+## 2026-12-09: Separate-send dialog writes and sends as the composer (PR #711)
+
+Owner: "we'll think about the reply chip separately, but otherwise
+implement the composer changes as discussed" (after #708). Audit of every
+surface that writes or sends a message against #708's fill, user-focus
+edge and accent Send: the main composer, its edit mode (same field;
+Save edit stays a labelled accent button), the recorder (composer pill,
+accent Send circle, no field), the Send caret menu, the drafts shelf and
+the strips (`strip_frame`), the thread view and the linked-person
+composer (both `composer_with_capabilities`) and the New message dialog
+(`text_field`, accent "Send to N chats" pill) already follow it. The
+media send preview has no field of its own; its caption is the composer.
+The reply strip/chip is left exactly as on main (owner redesigning it).
+Polls, the location dialog and settings/search fields are forms, not
+message writing, and are out of scope. One surface did not follow: the
+dialog that messages chats picked in the chat list separately
+(`ui::ghost_groups::dialogs`, "Message N chats separately…" and a saved
+audience's "Message…"). Its message and audience-name fields now use
+`conversation::text_field` (composer fill and neutral edge, accent edge
+only for the user's own focus; before, egui's own stroke showed for any
+focus), and "Send to N chats" is `theme::pill_button` in the accent, as
+the New message dialog's, with Cancel the plain pill beside it. The
+count stays in the label, so no bare circle here. No new colours; shadow
+code untouched. New demo page `ghost-compose` opens the dialog.
+Tests first (`demo::tests`): `the_separate_send_dialog_writes_in_the_composers_field`,
+`a_clicked_separate_send_field_is_edged_in_the_accent`,
+`the_separate_send_dialog_sends_with_an_accent_button`. Red run on
+a8ca95b: jobs 148196705632 (test, ubuntu-latest) and 148196705589 (test,
+macos-latest) failed only those three, each on its own assertion;
+quality 148196705590 green. With the fix the fill test renders a few more
+frames first, so the dialog's fade-in is over before colours are compared.
+Captures: https://claude.ai/artifact/DD8XXc9awf8qw395myuHip. No merge
+without owner yes.
+
 ## 2026-12-09: Flat message bubbles, lift only for floating surfaces (PR #712)
 
 Owner decision: bubbles lie flat (as macOS Messages draws them) with a

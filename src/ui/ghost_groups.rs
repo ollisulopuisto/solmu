@@ -6,6 +6,7 @@ use crate::{
     ghost_groups::{Member, Refusal},
     i18n::{gettext, ngettext},
     model::Action,
+    theme,
 };
 
 #[derive(Default)]
@@ -186,6 +187,7 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
         .collect();
     let ready = rows.iter().filter(|(_, ok)| *ok).count();
     let connected = app.is_connected();
+    let palette = app.palette;
     let mut remove = None;
     let mut send = false;
     let mut cancel = false;
@@ -220,10 +222,24 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
                     });
                 }
             });
-        ui.add(
-            egui::TextEdit::multiline(&mut compose.text)
-                .desired_rows(4)
-                .desired_width(f32::INFINITY),
+        // The composer's field, as the New message dialog's: its fill,
+        // neutral edge, and accent edge only for the user's own focus.
+        let text = egui::Id::new("ghost-group-compose-text");
+        super::conversation::text_field(
+            ui,
+            &palette,
+            text,
+            egui::Margin::symmetric(14, 10),
+            |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut compose.text)
+                        .id(text)
+                        .frame(egui::Frame::NONE)
+                        .font(theme::regular(15.0))
+                        .desired_rows(4)
+                        .desired_width(f32::INFINITY),
+                );
+            },
         );
         if compose.group.is_none() {
             ui.checkbox(
@@ -231,9 +247,22 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
                 gettext(app.locale, "Save this audience for 7 days without use"),
             );
             if compose.keep {
-                ui.add(
-                    egui::TextEdit::singleline(&mut compose.name)
-                        .hint_text(gettext(app.locale, "Name (optional)")),
+                let name = egui::Id::new("ghost-group-compose-name");
+                super::conversation::text_field(
+                    ui,
+                    &palette,
+                    name,
+                    egui::Margin::symmetric(14, 8),
+                    |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut compose.name)
+                                .id(name)
+                                .frame(egui::Frame::NONE)
+                                .font(theme::regular(14.5))
+                                .desired_width(f32::INFINITY)
+                                .hint_text(gettext(app.locale, "Name (optional)")),
+                        );
+                    },
                 );
             }
         }
@@ -248,24 +277,22 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
         }
         ui.horizontal(|ui| {
             let enabled = connected && ready >= 1 && !compose.text.trim().is_empty();
+            let label = ngettext(
+                app.locale,
+                "Send to {count} chat",
+                "Send to {count} chats",
+                ready as u32,
+            )
+            .replace("{count}", &ready.to_string());
+            // Filled in the accent, as the New message dialog's Send.
             if ui
-                .add_enabled(
-                    enabled,
-                    egui::Button::new(
-                        ngettext(
-                            app.locale,
-                            "Send to {count} chat",
-                            "Send to {count} chats",
-                            ready as u32,
-                        )
-                        .replace("{count}", &ready.to_string()),
-                    ),
-                )
+                .add_enabled_ui(enabled, |ui| theme::pill_button(ui, &palette, &label, true))
+                .inner
                 .clicked()
             {
                 send = true;
             }
-            if ui.button(gettext(app.locale, "Cancel")).clicked() {
+            if theme::pill_button(ui, &palette, &gettext(app.locale, "Cancel"), false).clicked() {
                 cancel = true;
             }
         });
