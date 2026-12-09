@@ -24779,6 +24779,110 @@ mod tests {
             .collect()
     }
 
+    /// Every stroke a drawn connector is made of, with its colour: the 1.8
+    /// wide line segments and curves (the line, the solid pieces joining it
+    /// to each bubble) and the stroked links of the chain icons.
+    fn connector_inks(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Color32)> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Color32)>) {
+            match shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if (stroke.width - 1.8).abs() < 0.01 =>
+                {
+                    out.push((format!("line {points:?}"), stroke.color))
+                }
+                egui::Shape::CubicBezier(curve) if (curve.stroke.width - 1.8).abs() < 0.01 => {
+                    if let egui::epaint::ColorMode::Solid(color) = curve.stroke.color {
+                        out.push((format!("curve {:?}", curve.points), color))
+                    }
+                }
+                egui::Shape::Rect(rect)
+                    if (rect.rect.width() - 9.0).abs() < 0.01
+                        && (rect.rect.height() - 13.0).abs() < 0.01 =>
+                {
+                    out.push((format!("chain icon {:?}", rect.rect), rect.stroke.color))
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    /// Owner (2026-12-09, on the pale green line over the light theme's
+    /// beige wallpaper): "this needs to have better contrast". Everything a
+    /// hovered reply draws to its original, the line, the solid pieces
+    /// joining it to both bubbles and both chain icons, stands out from the
+    /// wallpaper by WCAG's 3:1 for graphics, in the light and dark themes
+    /// and both Messages skins, for an own reply and an incoming one. In a
+    /// light theme the icons are drawn in the line's own colour, so the
+    /// line and its ends read as one thing.
+    #[test]
+    fn a_hover_line_stands_out_from_the_wallpaper() {
+        let _clock = connector_clock();
+        let mut failures: Vec<String> = Vec::new();
+        let mut checked = 0;
+        for theme in ["light", "dark", "messages-light", "messages"] {
+            for own in [false, true] {
+                let Some(mut t) = Linked::new(own, false, 1180.0, 0)
+                    .or_else(|| Linked::new(own, true, 1180.0, 0))
+                else {
+                    continue;
+                };
+                apply_flags(&mut t.app, Some(theme));
+                for _ in 0..6 {
+                    frame_box(&mut t.app, &t.ctx, t.size, Vec::new());
+                }
+                let palette = t.app.conversation_palette();
+                // A Messages wallpaper lets a little of the window through.
+                let wallpaper = palette.window.blend(t.app.conversation_wallpaper().color);
+                let what = format!("{theme}, reply {} (own: {own})", t.reply);
+                let rest = connector_inks(&frame_box(&mut t.app, &t.ctx, t.size, Vec::new()));
+                let chain = t.rect(&t.reply, "quote");
+                let (_, shapes) = t.hover(chain.center());
+                let drawn: Vec<_> = connector_inks(&shapes)
+                    .into_iter()
+                    .filter(|ink| !rest.contains(ink))
+                    .collect();
+                if drawn.is_empty() {
+                    failures.push(format!("no line is drawn: {what}"));
+                    continue;
+                }
+                checked += 1;
+                for (piece, color) in &drawn {
+                    let seen = wallpaper.blend(*color);
+                    let ratio = crate::theme::contrast(seen, wallpaper);
+                    if ratio < 3.0 {
+                        failures.push(format!(
+                            "{piece} in {seen:?} is {ratio:.2}:1 on the wallpaper {wallpaper:?}: {what}"
+                        ));
+                    }
+                }
+                let icon = |piece: &str| piece.starts_with("chain icon");
+                let line = drawn.iter().find(|(piece, _)| !icon(piece));
+                if let Some((_, line)) = line.filter(|_| !palette.dark) {
+                    let hue = |c: egui::Color32| egui::ecolor::Hsva::from(c).h;
+                    for (piece, color) in drawn.iter().filter(|(piece, _)| icon(piece)) {
+                        if (hue(*color) - hue(*line)).abs() > 0.02 {
+                            failures.push(format!(
+                                "{piece} in {color:?} is not in the line's colour {line:?}: {what}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            checked >= 8,
+            "every theme draws an own and an incoming line ({checked}):\n{}",
+            failures.join("\n")
+        );
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
     /// One frame of an ordinary window (too short for the whole transcript,
     /// so the list is not at its top) with the accessible labels it exposed.
     fn frame_labels(
