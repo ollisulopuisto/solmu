@@ -1,3 +1,24 @@
+## 2026-12-09: A run stays together; an own source's line goes down the outer gutter (PR #720, after #709)
+
+Owner's pick for issue 3 on the #709 review page ("i'm digging the proto!").
+The 54 pt gap under a message with replies was `SLOT_HEIGHT + 6.0` after
+`source_reply_chip` (from #522), kept for a hover-only badge
+(`reply_tail::paint_source`). Badge, slot and the "source-quote" target are
+gone (bubbles and album rows); the stub beside the message is the thread
+entry (hover, click, Enter on "source-stub-open-thread"). Every source's
+stub and parent-end icon leave its right edge (`source_dir` and the `own`
+parameters of the source functions removed); beside own bubbles that is the
+26 pt gutter. An own source's line: `reply_router::route_down_gutter` (down
+the icon's column, across 8 pt above the reply's icon, onto it; 5 pt from
+other bubbles; router fallback). Stub target ends 22 pt out (4 pt inside the
+window beside own bubbles). Gutter column is about 12 pt from the window
+edge; the edge-inset test allows it for own sources only (>= 8 pt). Demo
+pages `run-reply-other` / `run-reply-own`. Tests first (1a602f8): red on
+6 tests in test (ubuntu-latest) 148671904704 and test (macos-latest)
+148671904427, each on its assertion; quality 148671904482 green. Colours
+untouched (claude/reply-line-contrast works on those). Captures:
+https://claude.ai/artifact/6cNpJD82sxC5pzDYfmP12s, section "PR 720".
+
 ## 2026-12-09: The reply line comes down the reply's stub (PR #709, refs #636)
 
 First version (12-08, ffc3db3): every source left its right edge, own
