@@ -17,6 +17,43 @@ src/ui/reply_threads.rs:605 (`small_button("×")`, dismisses the jump-back chip)
 https://claude.ai/artifact/RBbvQoyg4fvNKgLiuVRJY8. No merge without
 owner yes.
 
+## 2026-12-09: The edit is the composer's top line (PR #714)
+
+Owner decision after #713: the edit-message strip (`edit_strip`, a raised
+`strip_frame` card with a pencil and "Editing message" in the accent, the
+original on a second row in text colour, X at its right) is now a row
+inside the composer exactly like the reply row. `reply_line` became
+`top_line`, one function for both, with `ReplyLine` renamed `TopLine`
+(`Quote`, `Unavailable`, new `Edit(String)`, built by
+`TopLine::editing`): same height, insets, hairline (`composer_pill(..)
+.stroke`), X place (centred over Send/mic's hit area, so while editing it
+sits over the right part of the wider Save edit) and constants
+(`REPLY_ICON`, `REPLY_TEXT`). The edit shows `Icon::Pencil` (the app's
+edit icon) in secondary where the reply arrow is, then the original as
+stored (`markup::plain` of `summary_in`, mentions resolved) on one line,
+ellipsized, in secondary. No heading. The X keeps gettext "Stop editing
+(Esc)", `Action::CancelEdit` and `tab_stop(Stop::Composer)`; Esc, Cancel
+and Save edit are unchanged. The row does not jump (only a reply's does);
+its tooltip and accessible label are gettext "Editing message:
+{message}" (new string; catalogs left to the maintainer). The edit row's
+rect is recorded under `edit_strip_id()`. `strip_frame` stays for the
+unsent-voice strip and the drafts shelf. Edit and reply: starting an edit
+already dropped a reply and replying already ended an edit; if both are
+ever set (only demo flags do it) the edit row shows and the reply row
+does not (`replying_in` already hid the replied bubble's ring). New demo
+page `edit-group` (editing "Heading over @all" in Rust Berlin).
+Tests first (6dc3589, `demo::strip_radius_tests`):
+`the_edit_line_is_the_reply_line_with_a_pencil_and_the_original`,
+`the_edit_is_a_line_in_the_composer_not_a_card`,
+`the_edit_lines_cross_and_escape_stop_editing`,
+`the_composer_shows_the_edit_line_or_the_reply_line_never_both`. Red run
+on 6dc3589: jobs 148561618511 (test, ubuntu-latest) and 148561618410
+(test, macos-latest) failed only the first, second and fourth, on their
+assertions (the cross/Esc test passes on main by design, a guard);
+quality 148561618555 green. With the fix one of my own assertions was
+corrected: the long/light case read the palette before the first frame
+applied the light theme. No merge without owner yes.
+
 ## 2026-12-09: The reply is the composer's top line (PR #713)
 
 Owner-approved sketch B. `reply_strip` (a raised `strip_frame` card with a
