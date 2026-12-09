@@ -53,8 +53,6 @@ struct DeferredStub {
     reply: bool,
     body: egui::Rect,
     own: bool,
-    /// An album tile's stub, which keeps to its tile's column.
-    album: bool,
     ink: egui::Color32,
     clip: egui::Rect,
 }
@@ -941,13 +939,20 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         let Some(chain) = f.chains.get(child) else {
             continue;
         };
-        // The line starts beyond the parent-end icon on the parent's right
-        // edge, own or incoming (#636), and ends on the top of the reply's
-        // chain icon, which hangs over the tip of its tail.
+        // The line starts beyond the parent-end icon, not at the bubble
+        // edge, on the edge away from the parent's tail. It ends on the top
+        // of the reply's chain icon, which hangs over the reply's resting
+        // stub: the line comes down the stub's column (owner, #709).
+        let parent_own = f.own.contains(parent);
         let mut start = rect(a);
-        start.r += super::reply_tail::PARENT_ICON_REACH;
+        if parent_own {
+            start.l -= super::reply_tail::PARENT_ICON_REACH;
+        } else {
+            start.r += super::reply_tail::PARENT_ICON_REACH;
+        }
         let Some(points) = crate::reply_router::route_to_tip(
             start,
+            parent_own,
             rect(b),
             crate::reply_router::Point {
                 x: chain.center().x,
@@ -1006,9 +1011,9 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
                 )
             })
             .unwrap_or(color);
-        super::reply_tail::paint_parent_icon(ui.painter(), *a, ink, color);
+        super::reply_tail::paint_parent_icon(ui.painter(), *a, parent_own, ink, color);
         // The reply end: the chain icon and the solid piece down to the
-        // tail's tip. Over the icon itself the bubble has painted them already.
+        // bubble. Over the icon itself the bubble has painted them already.
         if !(f.hover.as_ref() == Some(child) && !f.hover_source && !f.hover_body) {
             let lines = ui.ctx().data(|data| {
                 data.get_temp::<Vec<[egui::Pos2; 2]>>(
@@ -1067,11 +1072,9 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         }
         let painter = ui.painter().with_clip_rect(stub.clip);
         if stub.reply {
-            super::reply_tail::paint_resting_stub(
-                &painter, stub.body, stub.own, stub.album, stub.ink,
-            );
+            super::reply_tail::paint_resting_stub(&painter, stub.body, stub.own, stub.ink);
         } else {
-            super::reply_tail::paint_source_stub(&painter, stub.body, stub.ink);
+            super::reply_tail::paint_source_stub(&painter, stub.body, stub.own, stub.ink);
         }
     }
 }
@@ -1079,13 +1082,13 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
 /// A reply's resting stub. The thread view has none, and a line drawn to the
 /// reply's chain icon starts there with nothing beside it, so the stub waits
 /// for `finish` instead of painting at once.
-pub fn reply_stub(ui: &egui::Ui, m: &Message, body: egui::Rect, album: bool, ink: egui::Color32) {
-    defer_stub(ui, m, true, body, album, ink);
+pub fn reply_stub(ui: &egui::Ui, m: &Message, body: egui::Rect, ink: egui::Color32) {
+    defer_stub(ui, m, true, body, m.from_me, ink);
 }
 
 /// A source's resting stub, under the same rules.
 pub fn source_stub(ui: &egui::Ui, m: &Message, body: egui::Rect, ink: egui::Color32) {
-    defer_stub(ui, m, false, body, false, ink);
+    defer_stub(ui, m, false, body, m.from_me, ink);
 }
 
 fn defer_stub(
@@ -1093,10 +1096,9 @@ fn defer_stub(
     m: &Message,
     reply: bool,
     body: egui::Rect,
-    album: bool,
+    own: bool,
     ink: egui::Color32,
 ) {
-    let own = m.from_me;
     match frame(ui.ctx()) {
         Some(shared) => shared
             .lock()
@@ -1107,12 +1109,11 @@ fn defer_stub(
                 reply,
                 body,
                 own,
-                album,
                 ink,
                 clip: ui.clip_rect(),
             }),
-        None if reply => super::reply_tail::paint_resting_stub(ui.painter(), body, own, album, ink),
-        None => super::reply_tail::paint_source_stub(ui.painter(), body, ink),
+        None if reply => super::reply_tail::paint_resting_stub(ui.painter(), body, own, ink),
+        None => super::reply_tail::paint_source_stub(ui.painter(), body, own, ink),
     }
 }
 pub fn ordinary(app: &mut App, ui: &mut egui::Ui, chat: &crate::model::Chat) -> bool {

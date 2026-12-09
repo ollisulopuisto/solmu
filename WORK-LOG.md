@@ -1,55 +1,44 @@
-## 2026-12-08: Reply lines leave an own bubble's right edge and run down the right rail (PR #709, refs #636)
+## 2026-12-09: The reply line comes down the reply's stub (PR #709, refs #636)
 
-Owner's report (own parent on the right, incoming reply below on the left):
-the line left the parent's left edge (the 12-07 own->left rule), ran a long
-horizontal across empty space, and the reply-end icon sat beside the tip with
-its own little stub along the tail's top, a bracket. Owner's decision: the
-line leaves from the right; add the margin that takes.
-Now: (1) every source's stub, parent-end icon and line leave its right edge
-(`reply_tail::source_dir` and the `own` parameter of `source_stub`,
-`source_stub_target`, `parent_icon_centre`, `paint_parent_icon`,
-`paint_source_stub` are gone). An own bubble's right margin is
-`reply_tail::SOURCE_RAIL_ROOM` = `PARENT_ICON_REACH` (22) +
-`reply_router::CLEARANCE` (8, the router's padding plus one) + `EDGE_INSET`
-(24) = 54 pt from the viewport's right edge, was 26 (18 side margin + 8 tail
-room): own bubbles move 28 pt left, their width is unchanged (the 0.72 share
-fits). Applied in `conversation::bubble` outside the thread pass (the thread
-view draws no lines). (2) `reply_router::route_to_tip` (no `exit_left`) tries
-the sketch (straight out to the end's column, down it) when that column lies
-beyond the source, then the right rail (down beside the source to just above
-the reply, across above it, an 8 pt drop), then the old cheapest route. No long
-vertical within `EDGE_INSET` of either side; only the last drop may be.
-(3) The reply's chain target (`chain_geometry`) is centred over its tail's tip;
-the line ends on the icon's top (`CHAIN_ICON_HALF`), and one solid piece runs
-from the icon straight down onto the tip (`connector-end`); the resting reply
-stub rises from the tip. Album tiles keep the old column
-(`album_chain_geometry`, `album_reply_stub`). Kept: icon at both ends, a click
-on either opens the thread, tooltips and labels, solid line, never across
-other bubbles.
-Tests first (red CI run on a65ec68): `an_own_source_leaves_its_right_edge_and_its_rail_fits_the_margin`,
-`an_own_parent_reaches_an_incoming_replys_tail_tip_down_the_right_rail`,
-`the_reply_end_icon_hangs_at_the_tail_tip` (demo), router
-`an_own_source_runs_down_the_right_rail_to_a_left_tail`,
-`the_column_keeps_its_distance_from_the_viewport_edge`, reply_tail
-`the_reply_end_icon_hangs_over_the_tail_tip` and the own/right stub test.
-Changed on purpose: `an_own_source_leaves_its_left_edge` (demo) and
-`an_own_sources_stub_and_icon_leave_its_left_edge_and_mirror_the_incoming_ones`,
-`an_own_source_leaves_its_left_edge_for_a_left_tail` (the own->left rule is
-gone); the router's held-back-column test (a near-edge end is now reached by
-a horizontal approach and a short drop, not a piece along the tail's top);
-`the_sketch_layout_is_out_down_and_in_with_one_column` (the column ends on the
-icon over the tail); the two connector tests now expect the line at the
-source's right edge always; `a_line_to_an_unloaded_original_crosses_no_bubble`
-picks replies whose chain span (not centre) is under a bubble, since the
-centre now sits beside the bubble; `sender_bubbles_share_left_edge_with_and_without_reply_chain`
-lays the bubbles inside the transcript's side margin, as a chat does, because
-the chain now reaches into it; `refined_reply_tails_belong_to_each_exact_reply_outside_the_body`
-now wants the chain over the tail tip inside the view, not within the body's
-span; `messages_skin_keeps_its_sender_edge_without_whatsapp_tail_insets` wants
-54 pt on the own side (it measures the margin: exactly `SOURCE_RAIL_ROOM`);
-album tests use `album_chain_geometry`. The
-demo has no natural own-parent/incoming-reply pair in view, so that case is
-covered by flipping the source in the tests, as #677 did.
+First version (12-08, ffc3db3): every source left its right edge, own
+bubbles moved 28 pt left (`SOURCE_RAIL_ROOM`, 54 pt margin) to make a
+right rail, and the reply-end icon hung over the tail's tip. Owner on the
+captures: "line connecting bubbles in a thread should start where the STUB
+starts in the Before image; ie move the line to align with the STUB".
+Now (merged with main 81dc7a0): own bubbles are where main has them (26 pt
+from the right edge; `SOURCE_RAIL_ROOM` and the margin in
+`conversation::bubble` are gone). The reply's chain slot is main's
+(`chain_geometry`: 15 pt inside the corner on the tail's side, over the
+resting stub). The line ends on the icon's top (`reply_tail::CHAIN_ICON_HALF`)
+in that column, and the solid piece under the icon runs straight down onto
+the bubble's top where the stub rises; the old piece along the tail's top
+to its tip is gone. `reply_tail::tail_tip` removed; `geometry` is test-only.
+Router (`route_to_tip`, `exit_left` back): the sketch (out of the source
+and straight down the stub column) when that column lies beyond the
+source's exit edge and is clear; else the rail beside the source down to
+8 pt above the icon, across, and an 8 pt drop down the stub column; else
+the cheapest clear route. Never across a bubble. Consequence of dropping
+the margin: an own source has no room on its right (the icon alone takes
+22 of 26 pt), so its stub, icon and line leave its left edge again, as on
+main (main's `source_dir` and the `own` parameters are back). Owner
+decision pending: keep that, or bring back a margin for a right exit.
+Tests first (b8a6074): new `a_hover_line_comes_down_the_replys_stub_column`,
+`an_own_source_leaves_its_left_edge` (demo), `reply_tail::the_reply_end_icon_hangs_over_the_resting_stub`;
+changed `the_sketch_layout_is_out_down_and_in_with_one_column` (its column
+is the stub column), `hovering_a_sources_stub_draws_the_connector_to_its_reply`
+and `a_connector_to_a_separated_source_crosses_no_other_bubble` (land on the
+stub column; own sources leave left); main's versions back for
+`messages_skin_keeps_its_sender_edge_without_whatsapp_tail_insets` (26 pt),
+`refined_reply_tails_belong_to_each_exact_reply_outside_the_body`,
+`a_line_to_an_unloaded_original_crosses_no_bubble`,
+`sender_bubbles_share_left_edge_with_and_without_reply_chain`. Router tests
+(with the fix, signature change): `the_sketch_route_is_out_and_down_the_stubs_column`,
+`an_own_source_leaves_its_left_edge_for_a_left_reply`,
+`a_stub_column_under_the_source_is_reached_from_the_rail`. Removed with the
+fix: the right-rail and tail-tip tests of the first version.
+Red run on b8a6074: jobs 148455831847 (test, ubuntu-latest) and 148455831763 (test, macos-latest) failed only the 9 new/changed tests, each on its assertion; quality 148455831678 green. Green on GREEN_SHA: GREEN_IDS.
+Captures: https://claude.ai/artifact/6cNpJD82sxC5pzDYfmP12s. No merge
+without owner yes.
 
 ## 2026-12-09: Separate-send dialog writes and sends as the composer (PR #711)
 

@@ -71,18 +71,20 @@ pub const EDGE_INSET: f32 = 24.0;
 /// how far above its end it may last turn: the router's clearance plus one.
 pub const CLEARANCE: f32 = PAD + 1.0;
 
-/// Route from a source's stub to the reply's end of the line (the top of the
-/// chain icon hanging over its tail's tip). The line leaves the source's
-/// right edge; `source` already includes the room for the icon beyond it.
-/// The routes tried, in order: the owner's sketch (straight out to the end's
-/// column and down it, when that column lies beyond the source), then the
-/// right rail of #636 (down beside the source to just above the end, across,
-/// and down onto it), then the cheapest route that keeps clear. No long
-/// vertical run comes within `EDGE_INSET` of either side of the viewport;
-/// only the last short drop onto the end may. `None` when no route keeps
-/// clear of the other bubbles.
+/// Route from a source's stub to the reply's end of the line: the top of the
+/// chain icon hanging over the reply's resting stub, so the line comes down
+/// the stub's column (owner, #709). `exit_left` says which edge the line
+/// leaves (the one away from the source's tail); `source` already includes
+/// the room for the icon beyond it. The routes tried, in order: the owner's
+/// sketch (straight out to the end's column and down it, when that column
+/// lies beyond the source), then the rail beside the source (down to just
+/// above the end, across, and down onto it), then the cheapest route that
+/// keeps clear. No long vertical run comes within `EDGE_INSET` of either
+/// side of the viewport; only the last short drop onto the end may. `None`
+/// when no route keeps clear of the other bubbles.
 pub fn route_to_tip(
     source: Box2,
+    exit_left: bool,
     target: Box2,
     end: Point,
     others: &[Box2],
@@ -94,12 +96,13 @@ pub fn route_to_tip(
     {
         return None;
     }
+    let sign = if exit_left { -1.0 } else { 1.0 };
     let start = Point {
-        x: source.r,
+        x: if exit_left { source.l } else { source.r },
         y: (source.t + STUB_DROP).min((source.t + source.b) / 2.0),
     };
     let a = Point {
-        x: (start.x + CLEARANCE).min(viewport.r - 2.0),
+        x: (start.x + sign * CLEARANCE).clamp(viewport.l + 2.0, viewport.r - 2.0),
         y: start.y,
     };
     let b = Point {
@@ -114,9 +117,16 @@ pub fn route_to_tip(
     }
     // The box the line must keep clear of ends a padding short of its first
     // corridor, which a narrow margin may have squeezed against the edge.
-    let source = Box2 {
-        r: source.r.min(a.x - CLEARANCE),
-        ..source
+    let source = if exit_left {
+        Box2 {
+            l: source.l.max(a.x + CLEARANCE),
+            ..source
+        }
+    } else {
+        Box2 {
+            r: source.r.min(a.x - CLEARANCE),
+            ..source
+        }
     };
     let near: Vec<_> = others.iter().copied().map(|r| r.inflate(PAD)).collect();
     let with = |extra: &[Box2]| {
@@ -151,7 +161,12 @@ pub fn route_to_tip(
         end,
     ]);
     let rail = tidy(vec![start, a, Point { x: a.x, y: b.y }, b, end]);
-    if end.x >= a.x && column(end.x) && clear(&sketch) {
+    let beyond = if exit_left {
+        end.x <= a.x
+    } else {
+        end.x >= a.x
+    };
+    if beyond && column(end.x) && clear(&sketch) {
         return Some(sketch);
     }
     if column(a.x) && clear(&rail) {
@@ -373,20 +388,35 @@ mod tests {
             .collect()
     }
 
+    /// The top of the chain icon over a reply's resting stub, 15 pt inside
+    /// its corner on the tail's side: where a drawn line ends (#709).
+    fn stub_end(target: Box2, own: bool) -> Point {
+        Point {
+            x: if own {
+                target.r - 15.0
+            } else {
+                target.l + 15.0
+            },
+            y: target.t - 31.0,
+        }
+    }
+
     /// The owner's sketch: an incoming source above, an own reply below
-    /// to the right. Out of the source, down a column at the tail's tip.
+    /// to the right. Out of the source and down one column, the reply's
+    /// stub column, onto the chain icon over the stub.
     #[test]
-    fn the_sketch_route_is_out_down_and_in_on_the_tip() {
+    fn the_sketch_route_is_out_and_down_the_stubs_column() {
         let source = r(186., 170., 470., 400.);
         let target = r(340., 480., 620., 670.);
-        let tip = tip_of(target, true);
+        let end = stub_end(target, true);
         let path = route_to_tip(
             Box2 {
                 r: source.r + 22.,
                 ..source
             },
+            false,
             target,
-            tip,
+            end,
             &[],
             view(),
         )
@@ -396,58 +426,80 @@ mod tests {
             Point { x: 492., y: 192. },
             "out of the stub's height"
         );
-        assert_eq!(path.last(), Some(&tip), "ends on the tip");
+        assert_eq!(path.last(), Some(&end), "ends on the icon");
         assert!(orthogonal(&path));
         assert_eq!(path.len(), 3, "out, down: {path:?}");
-        assert_eq!(verticals(&path), vec![(tip.x, 192., 480.)]);
+        assert_eq!(verticals(&path), vec![(605., 192., end.y)]);
     }
 
-    /// #636 and the owner's decision: an own source (right column) leaves
-    /// its right edge, runs down the right rail to just above an incoming
-    /// reply (left column), then along above it to its tail and down onto
-    /// the end there. Never across either bubble.
+    /// With own bubbles kept at their place there is no room right of an
+    /// own source (right column): its line leaves its left edge and comes
+    /// down the stub column of an incoming reply (left column), never
+    /// across either bubble.
     #[test]
-    fn an_own_source_runs_down_the_right_rail_to_a_left_tail() {
-        let source = r(450., 100., 700., 160.);
+    fn an_own_source_leaves_its_left_edge_for_a_left_reply() {
+        let source = r(300., 100., 700., 200.);
         let target = r(150., 300., 500., 360.);
-        let tip = tip_of(target, false);
-        let end = Point {
-            x: tip.x,
-            y: tip.y - 31.,
-        };
+        let end = stub_end(target, false);
         let path = route_to_tip(
             Box2 {
-                r: source.r + 22.,
+                l: source.l - 22.,
                 ..source
             },
+            true,
             target,
             end,
             &[],
             view(),
         )
         .expect("a route");
-        assert_eq!(path[0], Point { x: 722., y: 122. }, "out of the right edge");
+        assert_eq!(path[0], Point { x: 278., y: 122. }, "out of the left edge");
         assert_eq!(path.last(), Some(&end));
         assert!(orthogonal(&path));
+        assert_eq!(verticals(&path), vec![(165., 122., end.y)], "{path:?}");
+        assert!(
+            path.windows(2)
+                .all(|p| !blocked(p[0], p[1], &[source, target]))
+        );
+    }
+
+    /// An incoming source and an incoming reply in one column: the reply's
+    /// stub column lies under the source, so the line runs down the rail
+    /// right of the source to just above the reply, across, and drops onto
+    /// the icon down the stub's column.
+    #[test]
+    fn a_stub_column_under_the_source_is_reached_from_the_rail() {
+        let source = r(150., 100., 450., 160.);
+        let target = r(150., 300., 500., 360.);
+        let end = stub_end(target, false);
+        let path = route_to_tip(
+            Box2 {
+                r: source.r + 22.,
+                ..source
+            },
+            false,
+            target,
+            end,
+            &[],
+            view(),
+        )
+        .expect("a route");
+        assert_eq!(path.last(), Some(&end));
+        assert!(orthogonal(&path));
+        let n = path.len();
+        assert_eq!(
+            path[n - 2].x,
+            end.x,
+            "the last piece drops down the stub column"
+        );
         let long: Vec<_> = verticals(&path)
             .into_iter()
             .filter(|(_, a, b)| (a - b).abs() > PAD + 1.)
             .collect();
         assert_eq!(long.len(), 1, "one rail: {path:?}");
-        let (x, top, bottom) = long[0];
         assert!(
-            x > source.r + 22.,
-            "the rail is right of the source: {path:?}"
-        );
-        assert!(x <= 800. - EDGE_INSET);
-        assert_eq!(top.min(bottom), 122., "from the stub's height");
-        assert!(
-            top.max(bottom) < target.t,
-            "down to above the reply: {path:?}"
-        );
-        assert!(
-            path.windows(2)
-                .all(|p| !blocked(p[0], p[1], &[source, target]))
+            long[0].0 > source.r + 22.,
+            "the rail is right of the source"
         );
     }
 
@@ -468,6 +520,7 @@ mod tests {
                 r: source.r + 22.,
                 ..source
             },
+            false,
             target,
             end,
             &[],
@@ -498,6 +551,7 @@ mod tests {
                 r: source.r + 22.,
                 ..source
             },
+            false,
             target,
             tip,
             &[between],
@@ -512,6 +566,7 @@ mod tests {
                     r: source.r + 22.,
                     ..source
                 },
+                false,
                 target,
                 tip,
                 &[r(0., 220., 800., 300.)],
@@ -527,6 +582,7 @@ mod tests {
         assert!(
             route_to_tip(
                 r(100., 10., 300., 50.),
+                false,
                 r(100., 100., 300., 200.),
                 Point { x: -8., y: 100. },
                 &[],
