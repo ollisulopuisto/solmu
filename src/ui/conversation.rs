@@ -3552,6 +3552,10 @@ struct View<'a> {
     /// chip rings itself with it, so the ring cuts the chip's silhouette out
     /// of the bubble where they overlap (sketch R3).
     chat_background: Color32,
+    /// The conversation's palette, which `palette` replaces inside a bubble
+    /// with the bubble's contrast palette. What a bubble draws out on the
+    /// wallpaper, such as its hover reply line, takes its colours from here.
+    chat_palette: Palette,
     locale: crate::i18n::Locale,
     chat: &'a Chat,
     me: Option<&'a str>,
@@ -4040,6 +4044,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         edit_preview: app.editing.as_ref().map(|_| app.composer.as_str()),
         palette,
         chat_background: app.conversation_wallpaper().color,
+        chat_palette: palette,
         locale: app.locale,
         chat,
         me: app.me.as_deref(),
@@ -9248,6 +9253,26 @@ fn stub_ink(view: &View<'_>, from_me: bool) -> Color32 {
     theme::readable_on(view.chat_background, fill, view.palette.text, 1.6)
 }
 
+/// The colour of a reply's hover line and the solid pieces joining it to
+/// the bubbles: at least 3:1 on the wallpaper, WCAG's minimum for graphics.
+/// A light theme's raised edge is paler than its wallpaper, so the line
+/// takes the accent's darker tone, which still reaches 3:1 where the chain
+/// icons are drawn a little translucent. A dark theme keeps the bubble's
+/// raised edge, moved toward the text only as far as 3:1 needs.
+fn connector_ink(view: &View<'_>, fill: Color32) -> Color32 {
+    // The line lies on the wallpaper, not in the bubble: the conversation's
+    // colours, not the bubble's (light Messages draws white on your own).
+    let palette = view.chat_palette;
+    // A Messages wallpaper lets a little of the window through.
+    let wallpaper = palette.window.blend(view.chat_background);
+    let base = if palette.dark {
+        palette.raised_edge(fill)
+    } else {
+        palette.accent_hover
+    };
+    theme::readable_on(wallpaper, base, palette.text, 3.0)
+}
+
 /// An exact loaded source, not a reply count or a promise about unloaded history.
 fn source_reply_chip(
     ui: &mut egui::Ui,
@@ -9339,7 +9364,7 @@ fn quote_chip(
     // would cover the adjacent tile, so album chains connect to the tile's
     // top edge instead. Ordinary message bubbles retain their filled tail.
     let rect = super::reply_tail::chain_geometry(body, message.from_me);
-    let connector = palette.raised_edge(fill);
+    let connector = connector_ink(view, fill);
     ui.ctx().data_mut(|data| {
         data.insert_temp(
             bubble_id(&message.chat, &message.id).with("connector-color"),
@@ -9355,6 +9380,9 @@ fn quote_chip(
         })
     };
     let ink = theme::readable_on(fill, ink, palette.text, 3.0);
+    // In a light theme the chain icons sit on the wallpaper in the line's
+    // own colour, so the line and its ends read as one thing.
+    let ink = if palette.dark { ink } else { connector };
     ui.ctx().data_mut(|data| {
         data.insert_temp(bubble_id(&message.chat, &message.id).with("chain-ink"), ink)
     });
@@ -10485,6 +10513,7 @@ pub(crate) fn list_menu(
         covered: None,
         palette: app.conversation_palette(),
         chat_background: app.conversation_wallpaper().color,
+        chat_palette: app.conversation_palette(),
         locale: app.locale,
         chat,
         me: app.me.as_deref(),
@@ -10595,6 +10624,7 @@ pub(crate) fn linked_bubble(
         covered: None,
         palette,
         chat_background: app.conversation_wallpaper().color,
+        chat_palette: palette,
         locale: app.locale,
         chat,
         me: app.me.as_deref(),
@@ -20981,6 +21011,7 @@ mod tests {
             transcription_account: "test",
             palette: Palette::dark(),
             chat_background: Palette::dark().chat,
+            chat_palette: Palette::dark(),
             locale: app.locale,
             chat: &chat,
             me: None,
