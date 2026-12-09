@@ -41,9 +41,10 @@ line lies in the composer instead of a strip filled like it),
 (no card). With the fix two of my own new assertions were corrected: the
 one-line check compares with the composer's height (an empty field's text
 rect is 0 high) and the no-card check treats the composer's lit top edge
-(1 pt above its frame) as the composer. Red run on 6ed2ee6: job
-148424401336 (test, ubuntu-latest) failed only those six, on their
-assertions; quality green. Screenshots:
+(1 pt above its frame) as the composer. Red run on 6ed2ee6: jobs
+148424401336 (test, ubuntu-latest) and 148424401440 (test,
+macos-latest) failed only those six, on their assertions; quality
+148424401339 green. Screenshots:
 https://claude.ai/artifact/92yCFkEnbY5Hjmhb5SpjWm. Open: the edit strip
 is still a card. No merge without owner yes.
 
