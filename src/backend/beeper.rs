@@ -3739,7 +3739,21 @@ fn map_message(m: &BeeperMessage, fallback_chat: &str) -> Message {
             .unwrap_or_default(),
         forwarded: false,
         thumbnail: None,
+        refused: status == Delivery::Failed
+            && m.send_status
+                .as_ref()
+                .is_some_and(|s| s.status == "FAIL_PERMANENT"),
     }
+}
+
+/// Whether a bridge message never became final on the network: still
+/// sending, or failed. The API takes no delete for it (pending IDs are
+/// refused), and there is nothing on the network to delete.
+fn never_final(message: &BeeperMessage) -> bool {
+    message.send_status.as_ref().is_some_and(|s| {
+        let status = s.status.to_ascii_uppercase();
+        matches!(status.as_str(), "PENDING" | "SENDING" | "FAILED") || status.starts_with("FAIL_")
+    })
 }
 
 /// The wire indices of the attachments that have a usable source.
@@ -5618,11 +5632,7 @@ pub fn run(
                             // state they asked for.
                             return Ok(());
                         }
-                        if message.is_hidden
-                            || message.send_status.as_ref().is_some_and(|s| {
-                                matches!(s.status.as_str(), "pending" | "sending" | "failed")
-                            })
-                        {
+                        if message.is_hidden || never_final(&message) {
                             return Err("Message is hidden or not final; nothing sent".into());
                         }
                         let mapped = api.map_message(&message, &chat);
@@ -13864,6 +13874,60 @@ mod tests {
             let m: BeeperMessage = serde_json::from_value(wire).unwrap();
             assert_eq!(map_message(&m, "chat").status, expected);
         }
+    }
+
+    /// FAIL_PERMANENT is kept apart from FAIL_RETRIABLE: sending the same
+    /// message again cannot get through, so the interface offers no retry.
+    #[test]
+    fn a_permanent_send_failure_is_kept_apart_from_a_retriable_one() {
+        for (status, refused) in [
+            ("FAIL_PERMANENT", true),
+            ("FAIL_RETRIABLE", false),
+            ("PENDING", false),
+            ("SUCCESS", false),
+        ] {
+            let wire = serde_json::json!({"id":"x", "isSender":true,
+                "sendStatus":{"status":status, "reason":"m.event_not_handled"}});
+            let m: BeeperMessage = serde_json::from_value(wire).unwrap();
+            let mapped = serde_json::to_value(map_message(&m, "chat")).unwrap();
+            assert_eq!(
+                mapped.get("refused").and_then(serde_json::Value::as_bool),
+                Some(refused).filter(|refused| *refused),
+                "{status}"
+            );
+        }
+    }
+
+    /// The Server's real statuses (upper case, FAIL_*) mark a message that
+    /// never became final, so no delete is sent for it.
+    #[test]
+    fn a_failed_or_pending_message_is_never_final() {
+        for (status, expected) in [
+            ("FAIL_PERMANENT", true),
+            ("FAIL_RETRIABLE", true),
+            ("PENDING", true),
+            ("pending", true),
+            ("SUCCESS", false),
+        ] {
+            let wire =
+                serde_json::json!({"id":"x", "isSender":true, "sendStatus":{"status":status}});
+            let m: BeeperMessage = serde_json::from_value(wire).unwrap();
+            assert_eq!(never_final(&m), expected, "{status}");
+        }
+        let bare: BeeperMessage = serde_json::from_value(serde_json::json!({"id":"x"})).unwrap();
+        assert!(!never_final(&bare));
+    }
+
+    /// The chat's own text limit, when the bridge reports one.
+    #[test]
+    fn the_chat_text_limit_is_carried() {
+        let wire: BeeperChat =
+            serde_json::from_str(r#"{"id":"x","capabilities":{"maxTextLength":2000}}"#).unwrap();
+        let mapped = map_chat(&wire, &|c| c.network.clone());
+        assert_eq!(
+            serde_json::to_value(&mapped.mutation_capabilities).unwrap()["maxTextLength"],
+            2000
+        );
     }
 
     #[test]

@@ -3109,6 +3109,7 @@ mod tests {
             mentions: vec![],
             forwarded: false,
             thumbnail: None,
+            refused: false,
         }
     }
 

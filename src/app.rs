@@ -90,6 +90,16 @@ pub fn edit_window(network: Option<&str>) -> Option<Duration> {
     })
 }
 
+/// The longest text message a network takes, in characters, for a network
+/// whose bridge does not report it. Discord's is 2,000 (4,000 with Nitro,
+/// which the bridge does not tell us), the limit a failed send runs into.
+pub fn known_text_limit(network: Option<&str>) -> Option<u32> {
+    match network?.trim().to_ascii_lowercase().as_str() {
+        "discord" => Some(2000),
+        _ => None,
+    }
+}
+
 /// WhatsApp revoke-for-everyone window.
 pub const REVOKE_WINDOW: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 
@@ -4655,6 +4665,7 @@ impl App {
                         mentions: Vec::new(),
                         forwarded: false,
                         thumbnail: None,
+                        refused: false,
                     });
                 let preview = crate::transcriber::preview(&hit.text, query);
                 message.content = Content::text(preview);
@@ -6025,6 +6036,21 @@ impl App {
                 // so a message deleted since is not kept around.
                 if !older && self.saved_conversations.remove(&chat) {
                     self.conversations.remove(&chat);
+                }
+                // A never-sent message the user discarded stays out while
+                // the bridge still lists it as failed.
+                if let Some(known) = self.chat(&chat) {
+                    let discarded = crate::hidden_messages::ids_in(
+                        &self.settings.beeper.discarded_unsent,
+                        &self.later_key(known),
+                    );
+                    if !discarded.is_empty() {
+                        messages.retain(|message| {
+                            !(message.from_me
+                                && message.status == Delivery::Failed
+                                && discarded.contains(message.id.as_str()))
+                        });
+                    }
                 }
                 let exact_member = self.chats.iter().filter(|c| c.id == chat).count() == 1;
                 let member = exact_member
@@ -8816,6 +8842,19 @@ impl App {
 
     /// Returns refused text to its chat's composer, or to its stored draft
     /// when another chat is open. Text typed since the send is kept.
+    /// Whether text can be put in the open chat's composer without
+    /// replacing anything the reader has there: no text, edit, reply,
+    /// recording, attachment or saved draft.
+    fn composer_takes_text(&self, chat: &str) -> bool {
+        self.open_chat.as_deref() == Some(chat)
+            && self.editing.is_none()
+            && self.composer.trim().is_empty()
+            && self.recording.is_none()
+            && self.reply_to.is_none()
+            && !self.drafts.contains_key(chat)
+            && self.pending.is_empty()
+    }
+
     fn restore_text(&mut self, chat: &str, text: String) {
         if text.trim().is_empty() {
             return;
@@ -10246,6 +10285,7 @@ impl App {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         };
         self.conversations
             .entry(member.chat.clone())
@@ -11143,6 +11183,7 @@ impl App {
                 .is_some_and(|chat| local_media(chat, id)),
             Action::DeleteForMe { chat, id }
             | Action::DeleteForEveryone { chat, id }
+            | Action::DiscardUnsent { chat, id, .. }
             | Action::SetStar {
                 chat, message: id, ..
             }
@@ -11441,13 +11482,7 @@ impl App {
                     // another one: its text must not go there.
                     return;
                 }
-                if self.editing.is_none()
-                    && self.composer.trim().is_empty()
-                    && self.recording.is_none()
-                    && self.reply_to.is_none()
-                    && !self.drafts.contains_key(&chat)
-                    && self.pending.is_empty()
-                {
+                if self.composer_takes_text(&chat) {
                     self.composer = text.clone();
                     self.prefilled = Some((chat, text));
                     self.composer_mentions = mentions;
@@ -13064,6 +13099,65 @@ impl App {
                 self.unsent_voice = None;
                 self.unsent_voice_source = None;
                 self.unsent_voice_quote = None;
+            }
+            Action::DiscardUnsent {
+                chat,
+                id,
+                text,
+                mentions,
+            } => {
+                let Some(key) = self.chat(&chat).map(|known| self.later_key(known)) else {
+                    return;
+                };
+                let never_sent = self
+                    .conversations
+                    .get(&chat)
+                    .and_then(|conversation| conversation.message(&id))
+                    .is_some_and(|message| message.from_me && message.status == Delivery::Failed);
+                if !never_sent {
+                    return;
+                }
+                // The bridge keeps its failed copy and lists it again; the
+                // mark keeps it out. At the mark limit it still goes now,
+                // and may come back after a restart.
+                crate::hidden_messages::set(
+                    &mut self.settings.beeper.discarded_unsent,
+                    key,
+                    id.clone(),
+                    true,
+                );
+                self.mark_settings_dirty();
+                // The same local removal as a confirmed deletion: cursor,
+                // selection, stars and pins follow it.
+                self.apply_backend_event(
+                    Event::MessageDeleted {
+                        chat: chat.clone(),
+                        id,
+                    },
+                    true,
+                );
+                if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
+                    if self.composer_takes_text(&chat) {
+                        self.apply(
+                            Action::PrefillComposer {
+                                chat,
+                                text,
+                                mentions,
+                            },
+                            ctx,
+                        );
+                    } else {
+                        crate::transcript::copy_literal(ctx, text);
+                        self.toast(
+                            crate::i18n::gettext(
+                                self.locale,
+                                "Message discarded. Its text is copied.",
+                            )
+                            .into_owned(),
+                        );
+                    }
+                }
+                ctx.request_repaint();
             }
             Action::SetMuted(chat, until) => {
                 let beeper = self
@@ -17687,6 +17781,7 @@ mod tests {
             mentions: vec![],
             forwarded: false,
             thumbnail: None,
+            refused: false,
         };
         app.conversations
             .entry("chat".into())
@@ -18987,6 +19082,7 @@ mod tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         };
         crate::saved::SavedMessage::new(
             crate::merged::Member {
@@ -20775,6 +20871,7 @@ mod tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         };
         let arrives = |app: &mut App, id: &str| {
             app.active = 1;
@@ -24662,6 +24759,7 @@ mod tests {
             mentions: vec![],
             forwarded: false,
             thumbnail: None,
+            refused: false,
         };
         app.conversations.insert(
             group.into(),
@@ -26254,6 +26352,7 @@ mod tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         }
     }
 
@@ -33284,6 +33383,7 @@ mod name_tests {
                 mentions: Vec::new(),
                 forwarded: false,
                 thumbnail: None,
+                refused: false,
             };
             let snippet = message.text_matching(query).expect("query matches");
             assert_eq!(
@@ -33325,6 +33425,7 @@ mod name_tests {
             }],
             forwarded: false,
             thumbnail: None,
+            refused: false,
         };
         assert_eq!(app.message_text(&message), "ciao @Carmine");
 
@@ -33700,6 +33801,7 @@ mod app_lock_tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         }
     }
 
@@ -35185,6 +35287,7 @@ mod person_tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         }
     }
 
@@ -35894,6 +35997,7 @@ mod conversation_palette_tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         };
         app.settings
             .beeper
@@ -38141,6 +38245,7 @@ mod snapshot_view_tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         }
     }
 

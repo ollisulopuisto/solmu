@@ -437,6 +437,7 @@ mod tests {
             mentions: vec![],
             forwarded: false,
             thumbnail: None,
+            refused: false,
         };
         let mut work = first.clone();
         work.chat = chat.id.clone();
@@ -545,6 +546,7 @@ mod tests {
             mentions: vec![],
             forwarded: false,
             thumbnail: None,
+            refused: false,
         };
         let a = make("work", 2);
         let b = make("signal", 1);
@@ -573,6 +575,7 @@ mod tests {
                 mentions: vec![],
                 forwarded: false,
                 thumbnail: None,
+                refused: false,
             }
         }
         let rows = ordered(vec![msg("b", 2), msg("a", 1), msg("b", 2)]);

@@ -65,6 +65,7 @@ fn incoming(text: &str) -> Message {
         mentions: Vec::new(),
         forwarded: false,
         thumbnail: None,
+        refused: false,
     }
 }
 

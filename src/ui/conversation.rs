@@ -6972,7 +6972,15 @@ fn bubble(
                         } else {
                             body.rect.left()
                         };
-                        let mut width = footer_width(ui, view.locale, last, starred, pinned, saved);
+                        let mut width = footer_width(
+                            ui,
+                            view.locale,
+                            last,
+                            Some(view.chat),
+                            starred,
+                            pinned,
+                            saved,
+                        );
                         if !view.show_timestamp {
                             width -= clock_width(ui, view.locale, last);
                         }
@@ -7025,9 +7033,15 @@ fn bubble(
                     } else {
                         body.rect.left()
                     };
-                    let mut metadata_width =
-                        footer_width(ui, view.locale, last, starred, pinned, saved)
-                            + scheduled_mark_width(view, last);
+                    let mut metadata_width = footer_width(
+                        ui,
+                        view.locale,
+                        last,
+                        Some(view.chat),
+                        starred,
+                        pinned,
+                        saved,
+                    ) + scheduled_mark_width(view, last);
                     if !view.show_timestamp {
                         metadata_width -= clock_width(ui, view.locale, last);
                     }
@@ -7045,9 +7059,15 @@ fn bubble(
                         let mut draw = |ui: &mut egui::Ui| {
                             ui.spacing_mut().item_spacing.x = 5.0;
                             if metadata {
-                                let mut width =
-                                    footer_width(ui, view.locale, last, starred, pinned, saved)
-                                        + scheduled_mark_width(view, last);
+                                let mut width = footer_width(
+                                    ui,
+                                    view.locale,
+                                    last,
+                                    Some(view.chat),
+                                    starred,
+                                    pinned,
+                                    saved,
+                                ) + scheduled_mark_width(view, last);
                                 if !view.show_timestamp {
                                     width -= clock_width(ui, view.locale, last);
                                 }
@@ -9749,11 +9769,125 @@ fn scheduled_mark_width(view: &View<'_>, message: &Message) -> f32 {
     }
 }
 
+/// Why an outgoing message was not sent, as far as Solmu knows.
+#[derive(Clone, Debug, PartialEq)]
+enum NotSent {
+    /// Sending it again may work; a text offers Try again.
+    Retry,
+    /// The network refused it for good, for a reason it did not name.
+    Refused { network: Option<String> },
+    /// Longer than the network takes.
+    TooLong {
+        network: Option<String>,
+        limit: u32,
+        length: usize,
+    },
+}
+
+/// Why `message` was not sent, or `None` when it was.
+fn not_sent_reason(message: &Message, chat: Option<&Chat>) -> Option<NotSent> {
+    if !not_sent(message) {
+        return None;
+    }
+    let network = chat
+        .and_then(|chat| chat.backend_network.clone())
+        .filter(|network| !network.trim().is_empty());
+    let limit = chat.and_then(|chat| {
+        chat.mutation_capabilities
+            .max_text_length
+            .or_else(|| crate::app::known_text_limit(chat.backend_network.as_deref()))
+    });
+    if let (Some(limit), Content::Text { text, .. }) = (limit, &message.content) {
+        let length = text.chars().count();
+        if length > limit as usize {
+            return Some(NotSent::TooLong {
+                network,
+                limit,
+                length,
+            });
+        }
+    }
+    Some(if message.refused {
+        NotSent::Refused { network }
+    } else {
+        NotSent::Retry
+    })
+}
+
+/// The footer's words for a message that was not sent.
+fn not_sent_label(locale: crate::i18n::Locale, message: &Message, reason: &NotSent) -> String {
+    use crate::i18n::gettext;
+    match reason {
+        NotSent::Retry if matches!(message.content, Content::Text { .. }) => {
+            gettext(locale, "Not sent · Try again").into_owned()
+        }
+        NotSent::Retry | NotSent::Refused { .. } => gettext(locale, "Not sent").into_owned(),
+        NotSent::TooLong {
+            network: Some(network),
+            limit,
+            ..
+        } => gettext(
+            locale,
+            "Not sent: too long for {network} ({limit} characters)",
+        )
+        .replace("{network}", network)
+        .replace("{limit}", &limit.to_string()),
+        NotSent::TooLong {
+            network: None,
+            limit,
+            ..
+        } => gettext(locale, "Not sent: too long ({limit} characters)")
+            .replace("{limit}", &limit.to_string()),
+    }
+}
+
+/// What the footer's hover says, and what a screen reader reads.
+fn not_sent_hint(locale: crate::i18n::Locale, reason: &NotSent) -> String {
+    use crate::i18n::gettext;
+    match reason {
+        NotSent::Retry => NOT_SENT_HINT.to_owned(),
+        NotSent::Refused {
+            network: Some(network),
+        } => gettext(
+            locale,
+            "{network} did not accept this message, and sending it again will not change that. Discard it from its menu to get the text back.",
+        )
+        .replace("{network}", network),
+        NotSent::Refused { network: None } => gettext(
+            locale,
+            "This message was not accepted, and sending it again will not change that. Discard it from its menu to get the text back.",
+        )
+        .into_owned(),
+        NotSent::TooLong {
+            network: Some(network),
+            limit,
+            length,
+        } => gettext(
+            locale,
+            "{network} takes up to {limit} characters in a message; this one has {length}. Discard it from its menu to get the text back, then shorten or split it.",
+        )
+        .replace("{network}", network)
+        .replace("{limit}", &limit.to_string())
+        .replace("{length}", &length.to_string()),
+        NotSent::TooLong {
+            network: None,
+            limit,
+            length,
+        } => gettext(
+            locale,
+            "This chat takes up to {limit} characters in a message; this one has {length}. Discard it from its menu to get the text back, then shorten or split it.",
+        )
+        .replace("{limit}", &limit.to_string())
+        .replace("{length}", &length.to_string()),
+    }
+}
+
 /// Width of the message footer, including the room its marks take.
 fn footer_width(
     ui: &egui::Ui,
     locale: crate::i18n::Locale,
     message: &Message,
+    chat: Option<&Chat>,
     starred: bool,
     pinned: bool,
     saved: bool,
@@ -9769,14 +9903,10 @@ fn footer_width(
     } else {
         0.0
     };
-    let not_sent = if not_sent(message) {
+    let not_sent = if let Some(reason) = not_sent_reason(message, chat) {
         ui.painter()
             .layout_no_wrap(
-                if matches!(message.content, Content::Text { .. }) {
-                    crate::i18n::gettext(locale, "Not sent · Try again").into_owned()
-                } else {
-                    crate::i18n::gettext(locale, "Not sent").into_owned()
-                },
+                not_sent_label(locale, message, &reason),
                 theme::medium(11.0),
                 Color32::WHITE,
             )
@@ -9947,14 +10077,15 @@ fn footer(
     // A red dot alone does not say what went wrong or what to do. The word
     // uses the text colour: the danger red on an outgoing bubble is too faint
     // to read, and the red icon beside it already carries the alarm.
-    let failed = not_sent(message).then(|| {
-        let label = if matches!(message.content, Content::Text { .. }) {
-            crate::i18n::gettext(view.locale, "Not sent · Try again")
-        } else {
-            crate::i18n::gettext(view.locale, "Not sent")
-        };
-        ui.painter()
-            .layout_no_wrap(label.into_owned(), theme::medium(11.0), palette.text)
+    // A retry is offered only where sending again can work; otherwise the
+    // label says why it cannot.
+    let reason = not_sent_reason(message, Some(view.chat));
+    let failed = reason.as_ref().map(|reason| {
+        ui.painter().layout_no_wrap(
+            not_sent_label(view.locale, message, reason),
+            theme::medium(11.0),
+            palette.text,
+        )
     });
     let status = shown_delivery(view, message);
     let has_tick = message.from_me
@@ -10055,11 +10186,15 @@ fn footer(
             ui.id().with(("not-sent", &message.id)),
             Sense::hover(),
         );
+        let reason = reason.unwrap_or(NotSent::Retry);
+        let hint = not_sent_hint(view.locale, &reason);
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, NOT_SENT_HINT)
+            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, hint.as_str())
         });
-        response.on_hover_text(NOT_SENT_HINT);
-        if let Content::Text { text, .. } = &message.content {
+        response.on_hover_text(hint.as_str());
+        if reason == NotSent::Retry
+            && let Some((text, mentions)) = restorable_text(view, message)
+        {
             let retry = ui
                 .interact(
                     status,
@@ -10077,19 +10212,10 @@ fn footer(
                 )
             });
             if retry.clicked() {
-                let mut names = mentions_of(view, message);
-                markup::distinguish_mention_names(&mut names);
                 actions.push(Action::PrefillComposer {
                     chat: message.chat.clone(),
-                    text: markup::editable_mentions(text, &names),
-                    mentions: message
-                        .mentions
-                        .iter()
-                        .zip(names)
-                        .map(|(mention, name)| {
-                            crate::app::ComposerMention::new(mention.id.clone(), name.name)
-                        })
-                        .collect(),
+                    text,
+                    mentions,
                 });
             }
         }
@@ -11171,22 +11297,26 @@ fn context_menu(
         actions.push(Action::TranslateLocally(text.clone()));
     }
     let age = view.now - message.timestamp;
-    let can_edit =
-        crate::app::edit_window(view.chat.backend_network.as_deref()).is_some_and(|window| {
+    // A message that never went out has nothing on the network to edit or
+    // delete: it is discarded here instead.
+    let never_sent = not_sent(message);
+    let can_edit = !never_sent
+        && crate::app::edit_window(view.chat.backend_network.as_deref()).is_some_and(|window| {
             message.from_me
                 && matches!(message.content, Content::Text { .. })
                 && age <= window.as_secs() as i64
         });
-    let can_revoke = if view.chat.backend_account.is_some() {
-        view.chat
-            .mutation_capabilities
-            .delete_refusal(true, message.from_me, message.timestamp, view.now)
-            .is_none()
-    } else {
-        message.from_me
-            && !matches!(message.content, Content::Revoked)
-            && age <= crate::app::REVOKE_WINDOW.as_secs() as i64
-    };
+    let can_revoke = !never_sent
+        && if view.chat.backend_account.is_some() {
+            view.chat
+                .mutation_capabilities
+                .delete_refusal(true, message.from_me, message.timestamp, view.now)
+                .is_none()
+        } else {
+            message.from_me
+                && !matches!(message.content, Content::Revoked)
+                && age <= crate::app::REVOKE_WINDOW.as_secs() as i64
+        };
     if can_edit
         && widgets::menu_item_bound(
             ui,
@@ -11218,8 +11348,25 @@ fn context_menu(
             for_everyone: true,
         }));
     }
-    if (view.chat.backend_account.is_none()
-        || view.chat.mutation_capabilities.delete_for_me == Some(true))
+    if never_sent
+        && widgets::menu_item(
+            ui,
+            &palette,
+            Some(Icon::Trash),
+            &crate::i18n::gettext(view.locale, "Discard"),
+        )
+    {
+        let (text, mentions) = restorable_text(view, message).unzip();
+        actions.push(Action::DiscardUnsent {
+            chat: view.chat.id.clone(),
+            id: message.id.clone(),
+            text,
+            mentions: mentions.unwrap_or_default(),
+        });
+    }
+    if !never_sent
+        && (view.chat.backend_account.is_none()
+            || view.chat.mutation_capabilities.delete_for_me == Some(true))
         && widgets::menu_item(
             ui,
             &palette,
@@ -11384,6 +11531,27 @@ fn context_menu(
             ui.close();
         }
     });
+}
+
+/// A text message's text as the composer takes it back, mentions as
+/// editable names; `None` for anything but text.
+fn restorable_text(
+    view: &View<'_>,
+    message: &Message,
+) -> Option<(String, Vec<crate::app::ComposerMention>)> {
+    let Content::Text { text, .. } = &message.content else {
+        return None;
+    };
+    let mut names = mentions_of(view, message);
+    markup::distinguish_mention_names(&mut names);
+    let text = markup::editable_mentions(text, &names);
+    let mentions = message
+        .mentions
+        .iter()
+        .zip(names)
+        .map(|(mention, name)| crate::app::ComposerMention::new(mention.id.clone(), name.name))
+        .collect();
+    Some((text, mentions))
 }
 
 fn mentions_of(view: &View<'_>, message: &Message) -> Vec<markup::Mention> {
@@ -12309,6 +12477,7 @@ fn carousel_row(message: &Message, index: usize, card: &crate::model::Interactiv
         mentions: message.mentions.clone(),
         forwarded: false,
         thumbnail: None,
+        refused: false,
     }
 }
 
@@ -17495,6 +17664,7 @@ mod tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         };
         let mut second = first.clone();
         second.id = "second".into();
@@ -17717,6 +17887,7 @@ mod tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         }
     }
 
@@ -17883,6 +18054,7 @@ mod tests {
             forwarded: false,
             thumbnail: None,
             history_order: None,
+            refused: false,
         }
     }
 
@@ -18863,6 +19035,7 @@ mod tests {
                     ui,
                     crate::i18n::Locale::English,
                     &message,
+                    None,
                     false,
                     false,
                     false,
@@ -18871,6 +19044,7 @@ mod tests {
                     ui,
                     crate::i18n::Locale::English,
                     &message,
+                    None,
                     false,
                     true,
                     false,
@@ -18879,6 +19053,7 @@ mod tests {
                     ui,
                     crate::i18n::Locale::English,
                     &message,
+                    None,
                     true,
                     true,
                     false,
@@ -19028,6 +19203,7 @@ mod tests {
                     ui,
                     crate::i18n::Locale::English,
                     &from_them,
+                    None,
                     false,
                     false,
                     false,
@@ -19036,6 +19212,7 @@ mod tests {
                     ui,
                     crate::i18n::Locale::English,
                     &from_them,
+                    None,
                     true,
                     false,
                     false,
@@ -19044,6 +19221,7 @@ mod tests {
                     ui,
                     crate::i18n::Locale::English,
                     &from_me,
+                    None,
                     false,
                     false,
                     false,
@@ -21073,7 +21251,15 @@ mod tests {
                             &message,
                             Some(group_footer_rect(
                                 picture,
-                                footer_width(ui, view.locale, &message, starred, pinned, false),
+                                footer_width(
+                                    ui,
+                                    view.locale,
+                                    &message,
+                                    Some(view.chat),
+                                    starred,
+                                    pinned,
+                                    false,
+                                ),
                                 false,
                             )),
                             starred,
@@ -21132,6 +21318,7 @@ mod tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         };
         let mut widths = Vec::new();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -21139,6 +21326,7 @@ mod tests {
                 ui,
                 crate::i18n::Locale::English,
                 &message,
+                None,
                 false,
                 false,
                 false,
@@ -21148,6 +21336,7 @@ mod tests {
                 ui,
                 crate::i18n::Locale::English,
                 &message,
+                None,
                 false,
                 false,
                 false,
@@ -21159,6 +21348,7 @@ mod tests {
                     ui,
                     crate::i18n::Locale::English,
                     &message,
+                    None,
                     false,
                     false,
                     false,
@@ -21346,6 +21536,7 @@ mod reaction_tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         }
     }
 

@@ -1,3 +1,41 @@
+## 2026-12-09: A failed send says why and can be discarded (PR #719)
+
+Owner report: a ~4,000-character Discord message shows "Not sent · Try
+again", a retry never gets through, and it cannot be removed. Causes:
+(1) Beeper's `sendStatus` carries `status` (FAIL_RETRIABLE /
+FAIL_PERMANENT), `reason` and `message`; `BeeperSendStatus` read only
+`status` and `deliveredToUsers`, and `delivery_of` mapped every FAIL_* to
+`Delivery::Failed`, so every failed text got "Try again" (which only puts
+the text back in an empty composer). The chat capability `maxTextLength`
+was not read either. (2) For a never-sent message the menu offered only
+the server deletes (Delete for everyone with `delete == 2`, Delete for me
+with `deleteForMe`), which the API cannot do (it refuses pending IDs); the
+worker's guard compared lower-case "pending"/"failed" against the
+Server's upper-case statuses, so it sent the DELETE anyway, and its
+failure is shown only in Debug mode. With neither capability (the demo,
+and likely the owner's Discord chat) there was no delete at all; More… >
+Hide in Solmu was the only way, leaving a "···" row.
+Fix: `Message::refused` (FAIL_PERMANENT, serde default, skipped when
+false); `MutationCapabilities::max_text_length` (`maxTextLength`);
+`app::known_text_limit` (Discord 2000, used only when the bridge reports
+none). Footer (`not_sent_reason` / `not_sent_label` / `not_sent_hint`):
+too long -> "Not sent: too long for {network} ({limit} characters)",
+refused -> "Not sent", both without the retry click; the hover says why
+and that Discard gives the text back. Menu: a not-sent message has no
+Edit, Delete for everyone or Delete for me, and gains "Discard"
+(`Action::DiscardUnsent`): removed locally through the `MessageDeleted`
+path, remembered in `settings.beeper.discarded_unsent` (the bridge lists
+its failed copy again; it stays out while still failed), text back to an
+empty composer (`composer_takes_text`, the Try again rule) or, beside a
+draft, to the clipboard with a toast. Worker guard: `never_final` (any
+case, FAIL_*). `footer_width` takes the chat. New demo pages
+`failed-too-long`, `failed-discard`. Tests: `src/demo/failed_send_tests.rs`
+(new module, mapped in `scene-map.json`), beeper
+`a_permanent_send_failure_is_kept_apart_from_a_retriable_one`,
+`the_chat_text_limit_is_carried`, `a_failed_or_pending_message_is_never_final`.
+Proposed, not built: a composer warning before sending past the limit.
+No merge without owner yes.
+
 ## 2026-12-09: The edit is the composer's top line (PR #714)
 
 Owner decision after #713: the edit-message strip (`edit_strip`, a raised

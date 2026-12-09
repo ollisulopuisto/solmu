@@ -26,6 +26,7 @@ fn main() {
             mentions: vec![],
             forwarded: false,
             thumbnail: None,
+            refused: false,
         })
         .collect();
     let start = std::time::Instant::now();

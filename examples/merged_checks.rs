@@ -92,6 +92,7 @@ fn main() {
         mentions: vec![],
         forwarded: false,
         thumbnail: None,
+        refused: false,
     };
     app.search_hits.push(message.clone());
     let mut own = message.clone();
