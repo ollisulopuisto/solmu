@@ -2698,6 +2698,76 @@ mod tests {
         output.textures_delta.clear();
     }
 
+    /// Owner (2026-12-09): the composer and the strips above it float, so a
+    /// raised frame keeps exactly the lift it had: two points down, blur 6,
+    /// the light theme's shadow a little denser (alpha 52). A bubble lies
+    /// flat: its hairline is lighter and tighter, and it has no raised edge.
+    #[test]
+    fn a_raised_frame_keeps_its_lift_and_a_bubble_lies_flat() {
+        for palette in [Palette::dark(), Palette::light()] {
+            let ctx = egui::Context::default();
+            let mut rect = Rect::NOTHING;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                rect = raised(
+                    ui,
+                    &palette,
+                    egui::Frame::new().fill(palette.surface).inner_margin(8),
+                    |ui| ui.label("x"),
+                )
+                .response
+                .rect;
+            });
+            output.textures_delta.clear();
+            let mut blurred = Vec::new();
+            let mut pending: Vec<&egui::Shape> =
+                output.shapes.iter().map(|clipped| &clipped.shape).collect();
+            while let Some(shape) = pending.pop() {
+                match shape {
+                    egui::Shape::Vec(shapes) => pending.extend(shapes.iter()),
+                    egui::Shape::Rect(shape) if shape.blur_width > 0.0 => blurred.push(shape),
+                    _ => {}
+                }
+            }
+            let [lift] = blurred.as_slice() else {
+                panic!("one shadow under a raised frame: {blurred:?}");
+            };
+            assert_eq!(
+                (lift.rect, lift.blur_width, lift.fill),
+                (
+                    rect.translate(vec2(0.0, 2.0)),
+                    6.0,
+                    Color32::from_black_alpha(52)
+                ),
+                "dark: {}",
+                palette.dark
+            );
+
+            let bubble = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 40.0));
+            for tail in [None, Some(Side::Left), Some(Side::Right)] {
+                let egui::Shape::Vec(parts) =
+                    bubble_shape(&palette, bubble, palette.bubble_in, tail, 2.0, SCREEN)
+                else {
+                    panic!("a bubble is a list of shapes");
+                };
+                let egui::Shape::Rect(hairline) = &parts[0] else {
+                    panic!("a bubble's hairline comes first: {parts:?}");
+                };
+                assert!(
+                    hairline.blur_width > 0.0 && hairline.blur_width <= 2.0,
+                    "{hairline:?}"
+                );
+                assert_eq!(hairline.rect, bubble.translate(vec2(0.0, 1.0)));
+                assert!(hairline.fill.a() < lift.fill.a(), "{hairline:?}");
+                let edge = parts.iter().any(|part| {
+                    matches!(part, egui::Shape::Rect(shape)
+                        if shape.blur_width == 0.0
+                            && shape.rect == bubble.translate(vec2(0.0, -theme::RAISED_EDGE)))
+                });
+                assert!(!edge, "{tail:?}: no raised edge on a bubble: {parts:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_raised_frame_draws_its_edge_under_its_fill() {
         let palette = Palette::dark();
@@ -2787,9 +2857,10 @@ mod tests {
         );
     }
 
-    /// WhatsApp's bubbles are drawn exactly as before the Messages balloon
-    /// was rebuilt: every shape, point and colour of a tailed and a tailless
-    /// bubble, in both palettes, hashes to the value recorded then.
+    /// WhatsApp's bubbles are drawn exactly as the owner approved them flat
+    /// (2026-12-09: a hairline below, no raised edge): every shape, point
+    /// and colour of a tailed and a tailless bubble, in both palettes,
+    /// hashes to the value recorded then.
     #[test]
     fn whatsapp_bubbles_are_unchanged() {
         let rect = Rect::from_min_size(pos2(100.5, 50.25), vec2(213.75, 41.5));
@@ -2810,7 +2881,7 @@ mod tests {
     }
 
     /// The fingerprint [`whatsapp_bubbles_are_unchanged`] recorded.
-    const WHATSAPP_BUBBLES: u64 = 0x179b_3424_7615_2b9a;
+    const WHATSAPP_BUBBLES: u64 = 0x1425_2b8b_f2a8_3666;
 
     /// Every shape-checking test below draws into this view.
     const SCREEN: egui::Rangef = egui::Rangef {
