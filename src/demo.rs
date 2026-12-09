@@ -29747,6 +29747,35 @@ mod strip_radius_tests {
         frame_over(rects, pill, "the composer").corner_radius
     }
 
+    /// Owner (2026-12-09): bubbles went flat, but the composer and the
+    /// strip above it float over the chat and keep exactly the lift they
+    /// had: a shadow two points down, blur 6, black at alpha 52, in both
+    /// themes.
+    #[test]
+    fn the_composer_and_its_strip_keep_their_lift() {
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_587_200,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        for page in ["reply,dark", "reply,light"] {
+            let (ctx, rects) = painted(page);
+            for (id, what) in [
+                (crate::ui::conversation::composer_pill_id(), "the composer"),
+                (crate::ui::conversation::reply_strip_id(), "the reply strip"),
+            ] {
+                let at = recorded(&ctx, id, what);
+                let lifted = rects.iter().any(|shape| {
+                    shape.blur_width == 6.0
+                        && shape.fill == egui::Color32::from_black_alpha(52)
+                        && (shape.rect.min - (at.min + egui::vec2(0.0, 2.0))).length() < 0.5
+                        && (shape.rect.max - (at.max + egui::vec2(0.0, 2.0))).length() < 0.5
+                });
+                assert!(lifted, "{page}: {what} at {at:?} keeps its lift");
+            }
+        }
+    }
+
     #[test]
     fn the_reply_strip_is_as_round_as_the_composer() {
         let (ctx, rects) = painted("reply");
@@ -32386,12 +32415,7 @@ mod bubble_layer_tests {
 
     fn sender_shadow(palette: &crate::theme::Palette, hue: f32) -> egui::Color32 {
         let colour = palette.sender(hue);
-        egui::Color32::from_rgba_unmultiplied(
-            colour.r(),
-            colour.g(),
-            colour.b(),
-            if palette.dark { 150 } else { 105 },
-        )
+        egui::Color32::from_rgba_unmultiplied(colour.r(), colour.g(), colour.b(), 150)
     }
 
     #[test]
@@ -32486,42 +32510,42 @@ mod bubble_layer_tests {
         })
     }
 
-    /// The seam the owner picked (B3): only a bubble lying over an older one
-    /// gets a 1 point raised top edge, lighter than its fill, and casts a
-    /// soft neutral shadow up onto the older bubble from its top 14 points,
-    /// sides tucked in 3.
+    /// The seam (owner, 2026-12-09, flat bubbles): no bubble has a raised
+    /// top edge any more. A bubble lying over an older one casts its own
+    /// hairline up onto it instead: its drop shadow's colour and blur, one
+    /// point up from its top 14 points, the sides tucked in 1 and kept over
+    /// the older bubble, so none of it falls on the wallpaper.
     #[test]
     fn only_a_covering_bubble_marks_its_seam() {
         let _clock = clock();
         for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
             for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
-                let (app, ctx) = open(scene, theme);
-                let dark = app.conversation_palette().dark;
+                let (_app, ctx) = open(scene, theme);
                 for pair in pairs(scene) {
+                    let older = rect(&ctx, pair.chat, pair.older);
                     for (id, covering) in [(pair.older, false), (pair.newer, true)] {
                         let bubble = rect(&ctx, pair.chat, id);
                         let parts = parts(&ctx, pair.chat, id);
-                        let fill = rects(&parts)
-                            .rfind(|part| part.rect == bubble && part.blur_width == 0.0)
-                            .unwrap_or_else(|| panic!("{scene:?} {id}: fill"))
-                            .fill;
                         let edge = rects(&parts).any(|part| {
                             part.rect == bubble.translate(egui::vec2(0.0, -1.0))
                                 && part.blur_width == 0.0
-                                && part.fill == app.conversation_palette().raised_edge(fill)
                         });
+                        let egui::Shape::Rect(drop) = &parts[0] else {
+                            panic!("{scene:?} {id}: drop shadow first");
+                        };
+                        let left = (bubble.left() + 1.0).max(older.left());
+                        let right = (bubble.right() - 1.0).min(older.right());
                         let cast = rects(&parts).any(|part| {
-                            (part.blur_width - 6.0).abs() < 0.01
-                                && part.fill
-                                    == egui::Color32::from_black_alpha(if dark { 55 } else { 40 })
-                                && (part.rect.top() - (bubble.top() - 2.0)).abs() < 0.01
+                            (part.blur_width - drop.blur_width).abs() < 0.01
+                                && part.fill == drop.fill
+                                && (part.rect.top() - (bubble.top() - 1.0)).abs() < 0.01
                                 && (part.rect.height() - 14.0).abs() < 0.01
-                                && (part.rect.left() - (bubble.left() + 3.0)).abs() < 0.01
-                                && (part.rect.right() - (bubble.right() - 3.0)).abs() < 0.01
+                                && (part.rect.left() - left).abs() < 0.01
+                                && (part.rect.right() - right).abs() < 0.01
                         });
                         assert_eq!(
                             (edge, cast),
-                            (covering, covering),
+                            (false, covering),
                             "{scene:?} {theme:?}: {id} (covers an older bubble: {covering}) \
                              raised edge and upward cast: {parts:?}"
                         );
@@ -32531,9 +32555,70 @@ mod bubble_layer_tests {
         }
     }
 
-    /// The drop shadow falls below the bubble: 3 points down, blur 10, the
-    /// sides tucked in 2, so no coloured rim shows around it. Own bubbles
-    /// included, in every kind of chat.
+    /// Owner (2026-12-09): a run looks the same from its first bubble to its
+    /// last. Every bubble paints the same hairline below it, and the line a
+    /// covering bubble casts up onto the older one has that hairline's
+    /// colour and blur and lies as far above the seam as the hairline lies
+    /// below the last bubble, so the older bubbles do not look flat and the
+    /// last one raised.
+    #[test]
+    fn every_bubble_of_a_run_shows_the_same_hairline() {
+        let _clock = clock();
+        for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
+            for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+                let (_app, ctx) = open(scene, theme);
+                for pair in pairs(scene) {
+                    let older = rect(&ctx, pair.chat, pair.older);
+                    let newer = rect(&ctx, pair.chat, pair.newer);
+                    let older_parts = parts(&ctx, pair.chat, pair.older);
+                    let newer_parts = parts(&ctx, pair.chat, pair.newer);
+                    let (egui::Shape::Rect(below_older), egui::Shape::Rect(below_newer)) =
+                        (&older_parts[0], &newer_parts[0])
+                    else {
+                        panic!("{scene:?}: drop shadows first");
+                    };
+                    let drop = |shadow: &egui::epaint::RectShape, bubble: egui::Rect| {
+                        (
+                            shadow.fill,
+                            shadow.blur_width,
+                            shadow.rect.bottom() - bubble.bottom(),
+                        )
+                    };
+                    assert_eq!(
+                        drop(below_older, older),
+                        drop(below_newer, newer),
+                        "{scene:?} {theme:?}: {} and {} paint the same hairline",
+                        pair.older,
+                        pair.newer
+                    );
+                    // The line at the seam: the topmost blurred part of the
+                    // newer bubble.
+                    let seam = rects(&newer_parts)
+                        .filter(|part| part.blur_width > 0.0)
+                        .min_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+                        .unwrap();
+                    let (fill, blur, reach) = drop(below_newer, newer);
+                    assert_eq!(
+                        (seam.fill, seam.blur_width, newer.top() - seam.rect.top()),
+                        (fill, blur, reach),
+                        "{scene:?} {theme:?}: the seam over {} shows {}'s hairline",
+                        pair.older,
+                        pair.newer
+                    );
+                    // A hairline: a point or so below, softened over at most
+                    // two.
+                    assert!(
+                        reach > 0.0 && reach <= 1.0 && blur > 0.0 && blur <= 2.0,
+                        "{scene:?} {theme:?}: {reach} down, blur {blur}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The drop shadow falls below the bubble as a hairline: 1 point down,
+    /// blur 2, the sides tucked in 1, so no coloured rim shows beside it.
+    /// Own bubbles included, in every kind of chat.
     #[test]
     fn the_drop_shadow_falls_below_every_bubble() {
         let _clock = clock();
@@ -32548,7 +32633,12 @@ mod bubble_layer_tests {
                     };
                     assert_eq!(
                         (shadow.rect, shadow.blur_width),
-                        (bubble.shrink(2.0).translate(egui::vec2(0.0, 3.0)), 10.0),
+                        (
+                            bubble
+                                .shrink2(egui::vec2(1.0, 0.0))
+                                .translate(egui::vec2(0.0, 1.0)),
+                            2.0
+                        ),
                         "{scene:?} {id} (own: {})",
                         pair.own
                     );
@@ -32572,7 +32662,7 @@ mod bubble_layer_tests {
                 let casts = parts.iter().any(|part| {
                     matches!(part, egui::Shape::Rect(shadow)
                         if shadow.blur_width > 0.0
-                            && shadow.rect.top() - shadow.blur_width / 2.0 < newer.top() - 2.0)
+                            && shadow.rect.top() - shadow.blur_width / 2.0 < newer.top() - 1.0)
                 });
                 assert!(
                     casts,

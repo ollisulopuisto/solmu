@@ -438,12 +438,26 @@ impl Palette {
         }
     }
 
-    /// The soft shadow that lifts message bubbles and date chips off the
-    /// wallpaper: two points down with a short blur, a little denser than
-    /// the palette's own shadow colour, so custom themes steer it. A shadow
+    /// The hairline under a message bubble or a date chip: one point down
+    /// with a two-point blur, in the palette's lift colour, so custom
+    /// themes steer it. Enough to part a bubble from the wallpaper, not to
+    /// make it an object: the chat is flat, as Messages draws it, and lift
+    /// is left to the surfaces that float over it ([`Palette::raised_shadow`]).
+    pub fn bubble_shadow(&self) -> egui::epaint::Shadow {
+        egui::epaint::Shadow {
+            offset: [0, 1],
+            blur: 2,
+            spread: 0,
+            color: self.lift_shadow(),
+        }
+    }
+
+    /// The soft shadow that lifts the composer, the strips above it and
+    /// its attachment tiles off the chat: two points down with a short
+    /// blur, a little denser than the palette's own shadow colour. A shadow
     /// alone barely darkens a dark chat; [`Palette::raised_edge`] lights
     /// the top as well.
-    pub fn bubble_shadow(&self) -> egui::epaint::Shadow {
+    pub fn raised_shadow(&self) -> egui::epaint::Shadow {
         egui::epaint::Shadow {
             offset: [0, 2],
             blur: 6,
@@ -640,7 +654,8 @@ const SIDEBAR_TINT: f32 = 0.35;
 const RAIL_SHADE: f32 = 0.05;
 /// The same in a dark palette, whose panel is already near black.
 const DARK_RAIL_SHADE: f32 = 0.22;
-/// How much denser than the palette's shadow colour a bubble's shadow is.
+/// How much denser than the palette's shadow colour a raised surface's
+/// shadow is.
 const SHADOW_DENSITY: f32 = 1.04;
 /// How far a dark theme's raised edge moves from the surface toward the text.
 const DARK_EDGE_TINT: f32 = 0.128;
@@ -1895,14 +1910,70 @@ mod tests {
                     assert_eq!(edge, fill.lerp_to_gamma(Color32::WHITE, LIGHT_EDGE_TINT));
                 }
             }
-            // The same lift in every theme, as heavy as the light theme's.
-            let shadow = palette.bubble_shadow();
-            assert_eq!((shadow.offset, shadow.blur), ([0, 2], 6));
+        }
+    }
+
+    /// Owner (2026-12-09): message bubbles lie flat on the chat, as macOS
+    /// Messages draws them, with only a hairline under them to part them
+    /// from the wallpaper: one point down, a blur of at most two, no
+    /// spread, no heavier than the light theme's shadow, and the same in
+    /// every theme. Lift stays with the surfaces that float: menus and
+    /// popups, and modals, keep their shadows.
+    #[test]
+    fn a_bubble_casts_only_a_hairline_and_floating_surfaces_keep_their_lift() {
+        let preset = |name: &str| {
+            crate::theme::presets()
+                .find(|theme| theme.filename == name)
+                .unwrap()
+                .palette
+        };
+        for palette in [
+            Palette::dark(),
+            preset("Catppuccin.json"),
+            Palette::light(),
+            preset("Catppuccin Latte.json"),
+        ] {
+            let hairline = palette.bubble_shadow();
             assert_eq!(
-                shadow.color,
+                (hairline.offset, hairline.spread),
+                ([0, 1], 0),
+                "{:?}",
+                palette.shadow
+            );
+            assert!(
+                (1..=2).contains(&hairline.blur),
+                "blur {} {:?}",
+                hairline.blur,
+                palette.shadow
+            );
+            assert!(
+                hairline.color.a() <= LIGHT_SHADOW_ALPHA,
+                "{:?}",
+                hairline.color
+            );
+            assert_eq!(
+                hairline.color,
                 Palette::light().bubble_shadow().color,
                 "{:?}",
                 palette.shadow
+            );
+            assert_eq!(
+                palette.float_shadow(),
+                egui::epaint::Shadow {
+                    offset: [0, 6],
+                    blur: 20,
+                    spread: 0,
+                    color: palette.shadow,
+                }
+            );
+            assert_eq!(
+                palette.modal_shadow(),
+                egui::epaint::Shadow {
+                    offset: [0, 12],
+                    blur: 40,
+                    spread: 0,
+                    color: palette.shadow,
+                }
             );
         }
     }
