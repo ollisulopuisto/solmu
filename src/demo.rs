@@ -26662,7 +26662,10 @@ mod tests {
             crate::theme::install(&ctx);
             app.attach(&ctx);
             apply_flags(&mut app, Some("ghost-compose"));
-            render(&mut app, &ctx);
+            // Past the dialog's fade-in, so its colours are final.
+            for _ in 0..4 {
+                render(&mut app, &ctx);
+            }
             let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
             let palette = app.palette;
             assert!(!palette.vibrant(), "{theme:?}");
