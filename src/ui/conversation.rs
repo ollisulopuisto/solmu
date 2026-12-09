@@ -3300,7 +3300,7 @@ fn draft_controls(app: &mut App, ui: &mut egui::Ui, chat: &str) {
 
 fn edit_strip(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.conversation_palette();
-    widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
+    let strip = widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             theme::icon(ui, Icon::Pencil, 16.0, palette.accent);
@@ -3339,7 +3339,14 @@ fn edit_strip(app: &mut App, ui: &mut egui::Ui) {
         let (rect, _) = ui.allocate_exact_size(preview.size(), Sense::hover());
         preview.paint(ui, rect.min, palette.text);
     });
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(edit_strip_id(), strip.response.rect));
     strip_gap(ui);
+}
+
+/// Where the edited message's row was drawn, for layout tests.
+pub(crate) fn edit_strip_id() -> egui::Id {
+    egui::Id::new("edit-strip")
 }
 
 /// A reply waiting in the composer.

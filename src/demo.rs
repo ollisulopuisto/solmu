@@ -4975,6 +4975,23 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.reply_to = Some("group-reply".into());
                 app.focus_composer = true;
             }
+            // Editing the user's own message in the group.
+            "edit-group" => {
+                let chat = SAMPLES[1].id;
+                app.open_chat = Some(chat.to_owned());
+                let text = app
+                    .conversations
+                    .get(chat)
+                    .and_then(|conversation| conversation.message("group-everyone"))
+                    .and_then(|message| match &message.content {
+                        Content::Text { text, .. } => Some(text.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                app.composer = text;
+                app.editing = Some("group-everyone".into());
+                app.focus_composer = true;
+            }
             // After "refined-thread,quick-look-reply": the thread's
             // composer replying to one of its messages.
             "reply-in-thread" => {
@@ -30296,6 +30313,432 @@ mod strip_radius_tests {
                 "{page}: a hairline in the outline colour separates the reply from the text"
             );
         }
+    }
+
+    /// One frame of `app` at the gallery's size with `events`, its shapes.
+    fn edit_frame(
+        app: &mut App,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        output.shapes
+    }
+
+    /// A painted text: its string, rect, first colour and number of rows.
+    type PaintedText = (String, egui::Rect, egui::Color32, usize);
+    /// A painted line segment: its ends and colour.
+    type PaintedLine = (egui::Pos2, egui::Pos2, egui::Color32);
+
+    fn texts_and_lines(
+        shapes: &[egui::epaint::ClippedShape],
+    ) -> (Vec<PaintedText>, Vec<PaintedLine>) {
+        fn walk(shape: &Shape, texts: &mut Vec<PaintedText>, lines: &mut Vec<PaintedLine>) {
+            match shape {
+                Shape::Text(text) => texts.push((
+                    text.galley.text().to_owned(),
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                    text.galley
+                        .job
+                        .sections
+                        .first()
+                        .map_or(text.fallback_color, |section| section.format.color),
+                    text.galley.rows.len(),
+                )),
+                Shape::LineSegment { points, stroke } => {
+                    lines.push((points[0], points[1], stroke.color))
+                }
+                Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, texts, lines)),
+                _ => {}
+            }
+        }
+        let (mut texts, mut lines) = (Vec::new(), Vec::new());
+        for clipped in shapes {
+            walk(&clipped.shape, &mut texts, &mut lines);
+        }
+        (texts, lines)
+    }
+
+    /// The icons painted inside `rect` in the latest pass, left to right.
+    fn icons_in(ctx: &egui::Context, rect: egui::Rect) -> Vec<egui::Rect> {
+        let mut icons: Vec<_> = ctx
+            .data(|data| data.get_temp::<(u64, Vec<egui::Rect>)>(crate::theme::painted_icons_id()))
+            .map(|(_, icons)| icons)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|icon| rect.contains_rect(*icon))
+            .collect();
+        icons.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        icons
+    }
+
+    /// A composer's top row, measured from the composer's own top left
+    /// corner so rows in composers of different heights compare: the row,
+    /// its icons, texts and hairlines, and where the typed text starts.
+    struct TopRow {
+        row: egui::Rect,
+        icons: Vec<egui::Rect>,
+        texts: Vec<PaintedText>,
+        hairlines: Vec<PaintedLine>,
+        text_top: f32,
+    }
+
+    /// Lays out `app` until it settles and measures the composer row
+    /// recorded under `id`, which must lie in the composer above the text.
+    fn top_row(app: &mut App, id: egui::Id, what: &str) -> TopRow {
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut shapes = Vec::new();
+        for _ in 0..5 {
+            shapes = edit_frame(app, &ctx, Vec::new());
+        }
+        let pill = recorded(
+            &ctx,
+            crate::ui::conversation::composer_pill_id(),
+            "the composer",
+        );
+        let row = recorded(&ctx, id, what);
+        let text = recorded(
+            &ctx,
+            crate::ui::conversation::composer_text_id(),
+            "the typed text",
+        );
+        assert!(
+            pill.contains_rect(row),
+            "{what} {row:?} lies inside the composer {pill:?}"
+        );
+        assert!(
+            row.bottom() <= text.top() + 0.5,
+            "{what} {row:?} is above the typed text {text:?}"
+        );
+        let origin = pill.min.to_vec2();
+        let (texts, lines) = texts_and_lines(&shapes);
+        TopRow {
+            row: row.translate(-origin),
+            icons: icons_in(&ctx, row)
+                .into_iter()
+                .map(|icon| icon.translate(-origin))
+                .collect(),
+            texts: texts
+                .into_iter()
+                .filter(|(_, rect, ..)| row.intersects(*rect))
+                .map(|(text, rect, color, rows)| (text, rect.translate(-origin), color, rows))
+                .collect(),
+            hairlines: lines
+                .into_iter()
+                .filter(|(a, b, _)| (a.y - b.y).abs() < 0.01 && row.x_range().contains(a.x))
+                .filter(|(a, ..)| a.y >= row.top() && a.y <= text.top())
+                .map(|(a, b, color)| (a - origin, b - origin, color))
+                .collect(),
+            text_top: text.top() - origin.y,
+        }
+    }
+
+    fn same(a: egui::Rect, b: egui::Rect) -> bool {
+        (a.min - b.min).length() < 0.5 && (a.max - b.max).length() < 0.5
+    }
+
+    /// Owner (2026-12-09): editing a sent message shows a row inside the
+    /// composer exactly like a reply's (#713): same place, height, hairline
+    /// and cross, with a pencil where the reply arrow is, then the original
+    /// message on one line, cut to fit, in secondary text. No "Editing
+    /// message" heading.
+    #[test]
+    fn the_edit_line_is_the_reply_line_with_a_pencil_and_the_original() {
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_587_200,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        let long = "Heading over @all, but first a long detour past the bakery, the \
+                    station and the river, so expect me a little after seven";
+        for (theme, original) in [
+            ("dark", None),
+            ("light", None),
+            ("dark", Some(long)),
+            ("light", Some(long)),
+        ] {
+            let page = format!(
+                "{theme}, {}",
+                if original.is_some() { "long" } else { "short" }
+            );
+            let mut replying = app();
+            apply_flags(&mut replying, Some(&format!("reply-group,{theme}")));
+            let reply = top_row(
+                &mut replying,
+                crate::ui::conversation::reply_strip_id(),
+                "the reply line",
+            );
+            let mut app = app();
+            apply_flags(&mut app, Some(&format!("edit-group,{theme}")));
+            let chat = SAMPLES[1].id;
+            if let Some(original) = original {
+                let message = app
+                    .conversations
+                    .get_mut(chat)
+                    .and_then(|conversation| conversation.message_mut("group-everyone"))
+                    .expect("the edited message");
+                message.content = Content::text(original);
+                app.composer = original.to_owned();
+            }
+            let message = app.conversations[chat]
+                .message("group-everyone")
+                .expect("the edited message")
+                .clone();
+            let expected =
+                crate::markup::plain(&message.summary_in(app.locale), &app.mention_list(&message));
+            let palette = app.conversation_palette();
+            let edit = top_row(
+                &mut app,
+                crate::ui::conversation::edit_strip_id(),
+                "the edit line",
+            );
+            assert!(
+                same(edit.row, reply.row),
+                "{page}: the edit line {:?} sits where the reply line {:?} does",
+                edit.row,
+                reply.row
+            );
+            assert_eq!(
+                edit.icons.len(),
+                2,
+                "{page}: a pencil and the cross: {:?}",
+                edit.icons
+            );
+            assert_eq!(edit.icons.len(), reply.icons.len(), "{page}");
+            for (edit_icon, reply_icon) in edit.icons.iter().zip(&reply.icons) {
+                assert!(
+                    same(*edit_icon, *reply_icon),
+                    "{page}: the edit line's icon {edit_icon:?} sits where the reply line's {reply_icon:?} does"
+                );
+            }
+            assert!(
+                !edit.texts.iter().any(|(text, ..)| text.contains("Editing")),
+                "{page}: no heading before the message: {:?}",
+                edit.texts
+            );
+            let [(text, rect, color, rows)] = edit.texts.as_slice() else {
+                panic!("{page}: only the original message: {:?}", edit.texts);
+            };
+            assert_eq!(*text, expected, "{page}: the original message is shown");
+            assert_eq!(*rows, 1, "{page}: the original is one row");
+            assert_eq!(*color, palette.secondary, "{page}: in secondary text");
+            let (pencil, cross) = (edit.icons[0], edit.icons[1]);
+            assert!(
+                rect.left() >= pencil.right() && rect.right() <= cross.left() + 0.5,
+                "{page}: the original {rect:?} lies between the pencil {pencil:?} and the cross {cross:?}"
+            );
+            assert!(
+                (rect.center().y - pencil.center().y).abs() < 1.0,
+                "{page}: the original {rect:?} shares the pencil's {pencil:?} row"
+            );
+            let outline = palette.outline;
+            let reply_hairline = reply
+                .hairlines
+                .iter()
+                .find(|(.., color)| *color == outline)
+                .expect("the reply line's hairline");
+            assert!(
+                edit.hairlines.iter().any(|(a, b, color)| *color == outline
+                    && (*a - reply_hairline.0).length() < 0.5
+                    && (*b - reply_hairline.1).length() < 0.5),
+                "{page}: the edit line has the reply line's hairline {reply_hairline:?}: {:?}",
+                edit.hairlines
+            );
+            assert!(
+                ((edit.text_top - edit.row.bottom()) - (reply.text_top - reply.row.bottom())).abs()
+                    < 0.5,
+                "{page}: the typed text starts as far below the edit line as below a reply"
+            );
+        }
+    }
+
+    /// Owner (2026-12-09): the edit line is no card. Nothing is painted
+    /// under it but the composer: no fill or shadow of its own.
+    #[test]
+    fn the_edit_is_a_line_in_the_composer_not_a_card() {
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_587_200,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        for page in [
+            "edit-group,dark",
+            "edit-group,light",
+            "edit,dark",
+            "edit,light",
+        ] {
+            let (ctx, rects) = painted(page);
+            let pill = recorded(
+                &ctx,
+                crate::ui::conversation::composer_pill_id(),
+                "the composer",
+            );
+            let line = recorded(
+                &ctx,
+                crate::ui::conversation::edit_strip_id(),
+                "the edit line",
+            );
+            assert!(
+                pill.contains_rect(line),
+                "{page}: the edit line {line:?} lies inside the composer {pill:?}"
+            );
+            let shadow = pill.translate(egui::vec2(0.0, 2.0));
+            // The composer's lit top edge lies a point above its frame.
+            let near = |a: egui::Rect, b: egui::Rect| {
+                (a.min - b.min).length() < 1.5 && (a.max - b.max).length() < 1.5
+            };
+            let own: Vec<_> = rects
+                .iter()
+                .filter(|shape| {
+                    (shape.fill != egui::Color32::TRANSPARENT || shape.blur_width > 0.0)
+                        // Icons are textured rects; they are the line's content.
+                        && shape.brush.is_none()
+                        && shape.rect.intersects(line.shrink(1.0))
+                        && !near(shape.rect, pill)
+                        && !near(shape.rect, shadow)
+                        && !shape.rect.expand(0.5).contains_rect(pill)
+                })
+                .map(|shape| (shape.rect, shape.fill, shape.blur_width))
+                .collect();
+            assert!(
+                own.is_empty(),
+                "{page}: the edit line {line:?} paints only on the composer {pill:?}, not {own:?}"
+            );
+        }
+    }
+
+    /// The edit line's cross stops editing, as the strip's did, and so does
+    /// Esc: the composer empties and the row goes.
+    #[test]
+    fn the_edit_lines_cross_and_escape_stop_editing() {
+        let id = crate::ui::conversation::edit_strip_id();
+        for ending in ["cross", "escape"] {
+            let mut app = app();
+            apply_flags(&mut app, Some("edit-group"));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            for _ in 0..5 {
+                edit_frame(&mut app, &ctx, Vec::new());
+            }
+            let line = recorded(&ctx, id, "the edit line");
+            assert!(app.editing.is_some(), "{ending}: editing");
+            if ending == "cross" {
+                let cross = *icons_in(&ctx, line).last().expect("the edit line's cross");
+                let pos = cross.center();
+                let pointer = |pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                edit_frame(
+                    &mut app,
+                    &ctx,
+                    vec![egui::Event::PointerMoved(pos), pointer(true)],
+                );
+                edit_frame(&mut app, &ctx, vec![pointer(false)]);
+            } else {
+                edit_frame(
+                    &mut app,
+                    &ctx,
+                    vec![egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                );
+            }
+            ctx.data_mut(|data| data.remove::<egui::Rect>(id));
+            for _ in 0..3 {
+                edit_frame(&mut app, &ctx, Vec::new());
+            }
+            assert!(app.editing.is_none(), "{ending}: editing stopped");
+            assert!(app.composer.is_empty(), "{ending}: the edited text went");
+            assert!(
+                ctx.data(|data| data.get_temp::<egui::Rect>(id)).is_none(),
+                "{ending}: the edit line went"
+            );
+        }
+    }
+
+    /// The composer holds an edit or a reply, never both. Starting an edit
+    /// drops a reply and replying ends an edit; if both are ever set, the
+    /// edit wins: only its line shows in the composer.
+    #[test]
+    fn the_composer_shows_the_edit_line_or_the_reply_line_never_both() {
+        let ids = (
+            crate::ui::conversation::edit_strip_id(),
+            crate::ui::conversation::reply_strip_id(),
+        );
+        let shown = |app: &mut App, ctx: &egui::Context| {
+            ctx.data_mut(|data| {
+                data.remove::<egui::Rect>(ids.0);
+                data.remove::<egui::Rect>(ids.1);
+            });
+            for _ in 0..4 {
+                edit_frame(app, ctx, Vec::new());
+            }
+            let pill = recorded(
+                ctx,
+                crate::ui::conversation::composer_pill_id(),
+                "the composer",
+            );
+            let inside = |id| {
+                ctx.data(|data| data.get_temp::<egui::Rect>(id))
+                    .is_some_and(|rect| pill.contains_rect(rect))
+            };
+            (inside(ids.0), inside(ids.1))
+        };
+        // Both set, which no action leaves: the edit wins.
+        let mut both = app();
+        apply_flags(&mut both, Some("reply-group,edit-group"));
+        assert!(both.reply_to.is_some() && both.editing.is_some());
+        let ctx = egui::Context::default();
+        both.attach(&ctx);
+        assert_eq!(
+            shown(&mut both, &ctx),
+            (true, false),
+            "both set: the edit line only"
+        );
+        // A reply, then an edit: the reply goes.
+        let mut app = app();
+        apply_flags(&mut app, Some("reply-group"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        assert_eq!(shown(&mut app, &ctx), (false, true), "the reply line");
+        app.apply(crate::model::Action::Edit("group-everyone".into()), &ctx);
+        assert!(app.reply_to.is_none(), "editing drops the reply");
+        assert_eq!(
+            shown(&mut app, &ctx),
+            (true, false),
+            "then the edit line only"
+        );
+        // Replying while editing ends the edit.
+        app.apply(crate::model::Action::Reply("group-reply".into()), &ctx);
+        assert!(app.editing.is_none(), "replying ends the edit");
+        assert_eq!(
+            shown(&mut app, &ctx),
+            (false, true),
+            "then the reply line only"
+        );
     }
 
     #[test]
