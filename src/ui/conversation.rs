@@ -2391,6 +2391,9 @@ pub(crate) fn composer_with_capabilities(
                                     .tab_stop(Stop::Send)
                             })
                             .inner;
+                        if app.editing.is_some() {
+                            ui.ctx().data_mut(|data| data.insert_temp(save_edit_id(), send_response.rect));
+                        }
                         if send_response.clicked() {
                             send_click = true;
                         }
@@ -3302,6 +3305,11 @@ fn draft_controls(app: &mut App, ui: &mut egui::Ui, chat: &str) {
 /// Where the edit line was drawn in the composer, for layout tests.
 pub(crate) fn edit_strip_id() -> egui::Id {
     egui::Id::new("edit-strip")
+}
+
+/// Where Save edit was drawn in the composer, for layout tests.
+pub(crate) fn save_edit_id() -> egui::Id {
+    egui::Id::new("save-edit")
 }
 
 /// What the composer's top row shows: a reply waiting to be sent, or the
