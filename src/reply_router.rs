@@ -184,6 +184,48 @@ pub fn route_to_tip(
     })
 }
 
+/// How far the line down the outer gutter keeps from the bubbles it
+/// passes: the gutter beside own bubbles is narrow, so a little less than
+/// the router's padding.
+const GUTTER_PAD: f32 = 5.0;
+
+/// Route from the parent-end icon of an own source, which sits in the outer
+/// gutter beside it, to the reply's end of the line (owner's pick for issue
+/// 3 on #709): straight down the gutter from the icon's bottom `icon`, across
+/// just above the end, and down onto it. The gutter column is the icon's, so
+/// it may run nearer the window's edge than `EDGE_INSET`. `None` when a
+/// piece would pass within `GUTTER_PAD` of another bubble, or when the end
+/// is not below the icon.
+pub fn route_down_gutter(
+    icon: Point,
+    end: Point,
+    others: &[Box2],
+    viewport: Box2,
+) -> Option<Vec<Point>> {
+    let across = end.y - CLEARANCE;
+    if across <= icon.y {
+        return None;
+    }
+    let path = tidy(vec![
+        icon,
+        Point {
+            x: icon.x,
+            y: across,
+        },
+        Point {
+            x: end.x,
+            y: across,
+        },
+        end,
+    ]);
+    let inside = |p: &Point| {
+        p.x >= viewport.l && p.x <= viewport.r && p.y >= viewport.t && p.y <= viewport.b
+    };
+    let walls: Vec<_> = others.iter().map(|r| r.inflate(GUTTER_PAD)).collect();
+    (path.iter().all(inside) && path.windows(2).all(|s| !blocked(s[0], s[1], &walls)))
+        .then_some(path)
+}
+
 /// Clearance kept between the line up to the edge and the bubbles it passes.
 const EDGE_PAD: f32 = 6.0;
 
@@ -651,6 +693,31 @@ mod tests {
             p.windows(2)
                 .all(|s| !blocked(s[0], s[1], &[obstacle.inflate(3.)]))
         );
+    }
+    /// Issue 3 on #709: from an own source's icon in the outer gutter, the
+    /// line runs down the gutter past the run below it, across just above
+    /// the reply's icon and onto it; a bubble in the way, or an end that is
+    /// not below the icon, gives no route.
+    #[test]
+    fn the_gutter_route_runs_down_past_the_run_then_across_onto_the_end() {
+        let icon = Point { x: 786., y: 130. };
+        let end = Point { x: 60., y: 300. };
+        let run = r(500., 150., 772., 190.);
+        let p = route_down_gutter(icon, end, &[run], view()).unwrap();
+        assert_eq!(
+            p,
+            vec![
+                icon,
+                Point { x: 786., y: 292. },
+                Point { x: 60., y: 292. },
+                end
+            ]
+        );
+        let across = r(30., 280., 200., 295.);
+        assert!(route_down_gutter(icon, end, &[run, across], view()).is_none());
+        let in_gutter = r(500., 200., 790., 240.);
+        assert!(route_down_gutter(icon, end, &[in_gutter], view()).is_none());
+        assert!(route_down_gutter(icon, Point { x: 60., y: 120. }, &[], view()).is_none());
     }
     #[test]
     fn offscreen_or_sealed_route_returns_none() {
