@@ -1,6 +1,9 @@
 //! One exact-reply tail and hit target. No timeline or sender-run inference.
 use egui::{Color32, Painter, Rect, Stroke, pos2, vec2};
 
+/// The bubble's filled tail beside its top corner. The bubble renderer
+/// paints it; the tests here keep the chain and its stub clear of it.
+#[cfg(test)]
 pub fn geometry(body: Rect, own: bool) -> Rect {
     let x = if own {
         body.right()
@@ -24,6 +27,10 @@ pub fn chain_geometry(body: Rect, own: bool) -> Rect {
     };
     Rect::from_min_size(pos2(x, body.top() - 36.0), vec2(30.0, 30.0))
 }
+
+/// How far above and below its centre the drawn chain icon reaches, with a
+/// hair of air: a drawn line stops this far from the icon's centre.
+pub const CHAIN_ICON_HALF: f32 = 10.0;
 
 /// Source handles point down from the right edge, opposite the incoming reply cue.
 /// Kept inside the body's horizontal span so narrow chats need no new gutter.
@@ -215,13 +222,6 @@ pub fn source_stub_target(body: Rect, own: bool) -> Rect {
     }
 }
 
-/// The tip of a reply's tail: where a drawn line lands (the sketch's end
-/// point), at the top of the bubble, one tail width outside its edge.
-pub fn tail_tip(body: Rect, own: bool) -> egui::Pos2 {
-    let tail = geometry(body, own);
-    pos2(if own { tail.right() } else { tail.left() }, tail.top())
-}
-
 /// Length of the solid piece before the dots start.
 const STUB_SOLID: f32 = 8.0;
 
@@ -339,11 +339,23 @@ mod tests {
         );
     }
 
+    /// Owner (#709): the line aligns with the stub. The reply end's chain
+    /// icon hangs over the reply's resting stub, which rises from the top
+    /// edge 15 pt inside the corner on the tail's side, not over the tip.
     #[test]
-    fn the_tail_tip_is_where_the_tail_ends_outside_the_top_corner() {
+    fn the_reply_end_icon_hangs_over_the_resting_stub() {
         let body = Rect::from_min_size(pos2(300., 100.), vec2(180., 100.));
-        assert_eq!(tail_tip(body, true), pos2(body.right() + 8.0, body.top()));
-        assert_eq!(tail_tip(body, false), pos2(body.left() - 8.0, body.top()));
+        for (own, x) in [(false, body.left() + 15.0), (true, body.right() - 15.0)] {
+            let chain = chain_geometry(body, own);
+            assert_eq!(chain.center().x, x, "own: {own}");
+            assert!(chain.bottom() < body.top(), "above the bubble (own: {own})");
+            let stub = reply_stub(body, own);
+            assert_eq!(
+                stub.solid[0],
+                pos2(x, body.top()),
+                "the resting stub rises from the top edge under the icon (own: {own})"
+            );
+        }
     }
 
     #[test]
