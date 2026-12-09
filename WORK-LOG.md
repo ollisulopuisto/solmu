@@ -51,6 +51,137 @@ album tests use `album_chain_geometry`. The
 demo has no natural own-parent/incoming-reply pair in view, so that case is
 covered by flipping the source in the tests, as #677 did.
 
+## 2026-12-09: Separate-send dialog writes and sends as the composer (PR #711)
+
+Owner: "we'll think about the reply chip separately, but otherwise
+implement the composer changes as discussed" (after #708). Audit of every
+surface that writes or sends a message against #708's fill, user-focus
+edge and accent Send: the main composer, its edit mode (same field;
+Save edit stays a labelled accent button), the recorder (composer pill,
+accent Send circle, no field), the Send caret menu, the drafts shelf and
+the strips (`strip_frame`), the thread view and the linked-person
+composer (both `composer_with_capabilities`) and the New message dialog
+(`text_field`, accent "Send to N chats" pill) already follow it. The
+media send preview has no field of its own; its caption is the composer.
+The reply strip/chip is left exactly as on main (owner redesigning it).
+Polls, the location dialog and settings/search fields are forms, not
+message writing, and are out of scope. One surface did not follow: the
+dialog that messages chats picked in the chat list separately
+(`ui::ghost_groups::dialogs`, "Message N chats separately…" and a saved
+audience's "Message…"). Its message and audience-name fields now use
+`conversation::text_field` (composer fill and neutral edge, accent edge
+only for the user's own focus; before, egui's own stroke showed for any
+focus), and "Send to N chats" is `theme::pill_button` in the accent, as
+the New message dialog's, with Cancel the plain pill beside it. The
+count stays in the label, so no bare circle here. No new colours; shadow
+code untouched. New demo page `ghost-compose` opens the dialog.
+Tests first (`demo::tests`): `the_separate_send_dialog_writes_in_the_composers_field`,
+`a_clicked_separate_send_field_is_edged_in_the_accent`,
+`the_separate_send_dialog_sends_with_an_accent_button`. Red run on
+a8ca95b: jobs 148196705632 (test, ubuntu-latest) and 148196705589 (test,
+macos-latest) failed only those three, each on its own assertion;
+quality 148196705590 green. With the fix the fill test renders a few more
+frames first, so the dialog's fade-in is over before colours are compared.
+Captures: https://claude.ai/artifact/DD8XXc9awf8qw395myuHip. No merge
+without owner yes.
+
+## 2026-12-09: Flat message bubbles, lift only for floating surfaces (PR #712)
+
+Owner decision: bubbles lie flat (as macOS Messages draws them) with a
+WhatsApp-desktop-like hairline; floating surfaces keep their lift.
+`Palette::bubble_shadow` (theme.rs) is now offset [0,1], blur 2, spread 0,
+`lift_shadow()` (alpha at most 50); it was [0,2], blur 6,
+`denser(lift_shadow, 1.04)` (alpha 52). Those old values moved unchanged
+to the new `Palette::raised_shadow`, used by `widgets::raised` (composer,
+reply/edit/voice strips, suggestion lists), the pending attachment tiles
+(`pending_strip`) and the chat list's `highlight_card`; `float_shadow`,
+`modal_shadow` and the "Jump to latest" pill are untouched. Bubbles lose
+the raised top edge (`BubbleEffects::flat_edge` removed); date chips
+(`widgets::chip`) follow bubbles (hairline, no raised edge). The
+sender-coloured shadow (all WhatsApp-skin bubbles, as #683 decided) is
+the same hairline in the sender colour: offset 1, blur 2, sides tucked 1
+(was 3 down, blur 10, tucked 2, tail blur 4), alpha 150 in both themes
+(`SENDER_HAIRLINE_ALPHA`; light was 105, too faint for olive/yellow
+senders as a hairline). Seam: a covering bubble no longer gets a raised
+edge or a neutral soft cast; it casts its own hairline mirrored upward
+(same colour and blur, 1 up), clipped to the older bubble's span
+(`View::covered` is now the older bubble's rect, was `covered_top`), so
+every bubble of a run shows the same line under it. Messages (vibrant):
+unchanged, pixel-identical in the demo capture: balloons stay shadowless
+and keep their seam cast (black alpha 55/40, blur 6, 2 up, tucked 3); a
+neutral hairline there vanished on the dark greys. message_info and the
+typing indicator use `bubble_shape`, so they follow. Red run on ba14f8b:
+jobs 148203441655 (test, ubuntu-latest) and 148203441598 (test,
+macos-latest) failed only the 7 new/changed tests, on their assertions;
+quality green. Screenshots: https://claude.ai/artifact/MNcUWPajg4jeVYprwTWirv
+Tests first (ba14f8b): `theme::tests::a_bubble_casts_only_a_hairline_and_floating_surfaces_keep_their_lift`,
+`ui::widgets::tests::a_raised_frame_keeps_its_lift_and_a_bubble_lies_flat`,
+`demo::bubble_layer_tests::every_bubble_of_a_run_shows_the_same_hairline`,
+`demo::strip_radius_tests::the_composer_and_its_strip_keep_their_lift`
+(passes on main, guards the composer). Changed on purpose:
+`only_a_covering_bubble_marks_its_seam`, `the_drop_shadow_falls_below_every_bubble`,
+`every_bubble_casts_its_senders_coloured_shadow` (alpha 150),
+`the_newer_bubbles_shadow_falls_on_the_older_one` (reaches 2 pt up, not
+more), `whatsapp_bubbles_are_unchanged` (new fingerprint), and the
+bubble_shadow block moved out of `raised_surfaces_get_a_lit_edge_and_a_denser_shadow`.
+No merge without owner yes.
+
+## 2026-12-08: Composer lifted in dark themes, accent edge while focused (PR #708)
+
+Owner-approved from a sketch (variants A, B, C). A: new
+`Palette::composer_fill` (theme.rs): in a dark palette `bubble_in` moved
+`DARK_COMPOSER_LIFT` (0.07) toward `text`, as `raised_edge` does; a light
+palette keeps `bubble_in` (white on the tinted chat, already lifted by its
+shadow), so the light theme is unchanged. `composer_pill` (normal and
+recording states, and through `text_field` the New message dialog's
+fields) uses it; the vibrant/glass branch is unchanged. `strip_frame`
+(reply, edit, unsent voice, private-reply-unavailable) and
+`suggestion_frame` (emoji and @mention lists) take the same fill, since
+they stack on the composer. C: while the user has the field in focus
+(see the correction below), `field_focus_ring` registers the field's
+outline, so `ui::focus_ring` edges the whole field in 1 pt
+`palette.accent` (`FOCUS_STROKE_WIDTH`) over the neutral 1 pt edge, the
+same treatment as the dialog's fields; no glow. B was
+already on main: with non-whitespace text, pending attachments or an
+unsent voice message (`ready` in `composer_with_capabilities`) the last
+button is `theme::circle_button(Icon::Send)` in the accent; empty, the
+mic. Only a test was added for it.
+Tests first (`demo::tests`): `the_composer_is_lifted_above_the_bubbles_in_a_dark_theme`,
+`a_clicked_composer_is_edged_in_the_accent`,
+`the_composer_offers_send_only_with_something_to_send` (passes on main,
+guards B), and `composer_focus_uses_the_whole_field_and_tab_uses_a_circular_record_ring`
+flipped to expect the accent ring on pointer focus. Also updated with the
+fix: `the_composer_has_a_thin_neutral_border_and_an_accent_edge_while_focused`
+(was `..._unless_the_keyboard_focused_it`). Red run on 5881392 (b59a05b
+named the wrong editor id in the click test, so that one stopped before
+its assertions): jobs 147374142028 (test, ubuntu-latest) and
+147374142030 (test, macos-latest) failed only those three, each on its
+own assertion; quality green.
+Owner correction (same day, "of course only then"): the accent edge
+shows only for focus the user gave. `field_focus_ring(ui, id, key, rect)`
+keeps a `UserFocus { focused, user }` in egui temp data under
+`key.with("user-focus")` (never saved; the composer's key is per chat,
+so a chat the app opens with its field focused starts neutral). It turns
+on with a pointer press inside the field, an edit (Text, Paste, IME
+commit, Backspace/Delete), or, as focus arrives, plain Tab/Shift+Tab
+pressed within two passes (`theme::tab_frame_id`, set in
+`ui::track_keyboard_focus`); it turns off when focus leaves. The New
+message dialog's fields follow the same rule. Tests first on 62a413c:
+new `opening_a_chat_leaves_the_composer_its_neutral_edge` (auto focus,
+click, switch chat) and `typing_in_the_composer_edges_it_in_the_accent`
+(type, lose focus, app refocus stays neutral); the programmatic-focus
+assertion in `composer_focus_uses_the_whole_field_...` is back to
+`assert_ne` (Tab and Shift+Tab still expect the field's ring); the border
+test is now `the_composer_has_a_thin_neutral_border_until_the_user_focuses_it`
+and expects only the neutral border for app focus. Red run on 62a413c:
+jobs 147616425886 (test, ubuntu-latest) and 147616425805 (test,
+macos-latest) failed only those four, each on its own assertion; quality
+green.
+Captures (Linux Xvfb, 2x, demo content):
+https://claude.ai/artifact/DKcq3vR49sEgcuwGuk6hJ6; the after2 typed
+captures use xdotool to type into the demo window. No merge without
+owner yes.
+
 ## 2026-12-07: A failed older history page is not re-requested every frame (PR #700, issue #699)
 
 Cause: after a Beeper older page fails, the worker replies

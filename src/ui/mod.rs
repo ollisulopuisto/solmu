@@ -499,6 +499,24 @@ fn track_keyboard_focus(ctx: &egui::Context) {
     }
     ctx.data_mut(|data| data.insert_temp(theme::keyboard_focus_id(), keyboard));
     ctx.data_mut(|data| data.remove::<egui::Rect>(focus_ring_id()));
+    // Plain Tab or Shift+Tab, not a shortcut built on Tab.
+    let tabbed = ctx.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::Tab,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if !modifiers.ctrl && !modifiers.command && !modifiers.alt
+            )
+        })
+    });
+    if tabbed {
+        let frame = ctx.cumulative_frame_nr();
+        ctx.data_mut(|data| data.insert_temp(theme::tab_frame_id(), frame));
+    }
 }
 
 /// Outlines the focused widget after keyboard navigation. Custom widgets
