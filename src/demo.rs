@@ -3817,7 +3817,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "new-message-selected"
             | "new-message-many-files"
             | "new-message-locked"
-            | "audience-results" => {
+            | "audience-results"
+            | "ghost-compose" => {
                 for chat in &mut app.chats {
                     chat.backend_origin = Some("https://synthetic.invalid".into());
                     chat.backend_account = Some("demo".into());
@@ -3853,6 +3854,19 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                             chat.locked = true;
                         }
                     }
+                } else if part == "ghost-compose" {
+                    // Two chats picked in the chat list and messaged
+                    // separately, the message written.
+                    app.ghost_ui.compose = Some(crate::ui::ghost_groups::Compose {
+                        files: Vec::new(),
+                        group: None,
+                        members: members[..2].to_vec(),
+                        name: String::new(),
+                        keep: true,
+                        text: "Meet by the entrance at 18:00?".into(),
+                        notice: None,
+                        from_selection: true,
+                    });
                 } else {
                     let mut queue = crate::audience_queue::Queue::new(
                         "Weekend friends".into(),
@@ -11510,6 +11524,7 @@ mod tests {
             "new-chat",
             "new-message",
             "new-message-several",
+            "ghost-compose",
             "new-group",
             "new-group-name",
             "new-group-creating",
@@ -26590,6 +26605,161 @@ mod tests {
         assert!(
             !composer_edged(&app, &ctx, &shapes),
             "an unfocused composer keeps its neutral edge"
+        );
+    }
+
+    /// The frame a field showing `text` sits in: the last filled rect
+    /// painted under that text before it, not a blurred shadow.
+    fn field_under(
+        shapes: &[egui::epaint::ClippedShape],
+        text: &str,
+    ) -> (egui::Pos2, egui::epaint::RectShape) {
+        fn flat<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(parts) => parts.iter().for_each(|part| flat(part, out)),
+                shape => out.push(shape),
+            }
+        }
+        let mut all = Vec::new();
+        for clipped in shapes {
+            flat(&clipped.shape, &mut all);
+        }
+        let at = all
+            .iter()
+            .position(
+                |shape| matches!(shape, egui::Shape::Text(shown) if shown.galley.text() == text),
+            )
+            .unwrap_or_else(|| panic!("{text:?} is not drawn"));
+        let pos = all[at].visual_bounding_rect().center();
+        let frame = all[..at]
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Rect(part)
+                    if part.blur_width == 0.0
+                        && part.fill != egui::Color32::TRANSPARENT
+                        && part.rect.contains(pos) =>
+                {
+                    Some(part.clone())
+                }
+                _ => None,
+            })
+            .next_back()
+            .unwrap_or_else(|| panic!("nothing filled under {text:?}"));
+        (pos, frame)
+    }
+
+    /// Owner (2026-12-08, "otherwise implement the composer changes as
+    /// discussed"): the dialog that messages picked chats separately writes
+    /// the message in a field drawn as the composer's, its fill and thin
+    /// neutral edge, as the New message dialog's fields are; so is the
+    /// audience name.
+    #[test]
+    fn the_separate_send_dialog_writes_in_the_composers_field() {
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut app = app();
+            app.settings.theme = theme;
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            app.attach(&ctx);
+            apply_flags(&mut app, Some("ghost-compose"));
+            // Past the dialog's fade-in, so its colours are final.
+            for _ in 0..4 {
+                render(&mut app, &ctx);
+            }
+            let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            let palette = app.palette;
+            assert!(!palette.vibrant(), "{theme:?}");
+            for text in ["Meet by the entrance at 18:00?", "Name (optional)"] {
+                let (_, field) = field_under(&shapes, text);
+                assert_eq!(
+                    field.fill,
+                    palette.composer_fill(),
+                    "{theme:?}: {text:?} sits on the composer's fill"
+                );
+                assert_eq!(
+                    field.stroke,
+                    egui::Stroke::new(1.0, palette.outline),
+                    "{theme:?}: {text:?} has the composer's neutral edge"
+                );
+            }
+        }
+    }
+
+    /// As the composer: a click into the separate-send message field edges
+    /// the whole field in the accent; focus the app hands it does not.
+    #[test]
+    fn a_clicked_separate_send_field_is_edged_in_the_accent() {
+        const TEXT: &str = "Meet by the entrance at 18:00?";
+        let mut app = app();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("ghost-compose"));
+        render(&mut app, &ctx);
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        let (pos, field) = field_under(&shapes, TEXT);
+        assert_ne!(ring(&ctx), Some(field.rect), "unfocused: neutral");
+        frame_sized(&mut app, &ctx, 780.0, primary_click(pos));
+        frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert!(
+            ctx.memory(|memory| memory.focused()).is_some(),
+            "the click focuses the field"
+        );
+        let (_, field) = field_under(&shapes, TEXT);
+        assert_eq!(
+            ring(&ctx),
+            Some(field.rect),
+            "a clicked field is edged in the accent"
+        );
+        let accent = app.palette.accent;
+        assert!(
+            shapes.iter().any(|clipped| matches!(&clipped.shape,
+                egui::Shape::Rect(part)
+                    if part.rect == field.rect
+                        && part.stroke.color == accent
+                        && part.stroke.width == crate::theme::FOCUS_STROKE_WIDTH)),
+            "the accent edge is painted around the whole field"
+        );
+        // Focus handed back by the app after the user left stays neutral.
+        let focused = ctx.memory(|memory| memory.focused()).unwrap();
+        ctx.memory_mut(|memory| memory.surrender_focus(focused));
+        frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        ctx.memory_mut(|memory| memory.request_focus(focused));
+        frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert_ne!(
+            ring(&ctx),
+            Some(field.rect),
+            "the app's focus leaves the neutral edge"
+        );
+    }
+
+    /// With a message written, the separate-send dialog's Send is filled
+    /// in the accent, as the New message dialog's is, and keeps the count
+    /// of chats it sends to.
+    #[test]
+    fn the_separate_send_dialog_sends_with_an_accent_button() {
+        use egui::accesskit::Role;
+        let mut app = app();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("ghost-compose"));
+        render(&mut app, &ctx);
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let send = nodes
+            .iter()
+            .find(|(name, role, _)| name == "Send to 2 chats" && *role == Role::Button)
+            .map(|(_, _, pos)| *pos)
+            .unwrap_or_else(|| panic!("no Send to 2 chats in {nodes:?}"));
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        let accent = app.palette.accent;
+        assert!(
+            shapes.iter().any(|clipped| matches!(&clipped.shape,
+                egui::Shape::Rect(part)
+                    if part.fill == accent && part.rect.contains(send))),
+            "Send to 2 chats is filled in the accent"
         );
     }
 
