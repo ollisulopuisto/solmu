@@ -1,3 +1,32 @@
+## 2026-12-09: The hover reply line stands out from the wallpaper (PR #718)
+
+Owner: "yeah this needs to have better contrast" (the pale green line on
+the light theme's beige wallpaper). Colour only; the route is #709's and
+untouched. The line took `palette.raised_edge(fill)`, which a light theme
+moves toward white: 1.1 to 1.4:1 on the wallpaper (WCAG non-text target
+3:1). New `conversation::connector_ink`: a light theme draws the line in
+`accent_hover` (the accent's darker tone, about 5.2:1; plain accent would
+drop to 2.94:1 on Messages light where the chain icon is drawn at 85%), a
+dark theme keeps the raised edge, moved toward the text by
+`theme::readable_on` only as far as 3:1 on the wallpaper (window colour
+under a Messages wallpaper's translucency). Light themes also draw both
+chain icons in the line's colour (dark keeps the sender/text ink, which
+passes). The solid pieces at both bubbles already used the line colour;
+resting stubs (`stub_ink`, 1.6 target) are unchanged. The colours come
+from a new `View::chat_palette` (the conversation's palette), because
+`View::palette` is the bubble's contrast palette there: light Messages
+draws white on your own bubble, which made the line white on white.
+Numbers before -> after (line on wallpaper): light in 1.20 -> 5.19, own
+1.13 -> 5.19, icons 2.35-2.53 -> 3.95; dark in 1.89 -> 3.21, own 3.10
+unchanged; Messages light in 1.10 -> 5.26, own 1.40 (icon 1.00) -> 5.26
+(icon 4.04); Messages dark in 2.17 -> 3.14, own 6.64 unchanged.
+Test first (247d566): `demo::tests::a_hover_line_stands_out_from_the_wallpaper`.
+Red run on 247d566: jobs 148639311942 (test, ubuntu-latest) and
+148639311928 (test, macos-latest) failed only that test, on its
+assertion; quality 148639312120 green. Captures:
+https://claude.ai/artifact/QhGW86Yd2PGNo5UkKsyPRF. No merge without
+owner yes.
+
 ## 2026-12-09: The edit is the composer's top line (PR #714)
 
 Owner decision after #713: the edit-message strip (`edit_strip`, a raised
