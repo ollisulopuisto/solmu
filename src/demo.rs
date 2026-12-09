@@ -4955,6 +4955,18 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.reply_to = Some("ada-photo".into());
                 app.focus_composer = true;
             }
+            // A reply in the group: Mira's message, which mentions Jonas.
+            "reply-group" => {
+                app.open_chat = Some(SAMPLES[1].id.to_owned());
+                app.reply_to = Some("group-reply".into());
+                app.focus_composer = true;
+            }
+            // After "refined-thread,quick-look-reply": the thread's
+            // composer replying to one of its messages.
+            "reply-in-thread" => {
+                app.reply_to = Some("refined-reply-two".into());
+                app.focus_composer = true;
+            }
             "private-reply" | "private-reply-menu" | "private-reply-locked-source" => {
                 let group = SAMPLES[1].id;
                 app.open_chat = Some(group.into());
@@ -26349,8 +26361,8 @@ mod tests {
 
     /// Owner (2026-12-08): in a dark theme the composer is lifted one step
     /// lighter than an incoming bubble, so its top edge and shadow show on
-    /// a near-black chat; the strips above it follow it. A light theme
-    /// keeps the incoming bubble's white.
+    /// a near-black chat; a reply's line lies inside it, on its fill
+    /// (2026-12-09). A light theme keeps the incoming bubble's white.
     #[test]
     fn the_composer_is_lifted_above_the_bubbles_in_a_dark_theme() {
         use crate::theme::contrast;
@@ -26395,10 +26407,9 @@ mod tests {
             } else {
                 assert_eq!(fill, palette.bubble_in, "{theme:?}");
             }
-            assert_eq!(
-                fill_at(&shapes, strip),
-                fill,
-                "{theme:?}: the strip joins the composer"
+            assert!(
+                pill.contains_rect(strip),
+                "{theme:?}: the reply line {strip:?} lies in the composer {pill:?}, on its fill"
             );
         }
     }
@@ -27210,9 +27221,10 @@ mod tests {
         }
     }
 
-    /// A reply strip sits right on the composer it belongs to.
+    /// Owner (2026-12-09): a reply is one line inside the composer, above
+    /// the text the user types, not a card floating over it.
     #[test]
-    fn the_reply_strip_sits_close_above_the_composer() {
+    fn the_reply_line_sits_in_the_composer_above_the_text() {
         let mut app = app();
         let ctx = egui::Context::default();
         app.attach(&ctx);
@@ -27226,21 +27238,161 @@ mod tests {
         for _ in 0..4 {
             frame_sized(&mut app, &ctx, 780.0, Vec::new());
         }
-        let (strip, pill) = ctx.data(|data| {
+        let (line, pill, text) = ctx.data(|data| {
             (
                 data.get_temp::<egui::Rect>(crate::ui::conversation::reply_strip_id()),
                 data.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()),
+                data.get_temp::<egui::Rect>(crate::ui::conversation::composer_text_id()),
             )
         });
-        let (strip, pill) = (
-            strip.expect("the strip is drawn"),
+        let (line, pill, text) = (
+            line.expect("the reply line is drawn"),
             pill.expect("the composer"),
+            text.expect("the composer's text"),
         );
-        let gap = pill.top() - strip.bottom();
         assert!(
-            (gap - crate::ui::conversation::STRIP_GAP).abs() < 0.5,
-            "the strip ends {gap} above the composer"
+            pill.contains_rect(line),
+            "the reply line {line:?} lies inside the composer {pill:?}"
         );
+        assert!(
+            line.bottom() <= text.top() + 0.5,
+            "the reply line {line:?} is above the typed text {text:?}"
+        );
+        assert!(
+            (line.left() - pill.left()) < 8.0 && (pill.right() - line.right()) < 8.0,
+            "the reply line {line:?} spans the composer {pill:?}"
+        );
+        assert!(
+            line.height() < 2.0 * 12.5,
+            "the reply is one line, {} high",
+            line.height()
+        );
+    }
+
+    /// Owner (2026-12-09): while the composer holds a reply, the replied-to
+    /// bubble wears the app's keyboard-focus outline (the same rect, radius,
+    /// stroke and colour the focus ring gives a focused bubble), while
+    /// keyboard focus itself stays in the composer. Sending or cancelling
+    /// takes it away.
+    #[test]
+    fn the_replied_message_wears_the_focus_outline_while_the_composer_keeps_focus() {
+        use egui::epaint::{RectShape, Shape};
+        fn strokes(shapes: &[egui::epaint::ClippedShape]) -> Vec<RectShape> {
+            fn walk(shape: &Shape, out: &mut Vec<RectShape>) {
+                match shape {
+                    Shape::Rect(rect) if rect.stroke.width > 0.0 => out.push(rect.clone()),
+                    Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, out)),
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            shapes
+                .iter()
+                .for_each(|clipped| walk(&clipped.shape, &mut out));
+            out
+        }
+        for ending in ["cancel", "send"] {
+            let mut app = app();
+            apply_flags(&mut app, Some("reply-group"));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let mut shapes = Vec::new();
+            for _ in 0..5 {
+                shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            }
+            let chat = SAMPLES[1].id;
+            let bubble = crate::ui::conversation::bubble_id(chat, "group-reply");
+            let focus = ctx
+                .data(|data| {
+                    data.get_temp::<crate::theme::FocusOutline>(bubble.with("focus-outline"))
+                })
+                .expect("the replied-to bubble is on screen");
+            let accent = app.palette.accent;
+            let outlined = |shapes: &[egui::epaint::ClippedShape]| {
+                strokes(shapes).into_iter().any(|shape| {
+                    (shape.rect.min - focus.rect.min).length() < 0.5
+                        && (shape.rect.max - focus.rect.max).length() < 0.5
+                        && shape.stroke.width == crate::theme::FOCUS_STROKE_WIDTH
+                        && shape.stroke.color == accent
+                        && shape.corner_radius == egui::CornerRadius::from(focus.radius)
+                        && shape.stroke_kind == egui::StrokeKind::Inside
+                })
+            };
+            assert!(
+                outlined(&shapes),
+                "{ending}: the replied-to bubble at {:?} wears the focus outline",
+                focus.rect
+            );
+            assert!(
+                ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))),
+                "{ending}: keyboard focus stays in the composer"
+            );
+            let key = |key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            if ending == "cancel" {
+                frame_sized(&mut app, &ctx, 780.0, vec![key(egui::Key::Escape)]);
+            } else {
+                frame_sized(
+                    &mut app,
+                    &ctx,
+                    780.0,
+                    vec![egui::Event::Text("On my way".into())],
+                );
+                frame_sized(&mut app, &ctx, 780.0, vec![key(egui::Key::Enter)]);
+            }
+            for _ in 0..3 {
+                shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            }
+            assert!(app.reply_to.is_none(), "{ending}: the reply ended");
+            assert!(
+                !outlined(&shapes),
+                "{ending}: the outline goes with the reply"
+            );
+        }
+    }
+
+    /// Sketch B: clicking the reply line, away from its X, jumps to the
+    /// message being replied to and keeps the reply.
+    #[test]
+    fn clicking_the_reply_line_jumps_to_the_original() {
+        let mut app = app();
+        apply_flags(&mut app, Some("reply-group"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for _ in 0..5 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let line = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::reply_strip_id()))
+            .expect("the reply line is drawn");
+        let pos = egui::pos2(line.left() + line.width() / 3.0, line.center().y);
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_sized(
+            &mut app,
+            &ctx,
+            780.0,
+            vec![egui::Event::PointerMoved(pos), pointer(true)],
+        );
+        frame_sized(&mut app, &ctx, 780.0, vec![pointer(false)]);
+        frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert_eq!(
+            app.jump_highlight
+                .as_ref()
+                .map(|jump| jump.message.as_str()),
+            Some("group-reply"),
+            "the click jumps to the original"
+        );
+        assert!(app.reply_to.is_some(), "the jump keeps the reply");
     }
 
     /// The emoji and @mention suggestion lists sit on the composer as the
@@ -29747,12 +29899,11 @@ mod strip_radius_tests {
         frame_over(rects, pill, "the composer").corner_radius
     }
 
-    /// Owner (2026-12-09): bubbles went flat, but the composer and the
-    /// strip above it float over the chat and keep exactly the lift they
-    /// had: a shadow two points down, blur 6, black at alpha 52, in both
-    /// themes.
+    /// Owner (2026-12-09): bubbles went flat, but the composer floats over
+    /// the chat and keeps exactly the lift it had: a shadow two points down,
+    /// blur 6, black at alpha 52, in both themes.
     #[test]
-    fn the_composer_and_its_strip_keep_their_lift() {
+    fn the_composer_keeps_its_lift() {
         let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
             now: 1_796_587_200,
             zone: jiff::tz::TimeZone::UTC,
@@ -29760,36 +29911,219 @@ mod strip_radius_tests {
         });
         for page in ["reply,dark", "reply,light"] {
             let (ctx, rects) = painted(page);
-            for (id, what) in [
-                (crate::ui::conversation::composer_pill_id(), "the composer"),
-                (crate::ui::conversation::reply_strip_id(), "the reply strip"),
-            ] {
-                let at = recorded(&ctx, id, what);
-                let lifted = rects.iter().any(|shape| {
-                    shape.blur_width == 6.0
-                        && shape.fill == egui::Color32::from_black_alpha(52)
-                        && (shape.rect.min - (at.min + egui::vec2(0.0, 2.0))).length() < 0.5
-                        && (shape.rect.max - (at.max + egui::vec2(0.0, 2.0))).length() < 0.5
-                });
-                assert!(lifted, "{page}: {what} at {at:?} keeps its lift");
-            }
+            let at = recorded(
+                &ctx,
+                crate::ui::conversation::composer_pill_id(),
+                "the composer",
+            );
+            let lifted = rects.iter().any(|shape| {
+                shape.blur_width == 6.0
+                    && shape.fill == egui::Color32::from_black_alpha(52)
+                    && (shape.rect.min - (at.min + egui::vec2(0.0, 2.0))).length() < 0.5
+                    && (shape.rect.max - (at.max + egui::vec2(0.0, 2.0))).length() < 0.5
+            });
+            assert!(lifted, "{page}: the composer at {at:?} keeps its lift");
         }
     }
 
+    /// Owner (2026-12-09, sketch B): a reply is the composer's top row.
+    /// Nothing is painted under it but the composer: no card of its own,
+    /// no shadow of its own, no accent bar.
     #[test]
-    fn the_reply_strip_is_as_round_as_the_composer() {
-        let (ctx, rects) = painted("reply");
-        let strip = recorded(
-            &ctx,
-            crate::ui::conversation::reply_strip_id(),
-            "the reply strip",
-        );
-        let strip = frame_over(&rects, strip, "the reply strip").corner_radius;
-        let composer = composer_radius(&ctx, &rects);
-        assert_eq!(
-            strip, composer,
-            "the reply strip's corners {strip:?} match the composer's {composer:?}"
-        );
+    fn the_reply_is_a_line_in_the_composer_not_a_card() {
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_587_200,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        for page in [
+            "reply,dark",
+            "reply,light",
+            "reply-group,dark",
+            "reply-group,light",
+        ] {
+            let (ctx, rects) = painted(page);
+            let pill = recorded(
+                &ctx,
+                crate::ui::conversation::composer_pill_id(),
+                "the composer",
+            );
+            let line = recorded(
+                &ctx,
+                crate::ui::conversation::reply_strip_id(),
+                "the reply line",
+            );
+            let shadow = pill.translate(egui::vec2(0.0, 2.0));
+            let same = |a: egui::Rect, b: egui::Rect| {
+                (a.min - b.min).length() < 0.5 && (a.max - b.max).length() < 0.5
+            };
+            let own: Vec<_> = rects
+                .iter()
+                .filter(|shape| {
+                    (shape.fill != egui::Color32::TRANSPARENT || shape.blur_width > 0.0)
+                        // Icons are textured rects; they are the line's content.
+                        && shape.brush.is_none()
+                        && shape.rect.intersects(line.shrink(1.0))
+                        // The composer, its shadow and what lies behind it.
+                        && !same(shape.rect, pill)
+                        && !same(shape.rect, shadow)
+                        && !shape.rect.expand(0.5).contains_rect(pill)
+                })
+                .map(|shape| (shape.rect, shape.fill, shape.blur_width))
+                .collect();
+            assert!(
+                own.is_empty(),
+                "{page}: the reply line {line:?} paints only on the composer {pill:?}, not {own:?}"
+            );
+        }
+    }
+
+    /// Sketch B: the sender's name in their bubble colour ("You" in the
+    /// accent), then the start of the message in secondary text on the same
+    /// row, cut to fit; a hairline in the composer's outline colour under
+    /// the row separates it from the typed text.
+    #[test]
+    fn the_reply_line_names_the_sender_then_the_message_on_one_row() {
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_587_200,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        for (quoted, theme) in [
+            ("group-reply", "dark"),
+            ("group-reply", "light"),
+            ("group-everyone", "dark"),
+            ("group-everyone", "light"),
+        ] {
+            let mut app = app();
+            apply_flags(&mut app, Some(&format!("reply-group,{theme}")));
+            app.reply_to = Some(quoted.into());
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let mut shapes = Vec::new();
+            for _ in 0..5 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1180.0, 780.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let ctx = ui.ctx().clone();
+                        app.background_frame(&ctx);
+                        app.frame_ui(ui);
+                    },
+                );
+                output.textures_delta.clear();
+                shapes = output.shapes;
+            }
+            let palette = app.conversation_palette();
+            let message = app.conversations[SAMPLES[1].id]
+                .message(quoted)
+                .expect("the quoted message")
+                .clone();
+            let (who, ink) = if message.from_me {
+                ("You".to_owned(), palette.accent)
+            } else {
+                (
+                    app.display_name_or(&message.sender, message.sender_name.as_deref()),
+                    palette.sender(crate::util::hue(&message.sender)),
+                )
+            };
+            let line = recorded(
+                &ctx,
+                crate::ui::conversation::reply_strip_id(),
+                "the reply line",
+            );
+            let text = recorded(
+                &ctx,
+                crate::ui::conversation::composer_text_id(),
+                "the typed text",
+            );
+            type Painted = (String, egui::Rect, egui::Color32, usize);
+            fn walk(
+                shape: &Shape,
+                texts: &mut Vec<Painted>,
+                hairlines: &mut Vec<(egui::Pos2, egui::Pos2, egui::Color32)>,
+            ) {
+                match shape {
+                    Shape::Text(text) => texts.push((
+                        text.galley.text().to_owned(),
+                        text.galley.rect.translate(text.pos.to_vec2()),
+                        text.galley
+                            .job
+                            .sections
+                            .first()
+                            .map_or(text.fallback_color, |section| section.format.color),
+                        text.galley.rows.len(),
+                    )),
+                    Shape::LineSegment { points, stroke } => {
+                        hairlines.push((points[0], points[1], stroke.color))
+                    }
+                    Shape::Vec(shapes) => shapes
+                        .iter()
+                        .for_each(|shape| walk(shape, texts, hairlines)),
+                    _ => {}
+                }
+            }
+            let (mut painted, mut hairlines) = (Vec::new(), Vec::new());
+            for clipped in &shapes {
+                walk(&clipped.shape, &mut painted, &mut hairlines);
+            }
+            let inside: Vec<_> = painted
+                .into_iter()
+                .filter(|(_, rect, _, _)| line.intersects(*rect))
+                .collect();
+            let page = format!("{quoted},{theme}");
+            assert!(
+                !inside.iter().any(|(text, ..)| text.contains("Replying to")),
+                "{page}: no prefix before the name: {inside:?}"
+            );
+            let name = inside
+                .iter()
+                .find(|(text, ..)| *text == who)
+                .unwrap_or_else(|| panic!("{page}: {who:?} is painted on its own: {inside:?}"));
+            assert_eq!(name.2, ink, "{page}: {who:?} is in their own colour");
+            let summary = inside
+                .iter()
+                .find(|(text, rect, ..)| *text != who && rect.left() > name.1.left())
+                .unwrap_or_else(|| panic!("{page}: the message follows {who:?}: {inside:?}"));
+            assert!(
+                summary.1.left() >= name.1.right(),
+                "{page}: the message {:?} starts after the name {:?}",
+                summary.1,
+                name.1
+            );
+            assert!(
+                (summary.1.center().y - name.1.center().y).abs() < 1.0,
+                "{page}: name {:?} and message {:?} share one row",
+                name.1,
+                summary.1
+            );
+            assert_eq!(summary.3, 1, "{page}: the message is one row: {summary:?}");
+            assert_eq!(
+                summary.2, palette.secondary,
+                "{page}: the message is secondary text"
+            );
+            assert!(
+                summary.1.right() <= line.right() + 0.5,
+                "{page}: the message {:?} ends inside the line {line:?}",
+                summary.1
+            );
+            assert!(
+                hairlines.iter().any(|(a, b, color)| {
+                    *color == palette.outline
+                        && (a.y - b.y).abs() < 0.01
+                        && a.y >= name.1.bottom()
+                        && a.y <= text.top()
+                        && a.x.min(b.x) <= name.1.left()
+                        && a.x.max(b.x) >= summary.1.right()
+                }),
+                "{page}: a hairline in the outline colour separates the reply from the text"
+            );
+        }
     }
 
     #[test]
