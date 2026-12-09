@@ -36,7 +36,7 @@ stub column; own sources leave left); main's versions back for
 `an_own_source_leaves_its_left_edge_for_a_left_reply`,
 `a_stub_column_under_the_source_is_reached_from_the_rail`. Removed with the
 fix: the right-rail and tail-tip tests of the first version.
-Red run on b8a6074: jobs 148455831847 (test, ubuntu-latest) and 148455831763 (test, macos-latest) failed only the 9 new/changed tests, each on its assertion; quality 148455831678 green. Green on GREEN_SHA: GREEN_IDS.
+Red run on b8a6074: jobs 148455831847 (test, ubuntu-latest) and 148455831763 (test, macos-latest) failed only the 9 new/changed tests, each on its assertion; quality 148455831678 green. Green runs on the fix are in the PR description.
 Captures: https://claude.ai/artifact/6cNpJD82sxC5pzDYfmP12s. No merge
 without owner yes.
 
