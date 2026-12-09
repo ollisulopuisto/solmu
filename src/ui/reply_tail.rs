@@ -350,18 +350,22 @@ mod tests {
         assert!(target.right() - body.right() < SOURCE_RAIL_ROOM - crate::reply_router::EDGE_INSET);
     }
 
-    /// The reply end's chain icon hangs over the tip of the tail, where the
-    /// line lands, not beside it over the body.
+    /// Owner (#709): the line aligns with the stub. The reply end's chain
+    /// icon hangs over the reply's resting stub, which rises from the top
+    /// edge 15 pt inside the corner on the tail's side, not over the tip.
     #[test]
-    fn the_reply_end_icon_hangs_over_the_tail_tip() {
+    fn the_reply_end_icon_hangs_over_the_resting_stub() {
         let body = Rect::from_min_size(pos2(300., 100.), vec2(180., 100.));
-        for own in [false, true] {
-            let tip = tail_tip(body, own);
+        for (own, x) in [(false, body.left() + 15.0), (true, body.right() - 15.0)] {
             let chain = chain_geometry(body, own);
-            assert_eq!(chain.center().x, tip.x, "own: {own}");
-            assert!(chain.bottom() < tip.y, "above the tail (own: {own})");
+            assert_eq!(chain.center().x, x, "own: {own}");
+            assert!(chain.bottom() < body.top(), "above the bubble (own: {own})");
             let stub = reply_stub(body, own);
-            assert_eq!(stub.solid[0], tip, "the resting stub rises from the tip");
+            assert_eq!(
+                stub.solid[0],
+                pos2(x, body.top()),
+                "the resting stub rises from the top edge under the icon (own: {own})"
+            );
         }
     }
 

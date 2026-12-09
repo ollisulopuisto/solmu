@@ -20786,25 +20786,12 @@ mod tests {
                         tailed: true,
                         overlap_previous: None,
                     };
-                    // Inside the transcript's side margin, as in a chat.
-                    let side = if view.palette.bubbles == theme::BubbleStyle::Messages {
-                        MESSAGES_SIDE_MARGIN
-                    } else {
-                        WHATSAPP_SIDE_MARGIN
-                    };
-                    Frame::new()
-                        .inner_margin(Margin::symmetric(side, 0))
-                        .show(ui, |ui| {
-                            let plain =
-                                bubble(ui, view, &ordinary, None, place, &mut Vec::new()).unwrap();
-                            let quoted =
-                                bubble(ui, view, &reply, None, place, &mut Vec::new()).unwrap();
-                            assert!((plain.rect.left() - quoted.rect.left()).abs() < 0.5);
-                            let chain =
-                                super::super::reply_tail::chain_geometry(quoted.rect, false);
-                            assert!(chain.left() >= ui.clip_rect().left());
-                            assert!(chain.bottom() <= quoted.rect.top());
-                        });
+                    let plain = bubble(ui, view, &ordinary, None, place, &mut Vec::new()).unwrap();
+                    let quoted = bubble(ui, view, &reply, None, place, &mut Vec::new()).unwrap();
+                    assert!((plain.rect.left() - quoted.rect.left()).abs() < 0.5);
+                    let chain = super::super::reply_tail::chain_geometry(quoted.rect, false);
+                    assert!(chain.left() >= ui.clip_rect().left());
+                    assert!(chain.bottom() <= quoted.rect.top());
                 },
             );
             output.textures_delta.clear();
