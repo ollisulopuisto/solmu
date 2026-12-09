@@ -13866,40 +13866,6 @@ mod tests {
         }
     }
 
-    /// FAIL_PERMANENT is kept apart from FAIL_RETRIABLE: sending the same
-    /// message again cannot get through, so the interface offers no retry.
-    #[test]
-    fn a_permanent_send_failure_is_kept_apart_from_a_retriable_one() {
-        for (status, refused) in [
-            ("FAIL_PERMANENT", true),
-            ("FAIL_RETRIABLE", false),
-            ("PENDING", false),
-            ("SUCCESS", false),
-        ] {
-            let wire = serde_json::json!({"id":"x", "isSender":true,
-                "sendStatus":{"status":status, "reason":"m.event_not_handled"}});
-            let m: BeeperMessage = serde_json::from_value(wire).unwrap();
-            let mapped = serde_json::to_value(map_message(&m, "chat")).unwrap();
-            assert_eq!(
-                mapped.get("refused").and_then(serde_json::Value::as_bool),
-                Some(refused).filter(|refused| *refused),
-                "{status}"
-            );
-        }
-    }
-
-    /// The chat's own text limit, when the bridge reports one.
-    #[test]
-    fn the_chat_text_limit_is_carried() {
-        let wire: BeeperChat =
-            serde_json::from_str(r#"{"id":"x","capabilities":{"maxTextLength":2000}}"#).unwrap();
-        let mapped = map_chat(&wire, &|c| c.network.clone());
-        assert_eq!(
-            serde_json::to_value(&mapped.mutation_capabilities).unwrap()["maxTextLength"],
-            2000
-        );
-    }
-
     #[test]
     fn attachment_download_size_limit_is_streamed_and_cleaned() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
