@@ -106,6 +106,8 @@ pub fn rail_content_height() -> f32 {
 #[cfg(test)]
 mod chat_names_tests;
 #[cfg(test)]
+mod failed_send_tests;
+#[cfg(test)]
 mod focus_trace;
 #[cfg(test)]
 mod frame_perf;
