@@ -1,3 +1,59 @@
+## 2026-12-08: Composer lifted in dark themes, accent edge while focused (PR #708)
+
+Owner-approved from a sketch (variants A, B, C). A: new
+`Palette::composer_fill` (theme.rs): in a dark palette `bubble_in` moved
+`DARK_COMPOSER_LIFT` (0.07) toward `text`, as `raised_edge` does; a light
+palette keeps `bubble_in` (white on the tinted chat, already lifted by its
+shadow), so the light theme is unchanged. `composer_pill` (normal and
+recording states, and through `text_field` the New message dialog's
+fields) uses it; the vibrant/glass branch is unchanged. `strip_frame`
+(reply, edit, unsent voice, private-reply-unavailable) and
+`suggestion_frame` (emoji and @mention lists) take the same fill, since
+they stack on the composer. C: while the user has the field in focus
+(see the correction below), `field_focus_ring` registers the field's
+outline, so `ui::focus_ring` edges the whole field in 1 pt
+`palette.accent` (`FOCUS_STROKE_WIDTH`) over the neutral 1 pt edge, the
+same treatment as the dialog's fields; no glow. B was
+already on main: with non-whitespace text, pending attachments or an
+unsent voice message (`ready` in `composer_with_capabilities`) the last
+button is `theme::circle_button(Icon::Send)` in the accent; empty, the
+mic. Only a test was added for it.
+Tests first (`demo::tests`): `the_composer_is_lifted_above_the_bubbles_in_a_dark_theme`,
+`a_clicked_composer_is_edged_in_the_accent`,
+`the_composer_offers_send_only_with_something_to_send` (passes on main,
+guards B), and `composer_focus_uses_the_whole_field_and_tab_uses_a_circular_record_ring`
+flipped to expect the accent ring on pointer focus. Also updated with the
+fix: `the_composer_has_a_thin_neutral_border_and_an_accent_edge_while_focused`
+(was `..._unless_the_keyboard_focused_it`). Red run on 5881392 (b59a05b
+named the wrong editor id in the click test, so that one stopped before
+its assertions): jobs 147374142028 (test, ubuntu-latest) and
+147374142030 (test, macos-latest) failed only those three, each on its
+own assertion; quality green.
+Owner correction (same day, "of course only then"): the accent edge
+shows only for focus the user gave. `field_focus_ring(ui, id, key, rect)`
+keeps a `UserFocus { focused, user }` in egui temp data under
+`key.with("user-focus")` (never saved; the composer's key is per chat,
+so a chat the app opens with its field focused starts neutral). It turns
+on with a pointer press inside the field, an edit (Text, Paste, IME
+commit, Backspace/Delete), or, as focus arrives, plain Tab/Shift+Tab
+pressed within two passes (`theme::tab_frame_id`, set in
+`ui::track_keyboard_focus`); it turns off when focus leaves. The New
+message dialog's fields follow the same rule. Tests first on 62a413c:
+new `opening_a_chat_leaves_the_composer_its_neutral_edge` (auto focus,
+click, switch chat) and `typing_in_the_composer_edges_it_in_the_accent`
+(type, lose focus, app refocus stays neutral); the programmatic-focus
+assertion in `composer_focus_uses_the_whole_field_...` is back to
+`assert_ne` (Tab and Shift+Tab still expect the field's ring); the border
+test is now `the_composer_has_a_thin_neutral_border_until_the_user_focuses_it`
+and expects only the neutral border for app focus. Red run on 62a413c:
+jobs 147616425886 (test, ubuntu-latest) and 147616425805 (test,
+macos-latest) failed only those four, each on its own assertion; quality
+green.
+Captures (Linux Xvfb, 2x, demo content):
+https://claude.ai/artifact/DKcq3vR49sEgcuwGuk6hJ6; the after2 typed
+captures use xdotool to type into the demo window. No merge without
+owner yes.
+
 ## 2026-12-07: A failed older history page is not re-requested every frame (PR #700, issue #699)
 
 Cause: after a Beeper older page fails, the worker replies

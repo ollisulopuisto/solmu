@@ -495,6 +495,20 @@ impl Palette {
         }
     }
 
+    /// The fill of the message composer and the strips joined to it. In a
+    /// dark theme it is one step lighter than an incoming bubble, moved
+    /// toward the text colour as [`Palette::raised_edge`] is, so the field
+    /// stands out from the bubbles and its raised edge and shadow show on a
+    /// near-black chat. A light theme keeps the incoming bubble's colour,
+    /// which its shadow already lifts off the tinted chat.
+    pub fn composer_fill(&self) -> Color32 {
+        if self.dark {
+            self.bubble_in.lerp_to_gamma(self.text, DARK_COMPOSER_LIFT)
+        } else {
+            self.bubble_in
+        }
+    }
+
     /// Group-sender color derived from the avatar hue.
     pub fn sender(&self, hue: f32) -> Color32 {
         if self.dark {
@@ -630,6 +644,9 @@ const DARK_RAIL_SHADE: f32 = 0.22;
 const SHADOW_DENSITY: f32 = 1.04;
 /// How far a dark theme's raised edge moves from the surface toward the text.
 const DARK_EDGE_TINT: f32 = 0.128;
+/// How far a dark theme's composer moves from the incoming bubble toward
+/// the text: one step, about the hover surface's distance from a bubble.
+const DARK_COMPOSER_LIFT: f32 = 0.07;
 /// The light palette's shadow opacity, the most a raised surface casts.
 const LIGHT_SHADOW_ALPHA: u8 = 50;
 /// How far a light theme's raised edge moves from the surface toward white.
@@ -1452,6 +1469,13 @@ pub fn soft_button_width(ui: &egui::Ui, label: &str, icon: bool) -> f32 {
 /// Whether focus last moved by keyboard, like the web's `:focus-visible`.
 pub fn keyboard_focus_id() -> egui::Id {
     egui::Id::new("keyboard-focus")
+}
+
+/// The pass (`cumulative_frame_nr`) in which Tab or Shift+Tab was last
+/// pressed, so a field can tell focus the user tabbed to from focus the
+/// app handed it.
+pub fn tab_frame_id() -> egui::Id {
+    egui::Id::new("tab-frame")
 }
 
 /// The visible control may be larger than its text editor, or circular rather

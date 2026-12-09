@@ -26238,9 +26238,9 @@ mod tests {
         assert_eq!(ring(&ctx), None, "the pointer hides the outline");
     }
 
-    /// Focus given by the pointer or a shortcut leaves the composer its
-    /// neutral border; keyboard focus rings the whole rounded field, and Tab
-    /// moves on to the record button's circular ring.
+    /// Focus the app gives the composer leaves its neutral edge; keyboard
+    /// focus edges the whole rounded field in the accent, and Tab moves on
+    /// to the record button's circular ring.
     #[test]
     fn composer_focus_uses_the_whole_field_and_tab_uses_a_circular_record_ring() {
         let mut app = app();
@@ -26257,7 +26257,7 @@ mod tests {
         assert_ne!(
             ring(&ctx),
             Some(pill),
-            "focus without the keyboard draws no accent ring around the field"
+            "focus the app gave draws no accent edge around the field"
         );
         frame_sized(&mut app, &ctx, 780.0, tab());
         frame_sized(&mut app, &ctx, 780.0, Vec::new());
@@ -26316,6 +26316,281 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The fill of the frame drawn at `rect` this frame: the plain rect
+    /// painted there, not its blurred shadow or the raised edge above it.
+    fn fill_at(shapes: &[egui::epaint::ClippedShape], rect: egui::Rect) -> egui::Color32 {
+        fn flat<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::epaint::RectShape>) {
+            match shape {
+                egui::Shape::Rect(part) => out.push(part),
+                egui::Shape::Vec(parts) => parts.iter().for_each(|part| flat(part, out)),
+                _ => {}
+            }
+        }
+        let mut parts = Vec::new();
+        for clipped in shapes {
+            flat(&clipped.shape, &mut parts);
+        }
+        parts
+            .into_iter()
+            .filter(|part| {
+                part.blur_width == 0.0
+                    && part.fill != egui::Color32::TRANSPARENT
+                    && (part.rect.top() - rect.top()).abs() < 0.5
+                    && (part.rect.bottom() - rect.bottom()).abs() < 1.5
+                    && (part.rect.left() - rect.left()).abs() < 1.5
+                    && (part.rect.right() - rect.right()).abs() < 1.5
+            })
+            .map(|part| part.fill)
+            .next_back()
+            .unwrap_or_else(|| panic!("nothing filled at {rect:?}"))
+    }
+
+    /// Owner (2026-12-08): in a dark theme the composer is lifted one step
+    /// lighter than an incoming bubble, so its top edge and shadow show on
+    /// a near-black chat; the strips above it follow it. A light theme
+    /// keeps the incoming bubble's white.
+    #[test]
+    fn the_composer_is_lifted_above_the_bubbles_in_a_dark_theme() {
+        use crate::theme::contrast;
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let mut app = app();
+            app.settings.theme = theme;
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            app.attach(&ctx);
+            render(&mut app, &ctx);
+            let chat = app.open_chat.clone().expect("a chat is open");
+            let quoted = app
+                .conversations
+                .get(&chat)
+                .and_then(|conversation| conversation.messages.last())
+                .map(|message| message.id.clone())
+                .expect("the chat has messages");
+            app.apply(crate::model::Action::Reply(quoted), &ctx);
+            render(&mut app, &ctx);
+            let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            let palette = app.conversation_palette();
+            assert!(!palette.vibrant(), "{theme:?}");
+            let pill = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id())
+                })
+                .expect("the composer is drawn");
+            let strip = ctx
+                .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::reply_strip_id()))
+                .expect("the reply strip is drawn");
+            let fill = fill_at(&shapes, pill);
+            if palette.dark {
+                let luminance = |color| contrast(color, egui::Color32::BLACK);
+                assert!(
+                    luminance(fill) > luminance(palette.bubble_in),
+                    "{theme:?}: composer {fill:?} is not lighter than bubbles {:?}",
+                    palette.bubble_in
+                );
+                // One step: still well short of the hover surface's double.
+                let step = contrast(fill, palette.chat) / contrast(palette.bubble_in, palette.chat);
+                assert!(step > 1.1 && step < 1.5, "{theme:?}: step {step}");
+            } else {
+                assert_eq!(fill, palette.bubble_in, "{theme:?}");
+            }
+            assert_eq!(
+                fill_at(&shapes, strip),
+                fill,
+                "{theme:?}: the strip joins the composer"
+            );
+        }
+    }
+
+    /// Owner (2026-12-08): with something to send the composer's last
+    /// button is a filled accent Send circle; empty, it records a voice
+    /// message as before.
+    #[test]
+    fn the_composer_offers_send_only_with_something_to_send() {
+        const SEND: &str = "Send (right-click or hold: send later)";
+        const RECORD: &str = "Record a voice message";
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.composer.clear();
+        app.pending.clear();
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(labels.iter().any(|label| label == RECORD), "{labels:?}");
+        assert!(!labels.iter().any(|label| label == SEND), "{labels:?}");
+        app.composer = "   ".to_owned();
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(
+            labels.iter().any(|label| label == RECORD),
+            "whitespace: {labels:?}"
+        );
+        app.composer = "See you at ten".to_owned();
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(labels.iter().any(|label| label == SEND), "{labels:?}");
+        assert!(!labels.iter().any(|label| label == RECORD), "{labels:?}");
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        let accent = app.conversation_palette().accent;
+        let pill = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
+            .unwrap();
+        assert!(
+            shapes.iter().any(|clipped| matches!(&clipped.shape,
+                egui::Shape::Circle(circle)
+                    if circle.fill == accent && pill.contains(circle.center))),
+            "an accent circle sends"
+        );
+    }
+
+    /// Whether this frame's shapes edge the composer's whole field in the
+    /// accent, one focus-stroke wide.
+    fn composer_edged(
+        app: &App,
+        ctx: &egui::Context,
+        shapes: &[egui::epaint::ClippedShape],
+    ) -> bool {
+        let pill = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()))
+            .expect("the composer is drawn");
+        let accent = app.palette.accent;
+        shapes.iter().any(|clipped| {
+            matches!(&clipped.shape,
+                egui::Shape::Rect(part)
+                    if part.rect == pill
+                        && part.stroke.color == accent
+                        && part.stroke.width == crate::theme::FOCUS_STROKE_WIDTH)
+        })
+    }
+
+    /// A press and release of the primary button at `pos`.
+    fn primary_click(pos: egui::Pos2) -> Vec<egui::Event> {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    }
+
+    /// Owner (2026-12-08): the accent edge shows only while the user has
+    /// put the composer in focus. Opening a chat focuses it for them, and
+    /// that leaves its neutral edge, also after switching chats.
+    #[test]
+    fn opening_a_chat_leaves_the_composer_its_neutral_edge() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let input = egui::Id::new("composer-text");
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert_eq!(
+            ctx.memory(|memory| memory.focused()),
+            Some(input),
+            "opening the chat focuses the composer"
+        );
+        assert!(
+            !composer_edged(&app, &ctx, &shapes),
+            "the app's own focus leaves the neutral edge"
+        );
+        // The user clicks into the field: accent.
+        let text = ctx.read_response(input).expect("the composer is drawn");
+        frame_sized(&mut app, &ctx, 780.0, primary_click(text.rect.center()));
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert!(
+            composer_edged(&app, &ctx, &shapes),
+            "a click lights the edge"
+        );
+        // Another chat opens with its composer focused by the app: neutral.
+        let other = app
+            .chats
+            .iter()
+            .map(|chat| chat.id.clone())
+            .find(|id| Some(id) != app.open_chat.as_ref())
+            .expect("a second chat");
+        app.apply(crate::model::Action::OpenChat(other), &ctx);
+        render(&mut app, &ctx);
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(input));
+        assert!(
+            !composer_edged(&app, &ctx, &shapes),
+            "a chat opened by the app starts neutral"
+        );
+    }
+
+    /// Typing into the composer the app focused is the user's own focus:
+    /// the edge turns the accent, and goes back to neutral with the focus.
+    #[test]
+    fn typing_in_the_composer_edges_it_in_the_accent() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let input = egui::Id::new("composer-text");
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(input));
+        assert!(
+            !composer_edged(&app, &ctx, &shapes),
+            "neutral before typing"
+        );
+        frame_sized(&mut app, &ctx, 780.0, vec![egui::Event::Text("H".into())]);
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert_eq!(app.composer, "H");
+        assert!(
+            composer_edged(&app, &ctx, &shapes),
+            "typing lights the edge"
+        );
+        ctx.memory_mut(|memory| memory.surrender_focus(input));
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert!(
+            !composer_edged(&app, &ctx, &shapes),
+            "neutral once focus leaves"
+        );
+        // Focus handed back by the app does not bring the accent back.
+        ctx.memory_mut(|memory| memory.request_focus(input));
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert!(
+            !composer_edged(&app, &ctx, &shapes),
+            "the app's focus after the user left stays neutral"
+        );
+    }
+
+    /// Owner (2026-12-08): a composer the user clicks into is edged in the
+    /// accent like a field of the New message dialog; unfocused it keeps
+    /// its neutral edge.
+    #[test]
+    fn a_clicked_composer_is_edged_in_the_accent() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let input = egui::Id::new("composer-text");
+        ctx.memory_mut(|memory| memory.surrender_focus(input));
+        frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        let text = ctx.read_response(input).expect("the composer is drawn");
+        frame_sized(&mut app, &ctx, 780.0, primary_click(text.rect.center()));
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(input));
+        assert!(
+            composer_edged(&app, &ctx, &shapes),
+            "a clicked composer is edged in the accent"
+        );
+        ctx.memory_mut(|memory| memory.surrender_focus(input));
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert!(
+            !composer_edged(&app, &ctx, &shapes),
+            "an unfocused composer keeps its neutral edge"
+        );
     }
 
     #[test]
@@ -27754,11 +28029,13 @@ mod tests {
         }
     }
 
-    /// The field has a thin neutral border, as Slack's does, resting or
-    /// focused by the pointer: one point of the palette's outline colour (the
-    /// glass edge on a vibrant window), and no accent ring around it.
+    /// The field has a thin neutral border, as Slack's does: one point of
+    /// the palette's outline colour (the glass edge on a vibrant window).
+    /// Focused by the app, as on opening a chat, it keeps only that border;
+    /// the accent edge waits for the user's own click, Tab or typing
+    /// (owner, 2026-12-08).
     #[test]
-    fn the_composer_has_a_thin_neutral_border_unless_the_keyboard_focused_it() {
+    fn the_composer_has_a_thin_neutral_border_until_the_user_focuses_it() {
         for state in [ComposerState::Empty, ComposerState::Draft] {
             let (app, ctx, g) = composer_geometry(state, 1180.0);
             assert!(
