@@ -1716,6 +1716,94 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_to_one_message_in_a_thread_shows_it_once_in_the_composer() {
+        let (_dir, mut app, ctx) = seeded();
+        crate::theme::install(&ctx);
+        app.conversations.get_mut("a").unwrap().messages[0].content =
+            crate::model::Content::text("Root words");
+        let chat = app.current_chat().unwrap().clone();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900., 700.),
+            )),
+            ..Default::default()
+        };
+        open_to_reply(&ctx);
+        let render = |app: &mut App| {
+            let mut output = ctx.run_ui(input.clone(), |ui| {
+                let area = ui.available_rect_before_wrap();
+                modal_overlay(app, ui, &chat, area, area);
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let label = |output: &egui::FullOutput| {
+            output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Replying in this thread")))
+        };
+        let summaries = |output: &egui::FullOutput| -> Vec<egui::Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text().contains("Root words") => {
+                        Some(t.galley.rect.translate(t.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // A reply to one message: only the composer's reply line names it.
+        app.reply_to = Some("1".into());
+        render(&mut app);
+        let replying = render(&mut app);
+        let line = ctx
+            .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::reply_strip_id()))
+            .expect("the composer draws its reply line");
+        assert!(
+            !label(&replying),
+            "the thread's own reply label repeats the composer's reply line"
+        );
+        let bubbles: Vec<egui::Rect> = frame(&ctx)
+            .map(|f| f.lock().unwrap().rects.values().copied().collect())
+            .unwrap_or_default();
+        // The header above the thread titles it by its root's first line.
+        let list_top = bubbles
+            .iter()
+            .map(|b| b.top())
+            .fold(f32::INFINITY, f32::min);
+        let shown: Vec<egui::Rect> = summaries(&replying)
+            .into_iter()
+            .filter(|r| r.top() >= list_top - 1.0)
+            .collect();
+        assert!(
+            shown.iter().any(|r| line.expand(1.0).contains_rect(*r)),
+            "the reply line shows the replied message: {shown:?} vs {line:?}"
+        );
+        for rect in &shown {
+            assert!(
+                line.expand(1.0).contains_rect(*rect)
+                    || bubbles.iter().any(|b| {
+                        // A bubble's galley spans the list's wrap width.
+                        b.expand(1.0).y_range().contains(rect.top())
+                            && b.expand(1.0).y_range().contains(rect.bottom())
+                    }),
+                "the replied message is named only in the reply line and its own bubble, \
+                 not again at {rect:?}"
+            );
+        }
+
+        // Cancelled (or sent): the thread's own label returns as before.
+        app.reply_to = None;
+        let writing = render(&mut app);
+        assert!(
+            label(&writing),
+            "without a specific reply the thread keeps its own label"
+        );
+    }
+
+    #[test]
     fn thread_send_defaults_to_latest_loaded_member_and_stops_after_close() {
         let (_dir, app, ctx) = seeded();
         let chat = app.open_chat.clone().unwrap();

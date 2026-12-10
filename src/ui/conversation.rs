@@ -1628,6 +1628,11 @@ pub(crate) fn composer_with_capabilities(
                 && super::reply_threads::interactive(ui.ctx())
                 && app.editing.is_none()
                 && app.scheduling_draft.is_none()
+                // A reply to one message is named by the composer's own
+                // reply line; naming it here too would show it twice.
+                && !app.reply_to.as_ref().is_some_and(|target| {
+                    target.chat.is_some() || app.reply_preview(target, &chat.id).is_some()
+                })
             {
                 ui.separator();
                 ui.label(egui::RichText::new(crate::i18n::gettext(app.locale, "Replying in this thread")).strong().color(palette.text));
