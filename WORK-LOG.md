@@ -1,3 +1,33 @@
+## 2026-12-10: Send Later calls no longer hold up opening a chat (PR #722, after #703)
+
+Owner report (manual.119, main a780069): switching to a chat takes several
+seconds since about 8 December. Cause: since #703, regaining window focus
+60 s or more after the last queue list marks the queue stale, and the
+composer asks for it (`ListScheduled`). Every scheduler call
+(`ListScheduled`, `ScheduledAction`, `ScheduleSend`) ran inline on the
+Beeper control worker, a blocking call with a 10 s timeout, and the same
+loop serves `LoadChat`; the owner's scheduler is behind an SSH tunnel.
+Fix: new `src/backend/beeper/send_later.rs`, a `beeper-scheduler` thread
+like the gallery and shared-items workers. The control worker only hands
+the three commands over; results are the same Events, sent with the waker.
+One call at a time, in the order asked, so a list after scheduling or
+cancelling still sees it; an action's own follow-up list runs next.
+Lists waiting right behind another list for the same scheduler are answered
+by one request (report: the loudest of them; Silent for an action's
+follow-up, Quiet = `ScheduledListFailed { quiet: true }`, Loud = toast plus
+`quiet: false`), so a slow tunnel cannot pile up requests. Shutdown drops
+the channel and joins the thread: a schedule or cancel handed over just
+before quitting is still made, queued lists are skipped; an in-flight call
+can still delay quitting by up to 10 s, as before. Unchanged: focus refresh
+(60 s), backoff (30 s doubling to 5 min), the startup refusal of quiet
+lists while Beeper is not connected. Map: scene-map.json (full coverage),
+check_adapter.py LIVE_MODULES. Tests first in `backend::beeper::tests`
+(slow stand-in scheduler): `a_slow_scheduler_does_not_hold_up_opening_a_chat`,
+`queue_refreshes_waiting_behind_a_slow_one_are_asked_once` (red on 15af797,
+job 149141334844, their own assertions), and the guard
+`a_queue_refresh_after_scheduling_or_cancelling_reflects_it`. Not visual.
+No merge without owner yes.
+
 ## 2026-12-10: The ArrowUp edit test pins its clock (PR #721)
 
 `demo::tests::arrow_up_in_an_empty_composer_edits_the_previous_own_message`
