@@ -1768,7 +1768,7 @@ pub(crate) fn composer_with_capabilities(
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         if let Some(top) = &top {
-                            top_line(app, ui, chat, top, line);
+                            top_line(app, ui, chat, top, line, TOOL_HIT);
                         }
                         recording_strip(app, ui, send_extras.as_mut())
                     })
@@ -1961,7 +1961,10 @@ pub(crate) fn composer_with_capabilities(
             ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             if let Some(top) = &top {
-                top_line(app, ui, chat, top, line);
+                // A reply's cross sits over Send or the mic, an edit's over
+                // Save edit.
+                let slot = if app.editing.is_some() { send_slot } else { TOOL_HIT };
+                top_line(app, ui, chat, top, line, slot);
             }
             // The field takes the pill's whole width on its own row.
             ui.allocate_ui_with_layout(
@@ -2391,6 +2394,9 @@ pub(crate) fn composer_with_capabilities(
                                     .tab_stop(Stop::Send)
                             })
                             .inner;
+                        if app.editing.is_some() {
+                            ui.ctx().data_mut(|data| data.insert_temp(save_edit_id(), send_response.rect));
+                        }
                         if send_response.clicked() {
                             send_click = true;
                         }
@@ -3304,6 +3310,11 @@ pub(crate) fn edit_strip_id() -> egui::Id {
     egui::Id::new("edit-strip")
 }
 
+/// Where Save edit was drawn in the composer, for layout tests.
+pub(crate) fn save_edit_id() -> egui::Id {
+    egui::Id::new("save-edit")
+}
+
 /// What the composer's top row shows: a reply waiting to be sent, or the
 /// sent message being edited.
 enum TopLine {
@@ -3311,23 +3322,30 @@ enum TopLine {
     Quote(Box<Message>),
     /// A private reply whose original group message is not loaded.
     Unavailable,
-    /// The sent message being edited, as it was sent: plain text.
-    Edit(String),
+    /// The sent message being edited: its id when it is loaded in the
+    /// open chat, and its text as it was sent, plain.
+    Edit {
+        id: Option<String>,
+        original: String,
+    },
 }
 
 impl TopLine {
     /// The row for the message the composer is editing, as it is stored.
     fn editing(app: &App) -> Self {
-        let original = app
+        let message = app
             .open_chat
             .as_ref()
             .and_then(|chat| app.conversations.get(chat))
-            .and_then(|conversation| app.editing.as_ref().and_then(|id| conversation.message(id)))
-            .map(|message| {
-                markup::plain(&message.summary_in(app.locale), &app.mention_list(message))
-            })
-            .unwrap_or_default();
-        Self::Edit(original)
+            .and_then(|conversation| app.editing.as_ref().and_then(|id| conversation.message(id)));
+        Self::Edit {
+            id: message.map(|message| message.id.clone()),
+            original: message
+                .map(|message| {
+                    markup::plain(&message.summary_in(app.locale), &app.mention_list(message))
+                })
+                .unwrap_or_default(),
+        }
     }
 }
 
@@ -3341,12 +3359,14 @@ const REPLY_TEXT: f32 = 12.5;
 /// name in the colour it has in bubbles ("You" in the accent), then the
 /// start of the message; an edit shows a pencil, then the original
 /// message. The message is secondary text on the same line, cut to fit,
-/// and the cancel cross is centred over Send. A hairline in the composer's
-/// own edge colour separates the row from the text. It lies on the
-/// composer's fill: no card, shadow or accent bar of its own. Clicking a
-/// reply's row jumps to the original. `line` is the height of a one-line
-/// composer row, which sets the insets it shares with the field.
-fn top_line(app: &mut App, ui: &mut egui::Ui, chat: &Chat, top: &TopLine, line: f32) {
+/// and the cancel cross is centred over the composer's last control: Send
+/// or the mic, or Save edit while editing (owner, 2026-12-09). A hairline
+/// in the composer's own edge colour separates the row from the text. It
+/// lies on the composer's fill: no card, shadow or accent bar of its own.
+/// Clicking the row jumps to the original, in this chat only. `line` is
+/// the height of a one-line composer row, which sets the insets it shares
+/// with the field; `slot` is the width of the last control's hit area.
+fn top_line(app: &mut App, ui: &mut egui::Ui, chat: &Chat, top: &TopLine, line: f32, slot: f32) {
     let palette = app.conversation_palette();
     let (tool_lead, text_inset) = composer_insets(line);
     let hit = REPLY_ICON + theme::ICON_BUTTON_PAD;
@@ -3354,9 +3374,9 @@ fn top_line(app: &mut App, ui: &mut egui::Ui, chat: &Chat, top: &TopLine, line: 
         ui.allocate_exact_size(vec2(ui.available_width(), tool_lead + hit), Sense::hover());
     // As far below the composer's top as its tools are above its bottom.
     let middle = rect.top() + tool_lead + hit / 2.0;
-    // The cross sits over Send, or the mic, centred in its hit area.
+    // The cross sits over the last control, centred in its hit area.
     let cross = Rect::from_center_size(
-        pos2(rect.right() - tool_lead - TOOL_HIT / 2.0, middle),
+        pos2(rect.right() - tool_lead - slot / 2.0, middle),
         Vec2::splat(hit),
     );
     let gap = ui.spacing().item_spacing.x;
@@ -3389,7 +3409,14 @@ fn top_line(app: &mut App, ui: &mut egui::Ui, chat: &Chat, top: &TopLine, line: 
             crate::i18n::gettext(app.locale, "Original group message unavailable").into_owned(),
             None,
         ),
-        TopLine::Edit(original) => (None, original.clone(), None),
+        // The edited message is in the open chat; another chat's composer
+        // does not leave its chat for it.
+        TopLine::Edit { id, original } => (
+            None,
+            original.clone(),
+            id.clone()
+                .filter(|_| app.open_chat.as_deref() == Some(chat.id.as_str())),
+        ),
     };
     let (icon, id, cancel_tip, cancel_action) = match top {
         TopLine::Quote(_) | TopLine::Unavailable => (
@@ -3398,7 +3425,7 @@ fn top_line(app: &mut App, ui: &mut egui::Ui, chat: &Chat, top: &TopLine, line: 
             crate::i18n::gettext(app.locale, "Cancel reply (Esc)"),
             Action::CancelReply,
         ),
-        TopLine::Edit(_) => (
+        TopLine::Edit { .. } => (
             Icon::Pencil,
             edit_strip_id(),
             crate::i18n::gettext(app.locale, "Stop editing (Esc)"),
@@ -3413,8 +3440,10 @@ fn top_line(app: &mut App, ui: &mut egui::Ui, chat: &Chat, top: &TopLine, line: 
         (Some((who, _)), _) => crate::i18n::gettext(app.locale, "Replying to {name}: {message}")
             .replace("{name}", who)
             .replace("{message}", &summary),
-        (None, TopLine::Edit(_)) => crate::i18n::gettext(app.locale, "Editing message: {message}")
-            .replace("{message}", &summary),
+        (None, TopLine::Edit { .. }) => {
+            crate::i18n::gettext(app.locale, "Editing message: {message}")
+                .replace("{message}", &summary)
+        }
         (None, _) => summary.clone(),
     };
     let response = ui.interact(
@@ -3498,7 +3527,7 @@ fn top_line(app: &mut App, ui: &mut egui::Ui, chat: &Chat, top: &TopLine, line: 
         )
     });
     // The edit's cross keeps the strip's place in the composer's tab order.
-    let cancel = if matches!(top, TopLine::Edit(_)) {
+    let cancel = if matches!(top, TopLine::Edit { .. }) {
         cancel.tab_stop(Stop::Composer)
     } else {
         cancel
@@ -3552,6 +3581,10 @@ struct View<'a> {
     /// chip rings itself with it, so the ring cuts the chip's silhouette out
     /// of the bubble where they overlap (sketch R3).
     chat_background: Color32,
+    /// The conversation's palette, which `palette` replaces inside a bubble
+    /// with the bubble's contrast palette. What a bubble draws out on the
+    /// wallpaper, such as its hover reply line, takes its colours from here.
+    chat_palette: Palette,
     locale: crate::i18n::Locale,
     chat: &'a Chat,
     me: Option<&'a str>,
@@ -4040,6 +4073,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         edit_preview: app.editing.as_ref().map(|_| app.composer.as_str()),
         palette,
         chat_background: app.conversation_wallpaper().color,
+        chat_palette: palette,
         locale: app.locale,
         chat,
         me: app.me.as_deref(),
@@ -6888,14 +6922,16 @@ fn bubble(
                     d.insert_temp(previous.with("covered-by-shape"), (frame, silhouette));
                 });
             }
+            // A source that lost its handle forgets its stub. The thread
+            // pane's pass leaves the chat's own handle alone.
             for member in album.unwrap_or(std::slice::from_ref(message)) {
-                if !super::reply_threads::has_replies(ui.ctx(), member)
-                    || in_thread_pass()
-                    || view.selecting
-                    || matches!(member.content, Content::Revoked)
+                if !in_thread_pass()
+                    && (!super::reply_threads::has_replies(ui.ctx(), member)
+                        || view.selecting
+                        || matches!(member.content, Content::Revoked))
                 {
                     ui.ctx().data_mut(|d| {
-                        d.remove::<Rect>(bubble_id(&member.chat, &member.id).with("source-quote"))
+                        d.remove::<Rect>(bubble_id(&member.chat, &member.id).with("source-stub"))
                     });
                 }
             }
@@ -7085,8 +7121,9 @@ fn bubble(
                         .data_mut(|data| data.remove::<Rect>(footer_id(&last.chat, &last.id)));
                 }
             }
-            // Source handles live below footer/reactions, never on top of either.
-            // Albums reserve a slot after each tile row in album_content instead.
+            // A source's handle is the stub beside it, so nothing is kept
+            // free under it and a run of messages stays together (issue 3
+            // on #709). Albums add theirs per tile in album_content.
             if album.is_none()
                 && !in_thread_pass()
                 && !view.selecting
@@ -7094,8 +7131,7 @@ fn bubble(
                 && super::reply_threads::has_replies(ui.ctx(), message)
                 && let Some(body) = &response
             {
-                source_reply_chip(ui, view, message, body.rect, ui.cursor().top());
-                ui.add_space(super::reply_tail::SLOT_HEIGHT + 6.0);
+                source_reply_chip(ui, view, message, body.rect);
             }
             if let Some(body) = &response {
                 let mut painted = body.clone();
@@ -9248,50 +9284,36 @@ fn stub_ink(view: &View<'_>, from_me: bool) -> Color32 {
     theme::readable_on(view.chat_background, fill, view.palette.text, 1.6)
 }
 
+/// The colour of a reply's hover line and the solid pieces joining it to
+/// the bubbles: at least 3:1 on the wallpaper, WCAG's minimum for graphics.
+/// A light theme's raised edge is paler than its wallpaper, so the line
+/// takes the accent's darker tone, which still reaches 3:1 where the chain
+/// icons are drawn a little translucent. A dark theme keeps the bubble's
+/// raised edge, moved toward the text only as far as 3:1 needs.
+fn connector_ink(view: &View<'_>, fill: Color32) -> Color32 {
+    // The line lies on the wallpaper, not in the bubble: the conversation's
+    // colours, not the bubble's (light Messages draws white on your own).
+    let palette = view.chat_palette;
+    // A Messages wallpaper lets a little of the window through.
+    let wallpaper = palette.window.blend(view.chat_background);
+    let base = if palette.dark {
+        palette.raised_edge(fill)
+    } else {
+        palette.accent_hover
+    };
+    theme::readable_on(wallpaper, base, palette.text, 3.0)
+}
+
 /// An exact loaded source, not a reply count or a promise about unloaded history.
-fn source_reply_chip(
-    ui: &mut egui::Ui,
-    view: &View<'_>,
-    message: &Message,
-    body: Rect,
-    bottom: f32,
-) {
-    // An accent badge that keeps 3:1 against the window in both themes.
-    let badge = theme::readable_on(
-        view.palette.window,
-        view.palette.accent,
-        view.palette.text,
-        3.0,
-    );
+/// Its handle is the stub beside its right edge: hovering the stub draws the
+/// lines to its replies, clicking it or pressing Enter on it opens the
+/// thread. Nothing is kept free under the bubble (issue 3 on #709).
+fn source_reply_chip(ui: &mut egui::Ui, view: &View<'_>, message: &Message, body: Rect) {
     let stub = stub_ink(view, message.from_me);
-    let mut anchor = body;
-    anchor.max.y = body.bottom().max(bottom);
-    let rect = super::reply_tail::source_chain_geometry(anchor);
     super::reply_threads::source_stub(ui, message, body, stub);
     let id = bubble_id(&message.chat, &message.id);
-    ui.ctx().data_mut(|d| {
-        d.insert_temp(id.with("source-quote"), rect);
-        // Preserve the existing root thread-entry target; a middle node keeps
-        // its original quote target as well as its new downward source target.
-    });
     let label = crate::i18n::gettext(view.locale, "Open thread · known loaded replies only");
-    let response = super::reply_tail::interact(
-        ui,
-        rect,
-        id.with(if message.quoted.is_none() {
-            "chain-open-thread"
-        } else {
-            "source-open-thread"
-        }),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .on_hover_text(label.as_ref());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_ref())
-    });
-    // The stub on the right edge is a target of its own: hovering it draws the
-    // lines to the replies, clicking it opens the thread.
-    let stub_rect = super::reply_tail::source_stub_target(body, message.from_me);
+    let stub_rect = super::reply_tail::source_stub_target(body);
     let stub = super::reply_tail::interact(ui, stub_rect, id.with("source-stub-open-thread"))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(label.as_ref());
@@ -9307,13 +9329,7 @@ fn source_reply_chip(
     });
     theme::reveal_focus(&stub);
     theme::focus_outline(ui, stub.id, stub_rect, 6.0);
-    if response.hovered() || response.has_focus() {
-        // The chip, with its chain and chevron, appears only on hover or focus.
-        super::reply_tail::paint_source(ui.painter(), anchor, badge, view.palette.on_accent);
-    }
-    theme::reveal_focus(&response);
-    theme::focus_outline(ui, response.id, rect, 6.0);
-    if response.clicked() || stub.clicked() {
+    if stub.clicked() {
         super::reply_threads::open_for_message(ui.ctx(), message);
     }
 }
@@ -9339,7 +9355,7 @@ fn quote_chip(
     // would cover the adjacent tile, so album chains connect to the tile's
     // top edge instead. Ordinary message bubbles retain their filled tail.
     let rect = super::reply_tail::chain_geometry(body, message.from_me);
-    let connector = palette.raised_edge(fill);
+    let connector = connector_ink(view, fill);
     ui.ctx().data_mut(|data| {
         data.insert_temp(
             bubble_id(&message.chat, &message.id).with("connector-color"),
@@ -9355,6 +9371,9 @@ fn quote_chip(
         })
     };
     let ink = theme::readable_on(fill, ink, palette.text, 3.0);
+    // In a light theme the chain icons sit on the wallpaper in the line's
+    // own colour, so the line and its ends read as one thing.
+    let ink = if palette.dark { ink } else { connector };
     ui.ctx().data_mut(|data| {
         data.insert_temp(bubble_id(&message.chat, &message.id).with("chain-ink"), ink)
     });
@@ -9413,23 +9432,20 @@ fn quote_chip(
         super::reply_tail::paint(ui.painter(), body, message.from_me, ink);
     }
     if quoted.is_some() {
-        // The solid piece joining the chain icon to the bubble. It is kept
-        // for `reply_threads::finish`, which paints it (with the icon) at the
-        // end of a line drawn from the parent's side too.
+        // The solid piece joining the chain icon to the bubble: straight
+        // down from the icon onto the top edge, where the resting stub
+        // rises, so a line drawn down the stub's column runs on through the
+        // icon into the bubble (owner, #709). It is kept for
+        // `reply_threads::finish`, which paints it (with the icon) at the end
+        // of a line drawn from the parent's side too.
         let lines: Vec<[egui::Pos2; 2]> = if album_tail {
             vec![super::reply_tail::album_connector(body, message.from_me)]
         } else {
-            let tail = super::reply_tail::geometry(body, message.from_me);
             let x = rect.center().x;
-            let tip = if message.from_me {
-                tail.right()
-            } else {
-                tail.left()
-            };
-            vec![
-                [egui::pos2(x, rect.bottom()), egui::pos2(x, tail.top())],
-                [egui::pos2(x, tail.top()), egui::pos2(tip, tail.top())],
-            ]
+            vec![[
+                egui::pos2(x, rect.center().y + super::reply_tail::CHAIN_ICON_HALF),
+                egui::pos2(x, body.top()),
+            ]]
         };
         if response.hovered() || focused {
             for line in &lines {
@@ -10485,6 +10501,7 @@ pub(crate) fn list_menu(
         covered: None,
         palette: app.conversation_palette(),
         chat_background: app.conversation_wallpaper().color,
+        chat_palette: app.conversation_palette(),
         locale: app.locale,
         chat,
         me: app.me.as_deref(),
@@ -10595,6 +10612,7 @@ pub(crate) fn linked_bubble(
         covered: None,
         palette,
         chat_background: app.conversation_wallpaper().color,
+        chat_palette: palette,
         locale: app.locale,
         chat,
         me: app.me.as_deref(),
@@ -12635,18 +12653,13 @@ fn album_content(
             },
         );
         if !in_thread_pass() && !view.selecting {
-            let mut source = false;
             for message in chunk {
                 if !matches!(message.content, Content::Revoked)
                     && super::reply_threads::has_replies(ui.ctx(), message)
                     && let Some((body, _)) = tiles.iter().find(|(_, id)| id == &message.id)
                 {
-                    source_reply_chip(ui, view, message, *body, body.bottom());
-                    source = true;
+                    source_reply_chip(ui, view, message, *body);
                 }
-            }
-            if source {
-                ui.add_space(super::reply_tail::SLOT_HEIGHT + 6.0);
             }
         }
     }
@@ -12737,10 +12750,6 @@ fn album_tile(
     _column: usize,
     actions: &mut Vec<Action>,
 ) -> Option<Rect> {
-    ui.ctx().data_mut(|d| {
-        d.remove::<Rect>(bubble_id(&message.chat, &message.id).with("source-quote"));
-    });
-
     let media = message.content.media()?;
     let (_, rect) = ui.allocate_space(size);
     // Membership can change as image bursts arrive or history is inserted.
@@ -20981,6 +20990,7 @@ mod tests {
             transcription_account: "test",
             palette: Palette::dark(),
             chat_background: Palette::dark().chat,
+            chat_palette: Palette::dark(),
             locale: app.locale,
             chat: &chat,
             me: None,
