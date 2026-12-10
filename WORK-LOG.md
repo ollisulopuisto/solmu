@@ -1,3 +1,22 @@
+## 2026-12-10: The ArrowUp edit test pins its clock (PR #721)
+
+`demo::tests::arrow_up_in_an_empty_composer_edits_the_previous_own_message`
+failed on CI between about 00:15 and 00:30 UTC (main 7f689b4 at 00:14,
+macOS; #720 at 00:26, macOS and Ubuntu). Cause: in a day's first
+`SAMPLE_SPAN` (30 min) `sample_now` (PR #707) dates the demo rows just
+before midnight, while `App::can_edit` checks the 15-minute
+`EDIT_WINDOW` against the real clock, so the newest own text
+(`ada-link`, 30 s before the sample time) is too old to edit and Up does
+nothing. The test now sets `util::fixed_clock` to noon UTC. The demo
+itself is unchanged: rows that span 30 minutes cannot both stay on one
+day and keep an own message under 15 minutes old just after midnight, and
+losing Up-to-edit in a hand-run demo for a quarter hour is the lesser
+cost. No other test reaches `can_edit` with demo rows (`Action::Edit`
+does not check it). Red first on 3a3dd76 (clock pinned at 00:20 UTC): jobs 148977647524
+(test, ubuntu-latest) and 148977647591 (test, macos-latest) failed only
+this test, on its `app.editing` assertion; quality green.
+No merge without owner yes.
+
 ## 2026-12-09: A failed send says why and can be discarded (PR #719)
 
 Owner report: a ~4,000-character Discord message shows "Not sent · Try
