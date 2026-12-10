@@ -24850,6 +24850,110 @@ mod tests {
             .collect()
     }
 
+    /// Every stroke a drawn connector is made of, with its colour: the 1.8
+    /// wide line segments and curves (the line, the solid pieces joining it
+    /// to each bubble) and the stroked links of the chain icons.
+    fn connector_inks(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Color32)> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Color32)>) {
+            match shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if (stroke.width - 1.8).abs() < 0.01 =>
+                {
+                    out.push((format!("line {points:?}"), stroke.color))
+                }
+                egui::Shape::CubicBezier(curve) if (curve.stroke.width - 1.8).abs() < 0.01 => {
+                    if let egui::epaint::ColorMode::Solid(color) = curve.stroke.color {
+                        out.push((format!("curve {:?}", curve.points), color))
+                    }
+                }
+                egui::Shape::Rect(rect)
+                    if (rect.rect.width() - 9.0).abs() < 0.01
+                        && (rect.rect.height() - 13.0).abs() < 0.01 =>
+                {
+                    out.push((format!("chain icon {:?}", rect.rect), rect.stroke.color))
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    /// Owner (2026-12-09, on the pale green line over the light theme's
+    /// beige wallpaper): "this needs to have better contrast". Everything a
+    /// hovered reply draws to its original, the line, the solid pieces
+    /// joining it to both bubbles and both chain icons, stands out from the
+    /// wallpaper by WCAG's 3:1 for graphics, in the light and dark themes
+    /// and both Messages skins, for an own reply and an incoming one. In a
+    /// light theme the icons are drawn in the line's own colour, so the
+    /// line and its ends read as one thing.
+    #[test]
+    fn a_hover_line_stands_out_from_the_wallpaper() {
+        let _clock = connector_clock();
+        let mut failures: Vec<String> = Vec::new();
+        let mut checked = 0;
+        for theme in ["light", "dark", "messages-light", "messages"] {
+            for own in [false, true] {
+                let Some(mut t) = Linked::new(own, false, 1180.0, 0)
+                    .or_else(|| Linked::new(own, true, 1180.0, 0))
+                else {
+                    continue;
+                };
+                apply_flags(&mut t.app, Some(theme));
+                for _ in 0..6 {
+                    frame_box(&mut t.app, &t.ctx, t.size, Vec::new());
+                }
+                let palette = t.app.conversation_palette();
+                // A Messages wallpaper lets a little of the window through.
+                let wallpaper = palette.window.blend(t.app.conversation_wallpaper().color);
+                let what = format!("{theme}, reply {} (own: {own})", t.reply);
+                let rest = connector_inks(&frame_box(&mut t.app, &t.ctx, t.size, Vec::new()));
+                let chain = t.rect(&t.reply, "quote");
+                let (_, shapes) = t.hover(chain.center());
+                let drawn: Vec<_> = connector_inks(&shapes)
+                    .into_iter()
+                    .filter(|ink| !rest.contains(ink))
+                    .collect();
+                if drawn.is_empty() {
+                    failures.push(format!("no line is drawn: {what}"));
+                    continue;
+                }
+                checked += 1;
+                for (piece, color) in &drawn {
+                    let seen = wallpaper.blend(*color);
+                    let ratio = crate::theme::contrast(seen, wallpaper);
+                    if ratio < 3.0 {
+                        failures.push(format!(
+                            "{piece} in {seen:?} is {ratio:.2}:1 on the wallpaper {wallpaper:?}: {what}"
+                        ));
+                    }
+                }
+                let icon = |piece: &str| piece.starts_with("chain icon");
+                let line = drawn.iter().find(|(piece, _)| !icon(piece));
+                if let Some((_, line)) = line.filter(|_| !palette.dark) {
+                    let hue = |c: egui::Color32| egui::ecolor::Hsva::from(c).h;
+                    for (piece, color) in drawn.iter().filter(|(piece, _)| icon(piece)) {
+                        if (hue(*color) - hue(*line)).abs() > 0.02 {
+                            failures.push(format!(
+                                "{piece} in {color:?} is not in the line's colour {line:?}: {what}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            checked >= 8,
+            "every theme draws an own and an incoming line ({checked}):\n{}",
+            failures.join("\n")
+        );
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
     /// One frame of an ordinary window (too short for the whole transcript,
     /// so the list is not at its top) with the accessible labels it exposed.
     fn frame_labels(
@@ -30674,10 +30778,10 @@ mod strip_radius_tests {
     }
 
     /// Owner (2026-12-09): editing a sent message shows a row inside the
-    /// composer exactly like a reply's (#713): same place, height, hairline
-    /// and cross, with a pencil where the reply arrow is, then the original
-    /// message on one line, cut to fit, in secondary text. No "Editing
-    /// message" heading.
+    /// composer exactly like a reply's (#713): same place, height and
+    /// hairline, the cross on the same row, with a pencil where the reply
+    /// arrow is, then the original message on one line, cut to fit, in
+    /// secondary text. No "Editing message" heading.
     #[test]
     fn the_edit_line_is_the_reply_line_with_a_pencil_and_the_original() {
         let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
@@ -30742,12 +30846,20 @@ mod strip_radius_tests {
                 edit.icons
             );
             assert_eq!(edit.icons.len(), reply.icons.len(), "{page}");
-            for (edit_icon, reply_icon) in edit.icons.iter().zip(&reply.icons) {
-                assert!(
-                    same(*edit_icon, *reply_icon),
-                    "{page}: the edit line's icon {edit_icon:?} sits where the reply line's {reply_icon:?} does"
-                );
-            }
+            assert!(
+                same(edit.icons[0], reply.icons[0]),
+                "{page}: the pencil {:?} sits where the reply arrow {:?} does",
+                edit.icons[0],
+                reply.icons[0]
+            );
+            // The cross shares the reply cross's row and size; across, it
+            // sits over Save edit (owner, 2026-12-09), tested on its own.
+            let (edit_cross, reply_cross) = (edit.icons[1], reply.icons[1]);
+            assert!(
+                (edit_cross.center().y - reply_cross.center().y).abs() < 0.5
+                    && (edit_cross.size() - reply_cross.size()).length() < 0.5,
+                "{page}: the edit line's cross {edit_cross:?} shares the reply cross's {reply_cross:?} row and size"
+            );
             assert!(
                 !edit.texts.iter().any(|(text, ..)| text.contains("Editing")),
                 "{page}: no heading before the message: {:?}",
@@ -30842,6 +30954,106 @@ mod strip_radius_tests {
                 "{page}: the edit line {line:?} paints only on the composer {pill:?}, not {own:?}"
             );
         }
+    }
+
+    /// Owner (2026-12-09): while editing, the edit line's cross is centred
+    /// over Save edit, the button it cancels beside; a reply's cross stays
+    /// centred over Send or the mic, as #713 placed it.
+    #[test]
+    fn the_edit_lines_cross_sits_over_save_edit_and_a_replys_over_send() {
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_587_200,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        for theme in ["dark", "light"] {
+            let settled = |page: &str| {
+                let mut app = app();
+                apply_flags(&mut app, Some(page));
+                let ctx = egui::Context::default();
+                app.attach(&ctx);
+                for _ in 0..5 {
+                    edit_frame(&mut app, &ctx, Vec::new());
+                }
+                ctx
+            };
+            let ctx = settled(&format!("edit-group,{theme}"));
+            let line = recorded(
+                &ctx,
+                crate::ui::conversation::edit_strip_id(),
+                "the edit line",
+            );
+            let cross = *icons_in(&ctx, line).last().expect("the edit line's cross");
+            let save = recorded(&ctx, crate::ui::conversation::save_edit_id(), "Save edit");
+            assert!(
+                (cross.center().x - save.center().x).abs() < 0.5,
+                "{theme}: the edit line's cross {cross:?} is centred over Save edit {save:?}"
+            );
+            let ctx = settled(&format!("reply-group,{theme}"));
+            let line = recorded(
+                &ctx,
+                crate::ui::conversation::reply_strip_id(),
+                "the reply line",
+            );
+            let cross = *icons_in(&ctx, line).last().expect("the reply line's cross");
+            let tools = recorded(
+                &ctx,
+                crate::ui::conversation::composer_tools_id(),
+                "the composer's tools",
+            );
+            let mic = *icons_in(&ctx, tools).last().expect("the mic");
+            assert!(
+                (cross.center().x - mic.center().x).abs() < 0.5,
+                "{theme}: the reply line's cross {cross:?} is centred over the mic {mic:?}"
+            );
+        }
+    }
+
+    /// Owner (2026-12-09): clicking the edit line, away from its cross,
+    /// jumps to the message being edited, as clicking a reply's line jumps
+    /// to its original, and keeps the edit going.
+    #[test]
+    fn clicking_the_edit_line_jumps_to_the_original() {
+        let mut app = app();
+        apply_flags(&mut app, Some("edit-group"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for _ in 0..5 {
+            edit_frame(&mut app, &ctx, Vec::new());
+        }
+        let composer = app.composer.clone();
+        let line = recorded(
+            &ctx,
+            crate::ui::conversation::edit_strip_id(),
+            "the edit line",
+        );
+        let pos = egui::pos2(line.left() + line.width() / 3.0, line.center().y);
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        edit_frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(pos), pointer(true)],
+        );
+        edit_frame(&mut app, &ctx, vec![pointer(false)]);
+        edit_frame(&mut app, &ctx, Vec::new());
+        assert_eq!(
+            app.jump_highlight
+                .as_ref()
+                .map(|jump| jump.message.as_str()),
+            Some("group-everyone"),
+            "the click jumps to the message being edited"
+        );
+        assert_eq!(
+            app.editing.as_deref(),
+            Some("group-everyone"),
+            "the jump keeps the edit"
+        );
+        assert_eq!(app.composer, composer, "and the edited text");
     }
 
     /// The edit line's cross stops editing, as the strip's did, and so does
