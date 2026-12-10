@@ -12353,6 +12353,325 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
     }
 
+    /// A stand-in Send Later scheduler that holds each request until it is
+    /// released (or 8 s pass, inside the client's 10 s timeout), like one
+    /// reached through a slow SSH tunnel. Records "METHOD path" in order.
+    struct SlowScheduler {
+        url: String,
+        requests: Arc<Mutex<Vec<String>>>,
+        release: Arc<AtomicBool>,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl SlowScheduler {
+        fn start() -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let release = Arc::new(AtomicBool::new(false));
+            let stop = Arc::new(AtomicBool::new(false));
+            let (log, released, done) = (requests.clone(), release.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    let Ok((mut stream, _)) = listener.accept() else {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    };
+                    let (log, released) = (log.clone(), released.clone());
+                    std::thread::spawn(move || {
+                        // An accepted socket inherits the listener's non-blocking mode on macOS.
+                        stream.set_nonblocking(false).unwrap();
+                        stream
+                            .set_read_timeout(Some(Duration::from_secs(2)))
+                            .unwrap();
+                        let mut request = Vec::new();
+                        let mut chunk = [0u8; 8192];
+                        let header_end = loop {
+                            match stream.read(&mut chunk) {
+                                Ok(0) | Err(_) => return,
+                                Ok(n) => request.extend_from_slice(&chunk[..n]),
+                            }
+                            if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break end + 4;
+                            }
+                        };
+                        let head = String::from_utf8_lossy(&request[..header_end]).to_string();
+                        let length: usize = head
+                            .lines()
+                            .find_map(|line| {
+                                line.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|n| n.trim().parse().ok())
+                            })
+                            .unwrap_or(0);
+                        while request.len() < header_end + length {
+                            match stream.read(&mut chunk) {
+                                Ok(0) | Err(_) => break,
+                                Ok(n) => request.extend_from_slice(&chunk[..n]),
+                            }
+                        }
+                        let mut parts = head.split_whitespace();
+                        let method = parts.next().unwrap_or("").to_string();
+                        let path = parts.next().unwrap_or("").to_string();
+                        log.lock().unwrap().push(format!("{method} {path}"));
+                        let held = Instant::now();
+                        while !released.load(Ordering::Relaxed)
+                            && held.elapsed() < Duration::from_secs(8)
+                        {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        let body = match (method.as_str(), path.as_str()) {
+                            ("GET", "/v1/scheduled") => "[]",
+                            ("POST", "/v1/scheduled") => r#"{"id":"fixture-id"}"#,
+                            _ => "{}",
+                        };
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                    });
+                }
+            });
+            Self {
+                url,
+                requests,
+                release,
+                stop,
+            }
+        }
+
+        fn requests(&self) -> Vec<String> {
+            self.requests.lock().unwrap().clone()
+        }
+
+        /// Waits until the scheduler has seen `count` requests.
+        fn wait_for(&self, count: usize) -> bool {
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(5) {
+                if self.requests.lock().unwrap().len() >= count {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            false
+        }
+
+        fn release(&self) {
+            self.release.store(true, Ordering::Relaxed);
+        }
+
+        fn list(&self, quiet: bool) -> Command {
+            Command::ListScheduled {
+                scheduler_url: self.url.clone(),
+                scheduler_token: String::new(),
+                quiet,
+            }
+        }
+    }
+
+    impl Drop for SlowScheduler {
+        fn drop(&mut self) {
+            self.release.store(true, Ordering::Relaxed);
+            self.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Starts the Beeper worker against the stub and waits for its chat list.
+    fn connected_worker() -> (
+        tokio::sync::mpsc::UnboundedSender<Command>,
+        std::sync::mpsc::Receiver<Event>,
+        std::thread::JoinHandle<()>,
+        Arc<AtomicBool>,
+        tempfile::TempDir,
+    ) {
+        let (base_url, _requests, stop) = start_stub();
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(dir.path()).as_account();
+        let (event_tx, event_rx) = std::sync::mpsc::channel();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = std::thread::spawn(move || {
+            run(
+                BeeperConfig {
+                    base_url,
+                    token: "test".into(),
+                },
+                dirs,
+                event_tx,
+                rx,
+                Waker::default(),
+            )
+        });
+        let connected = collect_until(&event_rx, Duration::from_secs(5), &|event| {
+            matches!(event, Event::Chats(_))
+        });
+        assert!(
+            connected.iter().any(|e| matches!(e, Event::Chats(_))),
+            "the stub Beeper connects"
+        );
+        (tx, event_rx, worker, stop, dir)
+    }
+
+    fn opened(event: &Event) -> bool {
+        matches!(event, Event::Messages { chat, older: false, .. } if chat == "!fam:beeper.local")
+    }
+
+    #[test]
+    fn a_slow_scheduler_does_not_hold_up_opening_a_chat() {
+        let scheduler = SlowScheduler::start();
+        let (tx, event_rx, worker, stop, _dir) = connected_worker();
+        // The composer's background refresh after the window regains focus.
+        tx.send(scheduler.list(true)).unwrap();
+        assert!(
+            scheduler.wait_for(1),
+            "the scheduler was asked for its queue"
+        );
+        let asked = Instant::now();
+        tx.send(Command::LoadChat {
+            chat: "!fam:beeper.local".into(),
+            before: None,
+        })
+        .unwrap();
+        let before_answer = collect_until(&event_rx, Duration::from_secs(3), &opened);
+        let waited = asked.elapsed();
+        scheduler.release();
+        let after_answer = collect_until(&event_rx, Duration::from_secs(5), &|e| {
+            matches!(e, Event::ScheduledList(_))
+        });
+        tx.send(Command::Shutdown).unwrap();
+        worker.join().unwrap();
+        stop.store(true, Ordering::Relaxed);
+        assert!(
+            before_answer.iter().any(opened),
+            "the chat must open while the scheduler is still answering; waited {waited:?}"
+        );
+        assert!(
+            !before_answer
+                .iter()
+                .any(|e| matches!(e, Event::ScheduledList(_))),
+            "the queue arrived before the chat"
+        );
+        assert!(
+            before_answer
+                .iter()
+                .chain(&after_answer)
+                .any(|e| matches!(e, Event::ScheduledList(items) if items.is_empty())),
+            "the queue still arrives once the scheduler answers"
+        );
+    }
+
+    #[test]
+    fn queue_refreshes_waiting_behind_a_slow_one_are_asked_once() {
+        let scheduler = SlowScheduler::start();
+        let (tx, event_rx, worker, stop, _dir) = connected_worker();
+        tx.send(scheduler.list(true)).unwrap();
+        assert!(
+            scheduler.wait_for(1),
+            "the scheduler was asked for its queue"
+        );
+        // Three more refreshes while the first is unanswered; the last is
+        // the Scheduled messages dialog, which reports a failure.
+        tx.send(scheduler.list(true)).unwrap();
+        tx.send(scheduler.list(true)).unwrap();
+        tx.send(scheduler.list(false)).unwrap();
+        // Commands are handled in order, so once the chat opens all three
+        // have been passed on.
+        tx.send(Command::LoadChat {
+            chat: "!fam:beeper.local".into(),
+            before: None,
+        })
+        .unwrap();
+        collect_until(&event_rx, Duration::from_secs(3), &opened);
+        scheduler.release();
+        let mut events = collect_until(&event_rx, Duration::from_secs(5), &|e| {
+            matches!(e, Event::ScheduledList(_))
+        });
+        events.extend(collect_until(&event_rx, Duration::from_secs(1), &|_| false));
+        tx.send(Command::Shutdown).unwrap();
+        worker.join().unwrap();
+        stop.store(true, Ordering::Relaxed);
+        let asked = scheduler
+            .requests()
+            .iter()
+            .filter(|r| r.as_str() == "GET /v1/scheduled")
+            .count();
+        assert_eq!(
+            asked, 2,
+            "the unanswered request, then one for everything queued behind it"
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, Event::ScheduledList(_)))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_queue_refresh_after_scheduling_or_cancelling_reflects_it() {
+        let scheduler = SlowScheduler::start();
+        scheduler.release();
+        let (tx, event_rx, worker, stop, _dir) = connected_worker();
+        tx.send(Command::ScheduleSend {
+            scheduler_url: scheduler.url.clone(),
+            scheduler_token: String::new(),
+            account: "local-whatsapp*ba*222".into(),
+            chat: "!fam:beeper.local".into(),
+            text: "later".into(),
+            due_at: 4_102_444_800,
+            quoting: None,
+            replaces: None,
+            repeat: None,
+        })
+        .unwrap();
+        tx.send(Command::ScheduledAction {
+            scheduler_url: scheduler.url.clone(),
+            scheduler_token: String::new(),
+            id: "fixture-id".into(),
+            action: "cancel".into(),
+        })
+        .unwrap();
+        tx.send(scheduler.list(true)).unwrap();
+        let mut events = collect_until(&event_rx, Duration::from_secs(5), &|e| {
+            matches!(e, Event::ScheduledList(_))
+        });
+        events.extend(collect_until(&event_rx, Duration::from_secs(1), &|_| false));
+        tx.send(Command::Shutdown).unwrap();
+        worker.join().unwrap();
+        stop.store(true, Ordering::Relaxed);
+        let requests = scheduler.requests();
+        assert_eq!(
+            requests.get(..2),
+            Some(
+                &[
+                    "POST /v1/scheduled".to_string(),
+                    "POST /v1/scheduled/fixture-id/cancel".to_string()
+                ][..]
+            ),
+            "{requests:?}"
+        );
+        assert!(
+            requests[2..].iter().all(|r| r == "GET /v1/scheduled") && requests.len() > 2,
+            "every list follows the schedule and the cancel: {requests:?}"
+        );
+        let accepted = events
+            .iter()
+            .position(|e| matches!(e, Event::ScheduledAccepted));
+        let listed = events
+            .iter()
+            .position(|e| matches!(e, Event::ScheduledList(_)));
+        assert!(
+            matches!((accepted, listed), (Some(a), Some(l)) if a < l),
+            "the schedule is acknowledged before the queue that shows it"
+        );
+        assert!(!events.iter().any(|e| matches!(
+            e,
+            Event::ScheduleFailed(_) | Event::ScheduledListFailed { .. }
+        )));
+    }
+
     #[test]
     fn fresh_send_and_edit_submit_the_same_markdown_text_without_display_conversion() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
