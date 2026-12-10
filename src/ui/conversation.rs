@@ -6922,14 +6922,16 @@ fn bubble(
                     d.insert_temp(previous.with("covered-by-shape"), (frame, silhouette));
                 });
             }
+            // A source that lost its handle forgets its stub. The thread
+            // pane's pass leaves the chat's own handle alone.
             for member in album.unwrap_or(std::slice::from_ref(message)) {
-                if !super::reply_threads::has_replies(ui.ctx(), member)
-                    || in_thread_pass()
-                    || view.selecting
-                    || matches!(member.content, Content::Revoked)
+                if !in_thread_pass()
+                    && (!super::reply_threads::has_replies(ui.ctx(), member)
+                        || view.selecting
+                        || matches!(member.content, Content::Revoked))
                 {
                     ui.ctx().data_mut(|d| {
-                        d.remove::<Rect>(bubble_id(&member.chat, &member.id).with("source-quote"))
+                        d.remove::<Rect>(bubble_id(&member.chat, &member.id).with("source-stub"))
                     });
                 }
             }
@@ -7119,8 +7121,9 @@ fn bubble(
                         .data_mut(|data| data.remove::<Rect>(footer_id(&last.chat, &last.id)));
                 }
             }
-            // Source handles live below footer/reactions, never on top of either.
-            // Albums reserve a slot after each tile row in album_content instead.
+            // A source's handle is the stub beside it, so nothing is kept
+            // free under it and a run of messages stays together (issue 3
+            // on #709). Albums add theirs per tile in album_content.
             if album.is_none()
                 && !in_thread_pass()
                 && !view.selecting
@@ -7128,8 +7131,7 @@ fn bubble(
                 && super::reply_threads::has_replies(ui.ctx(), message)
                 && let Some(body) = &response
             {
-                source_reply_chip(ui, view, message, body.rect, ui.cursor().top());
-                ui.add_space(super::reply_tail::SLOT_HEIGHT + 6.0);
+                source_reply_chip(ui, view, message, body.rect);
             }
             if let Some(body) = &response {
                 let mut painted = body.clone();
@@ -9303,49 +9305,15 @@ fn connector_ink(view: &View<'_>, fill: Color32) -> Color32 {
 }
 
 /// An exact loaded source, not a reply count or a promise about unloaded history.
-fn source_reply_chip(
-    ui: &mut egui::Ui,
-    view: &View<'_>,
-    message: &Message,
-    body: Rect,
-    bottom: f32,
-) {
-    // An accent badge that keeps 3:1 against the window in both themes.
-    let badge = theme::readable_on(
-        view.palette.window,
-        view.palette.accent,
-        view.palette.text,
-        3.0,
-    );
+/// Its handle is the stub beside its right edge: hovering the stub draws the
+/// lines to its replies, clicking it or pressing Enter on it opens the
+/// thread. Nothing is kept free under the bubble (issue 3 on #709).
+fn source_reply_chip(ui: &mut egui::Ui, view: &View<'_>, message: &Message, body: Rect) {
     let stub = stub_ink(view, message.from_me);
-    let mut anchor = body;
-    anchor.max.y = body.bottom().max(bottom);
-    let rect = super::reply_tail::source_chain_geometry(anchor);
     super::reply_threads::source_stub(ui, message, body, stub);
     let id = bubble_id(&message.chat, &message.id);
-    ui.ctx().data_mut(|d| {
-        d.insert_temp(id.with("source-quote"), rect);
-        // Preserve the existing root thread-entry target; a middle node keeps
-        // its original quote target as well as its new downward source target.
-    });
     let label = crate::i18n::gettext(view.locale, "Open thread · known loaded replies only");
-    let response = super::reply_tail::interact(
-        ui,
-        rect,
-        id.with(if message.quoted.is_none() {
-            "chain-open-thread"
-        } else {
-            "source-open-thread"
-        }),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .on_hover_text(label.as_ref());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_ref())
-    });
-    // The stub on the right edge is a target of its own: hovering it draws the
-    // lines to the replies, clicking it opens the thread.
-    let stub_rect = super::reply_tail::source_stub_target(body, message.from_me);
+    let stub_rect = super::reply_tail::source_stub_target(body);
     let stub = super::reply_tail::interact(ui, stub_rect, id.with("source-stub-open-thread"))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(label.as_ref());
@@ -9361,13 +9329,7 @@ fn source_reply_chip(
     });
     theme::reveal_focus(&stub);
     theme::focus_outline(ui, stub.id, stub_rect, 6.0);
-    if response.hovered() || response.has_focus() {
-        // The chip, with its chain and chevron, appears only on hover or focus.
-        super::reply_tail::paint_source(ui.painter(), anchor, badge, view.palette.on_accent);
-    }
-    theme::reveal_focus(&response);
-    theme::focus_outline(ui, response.id, rect, 6.0);
-    if response.clicked() || stub.clicked() {
+    if stub.clicked() {
         super::reply_threads::open_for_message(ui.ctx(), message);
     }
 }
@@ -12691,18 +12653,13 @@ fn album_content(
             },
         );
         if !in_thread_pass() && !view.selecting {
-            let mut source = false;
             for message in chunk {
                 if !matches!(message.content, Content::Revoked)
                     && super::reply_threads::has_replies(ui.ctx(), message)
                     && let Some((body, _)) = tiles.iter().find(|(_, id)| id == &message.id)
                 {
-                    source_reply_chip(ui, view, message, *body, body.bottom());
-                    source = true;
+                    source_reply_chip(ui, view, message, *body);
                 }
-            }
-            if source {
-                ui.add_space(super::reply_tail::SLOT_HEIGHT + 6.0);
             }
         }
     }
@@ -12793,10 +12750,6 @@ fn album_tile(
     _column: usize,
     actions: &mut Vec<Action>,
 ) -> Option<Rect> {
-    ui.ctx().data_mut(|d| {
-        d.remove::<Rect>(bubble_id(&message.chat, &message.id).with("source-quote"));
-    });
-
     let media = message.content.media()?;
     let (_, rect) = ui.allocate_space(size);
     // Membership can change as image bursts arrive or history is inserted.

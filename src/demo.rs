@@ -1378,6 +1378,68 @@ fn meta_ai_sample(app: &mut App) {
     app.open_chat = Some(id.into());
 }
 
+/// Three of the user's own messages in a run and a reply to the middle one,
+/// from the other person (`run-reply-other`, after another message of
+/// theirs) or from the user (`run-reply-own`, straight after the run).
+fn run_reply_sample(app: &mut App, own_reply: bool) {
+    let id = "15550100001@s.whatsapp.net";
+    let now = sample_now() - 60;
+    let text = |s: &str| Content::text(s);
+    let mut rows = vec![
+        message(
+            id,
+            "run-before",
+            false,
+            now - 120,
+            text("Are you coming to the meetup on Thursday?"),
+        ),
+        message(id, "run-1", true, now - 90, text("Yes, I'll be there")),
+        message(
+            id,
+            "run-2",
+            true,
+            now - 80,
+            text("Bringing the slides about async traits"),
+        ),
+        message(id, "run-3", true, now - 70, text("And snacks")),
+    ];
+    if !own_reply {
+        rows.push(message(
+            id,
+            "run-other",
+            false,
+            now - 40,
+            text("Great, see you there"),
+        ));
+    }
+    let mut reply = message(
+        id,
+        "run-reply",
+        own_reply,
+        now - 20,
+        text(if own_reply {
+            "Actually, the slides are on generics"
+        } else {
+            "Can you share the slides afterwards?"
+        }),
+    );
+    reply.quoted = Some(Quoted {
+        labelled: None,
+        chat: None,
+        id: "run-2".into(),
+        sender: ME.into(),
+        sender_name: None,
+        summary: "Bringing the slides about async traits".into(),
+        mentions: Vec::new(),
+    });
+    rows.push(reply);
+    let mut chat = Chat::new(id.into(), "Noor Haddad".into());
+    chat.last_activity = now;
+    app.chats.insert(0, chat);
+    app.conversations.entry(id.into()).or_default().messages = rows;
+    app.open_chat = Some(id.into());
+}
+
 /// A Recent shelf of animated stickers, more frames than the animation cache
 /// holds at once, for the picker's paused tiles (#165).
 fn animated_sticker_sample(app: &mut App) {
@@ -3773,6 +3835,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.open_chat = Some(id.into());
             }
             "meta-ai" => meta_ai_sample(app),
+            "run-reply-other" => run_reply_sample(app, false),
+            "run-reply-own" => run_reply_sample(app, true),
             "locked" => {
                 app.chats[0].locked = true;
                 app.open_chat = None;
@@ -7174,8 +7238,15 @@ mod tests {
                 streak_test_frame(&mut app, &ctx, 1180.0, 1000.0, vec![]);
             }
             let id = bubble_id(chat, "refined-original");
+            // The stub beside the parent is its thread entry; no badge
+            // target is kept under it (issue 3 on #709).
+            assert!(
+                ctx.data(|d| d.get_temp::<egui::Rect>(id.with("source-quote")))
+                    .is_none(),
+                "no badge target under the parent"
+            );
             let rect = ctx
-                .data(|d| d.get_temp::<egui::Rect>(id.with("source-quote")))
+                .data(|d| d.get_temp::<egui::Rect>(id.with("source-stub")))
                 .expect("parent retains thread navigation");
             let before = ctx
                 .data(|d| d.get_temp::<egui::Rect>(footer_id(chat, "refined-original")))
@@ -7194,10 +7265,10 @@ mod tests {
             let body = ctx
                 .data(|d| d.get_temp::<egui::Rect>(id.with("rect")))
                 .unwrap();
-            assert_eq!(rect.right(), body.right(), "source handle is on the right");
+            assert!(rect.left() >= body.right(), "source handle is on the right");
             assert!(
-                rect.top() >= before.top(),
-                "source chain entry stays beside/below its bubble clock"
+                rect.top() >= body.top() && rect.bottom() <= body.bottom(),
+                "source entry stays beside its bubble"
             );
             assert!(
                 ctx.data(
@@ -7207,7 +7278,7 @@ mod tests {
                 "unrelated messages get no thread entry"
             );
             if keyboard {
-                ctx.memory_mut(|m| m.request_focus(id.with("chain-open-thread")));
+                ctx.memory_mut(|m| m.request_focus(id.with("source-stub-open-thread")));
                 streak_test_frame(
                     &mut app,
                     &ctx,
@@ -7272,8 +7343,10 @@ mod tests {
                 streak_test_frame(&mut app, &ctx, 1180.0, 1000.0, vec![]);
             }
             let id = bubble_id(chat, "refined-reply-one");
+            // A middle message's downward handle is the stub beside it, not
+            // a badge kept under it (issue 3 on #709).
             let source = ctx
-                .data(|d| d.get_temp::<egui::Rect>(id.with("source-quote")))
+                .data(|d| d.get_temp::<egui::Rect>(id.with("source-stub")))
                 .unwrap();
             let reply = ctx
                 .data(|d| d.get_temp::<egui::Rect>(id.with("quote")))
@@ -7281,15 +7354,18 @@ mod tests {
             let body = ctx
                 .data(|d| d.get_temp::<egui::Rect>(id.with("rect")))
                 .unwrap();
-            assert_eq!(source.right(), body.right());
-            assert!(source.top() > body.bottom());
+            assert!(source.left() >= body.right());
+            assert!(source.top() >= body.top() && source.bottom() <= body.bottom());
             assert!(reply.bottom() < body.top());
             assert!(!source.intersects(reply));
             assert!(
-                ctx.data(|d| d.get_temp::<egui::Rect>(
-                    bubble_id(chat, "refined-normal").with("source-quote")
-                ))
-                .is_none()
+                ctx.data(|d| d.get_temp::<egui::Rect>(id.with("source-quote")))
+                    .is_none()
+            );
+            assert!(
+                ctx.data(|d| d
+                    .get_temp::<egui::Rect>(bubble_id(chat, "refined-normal").with("source-stub")))
+                    .is_none()
             );
             // Removing the only child must remove the downward marker too.
             app.conversations
@@ -7301,7 +7377,7 @@ mod tests {
                 streak_test_frame(&mut app, &ctx, 1180.0, 1000.0, vec![]);
             }
             assert!(
-                ctx.data(|d| d.get_temp::<egui::Rect>(id.with("source-quote")))
+                ctx.data(|d| d.get_temp::<egui::Rect>(id.with("source-stub")))
                     .is_none()
             );
         }
@@ -11543,6 +11619,8 @@ mod tests {
             "chat-header-menu",
             "channel",
             "meta-ai",
+            "run-reply-other",
+            "run-reply-own",
             "locked",
             "locked-open",
             "locked-prompt",
@@ -24505,7 +24583,6 @@ mod tests {
             let reply = rows.iter().find(|row| row.id == reply_id).unwrap();
             let source = reply.quoted.as_ref().unwrap().id.clone();
             let own = reply.from_me;
-            let source_own = rows.iter().find(|row| row.id == source).unwrap().from_me;
             let rect = |id: &str, key: &str| {
                 ctx.data(|d| {
                     d.get_temp::<egui::Rect>(
@@ -24515,7 +24592,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{id} {key} is drawn"))
             };
             let reply_stub = crate::ui::reply_tail::reply_stub(rect(reply_id, "rect"), own);
-            let source_stub = crate::ui::reply_tail::source_stub(rect(&source, "rect"), source_own);
+            let source_stub = crate::ui::reply_tail::source_stub(rect(&source, "rect"));
             let ends: Vec<egui::Pos2> = reply_stub
                 .dots
                 .iter()
@@ -24682,16 +24759,8 @@ mod tests {
                 );
                 let reply_stub =
                     crate::ui::reply_tail::reply_stub(rect(&reply_id, "rect").unwrap(), own);
-                let source_own = app.conversations[&chat]
-                    .messages
-                    .iter()
-                    .find(|row| row.id == source_id)
-                    .unwrap()
-                    .from_me;
-                let source_stub = crate::ui::reply_tail::source_stub(
-                    rect(&source_id, "rect").unwrap(),
-                    source_own,
-                );
+                let source_stub =
+                    crate::ui::reply_tail::source_stub(rect(&source_id, "rect").unwrap());
                 let (solids, _) = stub_parts(&shapes);
                 for start in [reply_stub.solid[0], source_stub.solid[0]] {
                     assert!(
@@ -25104,13 +25173,7 @@ mod tests {
                 .expect("a reply with its source in view");
             let source_rect = rect(&source, "rect").unwrap();
             let chain = rect(&reply, "quote").unwrap();
-            let source_own = app.conversations[&chat]
-                .messages
-                .iter()
-                .find(|row| row.id == source)
-                .unwrap()
-                .from_me;
-            let icon_at = crate::ui::reply_tail::parent_icon_centre(source_rect, source_own);
+            let icon_at = crate::ui::reply_tail::parent_icon_centre(source_rect);
             let beside_parent =
                 |glyphs: &[egui::Pos2]| glyphs.iter().filter(|g| g.distance(icon_at) < 6.0).count();
             let resting = frame_sized(&mut app, &ctx, 1600.0, Vec::new());
@@ -25492,16 +25555,15 @@ mod tests {
                     "the line is solid from the reply's bubble: {what}"
                 );
                 let source_body = t.rect(&t.source, "rect");
-                let stub_y = crate::ui::reply_tail::source_stub(source_body, is_own(&t, &t.source))
-                    .solid[0]
-                    .y;
+                let stub_y = crate::ui::reply_tail::source_stub(source_body).solid[0].y;
+                // Every source's line leaves its right edge, an own one's
+                // into the outer gutter (owner's pick for issue 3 on #709).
                 assert!(
-                    solid_at(&added, egui::pos2(source_edge(&t, source_body), stub_y)),
+                    solid_at(&added, egui::pos2(source_body.right(), stub_y)),
                     "and from the source's bubble: {what}"
                 );
                 let reply_stub = crate::ui::reply_tail::reply_stub(body, own);
-                let source_stub =
-                    crate::ui::reply_tail::source_stub(source_body, is_own(&t, &t.source));
+                let source_stub = crate::ui::reply_tail::source_stub(source_body);
                 let (_, dots) = stub_parts(&shapes);
                 assert!(
                     !dots.iter().any(|dot| reply_stub
@@ -25559,12 +25621,9 @@ mod tests {
                             "the line lands on the reply where its stub rises: {what}"
                         );
                         assert_clear_of(&added, &t.others(&[&t.reply, &t.source]), &what);
-                        let stub_y =
-                            crate::ui::reply_tail::source_stub(source_body, is_own(&t, &t.source))
-                                .solid[0]
-                                .y;
+                        let stub_y = crate::ui::reply_tail::source_stub(source_body).solid[0].y;
                         assert!(
-                            solid_at(&added, egui::pos2(source_edge(&t, source_body), stub_y)),
+                            solid_at(&added, egui::pos2(source_body.right(), stub_y)),
                             "the line is solid at the parent: {what}"
                         );
                         // The reply's end is not left hanging above its bubble:
@@ -25664,20 +25723,26 @@ mod tests {
     /// The owner's report: an own parent with an incoming reply drew its
     /// line down a column a few points from the window's edge, where it
     /// could hardly be seen. The vertical part of any drawn line stays at
-    /// least 24 pt inside the window, whichever sides the bubbles are on.
+    /// least 24 pt inside the window, whichever sides the bubbles are on,
+    /// with one exception the owner chose for issue 3 on #709: an own
+    /// source's line runs down the outer gutter beside its own bubbles,
+    /// right of the source and at least 8 pt inside the window.
     #[test]
     fn the_vertical_part_of_a_hover_line_stays_clear_of_the_window_edge() {
         let _clock = connector_clock();
         let mut failures: Vec<String> = Vec::new();
         every_linked(|t, what, width| {
             let chain = t.rect(&t.reply, "quote");
+            let source = t.rect(&t.source, "rect");
+            let gutter = is_own(t, &t.source);
             let (added, _) = t.hover(chain.center());
             if added.is_empty() {
                 failures.push(format!("no line is drawn: {what}"));
                 return;
             }
             for [a, _] in columns(&added) {
-                if a.x < 24.0 || a.x > width - 24.0 {
+                let in_gutter = gutter && a.x > source.right() && a.x <= width - 8.0;
+                if a.x < 24.0 || (a.x > width - 24.0 && !in_gutter) {
                     failures.push(format!("a column at x {} of {width}: {what}", a.x));
                 }
             }
@@ -25693,17 +25758,6 @@ mod tests {
             body.right() - 15.0
         } else {
             body.left() + 15.0
-        }
-    }
-
-    /// The edge a source's line leaves: the one away from its own tail, so
-    /// the right edge of an incoming bubble and the left edge of an own one,
-    /// whose narrow right margin holds no icon and line.
-    fn source_edge(t: &Linked, source: egui::Rect) -> f32 {
-        if is_own(t, &t.source) {
-            source.left()
-        } else {
-            source.right()
         }
     }
 
@@ -25810,7 +25864,7 @@ mod tests {
                     (cols[0][0].x - stub_column(body, true)).abs() < 0.5,
                     "the column is the reply's stub column (width {width}, #{nth}): {cols:?}"
                 );
-                let stub_y = crate::ui::reply_tail::source_stub(source, false).solid[0].y;
+                let stub_y = crate::ui::reply_tail::source_stub(source).solid[0].y;
                 assert!(
                     cols[0][0].y.min(cols[0][1].y) <= stub_y + 4.5,
                     "the column starts at the height of the stub's line (width {width}, #{nth})"
@@ -25827,12 +25881,12 @@ mod tests {
         );
     }
 
-    /// With own bubbles where they were (no extra right margin, #709), an
-    /// own source's handle, icon and line leave the edge away from its own
-    /// tail, the left, as an incoming source's leave the right: the margin
-    /// beside an own bubble is too narrow to run a line down.
+    /// Owner's pick for issue 3 on #709: an own source's handle, icon and
+    /// line leave its right edge into the outer gutter, as an incoming
+    /// source's do, so nothing is drawn beside its left edge, where the
+    /// line used to leave.
     #[test]
-    fn an_own_source_leaves_its_left_edge() {
+    fn an_own_source_leaves_its_right_edge_into_the_outer_gutter() {
         let _clock = connector_clock();
         let mut checked = 0;
         let mut failures: Vec<String> = Vec::new();
@@ -25842,21 +25896,122 @@ mod tests {
             }
             checked += 1;
             let source = t.rect(&t.source, "rect");
-            let stub_y = crate::ui::reply_tail::source_stub(source, true).solid[0].y;
+            let stub_y = crate::ui::reply_tail::source_stub(source).solid[0].y;
             let chain = t.rect(&t.reply, "quote");
             let (added, _) = t.hover(chain.center());
-            if !solid_at(&added, egui::pos2(source.left(), stub_y)) {
-                failures.push(format!("the line does not leave the left edge: {what}"));
+            if !solid_at(&added, egui::pos2(source.right(), stub_y)) {
+                failures.push(format!("the line does not leave the right edge: {what}"));
             }
-            if added
-                .iter()
-                .any(|(p, _)| p.iter().any(|q| q.x > source.right() + 1.0))
-            {
-                failures.push(format!("the line runs right of the source: {what}"));
+            if added.iter().any(|(p, _)| {
+                p.iter()
+                    .any(|q| q.x < source.left() && q.y >= source.top() && q.y <= source.bottom())
+            }) {
+                failures.push(format!("the line runs beside the left edge: {what}"));
             }
         });
         assert!(checked > 0, "the demo has an own source");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// The run-of-three scene (`run-reply-other`, `run-reply-own`) in a
+    /// window of this width, settled: the reply is to the middle message.
+    fn run_scene(page: &str, width: f32) -> Linked {
+        let mut app = app();
+        apply_flags(&mut app, Some(page));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let size = egui::vec2(width, 900.0);
+        for _ in 0..8 {
+            frame_box(&mut app, &ctx, size, Vec::new());
+        }
+        let chat = app.open_chat.clone().unwrap();
+        Linked {
+            app,
+            ctx,
+            size,
+            chat,
+            reply: "run-reply".into(),
+            source: "run-2".into(),
+        }
+    }
+
+    /// Owner (issue 3 on #709): a reply to the middle of three own messages
+    /// split the run, because a 54 pt slot for a hover badge was kept free
+    /// under the middle one. The run stays together: the gap under the
+    /// middle message is the gap under the first, and no badge is kept.
+    #[test]
+    fn a_run_stays_together_when_its_middle_message_has_a_reply() {
+        let _clock = connector_clock();
+        for page in ["run-reply-other", "run-reply-own"] {
+            for width in [1180.0, 700.0] {
+                let t = run_scene(page, width);
+                let [one, two, three] = ["run-1", "run-2", "run-3"].map(|id| t.rect(id, "rect"));
+                let above = two.top() - one.bottom();
+                let below = three.top() - two.bottom();
+                assert!(
+                    (below - above).abs() < 1.0,
+                    "{page} at {width}: {above} pt above the middle message, {below} pt below it"
+                );
+                assert!(
+                    rect_of(&t.ctx, &t.chat, "run-2", "source-quote").is_none(),
+                    "{page} at {width}: no badge target under the middle message"
+                );
+            }
+        }
+    }
+
+    /// Owner's pick for issue 3 on #709: with the run together, the line
+    /// from the middle message leaves its right edge into the outer gutter,
+    /// runs down the gutter past the rest of the run and only then turns to
+    /// the reply. It stays inside the window, crosses no bubble and lands
+    /// on the reply's icon.
+    #[test]
+    fn an_own_messages_line_goes_down_the_outer_gutter_past_the_run() {
+        let _clock = connector_clock();
+        for page in ["run-reply-other", "run-reply-own"] {
+            for width in [1180.0, 700.0] {
+                let mut t = run_scene(page, width);
+                let what = format!("{page} at {width}");
+                let two = t.rect("run-2", "rect");
+                let three = t.rect("run-3", "rect");
+                let right = ["run-1", "run-2", "run-3"]
+                    .map(|id| t.rect(id, "rect").right())
+                    .into_iter()
+                    .fold(f32::MIN, f32::max);
+                let chain = t.rect("run-reply", "quote");
+                let body = t.rect("run-reply", "rect");
+                let (added, _) = t.hover(chain.center());
+                let stub_y = crate::ui::reply_tail::source_stub(two).solid[0].y;
+                assert!(
+                    solid_at(&added, egui::pos2(two.right(), stub_y)),
+                    "{what}: the line leaves the middle message's right edge: {added:?}"
+                );
+                let gutter: Vec<_> = columns(&added)
+                    .into_iter()
+                    .filter(|c| c[0].x > right)
+                    .collect();
+                assert!(
+                    !gutter.is_empty(),
+                    "{what}: no column in the gutter right of the run: {added:?}"
+                );
+                for c in &gutter {
+                    assert!(
+                        c[0].x <= width - 8.0,
+                        "{what}: the gutter column at x {} is at the window's edge",
+                        c[0].x
+                    );
+                    assert!(
+                        c[0].y.max(c[1].y) > three.bottom(),
+                        "{what}: the gutter column ends before the run does: {c:?}"
+                    );
+                }
+                assert_clear_of(&added, &t.others(&["run-2", "run-reply"]), &what);
+                assert!(
+                    lands_on(&added, chain.center().x, body.top()),
+                    "{what}: the line does not land on the reply: {added:?}"
+                );
+            }
+        }
     }
 
     /// Owner's decision: the thread opens from both ends of the chain. The
