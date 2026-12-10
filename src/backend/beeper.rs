@@ -28,6 +28,7 @@ use crate::paths::AccountDirs;
 
 mod gallery;
 mod linked_search;
+mod send_later;
 mod shared;
 mod ws;
 
@@ -4280,6 +4281,7 @@ pub fn run(
     let linked_search = linked_search::Worker::new(api.clone(), events.clone(), waker.clone());
     let gallery_tx = gallery::worker(api.clone(), events.clone(), waker.clone());
     let shared_tx = shared::worker(api.clone(), events.clone(), waker.clone());
+    let scheduler = send_later::Worker::new(events.clone(), waker.clone());
 
     // Bounded single download worker: a slow image must not block typing,
     // read state, history or send confirmations on the control worker.
@@ -5334,102 +5336,10 @@ pub fn run(
                         });
                     }
                 }
-                Command::ListScheduled {
-                    scheduler_url,
-                    scheduler_token,
-                    quiet,
-                } => {
-                    match crate::scheduler_client::SchedulerClient::new(
-                        &scheduler_url,
-                        &scheduler_token,
-                    )
-                    .and_then(|client| client.list())
-                    {
-                        Ok(items) => emit(Event::ScheduledList(items)),
-                        Err(e) => {
-                            if !quiet {
-                                emit(Event::Info(format!("Send Later list unavailable: {e}")));
-                            }
-                            // The app asks again later (#701).
-                            emit(Event::ScheduledListFailed { quiet });
-                        }
-                    }
-                }
-                Command::ScheduledAction {
-                    scheduler_url,
-                    scheduler_token,
-                    id,
-                    action,
-                } => {
-                    let result = crate::scheduler_client::SchedulerClient::new(
-                        &scheduler_url,
-                        &scheduler_token,
-                    )
-                    .and_then(|client| match action.as_str() {
-                        "cancel" => client.cancel(&id),
-                        "retry" => client.retry(&id),
-                        "send-now" => client.send_now(&id),
-                        "skip" => client.skip(&id),
-                        "pause" => client.pause(&id),
-                        "resume" => client.resume(&id),
-                        other => Err(format!("unknown scheduled action {other}")),
-                    });
-                    if let Err(e) = result {
-                        emit(Event::Info(format!("Scheduled message: {e}")));
-                    }
-                    // The list always follows, so the dialog reflects the
-                    // action's real outcome rather than a hoped-for one.
-                    if let Ok(client) = crate::scheduler_client::SchedulerClient::new(
-                        &scheduler_url,
-                        &scheduler_token,
-                    ) && let Ok(items) = client.list()
-                    {
-                        emit(Event::ScheduledList(items));
-                    }
-                }
-                Command::ScheduleSend {
-                    scheduler_url,
-                    scheduler_token,
-                    account,
-                    chat,
-                    text,
-                    due_at,
-                    quoting,
-                    replaces,
-                    repeat,
-                } => {
-                    let result = crate::scheduler_client::SchedulerClient::new(
-                        &scheduler_url,
-                        &scheduler_token,
-                    )
-                    .and_then(|client| {
-                        client.add(
-                            &account,
-                            &chat,
-                            &text,
-                            quoting.as_deref(),
-                            due_at,
-                            replaces.as_deref(),
-                            repeat.as_ref(),
-                        )
-                    });
-                    match result {
-                        Ok(id) => {
-                            let when = jiff::Timestamp::from_second(due_at)
-                                .map(|t| {
-                                    t.to_zoned(jiff::tz::TimeZone::system())
-                                        .strftime("%a %d %b, %H:%M")
-                                        .to_string()
-                                })
-                                .unwrap_or_else(|_| due_at.to_string());
-                            emit(Event::Info(format!(
-                                "Scheduled for {when}; the scheduler service sends it at that time (id {id})"
-                            )));
-                            emit(Event::ScheduledAccepted);
-                        }
-                        Err(e) => emit(Event::ScheduleFailed(format!("Send later failed: {e}"))),
-                    }
-                }
+                // Off this worker, so a slow scheduler never holds up a chat.
+                command @ (Command::ListScheduled { .. }
+                | Command::ScheduledAction { .. }
+                | Command::ScheduleSend { .. }) => scheduler.submit(command),
                 Command::SetBeeperReminder { chat, at } => {
                     let path = format!("/v1/chats/{}/reminders", encode_segment(&chat));
                     let result = if let Some(at) = at {
