@@ -147,6 +147,7 @@ mod tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         }
     }
 

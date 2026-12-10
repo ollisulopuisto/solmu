@@ -106,6 +106,8 @@ pub fn rail_content_height() -> f32 {
 #[cfg(test)]
 mod chat_names_tests;
 #[cfg(test)]
+mod failed_send_tests;
+#[cfg(test)]
 mod focus_trace;
 #[cfg(test)]
 mod frame_perf;
@@ -393,6 +395,7 @@ fn message(chat: &str, id: &str, from_me: bool, timestamp: i64, content: Content
         mentions: Vec::new(),
         forwarded: false,
         thumbnail: None,
+        refused: false,
     }
 }
 
@@ -2423,6 +2426,36 @@ fn linked_sample(app: &mut App) {
     app.settings.beeper.people.push(person);
     app.chats.push(sg);
 }
+
+/// The open chat as a Discord chat whose newest message, about 4,000
+/// characters, was never sent: over Discord's 2,000. Synthetic text only.
+fn failed_send_sample(app: &mut App) {
+    let chat = SAMPLES[0].id;
+    if let Some(known) = app.chats.iter_mut().find(|c| c.id == chat) {
+        known.backend_account = Some("discord".into());
+        known.backend_origin = Some("http://127.0.0.1:23374".into());
+        known.backend_network = Some("Discord".into());
+        known.network = Some("Discord".into());
+    }
+    let text: String = (1..=60)
+        .map(|n| {
+            format!("Synthetic paragraph {n} about the summer rota and the shared calendar.\n")
+        })
+        .collect();
+    let mut failed = message(
+        chat,
+        "failed-too-long",
+        true,
+        crate::util::now() - 60,
+        Content::text(text.trim_end()),
+    );
+    failed.status = Delivery::Failed;
+    if let Some(history) = app.conversations.get_mut(chat) {
+        history.messages.push(failed);
+    }
+    app.scroll_to_bottom = true;
+}
+
 /// The Discord channel of issue #688's example, a group everyone else calls
 /// `#vikasietotila`.
 pub const NAMED_CHAT: &str = "vikasietotila@discord.demo.invalid";
@@ -2842,6 +2875,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     delete_for_me: Some(true),
                     delete_max_age: Some(86400),
                     archive: Some(true),
+                    max_text_length: None,
                 };
                 let messages = &mut app.conversations.get_mut(&chat).unwrap().messages;
                 let ids: Vec<_> = messages
@@ -3088,6 +3122,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 let history = app.conversations.get_mut(SAMPLES[0].id).unwrap();
                 history.messages[3].status = crate::model::Delivery::Unknown;
                 history.messages[4].status = crate::model::Delivery::Failed;
+            }
+            // A message too long for Discord, never sent; with its menu
+            // open on the second page.
+            "failed-too-long" | "failed-discard" => {
+                failed_send_sample(app);
+                if part == "failed-discard" {
+                    app.open_message_menu = Some("failed-too-long".into());
+                }
             }
             "refined-thread"
             | "chain-above-incoming"

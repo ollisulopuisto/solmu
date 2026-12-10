@@ -1253,6 +1253,7 @@ mod idle_tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         });
         conversation.complete = true;
         app.conversations.insert(chat.id.clone(), conversation);
@@ -1312,6 +1313,7 @@ mod idle_tests {
                 mentions: Vec::new(),
                 forwarded: false,
                 thumbnail: None,
+                refused: false,
             });
         }
         conversation.complete = true;
@@ -1743,6 +1745,7 @@ mod idle_tests {
                 forwarded: false,
                 thumbnail: None,
                 history_order: None,
+                refused: false,
             });
         }
         conversation.complete = true;

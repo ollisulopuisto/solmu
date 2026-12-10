@@ -116,6 +116,9 @@ pub struct MutationCapabilities {
     pub delete_for_me: Option<bool>,
     pub delete: Option<i8>,
     pub delete_max_age: Option<i64>,
+    /// The longest text message the network takes, in characters, when the
+    /// bridge reports it (`maxTextLength`).
+    pub max_text_length: Option<u32>,
 }
 impl MutationCapabilities {
     pub fn delete_refusal(
@@ -802,6 +805,11 @@ pub struct Message {
     /// JPEG preview sent with an attachment or link.
     #[serde(default)]
     pub thumbnail: Option<Vec<u8>>,
+    /// The network refused this outgoing message for good (the bridge's
+    /// FAIL_PERMANENT): sending the same message again fails the same way.
+    /// Meaningful only with `Delivery::Failed`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
 }
 
 /// Raw WhatsApp mention token and its canonical id.
@@ -3085,6 +3093,15 @@ pub enum Action {
     SendRecording,
     /// Drops a voice message the worker refused to send.
     DiscardUnsentVoice,
+    /// Removes an outgoing message that was never sent, on this computer
+    /// only: the network never had it. Its text, when it has one, goes back
+    /// to an empty composer, or to the clipboard beside a draft.
+    DiscardUnsent {
+        chat: ChatId,
+        id: String,
+        text: Option<String>,
+        mentions: Vec<crate::app::ComposerMention>,
+    },
     /// Opens a downloaded image in Solmu's native preview. Only the file
     /// extension and existence are checked here, and anything else opens
     /// externally; an image that then fails to decode shows a message with an
@@ -4675,6 +4692,7 @@ mod tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         }
     }
 

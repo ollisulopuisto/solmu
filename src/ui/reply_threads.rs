@@ -1501,6 +1501,7 @@ mod tests {
             mentions: vec![],
             forwarded: false,
             thumbnail: None,
+            refused: false,
         }
     }
     fn seeded() -> (tempfile::TempDir, App, egui::Context) {

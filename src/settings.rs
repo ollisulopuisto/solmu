@@ -1924,6 +1924,9 @@ pub struct BeeperPreferences {
     pub saved: Vec<crate::saved::SavedMessage>,
     /// Local display masks, never sent to the bridge.
     pub hidden_messages: Vec<crate::hidden_messages::HiddenMessage>,
+    /// Never-sent messages the user discarded. The bridge keeps its failed
+    /// copy and lists it again; while it is still failed it stays out.
+    pub discarded_unsent: Vec<crate::hidden_messages::HiddenMessage>,
     pub incognito: bool,
     /// Show action results and failures above the chat list. Off by default:
     /// failures stay in the log, out of the interface.
@@ -1955,6 +1958,7 @@ impl Default for BeeperPreferences {
             category_overrides: Vec::new(),
             saved: Vec::new(),
             hidden_messages: Vec::new(),
+            discarded_unsent: Vec::new(),
             incognito: false,
             debug_mode: false,
             compact_list: false,

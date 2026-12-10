@@ -141,6 +141,7 @@ mod tests {
             mentions: Vec::new(),
             forwarded: false,
             thumbnail: None,
+            refused: false,
         };
         snapshot::build(
             1_800_000_000,
