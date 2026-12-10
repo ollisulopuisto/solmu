@@ -201,8 +201,6 @@ fn change(command: Command, emit: &dyn Fn(Event)) -> Option<Job> {
             }
             None
         }
-        // Only the three scheduler commands are submitted. Not logged
-        // with its fields: a command can carry message text.
         // Only the three scheduler commands are submitted. Not logged with
         // its fields: a command can carry message text.
         _ => {
