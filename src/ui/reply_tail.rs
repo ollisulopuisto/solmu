@@ -1,6 +1,9 @@
 //! One exact-reply tail and hit target. No timeline or sender-run inference.
 use egui::{Color32, Painter, Rect, Stroke, pos2, vec2};
 
+/// The bubble's filled tail beside its top corner. The bubble renderer
+/// paints it; the tests here keep the chain and its stub clear of it.
+#[cfg(test)]
 pub fn geometry(body: Rect, own: bool) -> Rect {
     let x = if own {
         body.right()
@@ -25,47 +28,9 @@ pub fn chain_geometry(body: Rect, own: bool) -> Rect {
     Rect::from_min_size(pos2(x, body.top() - 36.0), vec2(30.0, 30.0))
 }
 
-/// Source handles point down from the right edge, opposite the incoming reply cue.
-/// Kept inside the body's horizontal span so narrow chats need no new gutter.
-pub fn source_chain_geometry(body: Rect) -> Rect {
-    Rect::from_min_size(
-        pos2(body.right() - 30.0, body.bottom() + 18.0),
-        vec2(30.0, 30.0),
-    )
-}
-
-/// Radius of the round badge that carries the chain on a source handle.
-pub const SOURCE_BADGE_RADIUS: f32 = 10.0;
-
-/// Badge centre inside the source target, lifted a little to leave room for
-/// the chevron under it. Everything stays inside the target and its slot.
-pub fn source_badge_centre(anchor: Rect) -> egui::Pos2 {
-    let target = source_chain_geometry(anchor);
-    pos2(target.center().x, target.center().y - 2.0)
-}
-
-/// The downward chevron's tip, still above the end of the 48 px slot.
-pub fn source_chevron_tip(anchor: Rect) -> egui::Pos2 {
-    let centre = source_badge_centre(anchor);
-    pos2(centre.x, centre.y + SOURCE_BADGE_RADIUS + 5.0)
-}
-
-/// A dotted stem drops from the bubble into a round accent badge holding the
-/// chain, with a small chevron pointing at the next message.
-pub fn paint_source(painter: &Painter, anchor: Rect, badge: Color32, glyph: Color32) {
-    let centre = source_badge_centre(anchor);
-    let mut y = anchor.bottom() + 3.0;
-    while y + 1.2 < centre.y - SOURCE_BADGE_RADIUS - 2.0 {
-        painter.circle_filled(pos2(centre.x, y), 1.2, badge);
-        y += 4.0;
-    }
-    painter.circle_filled(centre, SOURCE_BADGE_RADIUS, badge);
-    paint_chain_scaled(painter, centre, glyph, 0.7, 1.4);
-    let tip = source_chevron_tip(anchor);
-    let stroke = Stroke::new(1.8, badge);
-    painter.line_segment([pos2(tip.x - 4.0, tip.y - 3.0), tip], stroke);
-    painter.line_segment([pos2(tip.x + 4.0, tip.y - 3.0), tip], stroke);
-}
+/// How far above and below its centre the drawn chain icon reaches, with a
+/// hair of air: a drawn line stops this far from the icon's centre.
+pub const CHAIN_ICON_HALF: f32 = 10.0;
 
 /// Albums connect straight to their own tile top, with no filled side tail.
 pub fn album_connector(body: Rect, own: bool) -> [egui::Pos2; 2] {
@@ -88,8 +53,8 @@ pub fn paint_resting_stub(painter: &Painter, body: Rect, own: bool, ink: Color32
     paint_stub(painter, &reply_stub(body, own), ink);
 }
 
-pub fn paint_source_stub(painter: &Painter, body: Rect, own: bool, ink: Color32) {
-    paint_stub(painter, &source_stub(body, own), ink);
+pub fn paint_source_stub(painter: &Painter, body: Rect, ink: Color32) {
+    paint_stub(painter, &source_stub(body), ink);
 }
 
 pub fn paint(painter: &Painter, body: Rect, own: bool, ink: Color32) {
@@ -112,33 +77,24 @@ pub const PARENT_ICON_REACH: f32 = 22.0;
 /// The solid piece between the source's edge and the parent-end icon.
 const PARENT_ICON_LEAD: f32 = 6.0;
 
-/// The sign of the direction a source's handle points: right (+1) for an
-/// incoming bubble, left (-1) for an own one. The handle leaves the edge
-/// away from the bubble's tail, so an own bubble, whose right-hand margin
-/// is too narrow to hold an icon and a visible line, leaves on its left.
-pub fn source_dir(own: bool) -> f32 {
-    if own { -1.0 } else { 1.0 }
-}
-
 /// Centre of the chain icon at a source's end of a drawn line: level with
-/// its stub, just beyond the edge it leaves.
-pub fn parent_icon_centre(body: Rect, own: bool) -> egui::Pos2 {
-    let stub = source_stub(body, own);
-    pos2(
-        stub.solid[0].x + source_dir(own) * (PARENT_ICON_REACH - 8.0),
-        stub.solid[0].y,
-    )
+/// its stub, just beyond its right edge. Beside an own bubble that is the
+/// outer gutter, where its line then runs down (owner's pick for issue 3
+/// on #709).
+pub fn parent_icon_centre(body: Rect) -> egui::Pos2 {
+    let stub = source_stub(body);
+    pos2(stub.solid[0].x + PARENT_ICON_REACH - 8.0, stub.solid[0].y)
 }
 
 /// The reply end's chain icon at the source's end of a drawn line, with the
 /// short solid piece joining it to the source's edge.
-pub fn paint_parent_icon(painter: &Painter, body: Rect, own: bool, ink: Color32, line: Color32) {
-    let centre = parent_icon_centre(body, own);
-    let edge = source_stub(body, own).solid[0].x;
+pub fn paint_parent_icon(painter: &Painter, body: Rect, ink: Color32, line: Color32) {
+    let centre = parent_icon_centre(body);
+    let edge = source_stub(body).solid[0].x;
     painter.line_segment(
         [
             pos2(edge, centre.y),
-            pos2(edge + source_dir(own) * PARENT_ICON_LEAD, centre.y),
+            pos2(edge + PARENT_ICON_LEAD, centre.y),
         ],
         Stroke::new(1.8, line),
     );
@@ -146,17 +102,10 @@ pub fn paint_parent_icon(painter: &Painter, body: Rect, own: bool, ink: Color32,
 }
 
 fn paint_chain(painter: &Painter, centre: egui::Pos2, ink: Color32) {
-    paint_chain_scaled(painter, centre, ink.gamma_multiply(0.85), 1.0, 1.6);
-}
-
-fn paint_chain_scaled(painter: &Painter, centre: egui::Pos2, ink: Color32, scale: f32, width: f32) {
-    let stroke = Stroke::new(width, ink);
+    let stroke = Stroke::new(1.6, ink.gamma_multiply(0.85));
     for offset in [-3.5, 3.5] {
-        let link = Rect::from_center_size(
-            centre + vec2(offset, -offset * 0.6) * scale,
-            vec2(9.0, 13.0) * scale,
-        );
-        painter.rect_stroke(link, 4.0 * scale, stroke, egui::StrokeKind::Inside);
+        let link = Rect::from_center_size(centre + vec2(offset, -offset * 0.6), vec2(9.0, 13.0));
+        painter.rect_stroke(link, 4.0, stroke, egui::StrokeKind::Inside);
     }
 }
 
@@ -185,41 +134,29 @@ pub fn reply_stub(body: Rect, own: bool) -> Stub {
     }
 }
 
-/// Leaves the edge of a source away from its tail (the right for an
-/// incoming bubble, the left for an own one), level with its first line.
-pub fn source_stub(body: Rect, own: bool) -> Stub {
+/// Leaves the right edge of a source, level with its first line: beside
+/// an incoming bubble into the space next to it, beside an own one into
+/// the outer gutter (owner's pick for issue 3 on #709).
+pub fn source_stub(body: Rect) -> Stub {
     // The router starts its line here too (`reply_router::STUB_DROP`).
     let y = (body.top() + 22.0).min(body.center().y);
-    let dir = source_dir(own);
-    let edge = if own { body.left() } else { body.right() };
+    let edge = body.right();
     Stub {
-        solid: [pos2(edge, y), pos2(edge + dir * STUB_SOLID, y)],
-        dots: stub_dots(|d| pos2(edge + dir * (STUB_SOLID + d), y)),
+        solid: [pos2(edge, y), pos2(edge + STUB_SOLID, y)],
+        dots: stub_dots(|d| pos2(edge + STUB_SOLID + d, y)),
     }
 }
 
 /// The hover and click target of a source's stub: the stub plus a margin
-/// that stays inside the margin it points into.
-pub fn source_stub_target(body: Rect, own: bool) -> Rect {
-    let y = source_stub(body, own).solid[0].y;
-    if own {
-        Rect::from_min_max(
-            pos2(body.left() - 24.0, y - 10.0),
-            pos2(body.left() - 0.5, y + 10.0),
-        )
-    } else {
-        Rect::from_min_max(
-            pos2(body.right() + 0.5, y - 10.0),
-            pos2(body.right() + 24.0, y + 10.0),
-        )
-    }
-}
-
-/// The tip of a reply's tail: where a drawn line lands (the sketch's end
-/// point), at the top of the bubble, one tail width outside its edge.
-pub fn tail_tip(body: Rect, own: bool) -> egui::Pos2 {
-    let tail = geometry(body, own);
-    pos2(if own { tail.right() } else { tail.left() }, tail.top())
+/// that stays inside the margin it points into: beside an own bubble, whose
+/// gutter is 26 pt, it ends 4 pt short of the window's edge. It is also the
+/// source's thread entry for the keyboard.
+pub fn source_stub_target(body: Rect) -> Rect {
+    let y = source_stub(body).solid[0].y;
+    Rect::from_min_max(
+        pos2(body.right() + 0.5, y - 10.0),
+        pos2(body.right() + 22.0, y + 10.0),
+    )
 }
 
 /// Length of the solid piece before the dots start.
@@ -269,7 +206,7 @@ mod tests {
     fn source_stub_leaves_the_right_edge_and_fits_the_pane_margin() {
         for width in [40.0, 180.0] {
             let body = Rect::from_min_size(pos2(80., 100.), vec2(width, 100.));
-            let stub = source_stub(body, false);
+            let stub = source_stub(body);
             assert_eq!(stub.solid[0].x, body.right());
             assert!(
                 stub.solid[1].x >= body.right() + 6.0,
@@ -298,8 +235,8 @@ mod tests {
     fn source_stub_target_covers_the_whole_stub_and_stays_outside_the_body() {
         for width in [40.0, 180.0] {
             let body = Rect::from_min_size(pos2(80., 100.), vec2(width, 100.));
-            let target = source_stub_target(body, false);
-            let stub = source_stub(body, false);
+            let target = source_stub_target(body);
+            let stub = source_stub(body);
             assert!(target.contains(stub.solid[0] + vec2(1.0, 0.0)));
             assert!(target.contains(stub.solid[1]));
             for (dot, _) in &stub.dots {
@@ -314,70 +251,42 @@ mod tests {
         }
     }
 
+    /// Owner's pick for issue 3 on #709: every source's icon sits in the
+    /// stub's target, just right of the bubble, and with its half-height
+    /// of air fits the 26 pt gutter beside an own bubble.
     #[test]
-    fn an_own_sources_stub_and_icon_leave_its_left_edge_and_mirror_the_incoming_ones() {
+    fn the_parent_icon_sits_in_the_stubs_target_inside_the_gutter() {
         let body = Rect::from_min_size(pos2(300., 100.), vec2(180., 100.));
-        let incoming = source_stub(body, false);
-        let own = source_stub(body, true);
-        assert_eq!(own.solid[0], pos2(body.left(), incoming.solid[0].y));
-        assert_eq!(own.solid[1].x, body.left() - STUB_SOLID);
-        for ((a, _), (b, _)) in incoming.dots.iter().zip(&own.dots) {
-            assert_eq!(a.x - body.right(), body.left() - b.x, "a mirror image");
-        }
-        let target = source_stub_target(body, true);
-        assert!(!target.intersects(body));
-        assert!(target.contains(own.solid[1]));
-        assert_eq!(body.left() - target.left(), 24.0);
-        let icon = parent_icon_centre(body, true);
-        assert_eq!(
-            body.left() - icon.x,
-            parent_icon_centre(body, false).x - body.right()
-        );
+        let icon = parent_icon_centre(body);
+        let target = source_stub_target(body);
         assert!(
             target.contains(icon),
             "the icon sits inside the stub's target"
         );
+        assert_eq!(icon.y, source_stub(body).solid[0].y);
+        assert!(icon.x - CHAIN_ICON_HALF > body.right());
+        assert!(icon.x + CHAIN_ICON_HALF <= body.right() + 26.0);
     }
 
+    /// Owner (#709): the line aligns with the stub. The reply end's chain
+    /// icon hangs over the reply's resting stub, which rises from the top
+    /// edge 15 pt inside the corner on the tail's side, not over the tip.
     #[test]
-    fn the_tail_tip_is_where_the_tail_ends_outside_the_top_corner() {
+    fn the_reply_end_icon_hangs_over_the_resting_stub() {
         let body = Rect::from_min_size(pos2(300., 100.), vec2(180., 100.));
-        assert_eq!(tail_tip(body, true), pos2(body.right() + 8.0, body.top()));
-        assert_eq!(tail_tip(body, false), pos2(body.left() - 8.0, body.top()));
-    }
-
-    #[test]
-    fn source_handle_points_down_at_right_without_covering_body_or_next_row() {
-        for width in [40.0, 180.0] {
-            let body = Rect::from_min_size(pos2(80., 100.), vec2(width, 100.));
-            let source = source_chain_geometry(body);
-            assert_eq!(source.right(), body.right());
-            assert!(source.left() >= body.left());
-            assert!(source.top() > body.bottom());
-            assert!(source.bottom() <= body.bottom() + SLOT_HEIGHT);
-            assert!(!source.intersects(body));
-            assert!(!source.intersects(chain_geometry(body, false)));
-        }
-    }
-
-    #[test]
-    fn source_badge_and_chevron_stay_in_target_and_slot() {
-        for width in [40.0, 180.0] {
-            let body = Rect::from_min_size(pos2(80., 100.), vec2(width, 100.));
-            let target = source_chain_geometry(body);
-            let centre = source_badge_centre(body);
-            let badge = Rect::from_center_size(centre, vec2(2.0, 2.0) * SOURCE_BADGE_RADIUS);
-            assert!(target.contains_rect(badge));
-            assert!(
-                badge.top() > body.bottom() + 8.0,
-                "room for the dotted stem"
+        for (own, x) in [(false, body.left() + 15.0), (true, body.right() - 15.0)] {
+            let chain = chain_geometry(body, own);
+            assert_eq!(chain.center().x, x, "own: {own}");
+            assert!(chain.bottom() < body.top(), "above the bubble (own: {own})");
+            let stub = reply_stub(body, own);
+            assert_eq!(
+                stub.solid[0],
+                pos2(x, body.top()),
+                "the resting stub rises from the top edge under the icon (own: {own})"
             );
-            let tip = source_chevron_tip(body);
-            assert!(tip.y > badge.bottom());
-            assert!(tip.y <= body.bottom() + SLOT_HEIGHT);
-            assert_eq!(centre.x, target.center().x);
         }
     }
+
     #[test]
     fn chain_is_above_and_disjoint_from_body_tail_and_album_sibling() {
         let body = Rect::from_min_size(pos2(80.0, 80.0), vec2(180.0, 132.0));
