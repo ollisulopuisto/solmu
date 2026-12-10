@@ -36,6 +36,167 @@ case, FAIL_*). `footer_width` takes the chat. New demo pages
 Proposed, not built: a composer warning before sending past the limit.
 No merge without owner yes.
 
+## 2026-12-09: A reply inside a thread is named once (PR #716)
+
+Owner: tidy the double naming ("kyllä"). Since #713 the thread view's
+composer (`composer_with_capabilities`, reused by
+`reply_threads::modal_overlay`) draws both the thread's own "Replying in
+this thread" label with its target's summary and the composer's reply
+line, so a reply to one message named it twice. The label block in
+src/ui/conversation.rs now also requires that the composer holds no
+reply line: it is skipped while `reply_to` resolves the same way the
+reply line does (a private reply, or `reply_preview` finds the
+original). Writing into the thread with no picked message keeps the
+label and the default target's summary unchanged; when the reply is
+sent or cancelled (`reply_to` cleared) the label returns. Which thread
+it is stays in the thread header (title from the root, "n / N").
+`reply_line` itself is untouched; no new strings or constants.
+Test first (619bcb5): `ui::reply_threads::tests::a_reply_to_one_message_in_a_thread_shows_it_once_in_the_composer`
+(no label while replying to one message; below the header its text
+appears only in the reply line and its own bubble; label back once
+`reply_to` is cleared). Red run on 619bcb5: jobs 148579681851 (test,
+ubuntu-latest) and 148579681997 (test, macos-latest) failed only that
+test, on its label assertion; quality 148579681761 green. Note for
+agents sharing `/home/user/solmu/target`: cargo treats another
+worktree's build as fresh for yours when your sources are older, so
+`touch` the changed files before building or you test someone else's
+binary. Captures (Linux Xvfb, 2x, demo content):
+https://claude.ai/artifact/Pgagud7LqKMvcK4G9P3REt. No merge without
+owner yes.
+
+## 2026-12-09: Separate send removes a recipient with the X icon (PR #715)
+
+Owner: "korjaa". The separate-send dialog's recipient rows
+(src/ui/ghost_groups.rs) removed a chat with `ui.small_button("✕")`, a
+text glyph in a button frame. Now `theme::icon_button(ui, Icon::X, 12.0,
+palette.secondary, palette.text, "Remove {name}")`, as the New message
+dialog's attachment rows (`new_message.rs`, 12 pt) and its recipient
+chips' X; "Remove {name}" (gettext, existing msgid) is the tooltip and the
+accessible name. Behaviour unchanged: a click removes that recipient.
+Tests first (ef49df3): `a_separate_send_recipient_is_removed_with_the_x_icon_button`,
+`clicking_a_separate_send_recipients_x_removes_only_it`. Red on ef49df3,
+only those two on their own assertions: PR run jobs 148565581530 (test,
+ubuntu-latest) and 148565582706 (test, macos-latest), dispatch run jobs
+148565414359 and 148565414309; quality 148565581613 green. Other text
+glyphs still used as controls (not changed here):
+src/ui/reply_threads.rs:605 (`small_button("×")`, dismisses the jump-back chip). Captures:
+https://claude.ai/artifact/RBbvQoyg4fvNKgLiuVRJY8. No merge without
+owner yes.
+
+## 2026-12-09: A run stays together; an own source's line goes down the outer gutter (PR #720, after #709)
+
+Owner's pick for issue 3 on the #709 review page ("i'm digging the proto!").
+The 54 pt gap under a message with replies was `SLOT_HEIGHT + 6.0` after
+`source_reply_chip` (from #522), kept for a hover-only badge
+(`reply_tail::paint_source`). Badge, slot and the "source-quote" target are
+gone (bubbles and album rows); the stub beside the message is the thread
+entry (hover, click, Enter on "source-stub-open-thread"). Every source's
+stub and parent-end icon leave its right edge (`source_dir` and the `own`
+parameters of the source functions removed); beside own bubbles that is the
+26 pt gutter. An own source's line: `reply_router::route_down_gutter` (down
+the icon's column, across 8 pt above the reply's icon, onto it; 5 pt from
+other bubbles; router fallback). Stub target ends 22 pt out (4 pt inside the
+window beside own bubbles). Gutter column is about 12 pt from the window
+edge; the edge-inset test allows it for own sources only (>= 8 pt). Demo
+pages `run-reply-other` / `run-reply-own`. Tests first (1a602f8): red on
+6 tests in test (ubuntu-latest) 148671904704 and test (macos-latest)
+148671904427, each on its assertion; quality 148671904482 green. Colours
+untouched (claude/reply-line-contrast works on those). Captures:
+https://claude.ai/artifact/6cNpJD82sxC5pzDYfmP12s, section "PR 720".
+
+## 2026-12-09: The hover reply line stands out from the wallpaper (PR #718)
+
+Owner: "yeah this needs to have better contrast" (the pale green line on
+the light theme's beige wallpaper). Colour only; the route is #709's and
+untouched. The line took `palette.raised_edge(fill)`, which a light theme
+moves toward white: 1.1 to 1.4:1 on the wallpaper (WCAG non-text target
+3:1). New `conversation::connector_ink`: a light theme draws the line in
+`accent_hover` (the accent's darker tone, about 5.2:1; plain accent would
+drop to 2.94:1 on Messages light where the chain icon is drawn at 85%), a
+dark theme keeps the raised edge, moved toward the text by
+`theme::readable_on` only as far as 3:1 on the wallpaper (window colour
+under a Messages wallpaper's translucency). Light themes also draw both
+chain icons in the line's colour (dark keeps the sender/text ink, which
+passes). The solid pieces at both bubbles already used the line colour;
+resting stubs (`stub_ink`, 1.6 target) are unchanged. The colours come
+from a new `View::chat_palette` (the conversation's palette), because
+`View::palette` is the bubble's contrast palette there: light Messages
+draws white on your own bubble, which made the line white on white.
+Numbers before -> after (line on wallpaper): light in 1.20 -> 5.19, own
+1.13 -> 5.19, icons 2.35-2.53 -> 3.95; dark in 1.89 -> 3.21, own 3.10
+unchanged; Messages light in 1.10 -> 5.26, own 1.40 (icon 1.00) -> 5.26
+(icon 4.04); Messages dark in 2.17 -> 3.14, own 6.64 unchanged.
+Test first (247d566): `demo::tests::a_hover_line_stands_out_from_the_wallpaper`.
+Red run on 247d566: jobs 148639311942 (test, ubuntu-latest) and
+148639311928 (test, macos-latest) failed only that test, on its
+assertion; quality 148639312120 green. Captures:
+https://claude.ai/artifact/QhGW86Yd2PGNo5UkKsyPRF. No merge without
+owner yes.
+
+## 2026-12-09: The edit line's X sits over Save edit; the line jumps (PR #717)
+
+Owner's answers to #714 ("yes to all"): while editing, the edit row's X
+is centred over Save edit (the reply row's X stays over Send/mic); the
+grey pencil stays; clicking the edit row jumps to the original like the
+reply row. `top_line` takes `slot`, the width of the last control's hit
+area that the X centres over: `send_slot` (Save edit plus its padding)
+while editing, `TOOL_HIT` for a reply and in the recording composer.
+`TopLine::Edit` now carries the edited message's `id` (when loaded in the
+open chat) with the original; the row is then clickable, like a reply's
+(`jump_within_thread`, else `Action::ScrollTo`), only when the composer's
+chat is the open chat. The edit, its text and focus are kept. Save edit's
+rect is recorded under `save_edit_id()` for tests. No new strings.
+Tests first (fd31e70, `demo::strip_radius_tests`):
+`the_edit_lines_cross_sits_over_save_edit_and_a_replys_over_send`,
+`clicking_the_edit_line_jumps_to_the_original`; changed
+`the_edit_line_is_the_reply_line_with_a_pencil_and_the_original` (compares
+the pencil with the reply arrow and only the cross's row and size, since
+the cross now moves across). Red run on fd31e70: jobs 148628613384 (test,
+ubuntu-latest) and 148628613295 (test, macos-latest) failed only the two
+new tests, on their assertions; quality 148628613297 green. No merge
+without owner yes.
+
+## 2026-12-09: The reply line comes down the reply's stub (PR #709, refs #636)
+
+First version (12-08, ffc3db3): every source left its right edge, own
+bubbles moved 28 pt left (`SOURCE_RAIL_ROOM`, 54 pt margin) to make a
+right rail, and the reply-end icon hung over the tail's tip. Owner on the
+captures: "line connecting bubbles in a thread should start where the STUB
+starts in the Before image; ie move the line to align with the STUB".
+Now (merged with main 81dc7a0): own bubbles are where main has them (26 pt
+from the right edge; `SOURCE_RAIL_ROOM` and the margin in
+`conversation::bubble` are gone). The reply's chain slot is main's
+(`chain_geometry`: 15 pt inside the corner on the tail's side, over the
+resting stub). The line ends on the icon's top (`reply_tail::CHAIN_ICON_HALF`)
+in that column, and the solid piece under the icon runs straight down onto
+the bubble's top where the stub rises; the old piece along the tail's top
+to its tip is gone. `reply_tail::tail_tip` removed; `geometry` is test-only.
+Router (`route_to_tip`, `exit_left` back): the sketch (out of the source
+and straight down the stub column) when that column lies beyond the
+source's exit edge and is clear; else the rail beside the source down to
+8 pt above the icon, across, and an 8 pt drop down the stub column; else
+the cheapest clear route. Never across a bubble. Consequence of dropping
+the margin: an own source has no room on its right (the icon alone takes
+22 of 26 pt), so its stub, icon and line leave its left edge again, as on
+main (main's `source_dir` and the `own` parameters are back). Owner
+decision pending: keep that, or bring back a margin for a right exit.
+Tests first (b8a6074): new `a_hover_line_comes_down_the_replys_stub_column`,
+`an_own_source_leaves_its_left_edge` (demo), `reply_tail::the_reply_end_icon_hangs_over_the_resting_stub`;
+changed `the_sketch_layout_is_out_down_and_in_with_one_column` (its column
+is the stub column), `hovering_a_sources_stub_draws_the_connector_to_its_reply`
+and `a_connector_to_a_separated_source_crosses_no_other_bubble` (land on the
+stub column; own sources leave left); main's versions back for
+`messages_skin_keeps_its_sender_edge_without_whatsapp_tail_insets` (26 pt),
+`refined_reply_tails_belong_to_each_exact_reply_outside_the_body`,
+`a_line_to_an_unloaded_original_crosses_no_bubble`,
+`sender_bubbles_share_left_edge_with_and_without_reply_chain`. Router tests
+(with the fix, signature change): `the_sketch_route_is_out_and_down_the_stubs_column`,
+`an_own_source_leaves_its_left_edge_for_a_left_reply`,
+`a_stub_column_under_the_source_is_reached_from_the_rail`. Removed with the
+fix: the right-rail and tail-tip tests of the first version.
+Red run on b8a6074: jobs 148455831847 (test, ubuntu-latest) and 148455831763 (test, macos-latest) failed only the 9 new/changed tests, each on its assertion; quality 148455831678 green. Green runs on the fix are in the PR description.
+Captures: https://claude.ai/artifact/6cNpJD82sxC5pzDYfmP12s. No merge
+without owner yes.
 ## 2026-12-09: The edit is the composer's top line (PR #714)
 
 Owner decision after #713: the edit-message strip (`edit_strip`, a raised

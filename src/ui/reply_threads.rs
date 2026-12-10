@@ -939,25 +939,42 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         let Some(chain) = f.chains.get(child) else {
             continue;
         };
-        // The line starts beyond the parent-end icon, not at the bubble
-        // edge, on the edge away from the parent's tail; it ends on the tip
-        // of the reply's tail.
-        let (parent_own, reply_own) = (f.own.contains(parent), f.own.contains(child));
+        // The line starts beyond the parent-end icon, right of the parent.
+        // It ends on the top of the reply's chain icon, which hangs over the
+        // reply's resting stub: the line comes down the stub's column
+        // (owner, #709).
+        let end = crate::reply_router::Point {
+            x: chain.center().x,
+            y: chain.center().y - super::reply_tail::CHAIN_ICON_HALF,
+        };
+        // An own parent's icon sits in the outer gutter beside it: the line
+        // drops from the icon down that gutter, past the rest of a run of
+        // own messages, before it turns to the reply (owner's pick for
+        // issue 3 on #709). Where the gutter is blocked, the router tries.
+        let gutter = f.own.contains(parent).then(|| {
+            let icon = super::reply_tail::parent_icon_centre(*a);
+            crate::reply_router::route_down_gutter(
+                crate::reply_router::Point {
+                    x: icon.x,
+                    y: icon.y + super::reply_tail::CHAIN_ICON_HALF,
+                },
+                end,
+                &obstacles,
+                rect(&ui.clip_rect()),
+            )
+        });
         let mut start = rect(a);
-        if parent_own {
-            start.l -= super::reply_tail::PARENT_ICON_REACH;
-        } else {
-            start.r += super::reply_tail::PARENT_ICON_REACH;
-        }
-        let tip = super::reply_tail::tail_tip(*b, reply_own);
-        let Some(points) = crate::reply_router::route_to_tip(
-            start,
-            parent_own,
-            rect(b),
-            crate::reply_router::Point { x: tip.x, y: tip.y },
-            &obstacles,
-            rect(&ui.clip_rect()),
-        ) else {
+        start.r += super::reply_tail::PARENT_ICON_REACH;
+        let Some(points) = gutter.flatten().or_else(|| {
+            crate::reply_router::route_to_tip(
+                start,
+                false,
+                rect(b),
+                end,
+                &obstacles,
+                rect(&ui.clip_rect()),
+            )
+        }) else {
             continue;
         };
         drawn.0.push(parent);
@@ -1008,7 +1025,7 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
                 )
             })
             .unwrap_or(color);
-        super::reply_tail::paint_parent_icon(ui.painter(), *a, parent_own, ink, color);
+        super::reply_tail::paint_parent_icon(ui.painter(), *a, ink, color);
         // The reply end: the chain icon and the solid piece down to the
         // bubble. Over the icon itself the bubble has painted them already.
         if !(f.hover.as_ref() == Some(child) && !f.hover_source && !f.hover_body) {
@@ -1071,7 +1088,7 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         if stub.reply {
             super::reply_tail::paint_resting_stub(&painter, stub.body, stub.own, stub.ink);
         } else {
-            super::reply_tail::paint_source_stub(&painter, stub.body, stub.own, stub.ink);
+            super::reply_tail::paint_source_stub(&painter, stub.body, stub.ink);
         }
     }
 }
@@ -1110,7 +1127,7 @@ fn defer_stub(
                 clip: ui.clip_rect(),
             }),
         None if reply => super::reply_tail::paint_resting_stub(ui.painter(), body, own, ink),
-        None => super::reply_tail::paint_source_stub(ui.painter(), body, own, ink),
+        None => super::reply_tail::paint_source_stub(ui.painter(), body, ink),
     }
 }
 pub fn ordinary(app: &mut App, ui: &mut egui::Ui, chat: &crate::model::Chat) -> bool {
@@ -1697,6 +1714,94 @@ mod tests {
         close(&ctx);
         assert!(!interactive(&ctx));
         assert!(!owns(&app, &ctx));
+    }
+
+    #[test]
+    fn a_reply_to_one_message_in_a_thread_shows_it_once_in_the_composer() {
+        let (_dir, mut app, ctx) = seeded();
+        crate::theme::install(&ctx);
+        app.conversations.get_mut("a").unwrap().messages[0].content =
+            crate::model::Content::text("Root words");
+        let chat = app.current_chat().unwrap().clone();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900., 700.),
+            )),
+            ..Default::default()
+        };
+        open_to_reply(&ctx);
+        let render = |app: &mut App| {
+            let mut output = ctx.run_ui(input.clone(), |ui| {
+                let area = ui.available_rect_before_wrap();
+                modal_overlay(app, ui, &chat, area, area);
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let label = |output: &egui::FullOutput| {
+            output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Replying in this thread")))
+        };
+        let summaries = |output: &egui::FullOutput| -> Vec<egui::Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text().contains("Root words") => {
+                        Some(t.galley.rect.translate(t.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // A reply to one message: only the composer's reply line names it.
+        app.reply_to = Some("1".into());
+        render(&mut app);
+        let replying = render(&mut app);
+        let line = ctx
+            .data(|d| d.get_temp::<egui::Rect>(crate::ui::conversation::reply_strip_id()))
+            .expect("the composer draws its reply line");
+        assert!(
+            !label(&replying),
+            "the thread's own reply label repeats the composer's reply line"
+        );
+        let bubbles: Vec<egui::Rect> = frame(&ctx)
+            .map(|f| f.lock().unwrap().rects.values().copied().collect())
+            .unwrap_or_default();
+        // The header above the thread titles it by its root's first line.
+        let list_top = bubbles
+            .iter()
+            .map(|b| b.top())
+            .fold(f32::INFINITY, f32::min);
+        let shown: Vec<egui::Rect> = summaries(&replying)
+            .into_iter()
+            .filter(|r| r.top() >= list_top - 1.0)
+            .collect();
+        assert!(
+            shown.iter().any(|r| line.expand(1.0).contains_rect(*r)),
+            "the reply line shows the replied message: {shown:?} vs {line:?}"
+        );
+        for rect in &shown {
+            assert!(
+                line.expand(1.0).contains_rect(*rect)
+                    || bubbles.iter().any(|b| {
+                        // A bubble's galley spans the list's wrap width.
+                        b.expand(1.0).y_range().contains(rect.top())
+                            && b.expand(1.0).y_range().contains(rect.bottom())
+                    }),
+                "the replied message is named only in the reply line and its own bubble, \
+                 not again at {rect:?}"
+            );
+        }
+
+        // Cancelled (or sent): the thread's own label returns as before.
+        app.reply_to = None;
+        let writing = render(&mut app);
+        assert!(
+            label(&writing),
+            "without a specific reply the thread keeps its own label"
+        );
     }
 
     #[test]
