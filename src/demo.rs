@@ -23640,6 +23640,14 @@ mod tests {
 
     #[test]
     fn arrow_up_in_an_empty_composer_edits_the_previous_own_message() {
+        // Noon UTC. In a day's first half hour `sample_now` dates the rows
+        // just before midnight, so after about 00:15 the newest own message
+        // is older than the edit window and Up rightly has nothing to edit.
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_558_400,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
         let mut app = app();
         let ctx = egui::Context::default();
         app.attach(&ctx);
