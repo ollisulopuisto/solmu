@@ -1,3 +1,41 @@
+## 2026-12-11: Recently opened, linked and favourite chats stay in memory; queue-wait timing (PR #723)
+
+Owner report: opening chats, linked people especially, is slow. On main
+89d50b2 `App::open_chat` kept the open chat plus five others in `HashMap`
+order, so which five survived was effectively random, and only the linked
+person's representative chat was protected: its other members could be let
+go (and refetched) as the person opened. Fix (owner-approved scope):
+`Account::opened` stamps each open (`opens` counter); every member of a
+linked person (`read_chat_ids`) shares the stamp and counts as active, so it
+is neither let go nor cut to 200 messages while the person is open.
+`transcripts_to_keep` keeps the active chats (open chat, open person's
+members, pending media), then up to `FAVOURITES_IN_MEMORY` = 10 most recently
+opened favourites (`Chat::favorite`), then every chat from the
+`RECENT_IN_MEMORY` = 5 most recent opens (a person's open counts once). A
+favourite past the cap competes for the recent places; a never-opened
+transcript goes first. The chat restored at start (shown without
+`open_chat`) is stamped as opened before the next one, so it is not let go
+first (found by `private_reply_refusals_do_not_recreate_deleted_destination_drafts`;
+guard test `the_chat_restored_at_start_stays_in_memory_after_the_next_open`). Memory: inactive transcripts stay cut to 200 messages;
+`Message` is 576 bytes inline plus text and layout rows, so the favourite cap
+bounds the extra at about 2,000 messages, a few MB at worst. Offline demo
+exemption unchanged. Perf: `perf::QueueClock` (made only with SOLMU_PERF) is
+stamped by `Backend::send` and taken by the Beeper worker at each of its
+three receive points (`beeper::run_timed`; `run` keeps its signature for
+tests), reported as `solmu-perf worker-wait <kind>`; documented in
+`src/perf.rs` and `docs/performance-diagnostics.md`. Worker threading and
+disk caching untouched (separate PRs). No new files, so no module-map change.
+Tests first (d61f549): app::tests `opening_chats_keeps_the_five_most_recently_opened_in_memory`,
+`favourite_chats_stay_in_memory_after_many_other_chats_are_opened`,
+`favourites_kept_in_memory_are_capped`, person_tests
+`opening_a_linked_person_keeps_all_its_member_chats_in_memory`, perf
+`the_summary_lists_how_long_each_command_kind_waited_in_the_queue`,
+`the_queue_clock_pairs_each_started_command_with_when_it_was_sent`
+(signature-only stubs in that commit); CI red on d61f549 in "Portable
+adapter and packaging" (job 149903108626) on the two perf assertions, which
+gates the native jobs, so the app tests' red was shown locally (all four
+failed on their assertions). Not visual. No merge without owner yes.
+
 ## 2026-12-10: Send Later calls no longer hold up opening a chat (PR #722, after #703)
 
 Owner report (manual.119, main a780069): switching to a chat takes several

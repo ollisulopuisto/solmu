@@ -2,8 +2,12 @@
 //!
 //! Off unless the `SOLMU_PERF` environment variable is set to something other
 //! than `0`. When on, a short summary goes to stderr every ten seconds:
-//! frame times, the time spent applying backend events, and how long the
-//! Beeper worker spends in each kind of command and timer-driven read.
+//! frame times, the time spent applying backend events, how long the
+//! Beeper worker spends in each kind of command and timer-driven read
+//! (`solmu-perf worker <kind>`), and how long each kind of command waited in
+//! the worker's queue before the worker took it up, from the moment the UI
+//! sent it (`solmu-perf worker-wait <kind>`). A long wait with a short
+//! handler time means the command sat behind slower work.
 //! Nothing leaves the machine, and only counts, variant names and durations
 //! are recorded, never message text, chat names or payloads.
 
@@ -68,6 +72,7 @@ pub struct Stats {
     events: Histogram,
     events_applied: u64,
     handlers: BTreeMap<String, Histogram>,
+    waits: BTreeMap<String, Histogram>,
 }
 
 impl Stats {
@@ -80,8 +85,13 @@ impl Stats {
         self.events_applied += applied as u64;
     }
 
-    /// Not yet recorded: the queue-wait counters come with the fix.
-    pub fn wait(&mut self, _kind: &str, _elapsed: Duration) {}
+    /// How long a command of this kind waited in the worker's queue.
+    pub fn wait(&mut self, kind: &str, elapsed: Duration) {
+        self.waits
+            .entry(kind.to_owned())
+            .or_default()
+            .record(elapsed);
+    }
 
     pub fn handler(&mut self, kind: &str, elapsed: Duration) {
         self.handlers
@@ -114,6 +124,16 @@ impl Stats {
             let _ = writeln!(
                 out,
                 "solmu-perf worker {kind} n={} slow={} max={}ms mean={}ms",
+                h.count(),
+                h.slow(),
+                h.max().as_millis(),
+                h.mean().as_millis(),
+            );
+        }
+        for (kind, h) in &stats.waits {
+            let _ = writeln!(
+                out,
+                "solmu-perf worker-wait {kind} n={} slow={} max={}ms mean={}ms",
                 h.count(),
                 h.slow(),
                 h.max().as_millis(),
@@ -175,17 +195,46 @@ fn with_stats(record: impl FnOnce(&mut Stats)) {
     }
 }
 
-/// Not yet recorded: the queue clock comes with the fix.
+/// When each command still in a worker's queue was sent, oldest first.
+///
+/// The UI thread stamps a command as it sends it and the worker takes the
+/// oldest stamp as it takes the command up. A queue has one sender and one
+/// receiver and keeps its order, so each stamp meets its own command. Only
+/// made while the counters are on.
 #[derive(Debug, Default)]
 pub struct QueueClock {
-    _sent: Mutex<std::collections::VecDeque<Instant>>,
+    sent: Mutex<std::collections::VecDeque<Instant>>,
 }
 
 impl QueueClock {
-    pub fn sent_at(&self, _at: Instant) {}
+    /// A clock when the counters are on, else `None`.
+    pub fn if_enabled() -> Option<std::sync::Arc<Self>> {
+        enabled().then(Default::default)
+    }
 
-    pub fn started_at(&self, _at: Instant) -> Option<Duration> {
-        None
+    fn queue(&self) -> std::sync::MutexGuard<'_, std::collections::VecDeque<Instant>> {
+        self.sent.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// A command joined the queue at `at`.
+    pub fn sent_at(&self, at: Instant) {
+        self.queue().push_back(at);
+    }
+
+    /// The worker took the oldest command up at `at`: how long it waited,
+    /// or `None` when no command was stamped.
+    pub fn started_at(&self, at: Instant) -> Option<Duration> {
+        let sent = self.queue().pop_front()?;
+        Some(at.saturating_duration_since(sent))
+    }
+}
+
+/// Records how long `command` waited in the queue `clock` stamps, now that
+/// the worker takes it up. Nothing without a clock.
+pub fn started(clock: Option<&QueueClock>, command: &dyn std::fmt::Debug) {
+    if let Some(waited) = clock.and_then(|clock| clock.started_at(Instant::now())) {
+        let kind = kind_of(command);
+        with_stats(|s| s.wait(&kind, waited));
     }
 }
 
