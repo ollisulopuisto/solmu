@@ -1,3 +1,32 @@
+## 2026-12-11: Bubble joints, design F (PR #726)
+
+Owner approved design F from the bubble joints sketch (artifact
+SKnu5KuVLVXqGJdkG5UJuo) for same-sender runs of overlapping bubbles in the
+WhatsApp skin. Where two bubbles of a run meet on the side they line up on
+(left for incoming, right for own), the upper bubble's bottom corner and
+the lower one's top corner are `theme::RADIUS_SMALL`; outer corners keep
+`BUBBLE_RADIUS`. The upper bubble's own hairline and the seam the lower one
+casts up stop `BUBBLE_RADIUS` + the hairline's reach (offset 1 + blur 2)
+= 13 pt short of that corner; the seam is drawn at half strength
+(`SEAM_STRENGTH`), the hairline over the wallpaper and under a run's last
+bubble keeps full strength. A bubble pushed down by a reaction chip
+(previous row has reactions, same run) starts with a new tail; corners
+beside that gap stay round. Mechanics: `BubbleEffects::joined_above` /
+`joined_below` and `widgets::joined_corners`; each painted bubble keeps a
+`JoinedBackdrop` (slot, layer, clip, pass, joined shape) and the newer row
+repaints the older's slot that pass (`join_older_bubble`). Messages skin
+unchanged (Apple balloon outline, no hairline; no tail after a reaction
+gap). Hover/keyboard outlines (`bubble_outline_points`) still use radius
+10 at joined corners: not part of F, left for a follow-up if wanted.
+Tests first in `demo::bubble_layer_tests` on the new `bubble-joints` demo
+page (DEMO.md, `every_surface_lays_out`): joined corners, hairline trim,
+half-strength seam, tail after a reaction chip. Three older tests that
+encoded the full-width, full-strength seam were updated to F
+(`only_a_covering_bubble_marks_its_seam`,
+`every_bubble_of_a_run_shows_the_same_hairline`,
+`the_drop_shadow_falls_below_every_bubble`). Screenshots: artifact
+7UpdXTZU5Kb7htCuaUArgC. No merge without owner yes.
+
 ## 2026-12-10: Send Later calls no longer hold up opening a chat (PR #722, after #703)
 
 Owner report (manual.119, main a780069): switching to a chat takes several
