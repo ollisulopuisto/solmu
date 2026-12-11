@@ -4639,7 +4639,15 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                 } else {
                                     show_sender
                                 };
-                                let tailed = first_in_run;
+                                // A reaction chip under the bubble before
+                                // pushes this one down, so the two no longer
+                                // meet: this one starts again with a tail.
+                                // Messages' balloons keep their own tails.
+                                let tailed = first_in_run
+                                    || (palette.bubbles != theme::BubbleStyle::Messages
+                                        && previous.is_some_and(|previous| {
+                                            !previous.reactions.is_empty()
+                                        }));
                                 if first_in_run && !new_day && previous.is_some() {
                                     ui.add_space(RUN_GAP);
                                 }
@@ -6908,6 +6916,9 @@ fn bubble(
             if let Some(previous) = overlap_previous.filter(|_| overlap.is_some())
                 && let Some(covering) = ui.ctx().data(|d| d.get_temp::<Rect>(id.with("rect")))
             {
+                if let Some(older) = overlap {
+                    join_older_bubble(ui, previous, older, covering, own);
+                }
                 // The older bubble's hover outline is cut where this one
                 // lies over it, this frame.
                 let ctx = ui.ctx();
@@ -8009,6 +8020,58 @@ fn stack_pair(view: &View<'_>, previous: &Message, next: &Message) -> bool {
         && !bubbleless(&view.palette, next)
 }
 
+/// The side a run of bubbles lines up on: the left edge for incoming
+/// messages, the right for your own.
+fn run_side(own: bool) -> widgets::Side {
+    if own {
+        widgets::Side::Right
+    } else {
+        widgets::Side::Left
+    }
+}
+
+/// Whether two bubbles of a run line up on the run's side, where they meet.
+fn lines_up(older: Rect, newer: Rect, own: bool) -> bool {
+    let (a, b) = match run_side(own) {
+        widgets::Side::Left => (older.left(), newer.left()),
+        widgets::Side::Right => (older.right(), newer.right()),
+    };
+    (a - b).abs() < 1.0
+}
+
+/// A painted bubble's backdrop slot, and the backdrop it takes once the
+/// newer bubble of its run meets it on the run's side: its bottom corner
+/// there small and its hairline short of it.
+#[derive(Clone)]
+struct JoinedBackdrop {
+    layer: egui::LayerId,
+    clip: Rect,
+    slot: egui::layers::ShapeIdx,
+    pass: u64,
+    shape: egui::Shape,
+}
+
+/// The newer bubble `newer` lies over `older` and meets it on the run's
+/// side: paint the older bubble again, this pass, with the joined corner.
+fn join_older_bubble(ui: &egui::Ui, older: egui::Id, older_rect: Rect, newer: Rect, own: bool) {
+    if !lines_up(older_rect, newer, own) {
+        return;
+    }
+    let pass = ui.ctx().cumulative_pass_nr();
+    let Some(joined) = ui
+        .ctx()
+        .data(|d| d.get_temp::<JoinedBackdrop>(older.with("joined-backdrop")))
+        .filter(|joined| joined.pass == pass && joined.layer == ui.layer_id())
+    else {
+        return;
+    };
+    let mut painter = ui.painter().clone();
+    painter.set_clip_rect(joined.clip);
+    painter.set(joined.slot, joined.shape.clone());
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(older.with("backdrop-shape"), joined.shape));
+}
+
 /// How far the newer bubble of a run lies over the older one.
 const STREAK_OVERLAP: f32 = 3.0;
 /// A text bubble's bottom padding. The newer bubble of a run (3 points) and
@@ -8453,27 +8516,55 @@ fn bubble_frame(
         // and its colour must still read as the sender's.
         let sender_shadow =
             Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), SENDER_HAIRLINE_ALPHA);
-        let shape = widgets::bubble_shape_with_shadow(
-            &palette,
-            inner.response.rect,
-            fill,
-            tail,
-            ui.ctx().pixels_per_point(),
-            ui.clip_rect().y_range(),
-            widgets::BubbleEffects {
-                sender_shadow: Some(sender_shadow),
-                covers_older: view.covered.map(|older| older.x_range()),
-                tail_tip_y: (!own && tail.is_some())
-                    .then(|| {
-                        ui.ctx()
-                            .data(|d| d.get_temp::<f32>(bubble_id.with("avatar-tail-y")))
-                    })
-                    .flatten(),
-            },
-        );
+        let rect = inner.response.rect;
+        let side = run_side(own);
+        let effects = widgets::BubbleEffects {
+            sender_shadow: Some(sender_shadow),
+            covers_older: view.covered.map(|older| older.x_range()),
+            tail_tip_y: (!own && tail.is_some())
+                .then(|| {
+                    ui.ctx()
+                        .data(|d| d.get_temp::<f32>(bubble_id.with("avatar-tail-y")))
+                })
+                .flatten(),
+            joined_above: view
+                .covered
+                .filter(|older| lines_up(*older, rect, own))
+                .map(|_| side),
+            joined_below: None,
+        };
+        let backdrop_shape = |effects| {
+            widgets::bubble_shape_with_shadow(
+                &palette,
+                rect,
+                fill,
+                tail,
+                ui.ctx().pixels_per_point(),
+                ui.clip_rect().y_range(),
+                effects,
+            )
+        };
+        let shape = backdrop_shape(effects);
         ui.painter().set(backdrop, shape.clone());
-        ui.ctx()
-            .data_mut(|data| data.insert_temp(bubble_id.with("backdrop-shape"), shape));
+        // Messages' balloons keep their shape where they meet.
+        let joined = (palette.bubbles != theme::BubbleStyle::Messages).then(|| JoinedBackdrop {
+            layer: ui.layer_id(),
+            clip: ui.painter().clip_rect(),
+            slot: backdrop,
+            pass: ui.ctx().cumulative_pass_nr(),
+            shape: backdrop_shape(widgets::BubbleEffects {
+                joined_below: Some(side),
+                ..effects
+            }),
+        });
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(bubble_id.with("backdrop-shape"), shape);
+            if let Some(joined) = joined {
+                data.insert_temp(bubble_id.with("joined-backdrop"), joined);
+            } else {
+                data.remove::<JoinedBackdrop>(bubble_id.with("joined-backdrop"));
+            }
+        });
     }
     // The message open in the composer's edit strip keeps an accent
     // outline, transparent bubbles included.

@@ -1385,7 +1385,7 @@ pub fn bubble_shape(
     )
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct BubbleEffects {
     pub sender_shadow: Option<Color32>,
     /// Absolute tip position for an avatar-aligned incoming tail.
@@ -1395,6 +1395,56 @@ pub struct BubbleEffects {
     /// upward, so the older bubble shows the same line under it as the last
     /// bubble of the run does.
     pub covers_older: Option<egui::Rangef>,
+    /// The older bubble of the run meets this one on this side, the side
+    /// the run lines up on: the corner there is small, and the seam this
+    /// bubble casts up stops short of it.
+    pub joined_above: Option<Side>,
+    /// The newer bubble of the run meets this one on this side: the corner
+    /// there is small, and this bubble's hairline stops short of it.
+    pub joined_below: Option<Side>,
+}
+
+/// How strong the seam a bubble casts up onto the older bubble of its run
+/// is, against the hairline under a bubble: the seam lies on a bubble, not
+/// the wallpaper, and only needs to show where one ends.
+const SEAM_STRENGTH: f32 = 0.5;
+
+/// A bubble's corners where it meets the bubbles above and below it in a
+/// run, on the side the run lines up on: small, so two corners do not
+/// curve away from each other there. Its other corners keep their radius.
+pub fn joined_corners(
+    mut corners: CornerRadius,
+    above: Option<Side>,
+    below: Option<Side>,
+) -> CornerRadius {
+    let small = theme::RADIUS_SMALL;
+    match above {
+        Some(Side::Left) => corners.nw = corners.nw.min(small),
+        Some(Side::Right) => corners.ne = corners.ne.min(small),
+        None => {}
+    }
+    match below {
+        Some(Side::Left) => corners.sw = small,
+        Some(Side::Right) => corners.se = small,
+        None => {}
+    }
+    corners
+}
+
+/// A hairline's span along a bubble, cut back by `trim` from the side
+/// where another bubble of the run meets this one.
+fn short_of_joint(span: egui::Rangef, rect: Rect, joined: Option<Side>, trim: f32) -> egui::Rangef {
+    let mut span = span;
+    match joined {
+        Some(Side::Left) => span.min = span.min.max(rect.left() + trim),
+        Some(Side::Right) => span.max = span.max.min(rect.right() - trim),
+        None => {}
+    }
+    if span.span() < 0.0 {
+        egui::Rangef::point(span.center())
+    } else {
+        span
+    }
 }
 
 /// A sender-coloured hairline starts this far inside the bubble's sides,
@@ -1478,11 +1528,15 @@ pub fn bubble_shape_with_shadow(
             None => body,
         };
     }
-    let corners = bubble_corners(if effects.tail_tip_y.is_some() {
-        None
-    } else {
-        tail
-    });
+    let corners = joined_corners(
+        bubble_corners(if effects.tail_tip_y.is_some() {
+            None
+        } else {
+            tail
+        }),
+        effects.joined_above,
+        effects.joined_below,
+    );
     // Every bubble casts the same hairline, the newest of a run and the ones
     // it lies over alike; a sender's colour only tints it.
     let mut shadow = palette.bubble_shadow();
@@ -1492,7 +1546,15 @@ pub fn bubble_shape_with_shadow(
         tuck = SENDER_SHADOW_TUCK;
     }
     let tail_blur = f32::from(shadow.blur);
+    // Where two bubbles of a run meet, the hairline stops short of the
+    // joined corner by the corner's full radius and the hairline's own reach
+    // below a bubble, so no second curve shows beside the small corner.
+    let trim = f32::from(BUBBLE_RADIUS) + f32::from(shadow.offset[1]) + tail_blur;
     let shadow_rect = rect.shrink2(vec2(tuck, 0.0));
+    let shadow_rect = Rect::from_x_y_ranges(
+        short_of_joint(shadow_rect.x_range(), rect, effects.joined_below, trim),
+        shadow_rect.y_range(),
+    );
     let mut shapes = vec![egui::Shape::Rect(shadow.as_shape(shadow_rect, corners))];
     // The tail overlaps the bubble by a few points so no seam shows where
     // the two anti-aliased edges meet.
@@ -1503,7 +1565,12 @@ pub fn bubble_shape_with_shadow(
         shapes.push(soft_triangle(&points, shadow.color, tail_blur));
     }
     if let Some(older) = effects.covers_older {
-        shapes.push(seam_cast(shadow, rect, older, tuck, corners));
+        let seam = egui::epaint::Shadow {
+            color: shadow.color.gamma_multiply(SEAM_STRENGTH),
+            ..shadow
+        };
+        let older = short_of_joint(older, rect, effects.joined_above, trim);
+        shapes.push(seam_cast(seam, rect, older, tuck, corners));
     }
     // No raised edge along the top: a bubble lies flat on the chat.
     shapes.push(egui::Shape::rect_filled(rect, corners, fill));

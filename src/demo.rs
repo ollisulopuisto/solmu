@@ -1443,6 +1443,65 @@ fn run_reply_sample(app: &mut App, own_reply: bool) {
     app.open_chat = Some(id.into());
 }
 
+/// Where the bubbles of a run meet (`bubble-joints`): Noor's run goes wide,
+/// narrow, wide, narrow, so each joint shows a narrower bubble over a wider
+/// one and the other way round; ours goes narrow, wide, then narrow, wider,
+/// narrow. A reaction chip part way through each run pushes the next bubble
+/// down, so the two no longer meet.
+fn bubble_joints_sample(app: &mut App) {
+    let id = "15550100001@s.whatsapp.net";
+    let now = sample_now() - 60;
+    let rows = [
+        (false, "Are you coming to the meetup on Thursday?"),
+        (false, "It starts at six"),
+        (false, "I can save you a seat near the front if you like"),
+        (false, "Bring a charger"),
+        (false, "The room has few sockets"),
+        (true, "Yes, I'll be there"),
+        (true, "Bringing the slides about async traits"),
+        (true, "And snacks"),
+        (true, "I'll come ten minutes early"),
+        (true, "See you"),
+    ];
+    let count = rows.len() as i64;
+    let mut rows: Vec<_> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(index, (own, text))| {
+            let mut row = message(
+                id,
+                &format!("joint-{index}"),
+                own,
+                now - 10 * (count - index as i64),
+                Content::text(text),
+            );
+            if own {
+                row.status = Delivery::Read;
+            }
+            row
+        })
+        .collect();
+    rows[3].reactions.push(Reaction {
+        sender: ME.into(),
+        from_me: true,
+        emoji: "👍".into(),
+    });
+    rows[6].reactions.push(Reaction {
+        sender: id.into(),
+        from_me: false,
+        emoji: "❤️".into(),
+    });
+    if !app.chats.iter().any(|chat| chat.id == id) {
+        app.chats
+            .insert(0, Chat::new(id.into(), "Noor Haddad".into()));
+    }
+    if let Some(chat) = app.chats.iter_mut().find(|chat| chat.id == id) {
+        chat.last_activity = now;
+    }
+    app.conversations.entry(id.into()).or_default().messages = rows;
+    app.open_chat = Some(id.into());
+}
+
 /// A Recent shelf of animated stickers, more frames than the animation cache
 /// holds at once, for the picker's paused tiles (#165).
 fn animated_sticker_sample(app: &mut App) {
@@ -3879,6 +3938,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "meta-ai" => meta_ai_sample(app),
             "run-reply-other" => run_reply_sample(app, false),
             "run-reply-own" => run_reply_sample(app, true),
+            "bubble-joints" => bubble_joints_sample(app),
             "locked" => {
                 app.chats[0].locked = true;
                 app.open_chat = None;
@@ -11668,6 +11728,8 @@ mod tests {
             "meta-ai",
             "run-reply-other",
             "run-reply-own",
+            "bubble-joints",
+            "bubble-joints,light",
             "locked",
             "locked-open",
             "locked-prompt",
@@ -34322,9 +34384,10 @@ mod bubble_layer_tests {
 
     /// The seam (owner, 2026-12-09, flat bubbles): no bubble has a raised
     /// top edge any more. A bubble lying over an older one casts its own
-    /// hairline up onto it instead: its drop shadow's colour and blur, one
-    /// point up from its top 14 points, the sides tucked in 1 and kept over
-    /// the older bubble, so none of it falls on the wallpaper.
+    /// hairline up onto it instead: its drop shadow's blur at half strength
+    /// (design F), one point up from its top 14 points, the sides tucked in
+    /// 1 and kept over the older bubble, so none of it falls on the
+    /// wallpaper, and stopping short of the corner where the two meet.
     #[test]
     fn only_a_covering_bubble_marks_its_seam() {
         let _clock = clock();
@@ -34343,11 +34406,16 @@ mod bubble_layer_tests {
                         let egui::Shape::Rect(drop) = &parts[0] else {
                             panic!("{scene:?} {id}: drop shadow first");
                         };
-                        let left = (bubble.left() + 1.0).max(older.left());
-                        let right = (bubble.right() - 1.0).min(older.right());
+                        let mut left = (bubble.left() + 1.0).max(older.left());
+                        let mut right = (bubble.right() - 1.0).min(older.right());
+                        if pair.own {
+                            right = right.min(bubble.right() - trim());
+                        } else {
+                            left = left.max(bubble.left() + trim());
+                        }
                         let cast = rects(&parts).any(|part| {
                             (part.blur_width - drop.blur_width).abs() < 0.01
-                                && part.fill == drop.fill
+                                && part.fill == drop.fill.gamma_multiply(0.5)
                                 && (part.rect.top() - (bubble.top() - 1.0)).abs() < 0.01
                                 && (part.rect.height() - 14.0).abs() < 0.01
                                 && (part.rect.left() - left).abs() < 0.01
@@ -34370,7 +34438,8 @@ mod bubble_layer_tests {
     /// covering bubble casts up onto the older one has that hairline's
     /// colour and blur and lies as far above the seam as the hairline lies
     /// below the last bubble, so the older bubbles do not look flat and the
-    /// last one raised.
+    /// last one raised. Design F draws that seam at half strength: it lies
+    /// on a bubble, not on the wallpaper.
     #[test]
     fn every_bubble_of_a_run_shows_the_same_hairline() {
         let _clock = clock();
@@ -34410,7 +34479,7 @@ mod bubble_layer_tests {
                     let (fill, blur, reach) = drop(below_newer, newer);
                     assert_eq!(
                         (seam.fill, seam.blur_width, newer.top() - seam.rect.top()),
-                        (fill, blur, reach),
+                        (fill.gamma_multiply(0.5), blur, reach),
                         "{scene:?} {theme:?}: the seam over {} shows {}'s hairline",
                         pair.older,
                         pair.newer
@@ -34428,7 +34497,8 @@ mod bubble_layer_tests {
 
     /// The drop shadow falls below the bubble as a hairline: 1 point down,
     /// blur 2, the sides tucked in 1, so no coloured rim shows beside it.
-    /// Own bubbles included, in every kind of chat.
+    /// Own bubbles included, in every kind of chat. Where the newer bubble
+    /// of the run meets it, it stops short of that corner (design F).
     #[test]
     fn the_drop_shadow_falls_below_every_bubble() {
         let _clock = clock();
@@ -34441,16 +34511,27 @@ mod bubble_layer_tests {
                     let egui::Shape::Rect(shadow) = &parts[0] else {
                         panic!("{scene:?} {id}: body shadow first");
                     };
-                    assert_eq!(
-                        (shadow.rect, shadow.blur_width),
-                        (
-                            bubble
-                                .shrink2(egui::vec2(1.0, 0.0))
-                                .translate(egui::vec2(0.0, 1.0)),
-                            2.0
-                        ),
-                        "{scene:?} {id} (own: {})",
-                        pair.own
+                    let whole = bubble
+                        .shrink2(egui::vec2(1.0, 0.0))
+                        .translate(egui::vec2(0.0, 1.0));
+                    let short = if pair.own {
+                        whole.with_max_x(bubble.right() - trim())
+                    } else {
+                        whole.with_min_x(bubble.left() + trim())
+                    };
+                    // The older bubble always has the newer one below it;
+                    // the newer one may have another.
+                    let expected: &[egui::Rect] = if id == pair.older {
+                        &[short]
+                    } else {
+                        &[whole, short]
+                    };
+                    assert!(
+                        expected.contains(&shadow.rect) && shadow.blur_width == 2.0,
+                        "{scene:?} {id} (own: {}): {:?} blur {}, expected one of {expected:?}",
+                        pair.own,
+                        shadow.rect,
+                        shadow.blur_width
                     );
                 }
             }
@@ -34726,6 +34807,277 @@ mod bubble_layer_tests {
                         .any(|(_, centre, _)| (*centre - point).length() < 1.0),
                     "{theme:?}: {id}'s outline keeps {point:?}"
                 );
+            }
+        }
+    }
+
+    /// The `bubble-joints` page, settled, in a theme.
+    fn joints(theme: ThemeChoice) -> (App, egui::Context) {
+        let mut app = super::tests::app();
+        apply_flags(&mut app, Some("bubble-joints"));
+        app.settings.theme = theme;
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        app.attach(&ctx);
+        for _ in 0..12 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        (app, ctx)
+    }
+
+    const JOINTS_CHAT: &str = "15550100001@s.whatsapp.net";
+
+    /// The joints of the `bubble-joints` page where two bubbles of a run
+    /// meet: Noor's (left edges line up) and ours (right edges).
+    const JOINED: [(&str, &str, bool); 6] = [
+        ("joint-0", "joint-1", false),
+        ("joint-1", "joint-2", false),
+        ("joint-2", "joint-3", false),
+        ("joint-5", "joint-6", true),
+        ("joint-7", "joint-8", true),
+        ("joint-8", "joint-9", true),
+    ];
+
+    /// A WhatsApp bubble's backdrop taken apart: the hairline under it, the
+    /// hairline it casts up onto the bubble it lies over, and its fill.
+    struct JointParts {
+        drop: egui::epaint::RectShape,
+        seam: Option<egui::epaint::RectShape>,
+        body: egui::epaint::RectShape,
+    }
+
+    fn joint_parts(ctx: &egui::Context, id: &str) -> JointParts {
+        let egui::Shape::Vec(shapes) = backdrop(ctx, JOINTS_CHAT, id) else {
+            panic!("{id}: a WhatsApp bubble is a list of shapes");
+        };
+        let rects: Vec<_> = shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Rect(rect) => Some(rect.clone()),
+                _ => None,
+            })
+            .collect();
+        let drop = rects.first().cloned().expect("a hairline under the bubble");
+        assert!(
+            drop.blur_width > 0.0,
+            "{id}: the first part is the hairline"
+        );
+        let body = rects
+            .iter()
+            .rfind(|rect| rect.blur_width == 0.0)
+            .cloned()
+            .expect("the bubble's fill");
+        let seam = rects[1..]
+            .iter()
+            .find(|rect| rect.blur_width > 0.0)
+            .cloned();
+        JointParts { drop, seam, body }
+    }
+
+    /// The hairline is cut back from a joined corner by the corner's own
+    /// radius and the 3 points the hairline reaches below a bubble.
+    fn trim() -> f32 {
+        f32::from(crate::ui::widgets::BUBBLE_RADIUS) + 3.0
+    }
+
+    /// Owner's design F (bubble joints sketch): where two bubbles of a run
+    /// meet on the side they line up on, the upper bubble's bottom corner and
+    /// the lower bubble's top corner are small; every other corner keeps the
+    /// bubble's radius, the last bubble of a run's included.
+    #[test]
+    fn a_runs_joined_corners_are_small_and_its_outer_corners_stay_round() {
+        let _clock = clock();
+        let small = crate::theme::RADIUS_SMALL;
+        let round = crate::ui::widgets::BUBBLE_RADIUS;
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let (_app, ctx) = joints(theme);
+            for (older, newer, own) in JOINED {
+                let upper = rect(&ctx, JOINTS_CHAT, older);
+                let lower = rect(&ctx, JOINTS_CHAT, newer);
+                assert!(
+                    upper.bottom() > lower.top(),
+                    "{theme:?}: {newer} lies over {older}"
+                );
+                let upper = joint_parts(&ctx, older).body.corner_radius;
+                let lower = joint_parts(&ctx, newer).body.corner_radius;
+                let (joined, outer) = if own {
+                    ((upper.se, lower.ne), (upper.sw, lower.nw))
+                } else {
+                    ((upper.sw, lower.nw), (upper.se, lower.ne))
+                };
+                assert_eq!(
+                    joined,
+                    (small, small),
+                    "{theme:?}: {older} over {newer} meet with small corners"
+                );
+                assert_eq!(
+                    outer,
+                    (round, round),
+                    "{theme:?}: {older} over {newer} keep round outer corners"
+                );
+            }
+            for last in ["joint-3", "joint-4", "joint-6", "joint-9"] {
+                let corners = joint_parts(&ctx, last).body.corner_radius;
+                assert_eq!(
+                    (corners.sw, corners.se),
+                    (round, round),
+                    "{theme:?}: nothing lies over {last}'s bottom corners"
+                );
+            }
+        }
+    }
+
+    /// Design F: the hairline along the bottom of the upper bubble stops
+    /// short of the joined corner, both its own and the one the lower
+    /// bubble casts up onto it, and runs on to the other side.
+    #[test]
+    fn the_hairline_stops_short_of_a_joined_corner() {
+        let _clock = clock();
+        let trim = trim();
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let (_app, ctx) = joints(theme);
+            for (older, newer, own) in JOINED {
+                let upper = rect(&ctx, JOINTS_CHAT, older);
+                let lower = rect(&ctx, JOINTS_CHAT, newer);
+                let drop = joint_parts(&ctx, older).drop.rect;
+                let seam = joint_parts(&ctx, newer)
+                    .seam
+                    .unwrap_or_else(|| panic!("{theme:?}: {newer} marks the seam"))
+                    .rect;
+                let what = format!("{theme:?}: {older} over {newer}");
+                if own {
+                    assert!(
+                        drop.right() <= upper.right() - trim + 0.5,
+                        "{what}: the upper hairline ends {} short of the joined corner",
+                        upper.right() - drop.right()
+                    );
+                    assert!(
+                        seam.right() <= lower.right() - trim + 0.5,
+                        "{what}: the seam ends {} short of the joined corner",
+                        lower.right() - seam.right()
+                    );
+                    assert!(
+                        drop.left() <= upper.left() + 2.0,
+                        "{what}: the upper hairline runs on to the far side"
+                    );
+                    assert!(
+                        seam.left() <= upper.left().max(lower.left()) + 2.0,
+                        "{what}: the seam runs on to the far side"
+                    );
+                } else {
+                    assert!(
+                        drop.left() >= upper.left() + trim - 0.5,
+                        "{what}: the upper hairline starts {} from the joined corner",
+                        drop.left() - upper.left()
+                    );
+                    assert!(
+                        seam.left() >= lower.left() + trim - 0.5,
+                        "{what}: the seam starts {} from the joined corner",
+                        seam.left() - lower.left()
+                    );
+                    assert!(
+                        drop.right() >= upper.right() - 2.0,
+                        "{what}: the upper hairline runs on to the far side"
+                    );
+                    assert!(
+                        seam.right() >= upper.right().min(lower.right()) - 2.0,
+                        "{what}: the seam runs on to the far side"
+                    );
+                }
+            }
+            for last in ["joint-3", "joint-4", "joint-6", "joint-9"] {
+                let body = rect(&ctx, JOINTS_CHAT, last);
+                let drop = joint_parts(&ctx, last).drop.rect;
+                assert!(
+                    drop.left() <= body.left() + 2.0 && drop.right() >= body.right() - 2.0,
+                    "{theme:?}: {last}'s hairline runs its whole width: {drop:?} under {body:?}"
+                );
+            }
+        }
+    }
+
+    /// Design F: the seam a bubble casts onto the one above it is half as
+    /// strong as the hairline under a bubble, which keeps its strength over
+    /// the wallpaper and under the last bubble of a run.
+    #[test]
+    fn the_seam_between_bubbles_of_a_run_is_half_strength() {
+        let _clock = clock();
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let (_app, ctx) = joints(theme);
+            for (older, newer, _) in JOINED {
+                let lower = joint_parts(&ctx, newer);
+                let full = joint_parts(&ctx, older).drop.fill.a();
+                let seam = lower
+                    .seam
+                    .unwrap_or_else(|| panic!("{theme:?}: {newer} marks the seam"))
+                    .fill
+                    .a();
+                assert_eq!(
+                    lower.drop.fill.a(),
+                    full,
+                    "{theme:?}: {older} and {newer} cast the same hairline under them"
+                );
+                assert!(
+                    (f32::from(seam) - f32::from(full) / 2.0).abs() <= 1.0,
+                    "{theme:?}: {newer}'s seam alpha {seam}, half of {full} expected"
+                );
+            }
+        }
+    }
+
+    /// Owner's decision on the sketch: a reaction chip under a bubble pushes
+    /// the next bubble of the run down, so the two no longer meet. That
+    /// bubble starts with a tail of its own, and the corners beside the gap
+    /// keep the bubble's radius.
+    #[test]
+    fn a_bubble_after_a_reaction_chip_starts_with_a_tail() {
+        let _clock = clock();
+        let round = crate::ui::widgets::BUBBLE_RADIUS;
+        for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let (_app, ctx) = joints(theme);
+            let tail = |id: &str| {
+                ctx.data(|d| {
+                    d.get_temp::<Option<crate::ui::widgets::Side>>(
+                        bubble_id(JOINTS_CHAT, id).with("tail"),
+                    )
+                })
+                .flatten()
+            };
+            for (reacted, after, side) in [
+                ("joint-3", "joint-4", crate::ui::widgets::Side::Left),
+                ("joint-6", "joint-7", crate::ui::widgets::Side::Right),
+            ] {
+                let above = rect(&ctx, JOINTS_CHAT, reacted);
+                let below = rect(&ctx, JOINTS_CHAT, after);
+                assert!(
+                    below.top() > above.bottom(),
+                    "{theme:?}: {reacted}'s chip pushes {after} down"
+                );
+                assert_eq!(
+                    tail(after),
+                    Some(side),
+                    "{theme:?}: {after} starts with a tail after the gap"
+                );
+                let above = joint_parts(&ctx, reacted).body.corner_radius;
+                let below = joint_parts(&ctx, after).body.corner_radius;
+                assert_eq!(
+                    (above.sw, above.se),
+                    (round, round),
+                    "{theme:?}: {reacted}'s corners beside the gap stay round"
+                );
+                let outer = match side {
+                    crate::ui::widgets::Side::Left => below.ne,
+                    crate::ui::widgets::Side::Right => below.nw,
+                };
+                assert_eq!(
+                    outer, round,
+                    "{theme:?}: {after}'s corner beside the gap stays round"
+                );
+            }
+            for follower in [
+                "joint-1", "joint-2", "joint-3", "joint-6", "joint-8", "joint-9",
+            ] {
+                assert_eq!(tail(follower), None, "{theme:?}: {follower} has no tail");
             }
         }
     }
