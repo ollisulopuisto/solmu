@@ -9697,6 +9697,25 @@ mod tests {
     }
 
     #[test]
+    fn a_pasted_image_with_mentions_passes_the_unsupported_gate() {
+        let command = Command::SendImage {
+            chat: "work".into(),
+            width: 1,
+            height: 1,
+            rgba: vec![1, 2, 3, 255],
+            view_once: false,
+            caption: Some("hi @3585".into()),
+            mentions: vec!["3585@s.whatsapp.net".into()],
+            quoting: None,
+        };
+        let command = refuse_unsupported_payload(command).expect("mentioned image passes");
+        assert!(matches!(
+            command,
+            Command::SendImage { mentions, .. } if mentions == vec!["3585@s.whatsapp.net".to_string()]
+        ));
+    }
+
+    #[test]
     fn quoted_image_send_passes_the_unsupported_gate() {
         let command = Command::SendImage {
             chat: "work".into(),
@@ -11930,6 +11949,7 @@ mod tests {
                             serde_json::json!({"id":id,"chatID":"work/chat","accountID":"local-whatsapp*ba*222","timestamp":"2026-10-27T17:00:00Z","text":"updated fixture","isSender":true,"editedTimestamp":"2026-10-27T17:00:00Z","reactions":[{"participantID":"@me-work:beeper.local","reactionKey":"👍","emoji":true}]}).to_string()
                         },
                         ("GET", p) if p.starts_with("/v1/chats/") => r#"{"id":"work/chat","accountID":"local-whatsapp*ba*222","network":"WhatsApp","title":"Work fixture","isArchived":true,"capabilities":{"archive":true,"delete":2,"deleteForMe":true}}"#.to_string(),
+                        ("POST", p) if p.starts_with("/v1/assets/upload") => r#"{"uploadID":"stub-upload"}"#.to_string(),
                         ("POST", p) if p.ends_with("/messages") => r#"{"pendingMessageID":"pending-test"}"#.to_string(),
                         ("PATCH", p) if p.starts_with("/v1/chats/") => {
                             r#"{"id":"work/chat","isMuted":true,"isArchived":true,"isPinned":false}"#
@@ -14225,6 +14245,182 @@ mod tests {
         // The server's message/input values never reach the error.
         assert!(!error.contains("REDACTED-CONTENT"), "{error}");
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn attachment_send_error_names_rejected_mentions() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            for index in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buffer = [0u8; 8192];
+                let _ = stream.read(&mut buffer).unwrap();
+                let (status, body) = if index == 0 {
+                    ("200 OK", r#"{"uploadID":"upload-refused"}"#)
+                } else {
+                    (
+                        "400 Bad Request",
+                        r#"{"error":{"path":["mentions",0],"message":"unknown user","input":"REDACTED-CONTENT"}}"#,
+                    )
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    status,
+                    body.len(),
+                    body
+                )
+                .unwrap();
+            }
+        });
+        let api = Api::new(&BeeperConfig {
+            base_url: base,
+            token: "test".into(),
+        })
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hello.txt");
+        std::fs::write(&path, b"hello").unwrap();
+        let error = api.send_file("chat", &path, false, None).unwrap_err();
+        assert!(error.contains("invalid field mentions"), "{error}");
+        assert!(!error.contains("REDACTED-CONTENT"), "{error}");
+        worker.join().unwrap();
+    }
+
+    /// Requests the stub has recorded: method, path and body.
+    type Recorded = [(String, String, String)];
+
+    /// Runs the worker against the stub, sends `command`, and returns the
+    /// events seen until `done`, with the message bodies posted to chats.
+    fn send_files_through_stub(
+        command: Command,
+        done: &dyn Fn(&Recorded, &[Event]) -> bool,
+    ) -> (Vec<Event>, Vec<serde_json::Value>) {
+        let (base_url, requests, stop) = start_stub();
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(dir.path()).as_account();
+        let (event_tx, event_rx) = std::sync::mpsc::channel();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = std::thread::spawn(move || {
+            run(
+                BeeperConfig {
+                    base_url,
+                    token: "test".into(),
+                },
+                dirs,
+                event_tx,
+                rx,
+                Waker::default(),
+            )
+        });
+        collect_until(&event_rx, Duration::from_secs(5), &|e| {
+            matches!(e, Event::Chats(_))
+        });
+        tx.send(command).unwrap();
+        let start = Instant::now();
+        let mut events: Vec<Event> = Vec::new();
+        while start.elapsed() < Duration::from_secs(8) && !done(&requests.lock().unwrap(), &events)
+        {
+            if let Ok(event) = event_rx.recv_timeout(Duration::from_millis(50)) {
+                events.push(event);
+            }
+        }
+        events.extend(event_rx.try_iter());
+        tx.send(Command::Shutdown).unwrap();
+        worker.join().unwrap();
+        stop.store(true, Ordering::Relaxed);
+        let sends = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, path, _)| {
+                method == "POST" && path.starts_with("/v1/chats/") && path.ends_with("/messages")
+            })
+            .map(|(_, _, body)| serde_json::from_str(body).unwrap())
+            .collect();
+        (events, sends)
+    }
+
+    fn posted_messages(requests: &Recorded) -> usize {
+        requests
+            .iter()
+            .filter(|(method, path, _)| {
+                method == "POST" && path.starts_with("/v1/chats/") && path.ends_with("/messages")
+            })
+            .count()
+    }
+
+    #[test]
+    fn a_captioned_file_batch_posts_its_mentions_with_the_caption_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.txt");
+        let second = dir.path().join("second.txt");
+        std::fs::write(&first, b"one").unwrap();
+        std::fs::write(&second, b"two").unwrap();
+        let (events, sends) = send_files_through_stub(
+            Command::SendFiles {
+                chat: "chat".into(),
+                paths: vec![first, second],
+                documents: true,
+                view_once: false,
+                caption: Some("hi @3585".into()),
+                mentions: vec!["3585@s.whatsapp.net".into()],
+                quoting: None,
+            },
+            &|requests, _| posted_messages(requests) >= 2,
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::BeeperFilesUncertain { .. })),
+            "files with a mentioned caption were kept: {events:?}"
+        );
+        assert_eq!(sends.len(), 2, "{sends:?}");
+        assert_eq!(sends[0]["text"], "hi @3585");
+        assert_eq!(
+            sends[0]["mentions"],
+            serde_json::json!(["3585@s.whatsapp.net"])
+        );
+        assert!(sends[1].get("text").is_none(), "{}", sends[1]);
+        assert!(sends[1].get("mentions").is_none(), "{}", sends[1]);
+    }
+
+    #[test]
+    fn view_once_files_are_kept_with_a_plain_reason() {
+        let (events, sends) = send_files_through_stub(
+            Command::SendFiles {
+                chat: "chat".into(),
+                paths: vec![std::path::PathBuf::from("kept.jpg")],
+                documents: false,
+                view_once: true,
+                caption: Some("caption".into()),
+                mentions: vec![],
+                quoting: None,
+            },
+            &|_, events| {
+                events
+                    .iter()
+                    .any(|e| matches!(e, Event::BeeperFilesUncertain { .. }))
+            },
+        );
+        assert!(sends.is_empty(), "{sends:?}");
+        let message = events
+            .iter()
+            .find_map(|e| match e {
+                Event::BeeperFilesUncertain {
+                    message, caption, ..
+                } => {
+                    assert_eq!(caption.as_deref(), Some("caption"));
+                    Some(message.clone())
+                }
+                _ => None,
+            })
+            .expect("view-once files are kept");
+        assert_eq!(
+            message,
+            "Not sent: view-once is not available in this chat; files kept"
+        );
     }
 
     #[test]

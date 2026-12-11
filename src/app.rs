@@ -18996,6 +18996,50 @@ mod tests {
             !std::iter::from_fn(|| commands.try_recv().ok())
                 .any(|c| matches!(c, Command::BeeperMedia(_) | Command::SendImage { .. }))
         );
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.message == "Not sent: view-once is not available in this chat."),
+            "the refusal says why from the user's side"
+        );
+    }
+
+    #[test]
+    fn pending_media_carries_the_captions_selected_mention_on_the_captioned_file() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let member = "491702222222@s.whatsapp.net";
+        let mut chat = Chat::new("target".into(), "Target".into());
+        chat.backend_origin = Some("local".into());
+        chat.backend_account = Some("whatsapp".into());
+        chat.participants.push(member.into());
+        app.chats.push(chat);
+        app.open_chat = Some("target".into());
+        app.stage(Pending::Document(PathBuf::from("first.pdf")));
+        app.stage(Pending::Picture {
+            width: 1,
+            height: 1,
+            rgba: std::sync::Arc::new(vec![1, 2, 3, 255]),
+            texture: None,
+        });
+        let account = app.account().id.clone();
+        app.send_pending(
+            account,
+            "target".into(),
+            "hi @Mira".into(),
+            vec![ComposerMention::new(member.into(), "Mira".into())],
+        );
+        assert!(app.pending.is_empty(), "the files were sent, not kept");
+        let jobs: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter_map(|c| match c {
+                Command::BeeperMedia(job) => Some(job),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs[0].caption.as_deref(), Some("hi @491702222222"));
+        assert_eq!(jobs[1].caption, None);
     }
 
     #[test]
@@ -19004,7 +19048,7 @@ mod tests {
         let normalized = source.split_whitespace().collect::<Vec<_>>().join(" ");
         for literal in [
             "Destination unavailable, ambiguous or read-only; files kept.",
-            "Beeper attachments cannot carry view-once or selected mentions; files kept.",
+            "Not sent: view-once is not available in this chat.",
             "Too many pending media items; files kept.",
             "Original destination is unavailable; not retried.",
             "This media item has no confirmed message identity yet. Check its sending status.",
