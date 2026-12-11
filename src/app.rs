@@ -9263,6 +9263,24 @@ impl App {
                 .send(Command::WatchBeeperChats(members.to_vec()));
         }
     }
+    /// A linked person's other chats load with the one opened, ahead of its
+    /// read marks, instead of when the linked view first draws.
+    fn ensure_linked_members_loaded(&mut self, id: &str) {
+        let Some(chat) = self.chat(id) else {
+            return;
+        };
+        let Some(person) = crate::ui::merged::person_for_view(self, chat) else {
+            return;
+        };
+        let members = crate::ui::merged::valid_members(self, person, chat);
+        // The view shows no timeline past this many; see `ui::merged::show`.
+        if members.len() > 8 {
+            return;
+        }
+        let ids: Vec<ChatId> = members.into_iter().map(|member| member.chat).collect();
+        self.ensure_person_loaded(&ids);
+    }
+
     pub(crate) fn finish_deferred_linked_reads(&mut self, visible: &[ChatId]) {
         if !self.chat_view()
             || !self.window_focused
@@ -9795,6 +9813,7 @@ impl App {
         self.at_bottom = true;
         self.focus_composer = true;
         self.ensure_loaded(&id);
+        self.ensure_linked_members_loaded(&id);
         // Read again on every open: a pin that expired while the chat was
         // closed leaves the line under the header.
         if self
@@ -34885,6 +34904,35 @@ mod person_tests {
         let mut app = linked_unread_app();
         app.open_chat("ada-wa".into());
         assert!(!app.reading_chat_has_unread("ada-wa"));
+    }
+
+    #[test]
+    fn opening_a_linked_person_asks_for_every_members_history_before_marking_read() {
+        let mut app = linked_unread_app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.open_chat("ada-wa".into());
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        let loaded = |member: &str| {
+            sent.iter().position(|command| {
+                matches!(
+                    command,
+                    Command::LoadChat { chat, before: None }
+                        | Command::LoadRestoredChat { chat, .. }
+                        if chat == member
+                )
+            })
+        };
+        let first_mark = sent
+            .iter()
+            .position(|command| matches!(command, Command::MarkRead { .. }));
+        assert!(first_mark.is_some(), "opening marks the unread member read");
+        for member in ["ada-wa", "ada-tg"] {
+            assert!(
+                loaded(member).is_some_and(|at| Some(at) < first_mark),
+                "{member}'s history is asked for on open, before any read mark: {sent:?}"
+            );
+        }
     }
 
     #[test]
