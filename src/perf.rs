@@ -80,6 +80,9 @@ impl Stats {
         self.events_applied += applied as u64;
     }
 
+    /// Not yet recorded: the queue-wait counters come with the fix.
+    pub fn wait(&mut self, _kind: &str, _elapsed: Duration) {}
+
     pub fn handler(&mut self, kind: &str, elapsed: Duration) {
         self.handlers
             .entry(kind.to_owned())
@@ -169,6 +172,20 @@ fn stats() -> &'static Mutex<Stats> {
 fn with_stats(record: impl FnOnce(&mut Stats)) {
     if enabled() {
         record(&mut stats().lock().unwrap_or_else(|p| p.into_inner()));
+    }
+}
+
+/// Not yet recorded: the queue clock comes with the fix.
+#[derive(Debug, Default)]
+pub struct QueueClock {
+    _sent: Mutex<std::collections::VecDeque<Instant>>,
+}
+
+impl QueueClock {
+    pub fn sent_at(&self, _at: Instant) {}
+
+    pub fn started_at(&self, _at: Instant) -> Option<Duration> {
+        None
     }
 }
 
@@ -290,6 +307,49 @@ mod tests {
         assert!(
             stats.take_summary().contains("frames=0"),
             "summary must reset"
+        );
+    }
+
+    #[test]
+    fn the_summary_lists_how_long_each_command_kind_waited_in_the_queue() {
+        let mut stats = Stats::default();
+        stats.wait("LoadChat", ms(300));
+        stats.wait("LoadChat", ms(100));
+        stats.wait("MarkRead", ms(2));
+        stats.handler("LoadChat", ms(40));
+        let text = stats.take_summary();
+        assert!(
+            text.contains("solmu-perf worker-wait LoadChat n=2 slow=2 max=300ms mean=200ms"),
+            "{text}"
+        );
+        assert!(
+            text.contains("solmu-perf worker-wait MarkRead n=1 slow=0 max=2ms mean=2ms"),
+            "{text}"
+        );
+        // Handler time stays its own line: waiting is not working.
+        assert!(
+            text.contains("solmu-perf worker LoadChat n=1 slow=1 max=40ms mean=40ms"),
+            "{text}"
+        );
+        assert!(
+            !stats.take_summary().contains("worker-wait"),
+            "summary must reset"
+        );
+    }
+
+    #[test]
+    fn the_queue_clock_pairs_each_started_command_with_when_it_was_sent() {
+        let clock = QueueClock::default();
+        let sent = Instant::now();
+        clock.sent_at(sent);
+        clock.sent_at(sent + ms(50));
+        // First in, first out: the worker takes commands in the order sent.
+        assert_eq!(clock.started_at(sent + ms(200)), Some(ms(200)));
+        assert_eq!(clock.started_at(sent + ms(210)), Some(ms(160)));
+        assert_eq!(
+            clock.started_at(sent + ms(300)),
+            None,
+            "a command nobody stamped has no wait"
         );
     }
 

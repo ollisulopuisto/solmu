@@ -18464,6 +18464,119 @@ mod tests {
         );
     }
 
+    /// Synthetic chats `prefix-0..n`, each with a transcript in memory.
+    fn cached_chats(app: &mut App, prefix: &str, n: usize) -> Vec<ChatId> {
+        (0..n)
+            .map(|i| {
+                let id = format!("{prefix}-{i}");
+                app.chats
+                    .push(Chat::new(id.clone(), format!("Synthetic {i}")));
+                app.conversations.entry(id.clone()).or_default();
+                id
+            })
+            .collect()
+    }
+
+    fn cached(app: &App) -> std::collections::BTreeSet<ChatId> {
+        app.conversations.keys().cloned().collect()
+    }
+
+    #[test]
+    fn opening_chats_keeps_the_five_most_recently_opened_in_memory() {
+        let mut app = app();
+        let (backend, _commands) = Backend::recording();
+        app.backend = backend;
+        let ids = cached_chats(&mut app, "recent", 7);
+        for id in &ids {
+            app.open_chat(id.clone());
+        }
+        // Seven opened in turn: the open one and the five before it stay.
+        assert_eq!(
+            cached(&app),
+            ids[1..].iter().cloned().collect(),
+            "the chat opened longest ago is the one let go"
+        );
+        // Going back to an older chat makes it the most recent again.
+        app.open_chat(ids[2].clone());
+        app.open_chat(ids[6].clone());
+        let more = cached_chats(&mut app, "later", 3);
+        for id in &more {
+            app.open_chat(id.clone());
+        }
+        let expected: std::collections::BTreeSet<_> = [
+            ids[5].clone(),
+            ids[2].clone(),
+            ids[6].clone(),
+            more[0].clone(),
+            more[1].clone(),
+            more[2].clone(),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(cached(&app), expected, "least recently opened goes first");
+        // A long session still lets go of exactly the oldest.
+        let many = cached_chats(&mut app, "many", 20);
+        for id in &many {
+            app.open_chat(id.clone());
+        }
+        assert_eq!(cached(&app), many[14..].iter().cloned().collect());
+    }
+
+    #[test]
+    fn favourite_chats_stay_in_memory_after_many_other_chats_are_opened() {
+        let mut app = app();
+        let (backend, _commands) = Backend::recording();
+        app.backend = backend;
+        let favourites = cached_chats(&mut app, "favourite", 3);
+        for (position, id) in favourites.iter().enumerate() {
+            let chat = app.chats.iter_mut().find(|chat| &chat.id == id).unwrap();
+            chat.favorite = true;
+            chat.favorite_position = position as u32;
+        }
+        for id in &favourites {
+            app.open_chat(id.clone());
+        }
+        let others = cached_chats(&mut app, "other", 20);
+        for id in &others {
+            app.open_chat(id.clone());
+        }
+        let kept = cached(&app);
+        for id in &favourites {
+            assert!(kept.contains(id), "favourite {id} was let go: {kept:?}");
+        }
+        // Favourites do not use up the recent-chat places.
+        for id in &others[14..] {
+            assert!(kept.contains(id), "recent {id} was let go: {kept:?}");
+        }
+        assert_eq!(kept.len(), favourites.len() + 6, "{kept:?}");
+    }
+
+    #[test]
+    fn favourites_kept_in_memory_are_capped() {
+        const FAVOURITES_IN_MEMORY: usize = 10;
+        let mut app = app();
+        let (backend, _commands) = Backend::recording();
+        app.backend = backend;
+        let favourites = cached_chats(&mut app, "favourite", 25);
+        for chat in &mut app.chats {
+            chat.favorite = true;
+        }
+        for id in &favourites {
+            app.open_chat(id.clone());
+        }
+        let others = cached_chats(&mut app, "other", 10);
+        for id in &others {
+            app.open_chat(id.clone());
+        }
+        let kept = cached(&app);
+        let favourites_kept = favourites.iter().filter(|id| kept.contains(*id)).count();
+        assert_eq!(favourites_kept, FAVOURITES_IN_MEMORY, "{kept:?}");
+        // The most recently opened favourites are the ones kept.
+        for id in &favourites[favourites.len() - FAVOURITES_IN_MEMORY..] {
+            assert!(kept.contains(id), "favourite {id} was let go: {kept:?}");
+        }
+    }
+
     #[test]
     fn pending_media_sparse_echo_keeps_preview_and_caption_until_real_attachment() {
         let mut app = app();
@@ -34417,6 +34530,42 @@ mod person_tests {
             Member::of(&tg).unwrap(),
         ]));
         app
+    }
+
+    /// Opening a linked person, or reopening it from one of its member chats
+    /// (a notification, the switcher), keeps every member's transcript in
+    /// memory, not just the one the person opens through.
+    #[test]
+    fn opening_a_linked_person_keeps_all_its_member_chats_in_memory() {
+        let mut app = app();
+        let (backend, _commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        let networks = [
+            "whatsapp", "telegram", "signal", "discord", "slack", "matrix", "sms", "irc",
+        ];
+        let chats: Vec<Chat> = networks
+            .iter()
+            .enumerate()
+            .map(|(i, network)| member_chat(&format!("ada-{network}"), network, 0, i as i64))
+            .collect();
+        let ids: Vec<ChatId> = chats.iter().map(|chat| chat.id.clone()).collect();
+        app.settings.beeper.people.push(ada(chats
+            .iter()
+            .map(|chat| Member::of(chat).unwrap())
+            .collect()));
+        app.chats = chats;
+        app.open_chat(ids[0].clone());
+        // The linked view asks for every member's history.
+        app.ensure_person_loaded(&ids);
+        // A notification from another member brings the same person up.
+        app.open_chat(ids[3].clone());
+        assert_eq!(app.open_chat.as_deref(), Some(ids[0].as_str()));
+        for id in &ids {
+            assert!(
+                app.conversations.contains_key(id),
+                "member {id} of the open person was let go"
+            );
+        }
     }
 
     #[test]
