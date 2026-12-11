@@ -1859,6 +1859,8 @@ pub struct Backend {
     local_events: Option<(std::sync::mpsc::Sender<Event>, Waker)>,
     local_picture_dir: Option<PathBuf>,
     gif_search: Option<linked_media::SearchQueue>,
+    /// Stamps each command sent to the worker, for `SOLMU_PERF`.
+    queued: Option<std::sync::Arc<crate::perf::QueueClock>>,
     #[cfg(any(test, feature = "demo"))]
     demo_commands: Option<std::sync::Mutex<Vec<Command>>>,
 }
@@ -1872,9 +1874,11 @@ impl Backend {
         let local_events = Some((event_tx.clone(), waker.clone()));
         let local_picture_dir = Some(dirs.media_cache_dir());
         let gif_search = linked_media::search_queue(event_tx.clone(), waker.clone());
+        let queued = crate::perf::QueueClock::if_enabled();
+        let worker_clock = queued.clone();
         let thread = std::thread::Builder::new()
             .name("solmu-beeper-backend".to_string())
-            .spawn(move || beeper::run(cfg, dirs, event_tx, command_rx, waker))
+            .spawn(move || beeper::run_timed(cfg, dirs, event_tx, command_rx, waker, worker_clock))
             .expect("unable to start the Beeper backend thread");
         Self {
             startup: None,
@@ -1885,6 +1889,7 @@ impl Backend {
             local_events,
             local_picture_dir,
             gif_search,
+            queued,
             #[cfg(any(test, feature = "demo"))]
             demo_commands: None,
         }
@@ -1904,6 +1909,7 @@ impl Backend {
                 local_events: None,
                 local_picture_dir: None,
                 gif_search: None,
+                queued: None,
                 #[cfg(any(test, feature = "demo"))]
                 demo_commands: None,
             },
@@ -2021,6 +2027,10 @@ impl Backend {
                     .push(command);
             }
             return;
+        }
+        // Stamped first: the worker may take the command up at once.
+        if let Some(clock) = &self.queued {
+            clock.sent_at(std::time::Instant::now());
         }
         let _ = self.commands.send(command);
         // The worker idles between its timer checks. Wake it so the command
@@ -2201,6 +2211,7 @@ mod worker_wake_tests {
             local_events: None,
             local_picture_dir: None,
             gif_search: None,
+            queued: None,
             demo_commands: None,
         };
         idle_rx

@@ -67,6 +67,13 @@ pub struct Account {
     /// one and is always a member. Feeds the Cmd+K switcher; was the tab
     /// strip's order.
     pub open_tabs: Vec<ChatId>,
+    /// When each chat with a transcript in memory was last opened, counted
+    /// in opens (`opens`). The members of a linked person share the stamp
+    /// of the open that showed them. Inactive transcripts are let go in
+    /// this order, least recently opened first.
+    pub(crate) opened: HashMap<ChatId, u64>,
+    /// How many times a chat has been opened in this session.
+    pub(crate) opens: u64,
     /// The background-history state last sent to this account's worker: the
     /// switch and the chat on screen.
     pub(crate) prefetch_sent: Option<(bool, Option<ChatId>)>,
@@ -267,6 +274,8 @@ impl Account {
             pending_media: HashMap::new(),
             open_chat,
             open_tabs,
+            opened: HashMap::new(),
+            opens: 0,
             prefetch_sent: None,
             scroll_chat_into_view: None,
             chat_flash: None,

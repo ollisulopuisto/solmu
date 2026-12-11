@@ -4242,11 +4242,24 @@ fn local_sticker_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 pub fn run(
+    cfg: BeeperConfig,
+    dirs: AccountDirs,
+    events: std::sync::mpsc::Sender<Event>,
+    commands: UnboundedReceiver<Command>,
+    waker: Waker,
+) {
+    run_timed(cfg, dirs, events, commands, waker, None);
+}
+
+/// [`run`], with `queued` stamped by the sender for each command, so
+/// `SOLMU_PERF` can report how long commands waited in the queue.
+pub fn run_timed(
     mut cfg: BeeperConfig,
     dirs: AccountDirs,
     events: std::sync::mpsc::Sender<Event>,
     mut commands: UnboundedReceiver<Command>,
     waker: Waker,
+    queued: Option<std::sync::Arc<crate::perf::QueueClock>>,
 ) {
     let emit = |ev: Event| {
         let _ = events.send(ev);
@@ -4267,6 +4280,7 @@ pub fn run(
             emit(Event::Link(LinkStatus::Failed(e)));
             // Stay alive only to honour Shutdown.
             while let Some(cmd) = commands.blocking_recv() {
+                crate::perf::started(queued.as_deref(), &cmd);
                 if matches!(cmd, Command::Shutdown) {
                     return;
                 }
@@ -4706,7 +4720,11 @@ pub fn run(
                     reason: format!("Beeper accounts unavailable: {e}"),
                 }));
                 for _ in 0..25 {
-                    match commands.try_recv() {
+                    let received = commands.try_recv();
+                    if let Ok(command) = &received {
+                        crate::perf::started(queued.as_deref(), command);
+                    }
+                    match received {
                     Ok(command) if matches!(command, Command::SaveDraft { .. } | Command::WriteDraftState { .. }) => {
                         let _ = local_draft_command(command, shelves_loaded, &mut draft_store,
                             &draft_path, &api.base_url, &emit, &mut draft_warning_shown);
@@ -4851,6 +4869,7 @@ pub fn run(
                 Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
                 Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return,
             };
+            crate::perf::started(queued.as_deref(), &cmd);
             let cmd = match refuse_unsupported_payload(cmd) {
                 Ok(cmd) => cmd,
                 Err(event) => {
