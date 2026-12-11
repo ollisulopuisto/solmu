@@ -10325,6 +10325,7 @@ impl App {
         member: crate::merged::Member,
         staged: Staged,
         caption: Option<String>,
+        mentions: Vec<String>,
         quoting: Option<crate::model::ReplyTarget>,
     ) {
         use crate::pending_media::{Job, Payload, Record, State};
@@ -10408,6 +10409,7 @@ impl App {
             member: member.clone(),
             payload,
             caption,
+            mentions,
             quoting,
         };
         let message = Message {
@@ -10593,12 +10595,16 @@ impl App {
             );
             return;
         }
-        if pending_member.is_some() && (view_once || !selected.is_empty()) {
+        if pending_member.is_some() && view_once {
+            let restore_mentions = self.composer.trim().is_empty() && self.editing.is_none();
             self.restore_text(&owner, caption);
+            if restore_mentions {
+                self.composer_mentions = selected;
+            }
             self.toast_error(
                 crate::i18n::gettext(
                     self.locale,
-                    "Beeper attachments cannot carry view-once or selected mentions; files kept.",
+                    "Not sent: view-once is not available in this chat.",
                 )
                 .into_owned(),
             );
@@ -10632,7 +10638,20 @@ impl App {
             if let Some(member) = pending_member.clone()
                 && !self.attachment_kinds.contains_key(&staged.id)
             {
-                self.dispatch_pending_media(member, staged, caption.take(), quoting.take());
+                // The mentions belong to the caption's text, so they go
+                // with the file that carries it and with no other.
+                let mentions = if caption.is_some() {
+                    std::mem::take(&mut mentions)
+                } else {
+                    Vec::new()
+                };
+                self.dispatch_pending_media(
+                    member,
+                    staged,
+                    caption.take(),
+                    mentions,
+                    quoting.take(),
+                );
                 continue;
             }
             if self.attachment_kinds.contains_key(&staged.id)
@@ -18382,6 +18401,7 @@ mod tests {
                 item: Pending::File("synthetic.pdf".into()),
             },
             Some("caption".into()),
+            Vec::new(),
             None,
         );
         app.pending_media.keys().next().unwrap().clone()
@@ -18409,6 +18429,7 @@ mod tests {
                 item: Pending::File(path),
             },
             None,
+            Vec::new(),
             None,
         );
         let Content::Document { media, .. } =
@@ -19039,7 +19060,9 @@ mod tests {
             .collect();
         assert_eq!(jobs.len(), 2);
         assert_eq!(jobs[0].caption.as_deref(), Some("hi @491702222222"));
+        assert_eq!(jobs[0].mentions, vec![member.to_string()]);
         assert_eq!(jobs[1].caption, None);
+        assert!(jobs[1].mentions.is_empty());
     }
 
     #[test]

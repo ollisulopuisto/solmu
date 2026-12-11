@@ -128,6 +128,7 @@ impl Queue {
                 member: row.member.clone(),
                 payload: self.payloads[part].clone(),
                 caption: (part == 0 && !self.text.is_empty()).then(|| self.text.clone()),
+                mentions: Vec::new(),
                 quoting: None,
             });
         }

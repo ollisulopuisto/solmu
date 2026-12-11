@@ -923,8 +923,8 @@ fn refuse_unsupported_payload(command: Command) -> Result<Command, Box<Event>> {
     use super::{Refusal, Unsent};
     let (chat, quoting, unsent) = match command {
         // A pasted image takes the upload pipeline like a picked file.
-        // What that pipeline cannot carry - mentions or view-once - is
-        // refused here, exactly as picked files are. A quote rides along.
+        // What that pipeline cannot carry - view-once - is refused here,
+        // exactly as picked files are. A quote and mentions ride along.
         Command::SendImage {
             chat,
             width,
@@ -932,10 +932,9 @@ fn refuse_unsupported_payload(command: Command) -> Result<Command, Box<Event>> {
             rgba,
             view_once,
             caption,
-            mentions,
             quoting,
             ..
-        } if view_once || !mentions.is_empty() => (
+        } if view_once => (
             chat,
             quoting,
             Unsent::Image {
@@ -1248,7 +1247,12 @@ fn safe_send_error(response: reqwest::blocking::Response) -> String {
                         .filter(|s| {
                             matches!(
                                 *s,
-                                "text" | "replyToMessageID" | "attachment" | "uploadID" | "chatID"
+                                "text"
+                                    | "replyToMessageID"
+                                    | "attachment"
+                                    | "uploadID"
+                                    | "chatID"
+                                    | "mentions"
                             )
                         })
                         .collect();
@@ -2314,7 +2318,7 @@ impl Api {
         reply: Option<&str>,
         cancel: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<SendAccepted, String> {
-        self.send_attachment_tracked(chat, path, kind, caption, reply, cancel, None, None)
+        self.send_attachment_tracked(chat, path, kind, caption, reply, &[], cancel, None, None)
     }
 
     /// Uploads a file and returns the server's response.
@@ -2366,6 +2370,7 @@ impl Api {
         kind: Attachment,
         caption: Option<&str>,
         reply: Option<&str>,
+        mentions: &[String],
         cancel: Option<&std::sync::atomic::AtomicBool>,
         post_started: Option<&std::sync::atomic::AtomicBool>,
         expected: Option<&crate::merged::Member>,
@@ -2440,6 +2445,10 @@ impl Api {
         }
         if let Some(reply) = reply {
             message["replyToMessageID"] = crate::model::attachment_part(reply).0.into();
+        }
+        // Mentions name people in the caption, as they do in a text send.
+        if !mentions.is_empty() {
+            message["mentions"] = mentions.into();
         }
         if let Some(expected) = expected {
             let current = self.get_chat(chat)?;
@@ -2555,6 +2564,7 @@ impl Api {
             kind,
             job.caption.as_deref(),
             job.quoting.as_ref().map(|q| q.id.as_str()),
+            &job.mentions,
             Some(cancel),
             Some(&started),
             Some(&job.member),
@@ -4380,6 +4390,8 @@ pub fn run_timed(
         // App-created temporary file (voice recording, pasted image):
         // deleted once its message is accepted, never the user's own files.
         bool,
+        // The people the caption mentions; sent with the caption only.
+        Vec<String>,
     );
     let (upload_tx, upload_rx) = std::sync::mpsc::sync_channel::<UploadBatch>(2);
     let (accepted_tx, accepted_rx) = std::sync::mpsc::channel::<(ChatId, String)>();
@@ -4500,7 +4512,7 @@ pub fn run_timed(
     std::thread::Builder::new()
         .name("beeper-upload".into())
         .spawn(move || {
-            while let Ok((chat, paths, documents, caption, voice, quoting, temporary)) =
+            while let Ok((chat, paths, documents, caption, voice, quoting, temporary, mentions)) =
                 upload_rx.recv()
             {
                 for (index, path) in paths.iter().enumerate() {
@@ -4521,13 +4533,17 @@ pub fn run_timed(
                     } else {
                         None
                     };
-                    match upload_api.send_attachment(
+                    let first = index == 0;
+                    match upload_api.send_attachment_tracked(
                         &chat,
                         path,
                         kind,
-                        if index == 0 { caption.as_deref() } else { None },
+                        if first { caption.as_deref() } else { None },
                         reply,
+                        if first { &mentions } else { &[] },
                         Some(&upload_cancel),
+                        None,
+                        None,
                     ) {
                         Ok(accepted) => {
                             // A sent recording is no longer needed; a failed upload
@@ -5597,14 +5613,23 @@ pub fn run_timed(
                         });
                         continue;
                     }
-                    if view_once || !mentions.is_empty() {
-                        emit(Event::BeeperFilesUncertain { chat, paths, documents, caption, quoting, message: "Beeper mentions and view-once are not supported with attachments; files kept".into() });
+                    if view_once {
+                        emit(Event::BeeperFilesUncertain {
+                            chat,
+                            paths,
+                            documents,
+                            caption,
+                            quoting,
+                            message:
+                                "Not sent: view-once is not available in this chat; files kept"
+                                    .into(),
+                        });
                         continue;
                     }
-                    if let Err(error) =
-                        upload_tx.try_send((chat, paths, documents, caption, None, quoting, false))
-                    {
-                        let (chat, paths, documents, caption, _, quoting, _) = match error {
+                    if let Err(error) = upload_tx.try_send((
+                        chat, paths, documents, caption, None, quoting, false, mentions,
+                    )) {
+                        let (chat, paths, documents, caption, _, quoting, _, _) = match error {
                             std::sync::mpsc::TrySendError::Full(batch)
                             | std::sync::mpsc::TrySendError::Disconnected(batch) => batch,
                         };
@@ -5625,8 +5650,8 @@ pub fn run_timed(
                     rgba,
                     view_once,
                     caption,
+                    mentions,
                     quoting,
-                    ..
                 } => {
                     if quoting
                         .as_ref()
@@ -5648,8 +5673,9 @@ pub fn run_timed(
                     }
                     // A pasted image encodes to a temporary JPEG and takes the
                     // same upload pipeline as a picked file. The unsupported
-                    // gate has already returned mentions and view-once; a
-                    // quote rides along to the first (and only) file.
+                    // gate has already returned view-once; a quote and the
+                    // caption's mentions ride along to the first (and only)
+                    // file.
                     let encoded = encode_pasted_image(width, height, &rgba);
                     match encoded {
                         Ok(path) => {
@@ -5661,6 +5687,7 @@ pub fn run_timed(
                                 None,
                                 quoting.clone(),
                                 true,
+                                mentions,
                             )) {
                                 let batch = match error {
                                     std::sync::mpsc::TrySendError::Full(batch)
@@ -5754,7 +5781,16 @@ pub fn run_timed(
                     match file {
                         Ok(path) => {
                             let voice = Some((seconds, quoting.clone(), samples.clone()));
-                            let batch = (chat.clone(), vec![path], false, None, voice, None, true);
+                            let batch = (
+                                chat.clone(),
+                                vec![path],
+                                false,
+                                None,
+                                voice,
+                                None,
+                                true,
+                                Vec::new(),
+                            );
                             if upload_tx.try_send(batch).is_err() {
                                 emit(Event::SendRefused {
                                     chat,
@@ -7771,6 +7807,7 @@ mod tests {
                 document: false,
             },
             caption: None,
+            mentions: Vec::new(),
             quoting: None,
         }
     }

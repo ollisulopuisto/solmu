@@ -34,8 +34,9 @@ not force a scroll to the newest edge.
 
 This first version is for staged files and pasted pictures in Beeper mode. The
 existing specialized voice/GIF/sticker paths and WhatsApp backend are unchanged.
-The existing 32 MiB upload bound remains. Unsupported view-once/selected mentions
-keep attachments in the composer instead of pretending to send them.
+The existing 32 MiB upload bound remains. A caption's selected mentions go with
+the file that carries the caption, as the message's `mentions` list. Unsupported
+view-once keeps attachments in the composer instead of pretending to send them.
 
 Pending submission state is held in memory, per Solmu account. It is not a
 persistent outbox across app restarts. Do not promise restart recovery. Unknown
