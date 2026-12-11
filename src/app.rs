@@ -34641,6 +34641,35 @@ mod person_tests {
     }
 
     #[test]
+    fn opening_a_linked_person_asks_for_every_members_history_before_marking_read() {
+        let mut app = linked_unread_app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.open_chat("ada-wa".into());
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        let loaded = |member: &str| {
+            sent.iter().position(|command| {
+                matches!(
+                    command,
+                    Command::LoadChat { chat, before: None }
+                        | Command::LoadRestoredChat { chat, .. }
+                        if chat == member
+                )
+            })
+        };
+        let first_mark = sent
+            .iter()
+            .position(|command| matches!(command, Command::MarkRead { .. }));
+        assert!(first_mark.is_some(), "opening marks the unread member read");
+        for member in ["ada-wa", "ada-tg"] {
+            assert!(
+                loaded(member).is_some_and(|at| Some(at) < first_mark),
+                "{member}'s history is asked for on open, before any read mark: {sent:?}"
+            );
+        }
+    }
+
+    #[test]
     fn live_nonrepresentative_updates_clear_only_while_reading_and_focused() {
         for focused in [true, false] {
             let mut app = linked_unread_app();
