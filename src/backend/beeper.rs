@@ -27,6 +27,7 @@ use crate::model::{Chat, ChatId, ChatKind, Content, Delivery, LastMessage, Messa
 use crate::paths::AccountDirs;
 
 mod gallery;
+mod history;
 mod linked_search;
 mod send_later;
 mod shared;
@@ -4241,11 +4242,24 @@ fn local_sticker_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 pub fn run(
+    cfg: BeeperConfig,
+    dirs: AccountDirs,
+    events: std::sync::mpsc::Sender<Event>,
+    commands: UnboundedReceiver<Command>,
+    waker: Waker,
+) {
+    run_timed(cfg, dirs, events, commands, waker, None);
+}
+
+/// [`run`], with `queued` stamped by the sender for each command, so
+/// `SOLMU_PERF` can report how long commands waited in the queue.
+pub fn run_timed(
     mut cfg: BeeperConfig,
     dirs: AccountDirs,
     events: std::sync::mpsc::Sender<Event>,
     mut commands: UnboundedReceiver<Command>,
     waker: Waker,
+    queued: Option<std::sync::Arc<crate::perf::QueueClock>>,
 ) {
     let emit = |ev: Event| {
         let _ = events.send(ev);
@@ -4266,6 +4280,7 @@ pub fn run(
             emit(Event::Link(LinkStatus::Failed(e)));
             // Stay alive only to honour Shutdown.
             while let Some(cmd) = commands.blocking_recv() {
+                crate::perf::started(queued.as_deref(), &cmd);
                 if matches!(cmd, Command::Shutdown) {
                     return;
                 }
@@ -4282,6 +4297,7 @@ pub fn run(
     let gallery_tx = gallery::worker(api.clone(), events.clone(), waker.clone());
     let shared_tx = shared::worker(api.clone(), events.clone(), waker.clone());
     let scheduler = send_later::Worker::new(events.clone(), waker.clone());
+    let history = history::Pool::new(api.clone(), events.clone(), waker.clone());
 
     // Bounded single download worker: a slow image must not block typing,
     // read state, history or send confirmations on the control worker.
@@ -4704,7 +4720,11 @@ pub fn run(
                     reason: format!("Beeper accounts unavailable: {e}"),
                 }));
                 for _ in 0..25 {
-                    match commands.try_recv() {
+                    let received = commands.try_recv();
+                    if let Ok(command) = &received {
+                        crate::perf::started(queued.as_deref(), command);
+                    }
+                    match received {
                     Ok(command) if matches!(command, Command::SaveDraft { .. } | Command::WriteDraftState { .. }) => {
                         let _ = local_draft_command(command, shelves_loaded, &mut draft_store,
                             &draft_path, &api.base_url, &emit, &mut draft_warning_shown);
@@ -4786,7 +4806,6 @@ pub fn run(
 
     emit(Event::Contacts(Vec::new()));
 
-    let mut chat_cursors: HashMap<ChatId, ChatCursors> = HashMap::new();
     // Base ids of messages already shown and notified for, per chat, by
     // either live path: the push feed applies an event at once while the
     // forward poll catches up right behind it, so both record what they
@@ -4825,7 +4844,10 @@ pub fn run(
     // A viewer-album request waits for a busy gallery worker instead of failing.
     let mut gallery_backlog = GalleryBacklog::default();
 
+    // From here on, history commands skip this worker's queue (history.rs).
+    let mut commands = history.split(commands, std::thread::current());
     loop {
+        dead_chats.extend(history.take_dead());
         if let Some((chat, around, _)) = gallery_backlog.flush(&gallery_tx) {
             emit(Event::BeeperViewerMedia {
                 chat,
@@ -4847,6 +4869,7 @@ pub fn run(
                 Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
                 Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return,
             };
+            crate::perf::started(queued.as_deref(), &cmd);
             let cmd = match refuse_unsupported_payload(cmd) {
                 Ok(cmd) => cmd,
                 Err(event) => {
@@ -4855,12 +4878,6 @@ pub fn run(
                 }
             };
             let _span = crate::perf::command(&cmd);
-            let (cmd, restoration) = match cmd {
-                Command::LoadRestoredChat { chat, token } => {
-                    (Command::LoadChat { chat, before: None }, Some(token))
-                }
-                cmd => (cmd, None),
-            };
             let quick_reply = matches!(&cmd, Command::SendQuickReply { .. });
             let cmd = match cmd {
                 Command::SendQuickReply {
@@ -5003,207 +5020,14 @@ pub fn run(
                         }
                     }
                 }
-                Command::LoadChat { chat, before } => {
-                    open_chat = Some(chat.clone());
-                    let older = before.is_some();
-                    if older && chat_cursors.get(&chat).is_some_and(|c| !c.has_more_older) {
-                        emit(Event::Messages {
-                            chat,
-                            messages: Vec::new(),
-                            older: true,
-                            complete: true,
-                        });
-                        continue;
-                    }
-                    let cursor = if older {
-                        chat_cursors.get(&chat).and_then(|c| c.oldest.clone())
-                    } else {
-                        None
-                    };
-                    if older && cursor.is_none() {
-                        emit(Event::BeeperHistoryState {chat:chat.clone(),error:Some("Older history cursor unavailable; completeness is unknown. Retry history after the service recovers.".into())});
-                        emit(Event::Error(
-                            "Beeper older history cursor unavailable; completeness is unknown"
-                                .into(),
-                        ));
-                        emit(Event::Messages {
-                            chat,
-                            messages: Vec::new(),
-                            older: true,
-                            complete: false,
-                        });
-                        continue;
-                    }
-                    match api.list_messages(
-                        &chat,
-                        cursor.as_deref(),
-                        if older { Some("before") } else { None },
-                    ) {
-                        Ok(page) => {
-                            let next = history_cursor(
-                                page.oldest_cursor.as_deref(),
-                                cursor.as_deref(),
-                                page.has_more,
-                            );
-                            let error = next.as_ref().err().cloned();
-                            if older {
-                                if let Some(c) = chat_cursors.get_mut(&chat) {
-                                    if let Ok(next) = next {
-                                        c.oldest = next;
-                                    }
-                                    c.has_more_older = page.has_more;
-                                }
-                            } else {
-                                chat_cursors.insert(
-                                    chat.clone(),
-                                    ChatCursors {
-                                        oldest: next.ok().flatten(),
-                                        newest: page.newest_cursor.clone(),
-                                        has_more_older: page.has_more,
-                                    },
-                                );
-                            }
-                            if let Some(error) = &error {
-                                emit(Event::Error(error.clone()));
-                            }
-                            let successful = error.is_none();
-                            emit(Event::BeeperHistoryState {
-                                chat: chat.clone(),
-                                error,
-                            });
-                            let mut messages: Vec<Message> = page
-                                .items
-                                .iter()
-                                .filter(|m| !m.is_hidden && !m.is_deleted)
-                                .flat_map(|m| api.map_messages(m, &chat))
-                                .collect();
-                            messages.sort_by_key(|m| m.timestamp);
-                            // Opening a chat moves its forward cursor past this
-                            // page, so the poll never reports these messages as
-                            // new; the row must hear about them here.
-                            if !older && let Some(event) = api.preview_of(&chat, &page.items) {
-                                emit(event);
-                            }
-                            emit(Event::Messages {
-                                chat: chat.clone(),
-                                messages,
-                                older,
-                                complete: !page.has_more,
-                            });
-                            if let Some(token) = restoration {
-                                emit(Event::BeeperRestoredHistory {
-                                    chat,
-                                    token,
-                                    success: successful,
-                                });
-                            }
-                        }
-                        Err(e) => {
-                            if not_found(&e) {
-                                dead_chats.insert(chat.clone());
-                            }
-                            let copy = history_error_copy(&e);
-                            emit(Event::BeeperHistoryState {
-                                chat: chat.clone(),
-                                error: Some(copy.clone()),
-                            });
-                            emit(Event::Messages {
-                                chat: chat.clone(),
-                                messages: Vec::new(),
-                                older,
-                                complete: false,
-                            });
-                            if let Some(token) = restoration {
-                                emit(Event::BeeperRestoredHistory {
-                                    chat,
-                                    token,
-                                    success: false,
-                                });
-                            }
-                            emit(Event::Error(copy));
-                        }
-                    }
-                }
-                Command::LoadUntil {
-                    chat,
-                    id,
-                    before: _,
-                } => {
-                    load_until_message(&api, &mut chat_cursors, &chat, &id, &emit);
-                }
-                Command::FetchOlder { chat, explicit: _ } => {
-                    if chat_cursors.get(&chat).is_some_and(|c| !c.has_more_older) {
-                        emit(Event::OlderFetched {
-                            chat,
-                            more: false,
-                            silent: false,
-                        });
-                        continue;
-                    }
-                    let cursor = chat_cursors.get(&chat).and_then(|c| c.oldest.clone());
-                    if let Some(cursor) = cursor {
-                        match api.list_messages(&chat, Some(&cursor), Some("before")) {
-                            Ok(page) => {
-                                let next = history_cursor(
-                                    page.oldest_cursor.as_deref(),
-                                    Some(&cursor),
-                                    page.has_more,
-                                );
-                                let error = next.as_ref().err().cloned();
-                                if let Some(c) = chat_cursors.get_mut(&chat) {
-                                    if let Ok(next) = next {
-                                        c.oldest = next;
-                                    }
-                                    c.has_more_older = page.has_more;
-                                }
-                                if let Some(error) = &error {
-                                    emit(Event::Error(error.clone()));
-                                }
-                                emit(Event::BeeperHistoryState {
-                                    chat: chat.clone(),
-                                    error,
-                                });
-                                let mut messages: Vec<Message> = page
-                                    .items
-                                    .iter()
-                                    .filter(|m| !m.is_hidden && !m.is_deleted)
-                                    .flat_map(|m| api.map_messages(m, &chat))
-                                    .collect();
-                                messages.sort_by_key(|m| m.timestamp);
-                                emit(Event::Messages {
-                                    chat: chat.clone(),
-                                    messages,
-                                    older: true,
-                                    complete: !page.has_more,
-                                });
-                                emit(Event::OlderFetched {
-                                    chat,
-                                    more: page.has_more,
-                                    silent: false,
-                                });
-                            }
-                            Err(e) => {
-                                emit(Event::BeeperHistoryState {
-                                    chat: chat.clone(),
-                                    error: Some(e.clone()),
-                                });
-                                emit(Event::OlderFetched {
-                                    chat,
-                                    more: true,
-                                    silent: false,
-                                });
-                                emit(Event::Error(format!("Beeper older history failed: {e}")));
-                            }
-                        }
-                    } else {
-                        emit(Event::BeeperHistoryState { chat: chat.clone(), error: Some("Older history cursor unavailable; completeness is unknown. Retry history after the service recovers.".into()) });
-                        emit(Event::OlderFetched {
-                            chat,
-                            more: true,
-                            silent: false,
-                        });
-                    }
-                }
+                // The router already handed the page to the history threads
+                // (history.rs); here it only names the chat to poll.
+                Command::LoadChat { chat, .. } => open_chat = Some(chat),
+                // The router hands these to the history threads.
+                Command::LoadRestoredChat { .. }
+                | Command::LoadUntil { .. }
+                | Command::FetchOlder { .. }
+                | Command::ResolveQuotes { .. } => {}
                 Command::BeeperResumeForwards(marks) => {
                     for mark in crate::composed_forward::unresolved_marks(marks, &api.base_url) {
                         let key = (mark.member.chat.clone(), mark.message.clone());
@@ -5301,39 +5125,15 @@ pub fn run(
                             }
                         }
                     }
-                    // Pull the echo (and anything else new) straight away.
-                    if poll_newer(
-                        &api,
-                        &chat,
-                        &mut chat_cursors,
-                        feed_applied.entry(chat.clone()).or_default(),
-                        &emit,
-                    ) {
+                    // Pull the echo (and anything else new) straight away,
+                    // unless a page of this chat is still loading: the poll
+                    // after it brings the echo.
+                    let applied = feed_applied.entry(chat.clone()).or_default();
+                    if history.lane(&chat, |cursors| {
+                        poll_newer(&api, &chat, cursors, applied, &emit)
+                    }) == Some(true)
+                    {
                         dead_chats.insert(chat.clone());
-                    }
-                }
-                Command::ResolveQuotes { chat, refs } => {
-                    for (message_id, quoted_id) in refs {
-                        let Ok(fetched) = api.get_message(&chat, &quoted_id) else {
-                            // Deleted or unreachable quoted message: keep the
-                            // generic placeholder rather than guessing.
-                            continue;
-                        };
-                        let (body, labelled) = body_of(&fetched);
-                        let summary: String = body.chars().take(120).collect();
-                        emit(Event::QuoteResolved {
-                            chat: chat.clone(),
-                            message: message_id,
-                            quoted: crate::model::Quoted {
-                                chat: None,
-                                id: quoted_id,
-                                sender: fetched.sender_id.clone(),
-                                sender_name: readable_name(&fetched.sender_name),
-                                summary,
-                                labelled: Some(labelled),
-                                mentions: Vec::new(),
-                            },
-                        });
                     }
                 }
                 // Off this worker, so a slow scheduler never holds up a chat.
@@ -6091,16 +5891,14 @@ pub fn run(
                     // Hydrated entries update the chat now, without an HTTP
                     // round trip. When the payload is unusable (ids only, a
                     // partial or misrouted entry) this does nothing and the
-                    // ordinary poll below picks the event up instead.
+                    // ordinary poll below picks the event up instead. So does
+                    // it while a page of the chat loads (`lane` gives `None`),
+                    // so the event never lands ahead of that page.
                     let live = open_chat.as_ref() == Some(&chat) || watched_chats.contains(&chat);
-                    apply_feed_messages(
-                        &api,
-                        &chat,
-                        entries,
-                        live,
-                        feed_applied.entry(chat.clone()).or_default(),
-                        &emit,
-                    );
+                    let applied = feed_applied.entry(chat.clone()).or_default();
+                    history.lane(&chat, |_| {
+                        apply_feed_messages(&api, &chat, entries, live, applied, &emit)
+                    });
                 }
                 ws::FeedEvent::Deleted { chat, ids } => {
                     for id in ids {
@@ -6133,13 +5931,13 @@ pub fn run(
                 if dead_chats.contains(&chat) {
                     continue;
                 }
-                if poll_newer(
-                    &api,
-                    &chat,
-                    &mut chat_cursors,
-                    feed_applied.entry(chat.clone()).or_default(),
-                    &emit,
-                ) {
+                // A chat whose page is still loading is polled after it, from
+                // the cursor that page leaves.
+                let applied = feed_applied.entry(chat.clone()).or_default();
+                if history.lane(&chat, |cursors| {
+                    poll_newer(&api, &chat, cursors, applied, &emit)
+                }) == Some(true)
+                {
                     dead_chats.insert(chat);
                 }
             }
@@ -6210,24 +6008,27 @@ pub fn run(
                 targets.push(open.clone());
             }
             for chat in &targets {
-                let Ok(page) = api.list_messages(chat, None, None) else {
-                    continue;
-                };
-                let mut messages: Vec<Message> = page
-                    .items
-                    .iter()
-                    .filter(|m| !m.is_hidden && !m.is_deleted)
-                    .flat_map(|m| api.map_messages(m, chat))
-                    .collect();
-                messages.sort_by_key(|m| m.timestamp);
-                if !messages.is_empty() {
-                    emit(Event::Messages {
-                        chat: chat.clone(),
-                        messages,
-                        older: false,
-                        complete: false,
-                    });
-                }
+                // Skipped while a page of the chat loads: that page is newer.
+                history.lane(chat, |_| {
+                    let Ok(page) = api.list_messages(chat, None, None) else {
+                        return;
+                    };
+                    let mut messages: Vec<Message> = page
+                        .items
+                        .iter()
+                        .filter(|m| !m.is_hidden && !m.is_deleted)
+                        .flat_map(|m| api.map_messages(m, chat))
+                        .collect();
+                    messages.sort_by_key(|m| m.timestamp);
+                    if !messages.is_empty() {
+                        emit(Event::Messages {
+                            chat: chat.clone(),
+                            messages,
+                            older: false,
+                            complete: false,
+                        });
+                    }
+                });
             }
         }
 
@@ -12580,6 +12381,415 @@ mod tests {
             e,
             Event::ScheduleFailed(_) | Event::ScheduledListFailed { .. }
         )));
+    }
+
+    /// History requests (opening a chat, older pages, quoted originals) run
+    /// beside the control worker: a slow request there, or another chat's
+    /// page, must not hold them up.
+    mod history_lane {
+        use super::*;
+
+        const FAM: &str = "!fam:beeper.local";
+        const ALICE: &str = "!alice:beeper.local";
+
+        /// A stand-in Beeper Desktop that answers each connection on its own
+        /// thread, like the real one, and holds the requests `held` picks:
+        /// until `release`, until `barrier` held requests are waiting at
+        /// once, or for 8 s (inside the client's timeout), whichever is first.
+        struct SlowBeeper {
+            url: String,
+            requests: Arc<Mutex<Vec<(String, String)>>>,
+            release: Arc<AtomicBool>,
+            stop: Arc<AtomicBool>,
+            held_most: Arc<std::sync::atomic::AtomicUsize>,
+        }
+
+        type Held = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
+
+        fn decode(segment: &str) -> String {
+            let bytes = segment.as_bytes();
+            let mut out = Vec::new();
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'%'
+                    && i + 2 < bytes.len()
+                    && let Ok(b) = u8::from_str_radix(&segment[i + 1..i + 3], 16)
+                {
+                    out.push(b);
+                    i += 3;
+                } else {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+            String::from_utf8_lossy(&out).into_owned()
+        }
+
+        /// A page of `chat`'s history in the shape Beeper Desktop sends.
+        fn history_page(chat: &str, query: &str) -> String {
+            let item = |id: &str, at: &str| serde_json::json!({"id":id,"chatID":chat,"senderID":"@bob:beeper.local","senderName":"Bob","sortKey":id,"timestamp":at,"text":"fixture","type":"TEXT","isSender":false});
+            if query.contains("direction=after") {
+                return EMPTY_PAGE.into();
+            }
+            if query.contains("direction=before") {
+                return serde_json::json!({"items":[item("m0","2026-10-20T18:00:00.000Z")],"hasMore":false,"oldestCursor":null,"newestCursor":"c-older"}).to_string();
+            }
+            serde_json::json!({"items":[item("m1","2026-10-27T13:58:02.000Z"),item("m2","2026-10-27T13:59:44.000Z")],"hasMore":true,"oldestCursor":"c-oldest","newestCursor":"c-newest"}).to_string()
+        }
+
+        impl SlowBeeper {
+            fn start(held: Held, barrier: usize) -> Self {
+                use std::sync::atomic::AtomicUsize;
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                listener.set_nonblocking(true).unwrap();
+                let url = format!("http://{}", listener.local_addr().unwrap());
+                let requests = Arc::new(Mutex::new(Vec::new()));
+                let release = Arc::new(AtomicBool::new(false));
+                let stop = Arc::new(AtomicBool::new(false));
+                let held_now = Arc::new(AtomicUsize::new(0));
+                let held_most = Arc::new(AtomicUsize::new(0));
+                let (log, released, done, now, most) = (
+                    requests.clone(),
+                    release.clone(),
+                    stop.clone(),
+                    held_now.clone(),
+                    held_most.clone(),
+                );
+                std::thread::spawn(move || {
+                    while !done.load(Ordering::Relaxed) {
+                        let Ok((mut stream, _)) = listener.accept() else {
+                            std::thread::sleep(Duration::from_millis(5));
+                            continue;
+                        };
+                        let (log, released, now, most, held) = (
+                            log.clone(),
+                            released.clone(),
+                            now.clone(),
+                            most.clone(),
+                            held.clone(),
+                        );
+                        std::thread::spawn(move || {
+                            stream.set_nonblocking(false).unwrap();
+                            stream
+                                .set_read_timeout(Some(Duration::from_secs(2)))
+                                .unwrap();
+                            let mut request = Vec::new();
+                            let mut chunk = [0u8; 8192];
+                            let header_end = loop {
+                                match stream.read(&mut chunk) {
+                                    Ok(0) | Err(_) => return,
+                                    Ok(n) => request.extend_from_slice(&chunk[..n]),
+                                }
+                                if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n")
+                                {
+                                    break end + 4;
+                                }
+                            };
+                            let head = String::from_utf8_lossy(&request[..header_end]).to_string();
+                            let length: usize = head
+                                .lines()
+                                .find_map(|line| {
+                                    line.to_ascii_lowercase()
+                                        .strip_prefix("content-length:")
+                                        .and_then(|n| n.trim().parse().ok())
+                                })
+                                .unwrap_or(0);
+                            while request.len() < header_end + length {
+                                match stream.read(&mut chunk) {
+                                    Ok(0) | Err(_) => break,
+                                    Ok(n) => request.extend_from_slice(&chunk[..n]),
+                                }
+                            }
+                            let mut parts = head.split_whitespace();
+                            let method = parts.next().unwrap_or("").to_string();
+                            let path = decode(parts.next().unwrap_or(""));
+                            log.lock().unwrap().push((method.clone(), path.clone()));
+                            if held(&method, &path) {
+                                let count = now.fetch_add(1, Ordering::SeqCst) + 1;
+                                most.fetch_max(count, Ordering::SeqCst);
+                                let start = Instant::now();
+                                while !released.load(Ordering::Relaxed)
+                                    && now.load(Ordering::SeqCst) < barrier
+                                    && start.elapsed() < Duration::from_secs(8)
+                                {
+                                    std::thread::sleep(Duration::from_millis(5));
+                                }
+                                // Let the other held requests see the barrier
+                                // before this one leaves it.
+                                std::thread::sleep(Duration::from_millis(20));
+                                now.fetch_sub(1, Ordering::SeqCst);
+                            }
+                            let (base, query) = path.split_once('?').unwrap_or((&path, ""));
+                            let body = match (method.as_str(), base) {
+                                ("GET", "/v1/accounts") => ACCOUNTS_JSON.to_string(),
+                                ("GET", "/v1/chats") => CHATS_JSON.to_string(),
+                                ("GET", p) if p.ends_with("/messages") => {
+                                    let chat = p
+                                        .trim_start_matches("/v1/chats/")
+                                        .trim_end_matches("/messages");
+                                    history_page(chat, query)
+                                }
+                                ("GET", p) if p.contains("/messages/") => {
+                                    let (chat, id) = p
+                                        .trim_start_matches("/v1/chats/")
+                                        .split_once("/messages/")
+                                        .unwrap_or(("", ""));
+                                    serde_json::json!({"id":id,"chatID":chat,"accountID":"local-whatsapp*ba*111","senderID":"@bob:beeper.local","senderName":"Bob","timestamp":"2026-10-01T10:00:00Z","text":"quoted original","type":"TEXT","isSender":false}).to_string()
+                                }
+                                _ => "{}".to_string(),
+                            };
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                        });
+                    }
+                });
+                Self {
+                    url,
+                    requests,
+                    release,
+                    stop,
+                    held_most,
+                }
+            }
+
+            fn requests(&self) -> Vec<(String, String)> {
+                self.requests.lock().unwrap().clone()
+            }
+
+            /// Waits until a request `seen` picks has arrived.
+            fn wait_for(&self, seen: impl Fn(&str, &str) -> bool) -> bool {
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_secs(5) {
+                    if self.requests().iter().any(|(m, p)| seen(m, p)) {
+                        return true;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                false
+            }
+
+            fn release(&self) {
+                self.release.store(true, Ordering::Relaxed);
+            }
+
+            /// Starts the Beeper worker against this server and waits for
+            /// its chat list.
+            fn connect(
+                &self,
+            ) -> (
+                tokio::sync::mpsc::UnboundedSender<Command>,
+                std::sync::mpsc::Receiver<Event>,
+                std::thread::JoinHandle<()>,
+                tempfile::TempDir,
+            ) {
+                let dir = tempfile::tempdir().unwrap();
+                let dirs = AppDirs::under(dir.path()).as_account();
+                let (event_tx, event_rx) = std::sync::mpsc::channel();
+                let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                let base_url = self.url.clone();
+                let worker = std::thread::spawn(move || {
+                    run(
+                        BeeperConfig {
+                            base_url,
+                            token: "test".into(),
+                        },
+                        dirs,
+                        event_tx,
+                        rx,
+                        Waker::default(),
+                    )
+                });
+                let connected = collect_until(&event_rx, Duration::from_secs(5), &|event| {
+                    matches!(event, Event::Chats(_))
+                });
+                assert!(
+                    connected.iter().any(|e| matches!(e, Event::Chats(_))),
+                    "the stand-in Beeper connects"
+                );
+                (tx, event_rx, worker, dir)
+            }
+        }
+
+        impl Drop for SlowBeeper {
+            fn drop(&mut self) {
+                self.release.store(true, Ordering::Relaxed);
+                self.stop.store(true, Ordering::Relaxed);
+            }
+        }
+
+        fn first_page(chat: &'static str) -> impl Fn(&Event) -> bool {
+            move |event| matches!(event, Event::Messages { chat: got, older: false, .. } if got == chat)
+        }
+
+        /// A request for a page of a chat's history.
+        fn is_history(method: &str, path: &str) -> bool {
+            method == "GET" && path.split('?').next().unwrap_or("").ends_with("/messages")
+        }
+
+        fn load(chat: &str, before: Option<(i64, &str)>) -> Command {
+            Command::LoadChat {
+                chat: chat.into(),
+                before: before.map(|(at, id)| (at, id.into())),
+            }
+        }
+
+        fn shut_down(
+            tx: tokio::sync::mpsc::UnboundedSender<Command>,
+            worker: std::thread::JoinHandle<()>,
+        ) {
+            tx.send(Command::Shutdown).unwrap();
+            worker.join().unwrap();
+        }
+
+        #[test]
+        fn a_slow_read_mark_does_not_hold_up_opening_a_chat() {
+            let beeper = SlowBeeper::start(
+                Arc::new(|method, path| method == "POST" && path.ends_with("/read")),
+                usize::MAX,
+            );
+            let (tx, events, worker, _dir) = beeper.connect();
+            tx.send(Command::MarkRead {
+                chat: ALICE.into(),
+                receipts: true,
+            })
+            .unwrap();
+            assert!(
+                beeper.wait_for(|m, p| m == "POST" && p.ends_with("/read")),
+                "the read mark reached Beeper"
+            );
+            let asked = Instant::now();
+            tx.send(load(FAM, None)).unwrap();
+            let answered = collect_until(&events, Duration::from_secs(3), &first_page(FAM));
+            let waited = asked.elapsed();
+            beeper.release();
+            shut_down(tx, worker);
+            assert!(
+                answered.iter().any(first_page(FAM)),
+                "the chat must open while the read mark is still unanswered; waited {waited:?}"
+            );
+        }
+
+        #[test]
+        fn a_slow_read_mark_does_not_hold_up_quoted_originals() {
+            let beeper = SlowBeeper::start(
+                Arc::new(|method, path| method == "POST" && path.ends_with("/read")),
+                usize::MAX,
+            );
+            let (tx, events, worker, _dir) = beeper.connect();
+            tx.send(Command::MarkRead {
+                chat: ALICE.into(),
+                receipts: true,
+            })
+            .unwrap();
+            assert!(beeper.wait_for(|m, p| m == "POST" && p.ends_with("/read")));
+            tx.send(Command::ResolveQuotes {
+                chat: FAM.into(),
+                refs: vec![("m2".into(), "q1".into())],
+            })
+            .unwrap();
+            let resolved = collect_until(&events, Duration::from_secs(3), &|e| {
+                matches!(e, Event::QuoteResolved { .. })
+            });
+            beeper.release();
+            shut_down(tx, worker);
+            assert!(
+                resolved.iter().any(|e| matches!(
+                    e,
+                    Event::QuoteResolved { chat, message, quoted }
+                        if chat == FAM && message == "m2" && quoted.id == "q1"
+                )),
+                "the quoted original must arrive while the read mark is still unanswered"
+            );
+        }
+
+        #[test]
+        fn a_linked_persons_chats_load_side_by_side() {
+            // Each first page is answered only once both are waiting, so
+            // one-at-a-time loading cannot answer either within 3 s.
+            let beeper = SlowBeeper::start(Arc::new(is_history), 2);
+            let (tx, events, worker, _dir) = beeper.connect();
+            tx.send(load(FAM, None)).unwrap();
+            tx.send(load(ALICE, None)).unwrap();
+            let mut answered = collect_until(&events, Duration::from_secs(3), &first_page(FAM));
+            answered.extend(collect_until(
+                &events,
+                Duration::from_secs(3).saturating_sub(Duration::from_millis(1)),
+                &first_page(ALICE),
+            ));
+            let most = beeper.held_most.load(Ordering::SeqCst);
+            beeper.release();
+            shut_down(tx, worker);
+            assert_eq!(most, 2, "both chats' pages were asked for at once");
+            assert!(answered.iter().any(first_page(FAM)));
+            assert!(answered.iter().any(first_page(ALICE)));
+        }
+
+        #[test]
+        fn an_older_page_waits_for_the_first_and_pages_from_its_cursor() {
+            let beeper = SlowBeeper::start(
+                Arc::new(|method, path| is_history(method, path) && !path.contains("cursor=")),
+                usize::MAX,
+            );
+            let (tx, events, worker, _dir) = beeper.connect();
+            tx.send(load(FAM, None)).unwrap();
+            tx.send(load(FAM, Some((1, "m1")))).unwrap();
+            assert!(beeper.wait_for(is_history));
+            std::thread::sleep(Duration::from_millis(200));
+            beeper.release();
+            let got = collect_until(
+                &events,
+                Duration::from_secs(5),
+                &|e| matches!(e, Event::Messages { chat, older: true, .. } if chat == FAM),
+            );
+            shut_down(tx, worker);
+            let first = got.iter().position(first_page(FAM));
+            let older = got.iter().position(
+                |e| matches!(e, Event::Messages { chat, older: true, .. } if chat == FAM),
+            );
+            assert!(
+                matches!((first, older), (Some(f), Some(o)) if f < o),
+                "the first page is applied before the older one"
+            );
+            let pages: Vec<_> = beeper
+                .requests()
+                .into_iter()
+                .filter(|(m, p)| is_history(m, p) && p.contains(FAM))
+                .map(|(_, p)| p)
+                .collect();
+            assert!(
+                pages.len() >= 2
+                    && !pages[0].contains("cursor=")
+                    && pages[1].contains("cursor=c-oldest")
+                    && pages[1].contains("direction=before"),
+                "the older page starts at the first page's oldest cursor: {pages:?}"
+            );
+        }
+
+        #[test]
+        fn opening_a_chat_twice_while_its_page_is_on_the_way_asks_once() {
+            let beeper = SlowBeeper::start(Arc::new(is_history), usize::MAX);
+            let (tx, events, worker, _dir) = beeper.connect();
+            tx.send(load(FAM, None)).unwrap();
+            assert!(beeper.wait_for(is_history));
+            tx.send(load(FAM, None)).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            beeper.release();
+            let mut got = collect_until(&events, Duration::from_secs(3), &first_page(FAM));
+            got.extend(collect_until(&events, Duration::from_millis(600), &|_| {
+                false
+            }));
+            shut_down(tx, worker);
+            let asked = beeper
+                .requests()
+                .into_iter()
+                .filter(|(m, p)| is_history(m, p) && p.contains(FAM) && !p.contains("cursor="))
+                .count();
+            assert_eq!(asked, 1, "the page already on the way answers both");
+            assert!(got.iter().any(first_page(FAM)));
+        }
     }
 
     #[test]

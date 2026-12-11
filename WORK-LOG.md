@@ -40,6 +40,44 @@ Demo page `linked-edit` (DEMO.md) shows the edit state for captures
 Edit): https://claude.ai/artifact/5NiXzaFWUaQ5gYJZQJgLfg.
 No merge without owner yes.
 
+## 2026-12-11: Recently opened, linked and favourite chats stay in memory; queue-wait timing (PR #723)
+
+Owner report: opening chats, linked people especially, is slow. On main
+89d50b2 `App::open_chat` kept the open chat plus five others in `HashMap`
+order, so which five survived was effectively random, and only the linked
+person's representative chat was protected: its other members could be let
+go (and refetched) as the person opened. Fix (owner-approved scope):
+`Account::opened` stamps each open (`opens` counter); every member of a
+linked person (`read_chat_ids`) shares the stamp and counts as active, so it
+is neither let go nor cut to 200 messages while the person is open.
+`transcripts_to_keep` keeps the active chats (open chat, open person's
+members, pending media), then up to `FAVOURITES_IN_MEMORY` = 10 most recently
+opened favourites (`Chat::favorite`), then every chat from the
+`RECENT_IN_MEMORY` = 5 most recent opens (a person's open counts once). A
+favourite past the cap competes for the recent places; a never-opened
+transcript goes first. The chat restored at start (shown without
+`open_chat`) is stamped as opened before the next one, so it is not let go
+first (found by `private_reply_refusals_do_not_recreate_deleted_destination_drafts`;
+guard test `the_chat_restored_at_start_stays_in_memory_after_the_next_open`). Memory: inactive transcripts stay cut to 200 messages;
+`Message` is 576 bytes inline plus text and layout rows, so the favourite cap
+bounds the extra at about 2,000 messages, a few MB at worst. Offline demo
+exemption unchanged. Perf: `perf::QueueClock` (made only with SOLMU_PERF) is
+stamped by `Backend::send` and taken by the Beeper worker at each of its
+three receive points (`beeper::run_timed`; `run` keeps its signature for
+tests), reported as `solmu-perf worker-wait <kind>`; documented in
+`src/perf.rs` and `docs/performance-diagnostics.md`. Worker threading and
+disk caching untouched (separate PRs). No new files, so no module-map change.
+Tests first (d61f549): app::tests `opening_chats_keeps_the_five_most_recently_opened_in_memory`,
+`favourite_chats_stay_in_memory_after_many_other_chats_are_opened`,
+`favourites_kept_in_memory_are_capped`, person_tests
+`opening_a_linked_person_keeps_all_its_member_chats_in_memory`, perf
+`the_summary_lists_how_long_each_command_kind_waited_in_the_queue`,
+`the_queue_clock_pairs_each_started_command_with_when_it_was_sent`
+(signature-only stubs in that commit); CI red on d61f549 in "Portable
+adapter and packaging" (job 149903108626) on the two perf assertions, which
+gates the native jobs, so the app tests' red was shown locally (all four
+failed on their assertions). Not visual. No merge without owner yes.
+
 ## 2026-12-10: Send Later calls no longer hold up opening a chat (PR #722, after #703)
 
 Owner report (manual.119, main a780069): switching to a chat takes several
@@ -3671,3 +3709,9 @@ Owner-approved, following the AGENTS.md UI rules. The linked-chat header's subti
 Fix: `populate` counts back from `sample_now()`. That is now, or the last second before local midnight during a day's first 30 minutes (`SAMPLE_SPAN`: the first chat's rows reach 24 minutes back). No row is in the future. Test first: `demo::tests::the_first_chats_rows_share_one_day_just_after_midnight` fixes the clock at 2026-12-08T00:00:30Z with `util::fixed_clock`, so it is red at any time of day without the fix (red on CI: job 147122703047, test (ubuntu-latest), test-only commit afcb8e9, only that test failed, on its own assertion). The earlier local idea of pinning test threads to midday was dropped: the explicit-midnight test cannot prove it.
 AGENTS.md: the failure note now gives this cause; the cause of `linked_messages_style_uses_one_clock_per_run` is still unknown.
 Open, not fixed here: `the_send_caret_menu_sends_now_and_saves_a_draft` failed once locally at `--test-threads=4`, during the day. Lead: the `SHOT_*` statics in `src/demo.rs` are process-wide, set by `apply_flags` and never reset. Other fixtures that use `crate::util::now()` directly (for example `mentions_sample` at `now - 60`) can still straddle midnight.
+
+## 2026-12-11 Chat history loads beside the Beeper control worker (#725)
+Owner report: opening chats, linked chats most of all, was slow. Every Beeper request ran one at a time on the control worker, so a chat's first page waited behind read marks, quoted-original lookups, sends and the timed polls (messages 3 s, inventory 15 s, receipts 30 s), each at least one round trip through the owner's SSH tunnel; a linked person's other chats were asked for only when the linked view drew, after the read marks, and then loaded one after another.
+Now (`src/backend/beeper/history.rs`, owner-approved): once connected, a router thread (`Pool::split`) takes `LoadChat`, `LoadRestoredChat`, `LoadUntil`, `FetchOlder` and `ResolveQuotes` off the app's command queue before the control worker reads it, and four history threads run them with the same Events and waker. The control worker still receives every `LoadChat` (a restored chat's as a plain `LoadChat`), and only sets `open_chat` from it, so polling follows the opened chat as before. Ordering: one chat's requests run one at a time in the order asked (a "lane" per chat), so an older page starts from the cursor the first page left and is applied after it; different chats run side by side; quoted originals have no lane and run after pages. The chat cursors moved into the pool's state; whoever holds a chat's lane owns its entry. The control worker takes the lane (`Pool::lane`) for the message poll, the send echo, push-feed events and the receipt refresh, and skips the chat while a history request for it is queued or running: no live message lands ahead of the first page, and the poll resumes from the cursor that page leaves. A `LoadChat` for a page already queued or running is not asked again (a queued one takes over restore tokens; a running one answers a plain repeat). 404 chats reach `dead_chats` through `Pool::take_dead`. App: `open_chat` of a linked person asks for every valid member's history (`ensure_linked_members_loaded` → `ensure_person_loaded`) right after the opened chat and before the read marks. The retain block in `open_chat` is untouched.
+Why 4 threads: a linked person usually has two to four chats, so they load in one round trip; more would add load on Beeper Desktop and its tunnel. The gallery, shared-media, linked-search and scheduler workers keep their own threads.
+Tests first (`backend::beeper::tests::history_lane`, stand-in Beeper Desktop with a thread per connection that holds chosen requests; red on the test-only commit 76f9a95): a held read mark does not delay a first page or a quoted original; two chats' first pages are asked for at once; a repeated `LoadChat` while its page is on the way asks once; guard (green before and after): an older page waits for the first page and pages from its oldest cursor. App: `opening_a_linked_person_asks_for_every_members_history_before_marking_read`. Not verified: a real Beeper Desktop through a tunnel; timing gains are not measured. Behaviour change to know: while a chat's page loads, its push events and the send echo wait for the next poll (up to 3 s after the page).

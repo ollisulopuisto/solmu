@@ -9267,6 +9267,24 @@ impl App {
                 .send(Command::WatchBeeperChats(members.to_vec()));
         }
     }
+    /// A linked person's other chats load with the one opened, ahead of its
+    /// read marks, instead of when the linked view first draws.
+    fn ensure_linked_members_loaded(&mut self, id: &str) {
+        let Some(chat) = self.chat(id) else {
+            return;
+        };
+        let Some(person) = crate::ui::merged::person_for_view(self, chat) else {
+            return;
+        };
+        let members = crate::ui::merged::valid_members(self, person, chat);
+        // The view shows no timeline past this many; see `ui::merged::show`.
+        if members.len() > 8 {
+            return;
+        }
+        let ids: Vec<ChatId> = members.into_iter().map(|member| member.chat).collect();
+        self.ensure_person_loaded(&ids);
+    }
+
     pub(crate) fn finish_deferred_linked_reads(&mut self, visible: &[ChatId]) {
         if !self.chat_view()
             || !self.window_focused
@@ -9603,6 +9621,7 @@ impl App {
     /// Opens an eligible chat, parking the previous draft and restoring this chat's composer.
     fn open_chat(&mut self, id: ChatId) {
         self.pending_edit = None;
+        let shown = self.open_chat.clone();
         if self.chat(&id).is_some_and(|chat| chat.locked) && !self.locked_folder_open() {
             return;
         }
@@ -9719,23 +9738,52 @@ impl App {
             }
             // Keep inactive transcript caches small. A revisited conversation
             // fetches its page again from Beeper; no remote history is deleted.
-            // Only the open chat is active; a recent chat refetches on return.
-            let unresolved: std::collections::HashSet<_> = self
+            // The open chat is active, and so is every member of a linked
+            // person it opens: the linked view shows them all at once.
+            // A chat shown without being opened here, as the one restored at
+            // start, was still opened before this one.
+            if let Some(shown) = shown.filter(|shown| !self.opened.contains_key(shown)) {
+                self.opens += 1;
+                let stamp = self.opens;
+                for member in self.read_chat_ids(&shown) {
+                    self.opened.insert(member, stamp);
+                }
+            }
+            let members = self.read_chat_ids(&id);
+            self.opens += 1;
+            let stamp = self.opens;
+            for member in &members {
+                self.opened.insert(member.clone(), stamp);
+            }
+            let mut active: std::collections::HashSet<ChatId> = self
                 .pending_media
                 .values()
                 .map(|record| record.job.member.chat.clone())
                 .collect();
-            let mut kept = 0usize;
-            self.conversations.retain(|chat, _| {
-                if chat == &id || unresolved.contains(chat) {
-                    true
-                } else {
-                    kept += 1;
-                    kept <= 5
-                }
-            });
+            active.insert(id.clone());
+            active.extend(members);
+            let favourites: std::collections::HashSet<&str> = self
+                .chats
+                .iter()
+                .filter(|chat| chat.favorite)
+                .map(|chat| chat.id.as_str())
+                .collect();
+            let keep = transcripts_to_keep(
+                self.conversations.keys(),
+                &active,
+                |chat| favourites.contains(chat),
+                &self.opened,
+            );
+            let account = &mut self.accounts[self.active];
+            account.conversations.retain(|chat, _| keep.contains(chat));
+            // A stamp outlives its transcript only for an open member whose
+            // history the linked view has yet to ask for.
+            let conversations = &account.conversations;
+            account
+                .opened
+                .retain(|chat, _| conversations.contains_key(chat) || active.contains(chat));
             for (chat, conversation) in self.conversations.iter_mut() {
-                if chat != &id && !unresolved.contains(chat) && conversation.messages.len() > 200 {
+                if !active.contains(chat) && conversation.messages.len() > 200 {
                     let remove = conversation.messages.len() - 200;
                     for trimmed in conversation.messages.drain(..remove) {
                         conversation.width_book.invalidate(&trimmed.id);
@@ -9769,6 +9817,7 @@ impl App {
         self.at_bottom = true;
         self.focus_composer = true;
         self.ensure_loaded(&id);
+        self.ensure_linked_members_loaded(&id);
         // Read again on every open: a pin that expired while the chat was
         // closed leaves the line under the header.
         if self
@@ -17395,6 +17444,63 @@ fn notification_eligible(chat: &Chat, now: i64, message_at: i64) -> bool {
     now - message_at <= 60
 }
 
+/// How many recent opens keep their transcripts in memory beside the open
+/// chat. A linked person's open counts once, for all its member chats.
+const RECENT_IN_MEMORY: usize = 5;
+
+/// How many favourite chats keep their transcripts in memory, beside the
+/// recent ones. Inactive transcripts are cut to their newest 200 messages,
+/// so ten favourites hold at most 2,000 more messages.
+const FAVOURITES_IN_MEMORY: usize = 10;
+
+/// The cached transcripts that stay in memory when a chat opens. `active`
+/// (the open chat, every member of a linked person it opens, chats with
+/// media still sending) always stays. Of the rest, the most recently opened
+/// favourites stay up to `FAVOURITES_IN_MEMORY`; then every chat opened in
+/// one of the `RECENT_IN_MEMORY` most recent opens. A favourite past its cap
+/// competes for the recent places; a chat never opened is let go first.
+fn transcripts_to_keep<'a>(
+    cached: impl Iterator<Item = &'a ChatId>,
+    active: &std::collections::HashSet<ChatId>,
+    favourite: impl Fn(&str) -> bool,
+    opened: &HashMap<ChatId, u64>,
+) -> std::collections::HashSet<ChatId> {
+    let mut keep = std::collections::HashSet::new();
+    let mut rest: Vec<(u64, &ChatId)> = Vec::new();
+    for chat in cached {
+        if active.contains(chat) {
+            keep.insert(chat.clone());
+        } else if let Some(&stamp) = opened.get(chat) {
+            rest.push((stamp, chat));
+        }
+    }
+    // Newest first; the id only makes equal stamps deterministic.
+    rest.sort_unstable_by(|a, b| b.cmp(a));
+    let mut favourites = 0;
+    rest.retain(|(_, chat)| {
+        if favourites < FAVOURITES_IN_MEMORY && favourite(chat) {
+            favourites += 1;
+            keep.insert((*chat).clone());
+            false
+        } else {
+            true
+        }
+    });
+    let mut opens = 0;
+    let mut last = None;
+    for (stamp, chat) in rest {
+        if last != Some(stamp) {
+            opens += 1;
+            last = Some(stamp);
+        }
+        if opens > RECENT_IN_MEMORY {
+            break;
+        }
+        keep.insert(chat.clone());
+    }
+    keep
+}
+
 #[cfg(test)]
 mod chat_names_tests;
 
@@ -18522,6 +18628,130 @@ mod tests {
                 .status,
             Delivery::Failed
         );
+    }
+
+    /// Synthetic chats `prefix-0..n`, each with a transcript in memory.
+    fn cached_chats(app: &mut App, prefix: &str, n: usize) -> Vec<ChatId> {
+        (0..n)
+            .map(|i| {
+                let id = format!("{prefix}-{i}");
+                app.chats
+                    .push(Chat::new(id.clone(), format!("Synthetic {i}")));
+                app.conversations.entry(id.clone()).or_default();
+                id
+            })
+            .collect()
+    }
+
+    fn cached(app: &App) -> std::collections::BTreeSet<ChatId> {
+        app.conversations.keys().cloned().collect()
+    }
+
+    #[test]
+    fn opening_chats_keeps_the_five_most_recently_opened_in_memory() {
+        let mut app = app();
+        let (backend, _commands) = Backend::recording();
+        app.backend = backend;
+        let ids = cached_chats(&mut app, "recent", 7);
+        for id in &ids {
+            app.open_chat(id.clone());
+        }
+        // Seven opened in turn: the open one and the five before it stay.
+        assert_eq!(
+            cached(&app),
+            ids[1..].iter().cloned().collect(),
+            "the chat opened longest ago is the one let go"
+        );
+        // Going back to an older chat makes it the most recent again.
+        app.open_chat(ids[2].clone());
+        app.open_chat(ids[6].clone());
+        let more = cached_chats(&mut app, "later", 3);
+        for id in &more {
+            app.open_chat(id.clone());
+        }
+        let expected: std::collections::BTreeSet<_> = [
+            ids[5].clone(),
+            ids[2].clone(),
+            ids[6].clone(),
+            more[0].clone(),
+            more[1].clone(),
+            more[2].clone(),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(cached(&app), expected, "least recently opened goes first");
+        // A long session still lets go of exactly the oldest.
+        let many = cached_chats(&mut app, "many", 20);
+        for id in &many {
+            app.open_chat(id.clone());
+        }
+        assert_eq!(cached(&app), many[14..].iter().cloned().collect());
+    }
+
+    #[test]
+    fn the_chat_restored_at_start_stays_in_memory_after_the_next_open() {
+        let mut app = app();
+        let (backend, _commands) = Backend::recording();
+        app.backend = backend;
+        let ids = cached_chats(&mut app, "restored", 2);
+        // Restored from settings: shown without going through `open_chat`.
+        app.open_chat = Some(ids[0].clone());
+        app.open_chat(ids[1].clone());
+        assert_eq!(cached(&app), ids.iter().cloned().collect());
+    }
+
+    #[test]
+    fn favourite_chats_stay_in_memory_after_many_other_chats_are_opened() {
+        let mut app = app();
+        let (backend, _commands) = Backend::recording();
+        app.backend = backend;
+        let favourites = cached_chats(&mut app, "favourite", 3);
+        for (position, id) in favourites.iter().enumerate() {
+            let chat = app.chats.iter_mut().find(|chat| &chat.id == id).unwrap();
+            chat.favorite = true;
+            chat.favorite_position = position as u32;
+        }
+        for id in &favourites {
+            app.open_chat(id.clone());
+        }
+        let others = cached_chats(&mut app, "other", 20);
+        for id in &others {
+            app.open_chat(id.clone());
+        }
+        let kept = cached(&app);
+        for id in &favourites {
+            assert!(kept.contains(id), "favourite {id} was let go: {kept:?}");
+        }
+        // Favourites do not use up the recent-chat places.
+        for id in &others[14..] {
+            assert!(kept.contains(id), "recent {id} was let go: {kept:?}");
+        }
+        assert_eq!(kept.len(), favourites.len() + 6, "{kept:?}");
+    }
+
+    #[test]
+    fn favourites_kept_in_memory_are_capped() {
+        let mut app = app();
+        let (backend, _commands) = Backend::recording();
+        app.backend = backend;
+        let favourites = cached_chats(&mut app, "favourite", 25);
+        for chat in &mut app.chats {
+            chat.favorite = true;
+        }
+        for id in &favourites {
+            app.open_chat(id.clone());
+        }
+        let others = cached_chats(&mut app, "other", 10);
+        for id in &others {
+            app.open_chat(id.clone());
+        }
+        let kept = cached(&app);
+        let favourites_kept = favourites.iter().filter(|id| kept.contains(*id)).count();
+        assert_eq!(favourites_kept, FAVOURITES_IN_MEMORY, "{kept:?}");
+        // The most recently opened favourites are the ones kept.
+        for id in &favourites[favourites.len() - FAVOURITES_IN_MEMORY..] {
+            assert!(kept.contains(id), "favourite {id} was let go: {kept:?}");
+        }
     }
 
     #[test]
@@ -34479,6 +34709,42 @@ mod person_tests {
         app
     }
 
+    /// Opening a linked person, or reopening it from one of its member chats
+    /// (a notification, the switcher), keeps every member's transcript in
+    /// memory, not just the one the person opens through.
+    #[test]
+    fn opening_a_linked_person_keeps_all_its_member_chats_in_memory() {
+        let mut app = app();
+        let (backend, _commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        let networks = [
+            "whatsapp", "telegram", "signal", "discord", "slack", "matrix", "sms", "irc",
+        ];
+        let chats: Vec<Chat> = networks
+            .iter()
+            .enumerate()
+            .map(|(i, network)| member_chat(&format!("ada-{network}"), network, 0, i as i64))
+            .collect();
+        let ids: Vec<ChatId> = chats.iter().map(|chat| chat.id.clone()).collect();
+        app.settings.beeper.people.push(ada(chats
+            .iter()
+            .map(|chat| Member::of(chat).unwrap())
+            .collect()));
+        app.chats = chats;
+        app.open_chat(ids[0].clone());
+        // The linked view asks for every member's history.
+        app.ensure_person_loaded(&ids);
+        // A notification from another member brings the same person up.
+        app.open_chat(ids[3].clone());
+        assert_eq!(app.open_chat.as_deref(), Some(ids[0].as_str()));
+        for id in &ids {
+            assert!(
+                app.conversations.contains_key(id),
+                "member {id} of the open person was let go"
+            );
+        }
+    }
+
     #[test]
     fn linked_avatar_follows_primary_falls_back_and_recovers_without_cache_poisoning() {
         let mut app = linked_unread_app();
@@ -34698,6 +34964,35 @@ mod person_tests {
         let mut app = linked_unread_app();
         app.open_chat("ada-wa".into());
         assert!(!app.reading_chat_has_unread("ada-wa"));
+    }
+
+    #[test]
+    fn opening_a_linked_person_asks_for_every_members_history_before_marking_read() {
+        let mut app = linked_unread_app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.open_chat("ada-wa".into());
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        let loaded = |member: &str| {
+            sent.iter().position(|command| {
+                matches!(
+                    command,
+                    Command::LoadChat { chat, before: None }
+                        | Command::LoadRestoredChat { chat, .. }
+                        if chat == member
+                )
+            })
+        };
+        let first_mark = sent
+            .iter()
+            .position(|command| matches!(command, Command::MarkRead { .. }));
+        assert!(first_mark.is_some(), "opening marks the unread member read");
+        for member in ["ada-wa", "ada-tg"] {
+            assert!(
+                loaded(member).is_some_and(|at| Some(at) < first_mark),
+                "{member}'s history is asked for on open, before any read mark: {sent:?}"
+            );
+        }
     }
 
     #[test]
