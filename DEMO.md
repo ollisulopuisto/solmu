@@ -102,7 +102,9 @@ group being named, and `new-group-creating` it on its way; `group-info`,
 `group-info-rename`, `group-info-saving`, and `group-info-locked` a group's
 editable info; `meta-ai` a Meta AI reply with code and a table;
 `run-reply-other` and `run-reply-own` three of your messages in a run with
-a reply to the middle one, from the other person or from you.
+a reply to the middle one, from the other person or from you;
+`bubble-joints` where the bubbles of a run meet: an incoming and an own run
+of differing widths, each with a reaction chip part way through.
 The editable group includes a multiline description; the locked group has none.
 For deterministic theme screenshots, `--demo-page settings,omarchy` and
 `--demo-page settings,omarchy-light` preview following dark and light Omarchy
