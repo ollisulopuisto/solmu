@@ -4,13 +4,20 @@ use crate::{
     merged::{Member, Person},
     model::{Action, Chat, ChatKind},
 };
-/// These actions need a source-specific conversation state. Translation only
-/// carries explicit text into a review form and has no source routing to guess.
-fn requires_source_conversation(action: &Action) -> bool {
+/// A selection holds the messages of one chat, so selecting messages stays
+/// in single chats. Every other row action names its message's own chat.
+fn selects_messages(action: &Action) -> bool {
     matches!(
         action,
-        Action::Edit(_) | Action::SelectMessage(_) | Action::SweepMessages { .. }
+        Action::SelectMessage(_) | Action::SweepMessages { .. }
     )
+}
+
+/// What a linked row could not do, said once after the rows are drawn.
+#[derive(Clone, Copy)]
+enum Refused {
+    Selecting,
+    ComposerBusy,
 }
 
 #[derive(Clone, Default)]
@@ -57,6 +64,9 @@ struct State {
     search: String,
     source_filter: Option<Member>,
     search_open: bool,
+    /// The destination and whether it was chosen, from before an edit
+    /// moved the composer to the edited message's chat.
+    before_edit: Option<(Option<Member>, bool)>,
 }
 /// Cancel the displayed person's cached reply at the deferred action boundary.
 /// Clearing only App::reply_to lets the next linked frame restore the quote.
@@ -379,6 +389,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
     {
         state.reply = None;
         reply_cleared = true;
+    }
+    // An edit is saved in its message's own chat: while it lasts the
+    // composer writes there, and afterwards what was chosen before returns.
+    let edited = app
+        .edit_chat()
+        .and_then(|chat| valid.iter().find(|member| member.chat == chat))
+        .cloned();
+    if let Some(member) = edited {
+        if state.before_edit.is_none() {
+            state.before_edit = Some((state.destination.clone(), state.explicit));
+        }
+        state.reply = None;
+        state.destination = Some(member);
+        state.explicit = true;
+    } else if let Some((destination, explicit)) = state.before_edit.take() {
+        // A reply's own route ended with the reply, as in a single chat.
+        state.destination = destination.filter(|member| explicit && valid.contains(member));
+        state.explicit = explicit && state.destination.is_some();
     }
     let mut routing_error = reply_cleared.then_some(
         "The chat you were replying in is no longer linked, so that reply was cleared. Pick a destination or reply again.",
@@ -960,7 +988,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
         selected_reply = Some((member.clone(), message.id.clone()));
     }
     let mut actions = Vec::new();
-    let mut refused_action = false;
+    let mut refused: Option<Refused> = None;
     let redo = ui.ctx().current_pass_index() > 0;
     let rows_key = key.with(("row-heights", &thread_root));
     let mut cache = ui
@@ -1309,6 +1337,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                                     Action::Reply(id) => {
                                         selected_reply = Some((member.clone(), id));
                                     }
+                                    Action::Edit(id) => actions.push(Action::EditIn {
+                                        chat: member.chat.clone(),
+                                        id,
+                                    }),
                                     Action::PrefillComposer { text, mentions, .. } => {
                                         if app.composer.trim().is_empty()
                                             && app.reply_to.is_none()
@@ -1324,11 +1356,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                                                 mentions,
                                             });
                                         } else {
-                                            refused_action = true;
+                                            refused = Some(Refused::ComposerBusy);
                                         }
                                     }
-                                    action if requires_source_conversation(&action) => {
-                                        refused_action = true;
+                                    action if selects_messages(&action) => {
+                                        refused = Some(Refused::Selecting);
                                     }
                                     other => actions.push(other),
                                 }
@@ -1409,10 +1441,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
     if let Some((member, id)) = selected_reply {
         apply_selected_reply(app, &mut state, member, id);
     }
-    if refused_action {
-        app.toast(
-            "Open this source chat separately for that action; linked routing was not guessed",
-        );
+    match refused {
+        Some(Refused::Selecting) => app.toast(crate::i18n::gettext(
+            app.locale,
+            "You can't select several messages in a linked chat. Use each message's own menu.",
+        )),
+        // The same words as a single chat's refusal.
+        Some(Refused::ComposerBusy) => app.toast(crate::i18n::gettext(
+            app.locale,
+            "Keep or clear your current draft before restoring this text.",
+        )),
+        None => {}
     }
     app.finish_deferred_linked_reads(&displayed_sources.into_iter().collect::<Vec<_>>());
     app.actions.extend(actions);
@@ -1455,6 +1494,37 @@ pub(crate) fn reply_to_hover_target(
     apply_selected_reply(app, &mut state, member, id.to_owned());
     ctx.data_mut(|d| d.insert_temp(key, state));
     true
+}
+
+/// The newest own message in the open linked chat that can still be edited,
+/// with its chat, for Arrow Up and Ctrl+E. `None` outside a linked view.
+pub(crate) fn latest_own_editable(app: &App) -> Option<(String, String)> {
+    let chat = app.current_chat()?;
+    let person = person_for_view(app, chat)?;
+    let valid = valid_members(app, person, chat);
+    if valid.len() < 2 {
+        return None;
+    }
+    valid
+        .iter()
+        .filter_map(|member| {
+            let chat = app.chat(&member.chat)?;
+            let conversation = app.conversations.get(&member.chat)?;
+            let hidden = crate::hidden_messages::ids_in(
+                &app.settings.beeper.hidden_messages,
+                &app.later_key(chat),
+            );
+            conversation
+                .messages
+                .iter()
+                .rev()
+                .find(|message| {
+                    !hidden.contains(message.id.as_str()) && app.can_edit(chat, message)
+                })
+                .map(|message| (message.timestamp, &member.chat, &message.id))
+        })
+        .max_by_key(|(timestamp, ..)| *timestamp)
+        .map(|(_, chat, id)| (chat.clone(), id.clone()))
 }
 
 /// Starts the reply a bubble's arrow, a double-click or "Reply to latest match"
@@ -2384,7 +2454,7 @@ mod tests {
         app.backend = backend;
         let text = "Vain tämä viesti, ei koko keskustelua.";
         let action = Action::TranslateLocally(text.into());
-        assert!(!requires_source_conversation(&action));
+        assert!(!selects_messages(&action));
         app.apply(action, &ctx);
         assert_eq!(app.local_ai.input, text);
         assert!(!app.local_ai.busy());
@@ -2397,10 +2467,8 @@ mod tests {
             inbox.try_recv().is_err(),
             "staging must not contact a bridge"
         );
-        assert!(requires_source_conversation(&Action::Edit("id".into())));
-        assert!(requires_source_conversation(&Action::SelectMessage(
-            "id".into()
-        )));
+        assert!(!selects_messages(&Action::Edit("id".into())));
+        assert!(selects_messages(&Action::SelectMessage("id".into())));
     }
 
     fn same_name_pair() -> Vec<Chat> {

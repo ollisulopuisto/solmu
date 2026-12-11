@@ -10732,7 +10732,7 @@ pub(crate) fn linked_bubble(
         editing: app
             .editing
             .as_deref()
-            .filter(|_| app.open_chat.as_deref() == Some(chat.id.as_str())),
+            .filter(|_| app.edit_chat().or(app.open_chat.as_deref()) == Some(chat.id.as_str())),
         replying: replying_in(app, &chat.id),
         edit_preview: app.editing.as_ref().map(|_| app.composer.as_str()),
         sender_hue: None,

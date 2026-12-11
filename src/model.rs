@@ -3219,6 +3219,12 @@ pub enum Action {
     CancelSelection,
     /// Loads an outgoing message into the composer for editing.
     Edit(String),
+    /// Loads an outgoing message of the open chat, or of a chat linked with
+    /// it, into the composer for editing in that chat.
+    EditIn {
+        chat: ChatId,
+        id: String,
+    },
     PreparedEdit {
         chat: ChatId,
         id: String,
