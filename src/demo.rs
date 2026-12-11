@@ -5607,6 +5607,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.chats.push(third);
             }
             "linked" => linked_sample(app),
+            // Editing the linked person's newest own message, on Signal.
+            "linked-edit" => {
+                linked_sample(app);
+                app.demo_edit("393331234567@signal", "sg-6");
+            }
             // Capture the linked timeline while an older-history request runs.
             "linked-loading" => {
                 linked_sample(app);
@@ -23924,6 +23929,17 @@ mod tests {
                 .any(|command| matches!(command, crate::backend::Command::EditText { .. })),
             "nothing is edited after Cancel: {sent:?}"
         );
+    }
+
+    /// The `linked-edit` capture page edits the Signal message through the
+    /// app's own edit record, so the linked composer writes to Signal.
+    #[test]
+    fn the_linked_edit_page_edits_the_signal_message_in_its_chat() {
+        let mut app = app();
+        apply_flags(&mut app, Some("linked-edit"));
+        assert_eq!(app.editing.as_deref(), Some(LINKED_OWN_NEWEST));
+        assert_eq!(app.edit_chat(), Some(LINKED_SIGNAL));
+        assert_eq!(app.composer, "great");
     }
 
     /// Selecting messages still works one chat at a time. In a linked chat

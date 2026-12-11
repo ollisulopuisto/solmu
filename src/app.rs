@@ -10029,6 +10029,24 @@ impl App {
         }
     }
 
+    /// Demo captures: the state an answered edit request leaves, without a
+    /// backend to answer it.
+    #[cfg(any(test, feature = "demo"))]
+    pub(crate) fn demo_edit(&mut self, chat: &str, id: &str) {
+        let Some(Content::Text { text, .. }) = self
+            .conversations
+            .get(chat)
+            .and_then(|conversation| conversation.message(id))
+            .map(|message| message.content.clone())
+        else {
+            return;
+        };
+        self.edit_target = Some((chat.to_owned(), id.to_owned()));
+        self.editing = Some(id.to_owned());
+        self.composer = text;
+        self.focus_composer = true;
+    }
+
     fn start_edit(&mut self, chat: ChatId, id: String, text: String, ctx: &egui::Context) {
         self.pending_edit = None;
         self.edit_target = Some((chat, id.clone()));

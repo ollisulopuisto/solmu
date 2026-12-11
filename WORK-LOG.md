@@ -33,6 +33,11 @@ assertions. Seen locally, unrelated and not fixed:
 `linked_read::tests::every_operation_is_defined_for_every_state` fails
 about half the time when its module's three tests run in parallel (it
 asserts a token is not 17 while the shared `NEXT` counter can reach 17).
+Demo page `linked-edit` (DEMO.md) shows the edit state for captures
+(`App::demo_edit`; the offline demo answers no `PrepareEdit`), tested by
+`the_linked_edit_page_edits_the_signal_message_in_its_chat`. Captures
+(Linux Xvfb, 2x, demo content; before = main with xdotool right click,
+Edit): https://claude.ai/artifact/5NiXzaFWUaQ5gYJZQJgLfg.
 No merge without owner yes.
 
 ## 2026-12-10: Send Later calls no longer hold up opening a chat (PR #722, after #703)
