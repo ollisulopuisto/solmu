@@ -9263,6 +9263,24 @@ impl App {
                 .send(Command::WatchBeeperChats(members.to_vec()));
         }
     }
+    /// A linked person's other chats load with the one opened, ahead of its
+    /// read marks, instead of when the linked view first draws.
+    fn ensure_linked_members_loaded(&mut self, id: &str) {
+        let Some(chat) = self.chat(id) else {
+            return;
+        };
+        let Some(person) = crate::ui::merged::person_for_view(self, chat) else {
+            return;
+        };
+        let members = crate::ui::merged::valid_members(self, person, chat);
+        // The view shows no timeline past this many; see `ui::merged::show`.
+        if members.len() > 8 {
+            return;
+        }
+        let ids: Vec<ChatId> = members.into_iter().map(|member| member.chat).collect();
+        self.ensure_person_loaded(&ids);
+    }
+
     pub(crate) fn finish_deferred_linked_reads(&mut self, visible: &[ChatId]) {
         if !self.chat_view()
             || !self.window_focused
@@ -9765,6 +9783,7 @@ impl App {
         self.at_bottom = true;
         self.focus_composer = true;
         self.ensure_loaded(&id);
+        self.ensure_linked_members_loaded(&id);
         // Read again on every open: a pin that expired while the chat was
         // closed leaves the line under the header.
         if self
