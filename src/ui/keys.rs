@@ -709,8 +709,14 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     let edit_previous = can_edit_latest
         && ((composer_focused && ctx.input_mut(|input| take_plain(input, Key::ArrowUp)))
             || take_exact(ctx, Modifiers::COMMAND, Key::E));
-    if let Some(id) = edit_previous.then(|| app.previous_own_editable()).flatten() {
-        actions.push(Action::Edit(id));
+    if edit_previous {
+        // A linked chat edits the newest own message of any of its chats,
+        // in that chat.
+        if let Some((chat, id)) = super::merged::latest_own_editable(app) {
+            actions.push(Action::EditIn { chat, id });
+        } else if let Some(id) = app.previous_own_editable() {
+            actions.push(Action::Edit(id));
+        }
     }
     app.actions.extend(actions);
 }

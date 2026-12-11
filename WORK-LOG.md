@@ -1,3 +1,40 @@
+## 2026-12-11: Edit in a linked chat edits in the message's own chat (PR #724)
+
+Owner report: in a linked chat, Edit on an own WhatsApp message showed
+"Open this source chat separately for that action; linked routing was not
+guessed". Cause (main 89d50b2): `requires_source_conversation` in
+`src/ui/merged.rs` refused Edit, SelectMessage and SweepMessages from
+linked rows, and `Action::Edit(id)` only knew the open chat. Fix: new
+`Action::EditIn { chat, id }`; a linked row's Edit becomes `EditIn` with
+the row's own member chat, and `App::begin_edit` (shared with `Edit`)
+prepares the edit in that chat (`PrepareEdit`/`PreparedEdit` accept the
+open chat or a chat linked with it, `App::linked_with_open`). The app
+records the edit's chat (`edit_target`, read through `App::edit_chat`);
+while it lasts the linked composer's destination is that member
+(explicit, reply dropped as in a single chat), and once the edit is saved
+or cancelled the earlier destination returns (`State::before_edit`; a
+reply-made route ends with the reply). Arrow Up / Ctrl+E in a linked view
+edit the newest editable own message across members
+(`merged::latest_own_editable`, `EditIn`). The edited bubble keeps its
+accent in its own member row. Still refused: selecting messages (the
+selection holds one chat's ids; delete/forward/copy of a selection are
+per chat), new toast "You can't select several messages in a linked chat.
+Use each message's own menu." Restoring failed text into a busy composer
+keeps its guard and now says the single chat's existing words "Keep or
+clear your current draft before restoring this text." Both via gettext;
+POT/PO untouched. Tests first (6a5265b) in `demo::tests`, demo linked
+person with WhatsApp as default:
+`edit_from_a_linked_row_edits_in_the_messages_own_chat`,
+`arrow_up_in_a_linked_chat_edits_the_newest_own_message_of_any_member`,
+`cancelling_a_linked_edit_restores_the_destination`,
+`select_in_a_linked_chat_says_what_to_do_instead`; red on 6a5265b, job
+149906698374 (test, macos-latest), only those four on their own
+assertions. Seen locally, unrelated and not fixed:
+`linked_read::tests::every_operation_is_defined_for_every_state` fails
+about half the time when its module's three tests run in parallel (it
+asserts a token is not 17 while the shared `NEXT` counter can reach 17).
+No merge without owner yes.
+
 ## 2026-12-10: Send Later calls no longer hold up opening a chat (PR #722, after #703)
 
 Owner report (manual.119, main a780069): switching to a chat takes several
