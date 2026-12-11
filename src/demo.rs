@@ -5667,6 +5667,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.chats.push(third);
             }
             "linked" => linked_sample(app),
+            // Editing the linked person's newest own message, on Signal.
+            "linked-edit" => {
+                linked_sample(app);
+                app.demo_edit("393331234567@signal", "sg-6");
+            }
             // Capture the linked timeline while an older-history request runs.
             "linked-loading" => {
                 linked_sample(app);
@@ -23741,6 +23746,281 @@ mod tests {
             .and_then(|state| state.cursor.char_range())
             .map(|range| range.primary.index.0);
         assert_eq!(cursor, Some(app.composer.chars().count()));
+    }
+
+    /// Ada's Signal chat in the demo's linked person.
+    const LINKED_SIGNAL: &str = "393331234567@signal";
+    /// The newest own message of the linked person: "great", on Signal.
+    const LINKED_OWN_NEWEST: &str = "sg-6";
+
+    /// The demo's linked person (Ada on WhatsApp and on Signal), open, with
+    /// WhatsApp as the default for new messages. Callers pin the clock so
+    /// the own messages are inside their networks' edit windows.
+    fn linked_edit_app() -> (App, egui::Context) {
+        let mut app = app();
+        apply_flags(&mut app, Some("linked"));
+        let primary = app.chat(SAMPLES[0].id).and_then(crate::merged::Member::of);
+        app.settings
+            .beeper
+            .people
+            .iter_mut()
+            .find(|person| person.members.iter().any(|m| m.chat == LINKED_SIGNAL))
+            .expect("the demo links Ada's Signal chat")
+            .primary = primary;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        app.focus_composer = true;
+        render(&mut app, &ctx);
+        assert_eq!(app.open_chat.as_deref(), Some(SAMPLES[0].id));
+        app.backend.take_demo_commands();
+        (app, ctx)
+    }
+
+    /// Answers the one edit request the app sent, as the Beeper backend
+    /// would, and returns its chat and message.
+    fn answer_edit_request(app: &mut App, ctx: &egui::Context) -> (String, String) {
+        let (chat, id, request) = app
+            .backend
+            .take_demo_commands()
+            .into_iter()
+            .find_map(|command| match command {
+                crate::backend::Command::PrepareEdit {
+                    chat, id, request, ..
+                } => Some((chat, id, request)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no edit was asked for; toasts: {:?}", toasts(app)));
+        let text = match &app.conversations[&chat]
+            .message(&id)
+            .expect("the edited message is loaded")
+            .content
+        {
+            Content::Text { text, .. } => text.clone(),
+            other => panic!("an own text message, not {other:?}"),
+        };
+        app.actions.push(Action::PreparedEdit {
+            chat: chat.clone(),
+            id: id.clone(),
+            request,
+            result: Ok(text),
+        });
+        render(app, ctx);
+        (chat, id)
+    }
+
+    fn toasts(app: &App) -> Vec<String> {
+        app.toasts
+            .iter()
+            .map(|toast| toast.message.clone())
+            .collect()
+    }
+
+    /// Types `text` into the focused composer as the only content and
+    /// presses Enter; returns what went to the network.
+    fn send_from_composer(
+        app: &mut App,
+        ctx: &egui::Context,
+        text: &str,
+    ) -> Vec<crate::backend::Command> {
+        app.composer = text.to_owned();
+        app.focus_composer = true;
+        render(app, ctx);
+        app.backend.take_demo_commands();
+        frame_with(app, ctx, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+        render(app, ctx);
+        app.backend.take_demo_commands()
+    }
+
+    /// Opens the menu of the newest own linked row ("great", on Signal)
+    /// with a right click, as a reader does, and chooses Edit.
+    fn choose_edit_on_newest_own_row(app: &mut App, ctx: &egui::Context) {
+        choose_on_newest_own_row(app, ctx, "Edit");
+    }
+
+    /// Opens the newest own linked row's menu with a right click and
+    /// chooses `item`.
+    fn choose_on_newest_own_row(app: &mut App, ctx: &egui::Context, item: &str) {
+        let (_, labels) = frame_labels(app, ctx, Vec::new());
+        // The bubble, not the chat list's preview of the same text.
+        let bubble = labels
+            .iter()
+            .filter(|(label, _)| label == "great")
+            .map(|(_, pos)| *pos)
+            .max_by(|a, b| a.x.total_cmp(&b.x))
+            .expect("the Signal message is on screen");
+        frame_labels(app, ctx, vec![egui::Event::PointerMoved(bubble)]);
+        for pressed in [true, false] {
+            frame_labels(
+                app,
+                ctx,
+                vec![egui::Event::PointerButton {
+                    pos: bubble,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        let (_, labels) = frame_labels(app, ctx, Vec::new());
+        let choice = labels
+            .iter()
+            .find(|(label, _)| label == item)
+            .map(|(_, pos)| *pos)
+            .unwrap_or_else(|| panic!("the own Signal message's menu offers {item}"));
+        click_at(app, ctx, choice);
+    }
+
+    /// Owner report: choosing Edit on an own message in a linked chat said
+    /// the action needed the source chat opened separately. The row knows
+    /// its chat, so the edit starts there and Save sends it to that chat.
+    #[test]
+    fn edit_from_a_linked_row_edits_in_the_messages_own_chat() {
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_558_400,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        let (mut app, ctx) = linked_edit_app();
+        choose_edit_on_newest_own_row(&mut app, &ctx);
+        let (chat, id) = answer_edit_request(&mut app, &ctx);
+        assert_eq!(
+            (chat.as_str(), id.as_str()),
+            (LINKED_SIGNAL, LINKED_OWN_NEWEST),
+            "the edit is asked for in the message's own chat"
+        );
+        assert_eq!(app.editing.as_deref(), Some(LINKED_OWN_NEWEST));
+        assert_eq!(app.composer, "great");
+        assert!(toasts(&app).is_empty(), "no refusal: {:?}", toasts(&app));
+        let sent = send_from_composer(&mut app, &ctx, "great, see you there");
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                crate::backend::Command::EditText { chat, id, text, .. }
+                    if chat == LINKED_SIGNAL
+                        && id == LINKED_OWN_NEWEST
+                        && text == "great, see you there"
+            )),
+            "Save edit goes to the Signal chat: {sent:?}"
+        );
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, crate::backend::Command::SendText { .. })),
+            "an edit is not a new message: {sent:?}"
+        );
+        assert!(app.editing.is_none());
+        // New text goes to the default chat again once the edit is saved.
+        let sent = send_from_composer(&mut app, &ctx, "and one more thing");
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                crate::backend::Command::SendText { chat, .. } if chat == SAMPLES[0].id
+            )),
+            "after the edit, new text goes to WhatsApp again: {sent:?}"
+        );
+    }
+
+    /// Arrow Up in the empty composer of a linked chat edits the newest own
+    /// message of any of its chats, in that chat.
+    #[test]
+    fn arrow_up_in_a_linked_chat_edits_the_newest_own_message_of_any_member() {
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_558_400,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        let (mut app, ctx) = linked_edit_app();
+        assert!(app.composer.is_empty());
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::ArrowUp, egui::Modifiers::NONE)],
+        );
+        render(&mut app, &ctx);
+        let (chat, id) = answer_edit_request(&mut app, &ctx);
+        assert_eq!(
+            (chat.as_str(), id.as_str()),
+            (LINKED_SIGNAL, LINKED_OWN_NEWEST),
+            "the newest own message is the Signal one"
+        );
+        assert_eq!(app.editing.as_deref(), Some(LINKED_OWN_NEWEST));
+        let sent = send_from_composer(&mut app, &ctx, "great!");
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                crate::backend::Command::EditText { chat, id, .. }
+                    if chat == LINKED_SIGNAL && id == LINKED_OWN_NEWEST
+            )),
+            "Save edit goes to the Signal chat: {sent:?}"
+        );
+    }
+
+    /// Cancelling an edit started from a linked row leaves an empty
+    /// composer that writes to the default chat again, as before the edit.
+    #[test]
+    fn cancelling_a_linked_edit_restores_the_destination() {
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_558_400,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        let (mut app, ctx) = linked_edit_app();
+        choose_edit_on_newest_own_row(&mut app, &ctx);
+        answer_edit_request(&mut app, &ctx);
+        assert_eq!(app.editing.as_deref(), Some(LINKED_OWN_NEWEST));
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
+        );
+        render(&mut app, &ctx);
+        assert!(app.editing.is_none());
+        assert!(app.composer.is_empty());
+        let sent = send_from_composer(&mut app, &ctx, "a new message");
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                crate::backend::Command::SendText { chat, .. } if chat == SAMPLES[0].id
+            )),
+            "after Cancel, new text goes to WhatsApp as before: {sent:?}"
+        );
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, crate::backend::Command::EditText { .. })),
+            "nothing is edited after Cancel: {sent:?}"
+        );
+    }
+
+    /// The `linked-edit` capture page edits the Signal message through the
+    /// app's own edit record, so the linked composer writes to Signal.
+    #[test]
+    fn the_linked_edit_page_edits_the_signal_message_in_its_chat() {
+        let mut app = app();
+        apply_flags(&mut app, Some("linked-edit"));
+        assert_eq!(app.editing.as_deref(), Some(LINKED_OWN_NEWEST));
+        assert_eq!(app.edit_chat(), Some(LINKED_SIGNAL));
+        assert_eq!(app.composer, "great");
+    }
+
+    /// Selecting messages still works one chat at a time. In a linked chat
+    /// Select says so in plain words and points to the message's own menu.
+    #[test]
+    fn select_in_a_linked_chat_says_what_to_do_instead() {
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_796_558_400,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        let (mut app, ctx) = linked_edit_app();
+        choose_on_newest_own_row(&mut app, &ctx, "Select");
+        render(&mut app, &ctx);
+        assert!(app.selection.is_none());
+        assert_eq!(
+            toasts(&app),
+            ["You can't select several messages in a linked chat. Use each message's own menu."]
+        );
     }
 
     #[test]

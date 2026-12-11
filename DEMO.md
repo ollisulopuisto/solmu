@@ -194,6 +194,12 @@ both directions, themes and widths.
 The chip-lanes fixture always puts WhatsApp before Signal, independent of the
 launch hour. Signal timestamps are rebased after the fixed WhatsApp sample.
 
+### Linked edit
+
+`--demo-page linked-edit` opens the linked person while their newest own
+message, on Signal, is being edited: the composer writes to the Signal chat
+until the edit is saved or cancelled. Add `,light` for the light theme.
+
 ### Speaker-change streaks
 
 `--demo-page group-stacks` shows synthetic three-speaker text streaks, a

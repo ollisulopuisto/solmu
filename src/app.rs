@@ -563,6 +563,9 @@ pub struct App {
     pub reply_to: Option<crate::model::ReplyTarget>,
     /// Outgoing message being edited.
     pub editing: Option<String>,
+    /// The chat and message of the edit this app started, which in a
+    /// linked chat need not be the open chat.
+    edit_target: Option<(ChatId, String)>,
     pending_edit: Option<(u64, String, ChatId, String, String)>,
     next_edit_request: u64,
     composing: bool,
@@ -1730,6 +1733,7 @@ impl App {
             mention_selected: 0,
             reply_to: None,
             editing: None,
+            edit_target: None,
             pending_edit: None,
             next_edit_request: 0,
             unsent_voice: None,
@@ -10003,8 +10007,98 @@ impl App {
         self.follow_outgoing();
     }
 
-    fn start_edit(&mut self, id: String, text: String, ctx: &egui::Context) {
+    /// Starts editing message `id` of `chat`: a Beeper chat asks its
+    /// backend for the editable text first, others take the loaded text.
+    fn begin_edit(&mut self, chat: ChatId, id: String, ctx: &egui::Context) {
+        if let Some(account) = self.chat(&chat).and_then(|c| c.backend_account.clone()) {
+            self.next_edit_request = self.next_edit_request.wrapping_add(1);
+            let request = self.next_edit_request;
+            self.pending_edit = Some((
+                request,
+                self.account().id.0.clone(),
+                chat.clone(),
+                id.clone(),
+                self.composer.clone(),
+            ));
+            self.backend.send(Command::PrepareEdit {
+                chat,
+                id,
+                account,
+                request,
+            });
+            return;
+        }
+        let text = self
+            .conversations
+            .get(&chat)
+            .and_then(|conversation| conversation.message(&id))
+            .and_then(|message| match &message.content {
+                Content::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .or_else(|| {
+                let entry = self
+                    .starred
+                    .iter()
+                    .find(|entry| entry.message.chat == chat && entry.message.id == id)?;
+                match &entry.message.content {
+                    Content::Text { text, .. } => Some(text.clone()),
+                    _ => None,
+                }
+            });
+        if let Some(text) = text {
+            self.start_edit(chat, id, text, ctx);
+        }
+    }
+
+    /// Whether `chat` is the open chat or one of the chats linked with it.
+    pub(crate) fn linked_with_open(&self, chat: &str) -> bool {
+        self.open_chat.as_deref().is_some_and(|open| {
+            open == chat
+                || self.settings.beeper.people.iter().any(|p| {
+                    p.members.iter().any(|m| m.chat == open)
+                        && p.members.iter().any(|m| m.chat == chat)
+                })
+        })
+    }
+
+    /// The chat of the edit being prepared or under way, when this app
+    /// started it.
+    pub(crate) fn edit_chat(&self) -> Option<&str> {
+        match &self.editing {
+            Some(editing) => self
+                .edit_target
+                .as_ref()
+                .filter(|(_, id)| id == editing)
+                .map(|(chat, _)| chat.as_str()),
+            None => self
+                .pending_edit
+                .as_ref()
+                .map(|(_, _, chat, _, _)| chat.as_str()),
+        }
+    }
+
+    /// Demo captures: the state an answered edit request leaves, without a
+    /// backend to answer it.
+    #[cfg(any(test, feature = "demo"))]
+    pub(crate) fn demo_edit(&mut self, chat: &str, id: &str) {
+        let Some(Content::Text { text, .. }) = self
+            .conversations
+            .get(chat)
+            .and_then(|conversation| conversation.message(id))
+            .map(|message| message.content.clone())
+        else {
+            return;
+        };
+        self.edit_target = Some((chat.to_owned(), id.to_owned()));
+        self.editing = Some(id.to_owned());
+        self.composer = text;
+        self.focus_composer = true;
+    }
+
+    fn start_edit(&mut self, chat: ChatId, id: String, text: String, ctx: &egui::Context) {
         self.pending_edit = None;
+        self.edit_target = Some((chat, id.clone()));
         self.editing = Some(id);
         self.composer_tools_open = false;
         self.reply_to = None;
@@ -11231,6 +11325,7 @@ impl App {
                 .as_deref()
                 .is_some_and(|chat| local_media(chat, id)),
             Action::DeleteForMe { chat, id }
+            | Action::EditIn { chat, id }
             | Action::DeleteForEveryone { chat, id }
             | Action::DiscardUnsent { chat, id, .. }
             | Action::SetStar {
@@ -12697,13 +12792,13 @@ impl App {
                             && target == &chat
                             && message == &id
                             && draft == &self.composer
-                            && self.open_chat.as_ref() == Some(&chat)
+                            && self.linked_with_open(&chat)
                     },
                 );
                 if current {
                     self.pending_edit = None;
                     match result {
-                        Ok(text) => self.start_edit(id, text, ctx),
+                        Ok(text) => self.start_edit(chat, id, text, ctx),
                         Err(error) => self.toast_error(match error {
                             crate::rich_edit::Error::Unsupported => crate::i18n::gettext(self.locale, "This message has formatting that cannot be safely reconstructed as Markdown. No edit started.").into_owned(),
                             crate::rich_edit::Error::Unavailable => crate::i18n::gettext(self.locale, "The current message could not be loaded. No edit started.").into_owned(),
@@ -12712,48 +12807,13 @@ impl App {
                 }
             }
             Action::Edit(id) => {
-                let open = self.open_chat.clone();
-                if let Some(chat) = open.as_deref().and_then(|chat| self.chat(chat))
-                    && let Some(account) = chat.backend_account.clone()
-                {
-                    let chat = chat.id.clone();
-                    self.next_edit_request = self.next_edit_request.wrapping_add(1);
-                    let request = self.next_edit_request;
-                    self.pending_edit = Some((
-                        request,
-                        self.account().id.0.clone(),
-                        chat.clone(),
-                        id.clone(),
-                        self.composer.clone(),
-                    ));
-                    self.backend.send(Command::PrepareEdit {
-                        chat,
-                        id,
-                        account,
-                        request,
-                    });
-                    return;
+                if let Some(open) = self.open_chat.clone() {
+                    self.begin_edit(open, id, ctx);
                 }
-                let text =
-                    open.as_deref()
-                        .and_then(|chat| self.conversations.get(chat))
-                        .and_then(|conversation| conversation.message(&id))
-                        .and_then(|message| match &message.content {
-                            Content::Text { text, .. } => Some(text.clone()),
-                            _ => None,
-                        })
-                        .or_else(|| {
-                            let chat = open.as_deref()?;
-                            let entry = self.starred.iter().find(|entry| {
-                                entry.message.chat == chat && entry.message.id == id
-                            })?;
-                            match &entry.message.content {
-                                Content::Text { text, .. } => Some(text.clone()),
-                                _ => None,
-                            }
-                        });
-                if let Some(text) = text {
-                    self.start_edit(id, text, ctx);
+            }
+            Action::EditIn { chat, id } => {
+                if self.linked_with_open(&chat) {
+                    self.begin_edit(chat, id, ctx);
                 }
             }
             Action::CancelEdit => {
