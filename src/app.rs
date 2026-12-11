@@ -10325,6 +10325,7 @@ impl App {
         member: crate::merged::Member,
         staged: Staged,
         caption: Option<String>,
+        mentions: Vec<String>,
         quoting: Option<crate::model::ReplyTarget>,
     ) {
         use crate::pending_media::{Job, Payload, Record, State};
@@ -10408,6 +10409,7 @@ impl App {
             member: member.clone(),
             payload,
             caption,
+            mentions,
             quoting,
         };
         let message = Message {
@@ -10593,12 +10595,16 @@ impl App {
             );
             return;
         }
-        if pending_member.is_some() && (view_once || !selected.is_empty()) {
+        if pending_member.is_some() && view_once {
+            let restore_mentions = self.composer.trim().is_empty() && self.editing.is_none();
             self.restore_text(&owner, caption);
+            if restore_mentions {
+                self.composer_mentions = selected;
+            }
             self.toast_error(
                 crate::i18n::gettext(
                     self.locale,
-                    "Beeper attachments cannot carry view-once or selected mentions; files kept.",
+                    "Not sent: view-once is not available in this chat.",
                 )
                 .into_owned(),
             );
@@ -10632,7 +10638,20 @@ impl App {
             if let Some(member) = pending_member.clone()
                 && !self.attachment_kinds.contains_key(&staged.id)
             {
-                self.dispatch_pending_media(member, staged, caption.take(), quoting.take());
+                // The mentions belong to the caption's text, so they go
+                // with the file that carries it and with no other.
+                let mentions = if caption.is_some() {
+                    std::mem::take(&mut mentions)
+                } else {
+                    Vec::new()
+                };
+                self.dispatch_pending_media(
+                    member,
+                    staged,
+                    caption.take(),
+                    mentions,
+                    quoting.take(),
+                );
                 continue;
             }
             if self.attachment_kinds.contains_key(&staged.id)
@@ -18382,6 +18401,7 @@ mod tests {
                 item: Pending::File("synthetic.pdf".into()),
             },
             Some("caption".into()),
+            Vec::new(),
             None,
         );
         app.pending_media.keys().next().unwrap().clone()
@@ -18409,6 +18429,7 @@ mod tests {
                 item: Pending::File(path),
             },
             None,
+            Vec::new(),
             None,
         );
         let Content::Document { media, .. } =
@@ -18996,6 +19017,52 @@ mod tests {
             !std::iter::from_fn(|| commands.try_recv().ok())
                 .any(|c| matches!(c, Command::BeeperMedia(_) | Command::SendImage { .. }))
         );
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.message == "Not sent: view-once is not available in this chat."),
+            "the refusal says why from the user's side"
+        );
+    }
+
+    #[test]
+    fn pending_media_carries_the_captions_selected_mention_on_the_captioned_file() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let member = "491702222222@s.whatsapp.net";
+        let mut chat = Chat::new("target".into(), "Target".into());
+        chat.backend_origin = Some("local".into());
+        chat.backend_account = Some("whatsapp".into());
+        chat.participants.push(member.into());
+        app.chats.push(chat);
+        app.open_chat = Some("target".into());
+        app.stage(Pending::Document(PathBuf::from("first.pdf")));
+        app.stage(Pending::Picture {
+            width: 1,
+            height: 1,
+            rgba: std::sync::Arc::new(vec![1, 2, 3, 255]),
+            texture: None,
+        });
+        let account = app.account().id.clone();
+        app.send_pending(
+            account,
+            "target".into(),
+            "hi @Mira".into(),
+            vec![ComposerMention::new(member.into(), "Mira".into())],
+        );
+        assert!(app.pending.is_empty(), "the files were sent, not kept");
+        let jobs: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter_map(|c| match c {
+                Command::BeeperMedia(job) => Some(job),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs[0].caption.as_deref(), Some("hi @491702222222"));
+        assert_eq!(jobs[0].mentions, vec![member.to_string()]);
+        assert_eq!(jobs[1].caption, None);
+        assert!(jobs[1].mentions.is_empty());
     }
 
     #[test]
@@ -19004,7 +19071,7 @@ mod tests {
         let normalized = source.split_whitespace().collect::<Vec<_>>().join(" ");
         for literal in [
             "Destination unavailable, ambiguous or read-only; files kept.",
-            "Beeper attachments cannot carry view-once or selected mentions; files kept.",
+            "Not sent: view-once is not available in this chat.",
             "Too many pending media items; files kept.",
             "Original destination is unavailable; not retried.",
             "This media item has no confirmed message identity yet. Check its sending status.",

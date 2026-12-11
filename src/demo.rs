@@ -4633,6 +4633,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     member,
                     staged,
                     Some("Synthetic attachment preview".into()),
+                    Vec::new(),
                     None,
                 );
                 for record in app.pending_media.values_mut() {
