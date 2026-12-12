@@ -3169,7 +3169,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     ),
                 );
                 // A quote and a fenced code block side by side: both panels
-                // share the inset, and the block keeps its Copy code icon.
+                // share the inset, and a click on the code panel copies it.
                 let code = message(
                     chat,
                     "quote-paragraph-code",
@@ -3179,7 +3179,37 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         "For the booking form:\n\n> Use the reference from your confirmation email.\n\n```\nreference: HALL-4021\ndate: Thursday 18:00-22:00\n```",
                     ),
                 );
-                app.conversations.get_mut(chat).unwrap().messages = vec![row, stored, code];
+                let mut code = code;
+                code.reactions.push(Reaction {
+                    sender: ME.into(),
+                    from_me: true,
+                    emoji: "👍".into(),
+                });
+                // Our reply ends in a labelled code panel above a reaction.
+                let mut own_code = message(
+                    chat,
+                    "quote-paragraph-own-code",
+                    true,
+                    crate::util::now(),
+                    Content::text(
+                        "Thanks, saved:\n\n```yaml\nhall: Thursday 18:00\nchairs: 40\n```",
+                    ),
+                );
+                own_code.reactions.push(Reaction {
+                    sender: chat.into(),
+                    from_me: false,
+                    emoji: "❤️".into(),
+                });
+                // A code panel as the bubble's first block.
+                let code_first = message(
+                    chat,
+                    "quote-paragraph-code-first",
+                    false,
+                    crate::util::now(),
+                    Content::text("```\nconfirm-by: Monday\n```\nThen the hall is ours."),
+                );
+                app.conversations.get_mut(chat).unwrap().messages =
+                    vec![row, stored, code, own_code, code_first];
                 app.scroll_to_bottom = false;
             }
             "quote-chat-preview" => {
@@ -5265,7 +5295,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "code-copy-preview" => {
                 let chat = SAMPLES[0].id;
                 let row = message(chat, "code-copy-preview", false, crate::util::now(),
-                    Content::Text { text: "A code block with its Copy icon:\n```python\nprint('Hello from Solmu')\nfor item in messages:\n    print(item.text)\n```".into(), preview: None });
+                    Content::Text { text: "A code block to copy:\n```python\nprint('Hello from Solmu')\nfor item in messages:\n    print(item.text)\n```".into(), preview: None });
                 app.conversations.entry(chat.into()).or_default().messages = vec![row];
                 app.open_chat = Some(chat.into());
                 app.scroll_to_bottom = true;
