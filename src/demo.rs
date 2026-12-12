@@ -23648,6 +23648,129 @@ mod tests {
         assert!(find(&shapes, "Mute").is_none(), "and no Mute submenu");
     }
 
+    /// Owner report: the chat list menu's "Assign section" did nothing. It
+    /// is a submenu like "Move to…": it carries the arrow, hovering it lists
+    /// the sections, and picking one sets the chat's section and closes the
+    /// menu.
+    #[test]
+    fn the_chat_menu_assigns_a_section_through_a_submenu() {
+        fn texts(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(text) => out.push((
+                    text.galley.text().to_owned(),
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                )),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        // Where `label` is painted. The list's section chips also say
+        // "Work", so a section counts as listed by the submenu only to the
+        // right of the menu row.
+        let find_where = |shapes: &[egui::epaint::ClippedShape],
+                          label: &str,
+                          keep: &dyn Fn(egui::Rect) -> bool| {
+            let mut out = Vec::new();
+            for clipped in shapes {
+                texts(&clipped.shape, &mut out);
+            }
+            out.into_iter()
+                .find(|(text, rect)| text == label && keep(*rect))
+                .map(|(_, rect)| rect)
+        };
+        let find = |shapes: &[egui::epaint::ClippedShape], label: &str| {
+            find_where(shapes, label, &|_| true)
+        };
+        let mut app = app();
+        app.settings.flat_groups.create("Work").unwrap();
+        app.settings.flat_groups.create("Friends").unwrap();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let chat = sample_ids()[0].to_owned();
+        frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        // Right-click the row, as the owner does.
+        let row = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::chats::chat_row_id(&chat)))
+            .expect("the chat's row is painted");
+        let point = row.left_center() + egui::vec2(40.0, 0.0);
+        let mut shapes = Vec::new();
+        for pressed in [true, false] {
+            shapes = frame_sized(
+                &mut app,
+                &ctx,
+                780.0,
+                vec![
+                    egui::Event::PointerMoved(point),
+                    egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Secondary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        for _ in 0..2 {
+            shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        assert!(
+            egui::Popup::is_any_open(&ctx),
+            "the right-click opens the menu"
+        );
+        let assign = find(&shapes, "Assign section").expect("the menu has Assign section");
+        let on_its_row = |rect: egui::Rect| (rect.center().y - assign.center().y).abs() < 2.0;
+        assert!(
+            find_where(
+                &shapes,
+                egui::containers::menu::SubMenuButton::RIGHT_ARROW,
+                &on_its_row
+            )
+            .is_some(),
+            "Assign section carries the submenu arrow"
+        );
+        let beside = |rect: egui::Rect| rect.left() > assign.right();
+        assert!(
+            find_where(&shapes, "Work", &beside).is_none(),
+            "the sections wait for a hover"
+        );
+        for _ in 0..4 {
+            shapes = frame_sized(
+                &mut app,
+                &ctx,
+                780.0,
+                vec![egui::Event::PointerMoved(assign.center())],
+            );
+        }
+        assert!(
+            find_where(&shapes, "Friends", &beside).is_some(),
+            "hovering Assign section lists the sections"
+        );
+        let work =
+            find_where(&shapes, "Work", &beside).expect("hovering Assign section lists Work");
+        let click = |pressed| egui::Event::PointerButton {
+            pos: work.center(),
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_sized(
+            &mut app,
+            &ctx,
+            780.0,
+            vec![egui::Event::PointerMoved(work.center()), click(true)],
+        );
+        frame_sized(&mut app, &ctx, 780.0, vec![click(false)]);
+        render(&mut app, &ctx);
+        let picked = app.chat(&chat).expect("chat").clone();
+        assert_eq!(
+            crate::ui::flat_groups::section_name(&app, &picked),
+            "Work",
+            "picking Work makes it the chat's section"
+        );
+        assert!(!egui::Popup::is_any_open(&ctx), "the pick closes the menu");
+    }
+
     #[test]
     fn muting_a_chat_takes_effect_at_once() {
         let mut app = app();

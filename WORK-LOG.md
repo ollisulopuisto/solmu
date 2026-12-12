@@ -1,3 +1,27 @@
+## 2026-12-12: Assign section opens as a submenu in the chat menus (PR #729)
+
+Owner report: in the chat list's right-click menu, "Assign section" seemed
+to do nothing and had no submenu arrow, unlike "Move to…".
+`flat_groups::assign_menu_button` always built a top-level `MenuButton`;
+inside a menu that has no arrow, no hover-open, and opened nothing useful.
+It now uses `SubMenuButton` (with `SubMenuButton::RIGHT_ARROW`) when
+`egui::containers::menu::is_in_menu(ui)`, as egui's own `Ui::menu_button`
+does, and `MenuButton` otherwise. In menus: chat list row menu
+(`chats::context_menu`) and chat header menu (`conversation.rs`). Outside
+menus, unchanged: the pinned open-chat row's Section button and the Contact
+info Section row. Menu contents unchanged (pick sets the home group and
+closes; "Choose in a window…" opens the assign window). Test first:
+`demo::tests::the_chat_menu_assigns_a_section_through_a_submenu`
+right-clicks a row, expects the arrow, hovers, picks Work, and checks the
+section and that the menu closed. Red run on fd0362b: jobs 150616545748
+(test, ubuntu-latest) and 150616545808 (test, macos-latest) failed only
+that test, on the arrow assertion; quality 150616545779 green. Note: the
+demo's chat list shows section chips, so the test only counts section
+names to the right of the menu row. Captures (Linux Xvfb, 2x, demo
+content, `--demo-page flat-groups,chat-menu --demo-hover 150,211`):
+https://claude.ai/artifact/HuZjwkk7Ubcu8ogcXZLfiD. Not verified on macOS
+by hand. No merge without owner yes.
+
 ## 2026-12-11: Bubble joints, design F (PR #726)
 
 Owner approved design F from the bubble joints sketch (artifact

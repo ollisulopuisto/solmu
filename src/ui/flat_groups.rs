@@ -347,7 +347,8 @@ pub fn assign_menu_labeled(app: &mut App, ui: &mut egui::Ui, chat: &Chat, label:
 }
 
 /// The same menu behind a caller-built button, so Contact info can draw it
-/// as a full-width row.
+/// as a full-width row. Inside a menu it becomes a submenu that opens on
+/// hover, with the submenu arrow added after the button's text.
 pub fn assign_menu_button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, button: egui::Button<'_>) {
     let locale = app.locale;
     let targets = identities(app, chat);
@@ -365,7 +366,7 @@ pub fn assign_menu_button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, button:
         .iter()
         .map(|group| (group.id, group.name.clone()))
         .collect();
-    egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+    let content = |ui: &mut egui::Ui| {
         let mut choice: Option<Option<u64>> = None;
         for (id, name) in &groups {
             if ui.selectable_label(current == Some(*id), name).clicked() {
@@ -395,7 +396,17 @@ pub fn assign_menu_button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, button:
             set_home(app, chat, choice);
             ui.close();
         }
-    });
+    };
+    // Inside a menu (the chat list's and the chat header's), the button is
+    // a submenu row like "Move to…": it carries the arrow and opens on
+    // hover. A top-level menu button there opened nothing useful.
+    if egui::containers::menu::is_in_menu(ui) {
+        let arrow = egui::containers::menu::SubMenuButton::RIGHT_ARROW;
+        egui::containers::menu::SubMenuButton::from_button(button.right_text(arrow))
+            .ui(ui, content);
+    } else {
+        egui::containers::menu::MenuButton::from_button(button).ui(ui, content);
+    }
 }
 
 /// Keyboard order follows group order, then Ungrouped, deduplicating aliases.
