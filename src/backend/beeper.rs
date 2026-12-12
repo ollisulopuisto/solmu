@@ -3292,12 +3292,20 @@ pub(crate) fn plain_rich_text(raw: &str) -> String {
         let paragraph_source_indent = !in_pre
             && run.trim().is_empty()
             && out.ends_with("\n\n")
-            && ["<p", "<div"].iter().any(|name| {
+            && ["<p", "<div", "<blockquote"].iter().any(|name| {
                 rest.get(..name.len())
                     .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
                     && rest[name.len()..].starts_with(|c: char| c == '>' || c.is_ascii_whitespace())
             });
-        if blocked.is_some() || list_source_indent || paragraph_source_indent {
+        // The same source breaks between a quote's tags, where a new quote
+        // line has begun: as content they would add empty quote lines.
+        let quote_source_indent = !in_pre
+            && quote_depth > 0
+            && run.trim().is_empty()
+            && out.ends_with("> ")
+            && rest.starts_with('<');
+        if blocked.is_some() || list_source_indent || paragraph_source_indent || quote_source_indent
+        {
             continue;
         }
         let chars: Vec<_> = run.chars().collect();
@@ -3318,6 +3326,11 @@ pub(crate) fn plain_rich_text(raw: &str) -> String {
                 if quote_depth > 0 {
                     out.push_str("> ");
                 }
+                continue;
+            }
+            // Spaces that open a quote line are not content.
+            if quote_depth > 0 && matches!(ch, ' ' | '\t') && (out == "> " || out.ends_with("\n> "))
+            {
                 continue;
             }
             // Markers covering this char materialize now: after a break,
@@ -3359,8 +3372,12 @@ pub(crate) fn plain_rich_text(raw: &str) -> String {
         }
     }
     // Text runs and URLs decode at emission, so `out` is already decoded:
-    // a second pass would misdecode literal entity-looking text.
-    out.trim().to_owned()
+    // a second pass would misdecode literal entity-looking text. Empty
+    // paragraphs and text breaks inside a quote leave blank quote lines;
+    // tidying drops them.
+    crate::literal_hints::tidy_quotes(out.trim())
+        .trim()
+        .to_owned()
 }
 
 /// A message with nothing to show: no text, no attachment, and a type that
@@ -9407,6 +9424,31 @@ mod tests {
         ];
         for (label, raw, expected) in fixtures {
             assert_eq!(&plain_rich_text(raw), expected, "{label}");
+        }
+    }
+
+    /// An intro paragraph and a quote whose HTML has empty paragraphs at
+    /// its edges, a leading space in its text and pretty-printed source
+    /// breaks between the tags: one paragraph break before the quote, no
+    /// empty quote lines, no space after the quote marker.
+    #[test]
+    fn a_quote_after_an_intro_has_no_empty_lines_or_leading_space() {
+        let quoted = "Hello, this quoted sentence is long enough to wrap in a bubble.";
+        for raw in [
+            format!("<p>Intro then:</p><blockquote><p></p><p> {quoted}</p><p></p></blockquote>"),
+            format!(
+                "<p>Intro then:</p>\n<blockquote>\n<p></p>\n<p> {quoted}</p>\n<p></p>\n</blockquote>\n"
+            ),
+            format!(
+                "<p>Intro then:</p><blockquote><p><br></p><p>{quoted}</p><p><br></p></blockquote>"
+            ),
+            format!("<p>Intro then:</p><blockquote>\n\n {quoted}\n\n</blockquote>"),
+        ] {
+            assert_eq!(
+                plain_rich_text(&raw),
+                format!("Intro then:\n\n> {quoted}"),
+                "{raw:?}"
+            );
         }
     }
 

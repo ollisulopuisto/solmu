@@ -3144,6 +3144,44 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.conversations.get_mut(chat).unwrap().messages = vec![row];
                 app.scroll_to_bottom = false;
             }
+            "quote-paragraph" => {
+                // An intro and a long quoted paragraph, in the HTML shape a
+                // bridge sends: empty paragraphs at the quote's edges, a
+                // leading space and source line breaks between the tags.
+                app.typing.clear();
+                let chat = SAMPLES[0].id;
+                let source = "<p>Here is what the venue wrote back:</p>\n<blockquote>\n<p></p>\n<p> Thank you for your booking request. The hall is free on Thursday evening from six until ten, and we can set out chairs for forty people. Please confirm by Monday so we can hold it for you.</p>\n<p></p>\n</blockquote>\n";
+                let row = message(
+                    chat,
+                    "quote-paragraph",
+                    false,
+                    crate::util::now(),
+                    Content::text(crate::backend::beeper::plain_rich_text(source)),
+                );
+                // The same quote as stored before the mapper tidied it.
+                let stored = message(
+                    chat,
+                    "quote-paragraph-stored",
+                    true,
+                    crate::util::now(),
+                    Content::text(
+                        "Sounds good:\n\n\n>\n>  We will bring the projector and the long table from the back room.\n>\n",
+                    ),
+                );
+                // A quote and a fenced code block side by side: both panels
+                // share the inset, and the block keeps its Copy code icon.
+                let code = message(
+                    chat,
+                    "quote-paragraph-code",
+                    false,
+                    crate::util::now(),
+                    Content::text(
+                        "For the booking form:\n\n> Use the reference from your confirmation email.\n\n```\nreference: HALL-4021\ndate: Thursday 18:00-22:00\n```",
+                    ),
+                );
+                app.conversations.get_mut(chat).unwrap().messages = vec![row, stored, code];
+                app.scroll_to_bottom = false;
+            }
             "quote-chat-preview" => {
                 app.typing.clear();
                 // Recent hides read chats when another row is unread. Show
@@ -11731,6 +11769,8 @@ mod tests {
             "run-reply-own",
             "bubble-joints",
             "bubble-joints,light",
+            "quote-paragraph",
+            "quote-paragraph,light",
             "locked",
             "locked-open",
             "locked-prompt",

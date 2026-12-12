@@ -13,6 +13,7 @@ use fastframe_text::snap_to_pixels;
 
 use crate::bidi;
 use crate::emoji;
+use crate::literal_hints::{opens_fence, tidy_quotes};
 use crate::theme;
 
 /// Balanced wrapping is quadratic in the number of break opportunities. Large
@@ -86,10 +87,15 @@ struct Shared {
     row_kinds: Vec<RowKind>,
 }
 
+/// How far code and quote rows sit in from the panel's leading edge, clear
+/// of its accent bar.
+const PANEL_INSET: f32 = 10.0;
+
 /// Reserve an explicit code header and inset without adding copyable spaces or
-/// blank lines. Both cached and fresh layouts use these same row coordinates.
+/// blank lines, and set every quote row, wrapped rows too, in by the same
+/// inset. Both cached and fresh layouts use these same row coordinates.
 fn spaced_code_galley(mut galley: Arc<Galley>, kinds: &[RowKind]) -> Arc<Galley> {
-    if !kinds.iter().any(|kind| matches!(kind, RowKind::Code(_))) {
+    if kinds.iter().all(|kind| *kind == RowKind::Normal) {
         return galley;
     }
     let galley_mut = Arc::make_mut(&mut galley);
@@ -109,8 +115,11 @@ fn spaced_code_galley(mut galley: Arc<Galley>, kinds: &[RowKind]) -> Arc<Galley>
         }
         row.pos.y += shift;
         if matches!(kind, RowKind::Code(_)) {
-            row.pos.x += 10.0;
-            width = width.max(row.pos.x + row.row.size.x + 10.0);
+            row.pos.x += PANEL_INSET;
+            width = width.max(row.pos.x + row.row.size.x + PANEL_INSET);
+        } else if kind == RowKind::Quote {
+            row.pos.x += PANEL_INSET;
+            width = width.max(row.pos.x + row.row.size.x);
         }
         previous = kind;
     }
@@ -196,6 +205,9 @@ struct Span {
     mention: bool,
     /// Paints a quoted line's bar and indent.
     quote: bool,
+    /// The quote marker that stands for the bar in plain text. The body
+    /// layout leaves it out: the painted panel bar is the bar there.
+    mark: bool,
 }
 
 /// Size multiplier for an emoji-only message: one emoji largest, two or
@@ -354,6 +366,13 @@ fn row_kinds(
                 // A blank line is exactly its terminating newline.
                 let at = cursor;
                 cursor += 1;
+                // A blank quote line inside a quote is its empty range.
+                if quotes
+                    .iter()
+                    .any(|range| range.is_empty() && range.start == at)
+                {
+                    return RowKind::Quote;
+                }
                 return bounds
                     .iter()
                     .find(|(_, start, end)| *start <= at && at <= *end)
@@ -404,6 +423,15 @@ fn build(
     let mut quotes = Vec::new();
     let mut characters = 0;
     for span in display_spans(parse(text, mentions)) {
+        if span.mark {
+            continue;
+        }
+        if span.text.is_empty() {
+            if span.quote {
+                quotes.push(characters..characters);
+            }
+            continue;
+        }
         let font_id = if span.mono {
             FontId::monospace(size * 0.95)
         } else if span.bold || span.mention {
@@ -415,8 +443,6 @@ fn build(
             style.link
         } else if span.mention {
             style.mention
-        } else if span.quote && span.text.starts_with('▎') {
-            style.secondary
         } else {
             style.color
         };
@@ -467,8 +493,14 @@ fn build(
     let list_indent = list_indent(ui, &job, size, max_width);
     // Reserve both decorations before either greedy shaping or balancing.
     // The previous assignment replaced the code inset with the list cap.
-    let code_inset = if blocks.is_empty() { 0.0 } else { 20.0 };
-    job.wrap.max_width = (max_width - list_indent - code_inset).max(1.0);
+    let panel_inset = if !blocks.is_empty() {
+        2.0 * PANEL_INSET
+    } else if !quotes.is_empty() {
+        PANEL_INSET
+    } else {
+        0.0
+    };
+    job.wrap.max_width = (max_width - list_indent - panel_inset).max(1.0);
     Built {
         job,
         list_indent,
@@ -1293,18 +1325,6 @@ pub fn editable_mentions(text: &str, mentions: &[Mention]) -> String {
     out
 }
 
-/// Bare fences close a block. A single language token is opening metadata,
-/// never code content. Do not consume WhatsApp's inline ```text``` form.
-fn opens_fence(line: &str) -> bool {
-    let Some(info) = line.trim().strip_prefix("```") else {
-        return false;
-    };
-    info.is_empty()
-        || info
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '#' | '.'))
-}
-
 fn parse(text: &str, mentions: &[Mention]) -> Vec<Span> {
     let mut spans = Vec::new();
     let mut in_block = false;
@@ -1334,6 +1354,7 @@ fn parse(text: &str, mentions: &[Mention]) -> Vec<Span> {
             }
         }
     }
+    let text = tidy_quotes(text);
     let mut first = true;
     for line in text.split('\n') {
         if !first {
@@ -1390,8 +1411,21 @@ fn parse(text: &str, mentions: &[Mention]) -> Vec<Span> {
             spans.push(Span {
                 text: "▎ ".to_owned(),
                 quote: true,
+                mark: true,
                 ..Default::default()
             });
+            if crate::list_layout::prefix_end(content).is_none() {
+                content = content.trim_start();
+            }
+            if content.trim().is_empty() {
+                // Only a blank line inside a quote remains after tidying:
+                // it keeps the quote's panel unbroken.
+                spans.push(Span {
+                    quote: true,
+                    ..Default::default()
+                });
+                continue;
+            }
         }
         let indent = content.len() - content.trim_start().len();
         let body = &content[indent..];
@@ -3624,6 +3658,99 @@ mod monospace_tests {
             assert_eq!(laid.row_kinds().last(), Some(&RowKind::Normal));
         });
         output.textures_delta.clear();
+    }
+
+    /// An intro line and a quoted paragraph with the blank quote lines and
+    /// extra breaks a bridge leaves around it. The painted panel bar is the
+    /// only bar: no bar glyph in the text. Every row of the quote, wrapped
+    /// rows too, starts at one inset clear of the bar. The panel has no
+    /// empty rows at its edges, and one blank line separates the intro.
+    #[test]
+    fn a_wrapped_quote_hangs_clear_of_its_bar_without_empty_edges() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let style = Style {
+                size: 16.0,
+                color: Color32::WHITE,
+                secondary: Color32::GRAY,
+                link: Color32::LIGHT_BLUE,
+                mention: Color32::WHITE,
+            };
+            let text = "Intro:\n\n\n>\n>  This quoted paragraph is long enough to wrap over several rows of the bubble.\n>\n";
+            let check = |laid: &Text, path: &str| {
+                let rows = &laid.galley.rows;
+                let kinds = laid.row_kinds();
+                assert!(
+                    !laid.galley.text().contains('\u{258E}'),
+                    "{path}: the bar glyph doubles the painted bar: {:?}",
+                    laid.galley.text()
+                );
+                let quoted: Vec<usize> = (0..rows.len())
+                    .filter(|&index| kinds[index] == RowKind::Quote)
+                    .collect();
+                assert!(quoted.len() >= 3, "{path}: the quote wraps: {kinds:?}");
+                let visible = |index: usize| {
+                    rows[index]
+                        .row
+                        .glyphs
+                        .iter()
+                        .any(|glyph| !glyph.chr.is_whitespace() && glyph.chr != '\u{258E}')
+                };
+                let (first, last) = (quoted[0], *quoted.last().unwrap());
+                assert!(visible(first), "{path}: empty first quote row");
+                assert!(visible(last), "{path}: empty last quote row");
+                let starts: Vec<f32> = quoted
+                    .iter()
+                    .filter_map(|&index| {
+                        let row = &rows[index];
+                        row.row
+                            .glyphs
+                            .iter()
+                            .find(|glyph| !glyph.chr.is_whitespace() && glyph.chr != '\u{258E}')
+                            .map(|glyph| row.pos.x + glyph.pos.x)
+                    })
+                    .collect();
+                assert!(
+                    starts.iter().all(|x| (x - starts[0]).abs() < 0.5),
+                    "{path}: quote text starts at {starts:?}"
+                );
+                assert!(starts[0] >= 6.0, "{path}: text under the bar: {starts:?}");
+                let blank_before = rows[..first]
+                    .iter()
+                    .rev()
+                    .take_while(|row| row.row.glyphs.is_empty())
+                    .count();
+                assert_eq!(blank_before, 1, "{path}: gap above the quote");
+            };
+            check(&layout(ui, text, &[], &style, 220.0, false), "greedy");
+            check(
+                &layout_balanced(ui, text, &[], &style, 220.0, false),
+                "balanced",
+            );
+        });
+        output.textures_delta.clear();
+    }
+
+    /// Blank quote lines at a quote's edges carry nothing and go; a run of
+    /// blank lines inside a quote or around it becomes one break, and a
+    /// quoted line's leading spaces go.
+    #[test]
+    fn blank_quote_lines_collapse() {
+        assert_eq!(
+            plain("Intro:\n\n\n>\n>  quoted words\n> \n\n\nAfter", &[]),
+            "Intro:\n\n\u{258e} quoted words\n\nAfter"
+        );
+        // Nor does a quote leave blank lines at the message's ends.
+        assert_eq!(plain("> quoted\n>\n\n", &[]), "\u{258e} quoted");
+        assert_eq!(
+            plain("> one\n>\n> \n> two", &[]),
+            "\u{258e} one\n\u{258e} \n\u{258e} two"
+        );
+        // A quoted list keeps its nesting.
+        assert_eq!(
+            plain("> - one\n>   - two", &[]),
+            "\u{258e} •  one\n\u{258e}   •  two"
+        );
     }
 
     /// Code lines never paint wider than their room: a fenced block with a
