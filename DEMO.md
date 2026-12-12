@@ -109,6 +109,9 @@ of differing widths, each with a reaction chip part way through.
 empty paragraphs around the quote, the same shape as stored text, and a
 quote followed by a fenced code block that copies on a click, our reply ending
 in a `yaml` code block above a reaction, and a message that opens with code.
+`bot-table` bot replies with plain-text pipe tables: one without a separator
+row that is wider than the bubble and scrolls sideways, a Markdown one with
+`|---|`, and a reply with a single pipe that stays prose.
 The editable group includes a multiline description; the locked group has none.
 For deterministic theme screenshots, `--demo-page settings,omarchy` and
 `--demo-page settings,omarchy-light` preview following dark and light Omarchy

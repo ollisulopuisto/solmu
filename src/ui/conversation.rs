@@ -9350,8 +9350,9 @@ fn natural_text_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f3
     ))
 }
 
-/// Fenced bodies include their panel inset in the settled outer width. Use
-/// the same cached layout as painting so planning cannot subtract it twice.
+/// Fenced bodies include their panel inset in the settled outer width, and
+/// pipe tables their grid's width. Use the same cached layout as painting so
+/// planning cannot subtract it twice.
 fn natural_body_width(
     ui: &egui::Ui,
     text: &str,
@@ -9360,7 +9361,10 @@ fn natural_body_width(
     cap: f32,
     grow: bool,
 ) -> f32 {
-    if text.len() > markup::BALANCED_BODY_MAX_BYTES || text.contains("```") {
+    if text.len() > markup::BALANCED_BODY_MAX_BYTES
+        || text.contains("```")
+        || markup::table::has_table(text)
+    {
         return markup::layout_balanced(ui, text, mentions, style, cap, grow)
             .galley
             .size()
@@ -13627,7 +13631,7 @@ fn rich_body(
             width,
             grow_emoji,
         );
-        if laid.galley.rows.len() <= 25 {
+        if laid.line_count() <= 25 {
             return rich_body_full(
                 ui, view, message, text, width, reserve, span, actions, laid, None, None,
             );
@@ -13686,15 +13690,15 @@ fn rich_body(
             grow_emoji,
         ),
     };
-    let total = laid.galley.rows.len();
+    // A table counts one line per row, and the cut never splits a row.
+    let total = laid.line_count();
     let shown = if expanded { total } else { total.min(25) };
     // Lines the prefix left out count towards the label and the test hook.
     let total = total + left_out;
     let height = if expanded {
         laid.galley.size().y
     } else {
-        let row = &laid.galley.rows[shown - 1];
-        row.pos.y + row.row.size.y
+        laid.lines_height(shown)
     };
     // Allocate first: outgoing rows align to the right, so the cursor's
     // minimum is not necessarily the origin of the allocated body.
@@ -13954,7 +13958,7 @@ fn rich_body_full(
 ) -> Option<Rect> {
     let palette = view.palette;
     let rtl = crate::bidi::message_rtl(text);
-    let last_row = laid.galley.rows.last().map_or(0.0, |row| row.row.size.x);
+    let last_row = laid.last_line_width();
     // Right-aligned text ends at the block's edge. Like official WhatsApp,
     // only a single line keeps the time beside it; otherwise it gets a row.
     let single = laid.galley.rows.len() == 1 && span.is_none();
@@ -14125,6 +14129,32 @@ fn rich_body_full(
     } else {
         rect.min
     };
+    // Pipe tables: scrolled sideways when wider than the body, which then
+    // clips the cells to its own width; the panel and rules go under the text.
+    let table_offsets = markup::table::scroll(ui, id, origin, &laid, visible);
+    let laid = laid.scrolled(&table_offsets);
+    let clip = ui.clip_rect();
+    // What the body shows: link hit areas stay inside it too.
+    let shown = if laid.has_scrolling_table() {
+        clip.intersect(Rect::from_x_y_ranges(rect.x_range(), clip.y_range()))
+    } else {
+        clip
+    };
+    ui.set_clip_rect(shown);
+    if (visible || selection_alive) && !laid.tables().is_empty() {
+        markup::table::paint(
+            ui.painter(),
+            origin,
+            &laid,
+            &table_offsets,
+            displayed_height,
+            &markup::table::Colors {
+                fill: palette.text.gamma_multiply(0.05),
+                rule: palette.outline,
+                bar: palette.secondary.gamma_multiply(0.5),
+            },
+        );
+    }
     if visible || selection_alive {
         // Quiet inset panels behind fenced code and quote rows, painted
         // under the text. Each code panel copies its block on a click; the
@@ -14164,6 +14194,7 @@ fn rich_body_full(
             &palette,
         );
     }
+    ui.set_clip_rect(clip);
     let web_links: Vec<(Rect, String)> = laid
         .links
         .iter()
@@ -14173,7 +14204,7 @@ fn rich_body_full(
                 .into_iter()
                 .map(|(_, bounds)| {
                     (
-                        bounds.translate(origin.to_vec2()).intersect(ui.clip_rect()),
+                        bounds.translate(origin.to_vec2()).intersect(shown),
                         url.clone(),
                     )
                 })
@@ -14203,9 +14234,19 @@ fn rich_body_full(
             if displayed_height.is_some_and(|height| bounds.top() >= height) {
                 continue;
             }
+            // In a table scrolled past the body's edge, only the shown part.
+            let hit = bounds.translate(origin.to_vec2()).expand(2.0);
+            let hit = if laid.has_scrolling_table() {
+                hit.intersect(shown)
+            } else {
+                hit
+            };
+            if !hit.is_positive() {
+                continue;
+            }
             let link = ui
                 .interact(
-                    bounds.translate(origin.to_vec2()).expand(2.0),
+                    hit,
                     bubble_id(&view.chat.id, &message.id).with((
                         "phone-link",
                         range.start,
@@ -14271,8 +14312,9 @@ fn rich_body_full(
             laid.galley.rows.iter().any(|row| {
                 Rect::from_min_size(origin + row.pos.to_vec2(), row.row.size).contains(pos)
             }) && {
-                let cursor = laid.galley.cursor_from_pos(pos - origin);
-                laid.link_at(cursor.index.0).is_some()
+                laid.char_at_pos(pos - origin)
+                    .and_then(|at| laid.link_at(at))
+                    .is_some()
             }
         });
     if response.clicked()
@@ -14297,14 +14339,14 @@ fn rich_body_full(
             .rows
             .iter()
             .any(|row| Rect::from_min_size(origin + row.pos.to_vec2(), row.row.size).contains(pos))
+        && let Some(url) = laid
+            .char_at_pos(pos - origin)
+            .and_then(|at| laid.link_at(at))
     {
-        let cursor = laid.galley.cursor_from_pos(pos - origin);
-        if let Some(url) = laid.link_at(cursor.index.0) {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            response.clone().on_hover_text(url);
-            if !url.starts_with("tel:") && response.clicked() {
-                actions.push(Action::OpenUrl(url.to_owned()));
-            }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        response.clone().on_hover_text(url);
+        if !url.starts_with("tel:") && response.clicked() {
+            actions.push(Action::OpenUrl(url.to_owned()));
         }
     }
     inline.map(|reserve| {
@@ -19782,6 +19824,225 @@ mod tests {
                 assert_eq!(rows, folds.then_some((25, total)), "{total} laid-out rows");
             }
         });
+    }
+
+    /// A pipe table counts one line per row towards the fold: a short
+    /// message with a table stays whole, and a long one folds by lines.
+    #[test]
+    fn a_table_counts_one_line_per_row_towards_the_fold() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        with_still_view(|view| {
+            let table = (0..10)
+                .map(|row| format!("Row {row} | {row} kg | ok"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            for (prose, folds) in [(3, None), (20, Some((25, 31)))] {
+                let intro = (0..prose).map(|_| "One row").collect::<Vec<_>>().join("\n");
+                let text = format!("{intro}\n\n{table}");
+                let mut message = crate::archive::tests::message(
+                    "1@s.whatsapp.net",
+                    &format!("table-fold-{prose}"),
+                    0,
+                    false,
+                );
+                message.content = Content::text(&text);
+                if let Some(rows) = view.copy_rows {
+                    rows.lock().unwrap().clear();
+                }
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    rich_body(
+                        ui,
+                        view,
+                        &message,
+                        &text,
+                        600.0,
+                        None,
+                        Some(600.0),
+                        &mut Vec::new(),
+                        true,
+                    );
+                });
+                output.textures_delta.clear();
+                let rows = ctx.data(|data| {
+                    data.get_temp::<(usize, usize)>(
+                        bubble_id(&message.chat, &message.id).with("collapse-rows"),
+                    )
+                });
+                assert_eq!(rows, folds, "{prose} lines of prose and a table");
+                if let Some(rows) = view.copy_rows {
+                    let rows = rows.lock().unwrap();
+                    assert_eq!(rows[0].body, text, "copy keeps the pipe text");
+                }
+            }
+        });
+    }
+
+    /// A link inside a table cell opens on click, like one in prose.
+    #[test]
+    fn a_link_in_a_table_cell_opens_on_click() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        with_still_view(|view| {
+            let text = "Step | Owner | Notes\nOrder disks | Ada | see example.org/disks\nMigrate data | Grace | overnight";
+            let mut message =
+                crate::archive::tests::message("1@s.whatsapp.net", "table-link", 0, false);
+            message.content = Content::text(text);
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 900.0));
+            let draw = |events: Vec<egui::Event>| {
+                let mut actions = Vec::new();
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        rich_body(
+                            ui,
+                            view,
+                            &message,
+                            text,
+                            600.0,
+                            None,
+                            Some(600.0),
+                            &mut actions,
+                            true,
+                        );
+                    },
+                );
+                output.textures_delta.clear();
+                actions
+            };
+            draw(Vec::new());
+            let body = ctx
+                .data(|data| {
+                    data.get_temp::<Rect>(bubble_id(&message.chat, &message.id).with("body"))
+                })
+                .expect("the body was laid out");
+            let mut target = None;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let style = markup::Style {
+                    size: BODY_SIZE,
+                    color: view.palette.text,
+                    secondary: view.palette.secondary,
+                    link: view.palette.link,
+                    mention: view.palette.accent,
+                };
+                let laid = markup::layout_balanced(ui, text, &[], &style, 600.0, true);
+                let (range, _) = laid.links[0].clone();
+                let rect =
+                    crate::bidi::char_bounds_by_row(&laid.galley, range.start, range.end)[0].1;
+                target = Some(body.min + rect.center().to_vec2());
+            });
+            output.textures_delta.clear();
+            let at = target.expect("the link is painted");
+            draw(vec![egui::Event::PointerMoved(at)]);
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            draw(vec![press(true)]);
+            let actions = draw(vec![press(false)]);
+            assert!(
+                actions.contains(&Action::OpenUrl("https://example.org/disks".into())),
+                "{actions:?}"
+            );
+        });
+    }
+
+    /// Links in the columns of a table that scrolls past the body's edge
+    /// take clicks only where the body shows them.
+    #[test]
+    fn links_in_a_scrolling_table_hit_only_inside_the_body() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        with_still_view(|view| {
+            let text = "Site | Bandwidth | Durability | Redundancy | Availability | Mirror\nexample.org/a | considerable | eleven nines | triple | guaranteed | example.org/b\nexample.org/c | moderate | nine nines | double | contractual | example.org/d";
+            let mut message =
+                crate::archive::tests::message("1@s.whatsapp.net", "table-hits", 0, false);
+            message.content = Content::text(text);
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 900.0));
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ui| {
+                    rich_body(
+                        ui,
+                        view,
+                        &message,
+                        text,
+                        300.0,
+                        None,
+                        None,
+                        &mut Vec::new(),
+                        true,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            let key = bubble_id(&message.chat, &message.id);
+            let body = ctx
+                .data(|data| data.get_temp::<Rect>(key.with("body")))
+                .expect("the body was laid out");
+            assert!(
+                body.width() <= 300.5,
+                "the body stays bubble-wide: {body:?}"
+            );
+            let hits = ctx
+                .data(|data| data.get_temp::<Vec<(Rect, String)>>(key.with("web-link-hits")))
+                .unwrap_or_default();
+            assert!(
+                hits.iter().any(|(_, url)| url.ends_with("example.org/a")),
+                "the first column's link is shown: {hits:?}"
+            );
+            for (rect, url) in &hits {
+                assert!(
+                    body.expand(0.5).contains_rect(*rect),
+                    "{url} takes clicks at {rect:?}, outside the body {body:?}"
+                );
+            }
+        });
+    }
+
+    /// A table plans its bubble from its grid, like a fenced code block:
+    /// columns spaced apart are wider than the same text as prose.
+    #[test]
+    fn a_table_plans_its_bubble_from_its_grid_width() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let text = "Name | Note | Qty\nAda | a long note about the disks | 1\nGrace Hopper the admiral | ok | 2";
+            let style = markup::Style {
+                size: BODY_SIZE,
+                color: Color32::WHITE,
+                secondary: Color32::GRAY,
+                link: Color32::LIGHT_BLUE,
+                mention: Color32::WHITE,
+            };
+            let grid = markup::layout_balanced(ui, text, &[], &style, 560.0, true)
+                .galley
+                .size()
+                .x;
+            let width = natural_body_width(ui, text, &[], &style, 560.0, true);
+            assert!(
+                width + 0.5 >= grid,
+                "planned {width} for a grid {grid} wide"
+            );
+            assert!(width <= 560.0);
+            let laid = markup::layout_balanced(ui, text, &[], &style, width, true);
+            assert!(!laid.has_scrolling_table());
+            assert!(laid.galley.size().x <= width + 0.5);
+            // A table wider than the cap plans the cap.
+            let wide = "Throughput | Bandwidth | Durability | Redundancy | Availability | Encryption\nexcellent | considerable | eleven nines | triple | guaranteed | everywhere\nreasonable | moderate | nine nines | double | contractual | at rest";
+            let width = natural_body_width(ui, wide, &[], &style, 300.0, true);
+            assert!((299.5..=300.0).contains(&width), "{width}");
+        });
+        output.textures_delta.clear();
     }
 
     #[test]
