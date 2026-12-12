@@ -3493,7 +3493,9 @@ pub(crate) mod tests {
     #[test]
     fn search_finds_text_captions_and_file_names() {
         let archive = Archive::in_memory().expect("opens");
-        archive.ensure_chat("1@s.whatsapp.net", "Ada").expect("chat");
+        archive
+            .ensure_chat("1@s.whatsapp.net", "Ada")
+            .expect("chat");
         let media = || crate::model::Media {
             mime: "application/pdf".into(),
             size: 1,
@@ -3547,7 +3549,9 @@ pub(crate) mod tests {
     #[test]
     fn search_ignores_accents_in_either_direction() {
         let archive = Archive::in_memory().expect("opens");
-        archive.ensure_chat("1@s.whatsapp.net", "Ada").expect("chat");
+        archive
+            .ensure_chat("1@s.whatsapp.net", "Ada")
+            .expect("chat");
         for (id, at, text) in [
             ("m1", 10, "Päivää, öljyä Åbossa"),
             ("m2", 20, "Paivaa ilman aksentteja"),

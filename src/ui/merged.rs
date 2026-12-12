@@ -1876,7 +1876,7 @@ fn picker(
     let matches = |c: &&Chat| {
         query.is_empty()
             || crate::util::search_key(&c.name).contains(&query)
-            || crate::util::search_key(&network_label(c)).contains(&query)
+            || crate::util::search_key(network_label(c)).contains(&query)
     };
     let row = |ui: &mut egui::Ui, state: &mut Picker, c: &Chat| {
         let account = account_name(app, c);

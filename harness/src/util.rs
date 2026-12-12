@@ -1,4 +1,4 @@
-//! Harness stub: the two helpers model.rs uses, bodies verbatim from
+//! Harness stub: the helpers the live modules use, bodies verbatim from
 //! solmu src/util.rs. The real module also renders SVG icons via egui.
 use crate::i18n::Locale;
 
@@ -95,4 +95,61 @@ fn french_phone(digits: &str) -> Option<String> {
         out.push_str(&national[start..start + 2]);
     }
     Some(out)
+}
+
+/// Case- and accent-insensitive matching without changing displayed names.
+pub fn search_key(text: &str) -> String {
+    use icu_normalizer::DecomposingNormalizerBorrowed;
+    use icu_properties::{CodePointMapDataBorrowed, props::GeneralCategory};
+    use std::sync::OnceLock;
+
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    // Performance optimization:
+    // 1. In Unicode, GeneralCategory::NonspacingMark characters (accents/diacritics)
+    //    begin above ASCII (U+0300 Combining Diacritical Marks). Fast-path check
+    //    `c.is_ascii()` inside the iterator filter to avoid table lookups for ASCII
+    //    characters produced during NFD decomposition.
+    // 2. Cache the static `CodePointMapDataBorrowed` and `DecomposingNormalizerBorrowed`
+    //    via `OnceLock` instead of constructing owned ICU tables and structures
+    //    on every call.
+    static CATEGORIES: OnceLock<CodePointMapDataBorrowed<'static, GeneralCategory>> =
+        OnceLock::new();
+    let categories = CATEGORIES.get_or_init(CodePointMapDataBorrowed::<GeneralCategory>::new);
+    const NORMALIZER: DecomposingNormalizerBorrowed<'static> =
+        DecomposingNormalizerBorrowed::new_nfd();
+
+    let mut key = String::with_capacity(text.len());
+    let filtered_chars = NORMALIZER
+        .normalize_iter(text.chars())
+        .filter(|c| c.is_ascii() || categories.get(*c) != GeneralCategory::NonspacingMark);
+    for letter in filtered_chars {
+        // Letters decomposition leaves whole, folded as full case folding
+        // does: ß becomes ss, so "Weiß" matches "WEISS" typed; the Turkish
+        // dotless ı becomes i, as İ already does once its dot is stripped,
+        // so "Aydın" matches "aydin" or "AYDIN" typed on any layout; and a
+        // word-final ς becomes σ, so one sigma matches the other.
+        match letter {
+            'ß' | 'ẞ' => key.push_str("ss"),
+            'ı' | 'İ' => key.push('i'),
+            'ς' | 'Σ' => key.push('σ'),
+            _ => key.extend(letter.to_lowercase()),
+        }
+    }
+    key
+}
+
+/// A search query folded as [`search_key`] folds the text it searches, so a
+/// query typed with or without accents matches either spelling. A lone
+/// accent folds to nothing; kept as typed, it matches nothing rather than
+/// everything.
+pub fn search_needle(query: &str) -> String {
+    let query = query.trim();
+    let key = search_key(query);
+    if key.is_empty() && !query.is_empty() {
+        query.to_lowercase()
+    } else {
+        key
+    }
 }

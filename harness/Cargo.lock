@@ -1547,6 +1547,8 @@ dependencies = [
  "fastframe-i18n",
  "fastframe_file",
  "fastframe_shell",
+ "icu_normalizer",
+ "icu_properties",
  "image",
  "jiff",
  "log",
