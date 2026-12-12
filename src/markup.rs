@@ -16,6 +16,10 @@ use crate::emoji;
 use crate::literal_hints::{opens_fence, tidy_quotes};
 use crate::theme;
 
+pub mod table;
+#[cfg(test)]
+mod table_tests;
+
 /// Balanced wrapping is quadratic in the number of break opportunities. Large
 /// pasted logs use egui's ordinary greedy wrapping instead, including during
 /// width planning. This is a work limit, not a message or copy limit.
@@ -50,6 +54,9 @@ pub enum RowKind {
     Code(usize),
     /// A `> ` quoted line.
     Quote,
+    /// A row of a plain-text pipe table: its table, line role (grid row or
+    /// separator) and piece (column, pipes or line start); see [`table`].
+    Table(usize, usize, usize),
 }
 
 pub struct Text {
@@ -85,6 +92,8 @@ struct Shared {
     /// hard lines with unlimited wrap, so its row structure does not depend
     /// on font metrics, and the greedy path finishes fresh every call.
     row_kinds: Vec<RowKind>,
+    /// How each pipe table lays out, in source order.
+    tables: Vec<table::Layout>,
 }
 
 /// How far code and quote rows sit in from the panel's leading edge, clear
@@ -94,7 +103,11 @@ const PANEL_INSET: f32 = 10.0;
 /// Reserve an explicit code header and inset without adding copyable spaces or
 /// blank lines, and set every quote row, wrapped rows too, in by the same
 /// inset. Both cached and fresh layouts use these same row coordinates.
-fn spaced_code_galley(mut galley: Arc<Galley>, kinds: &[RowKind]) -> Arc<Galley> {
+fn spaced_code_galley(
+    mut galley: Arc<Galley>,
+    kinds: &[RowKind],
+    tables: &[table::Layout],
+) -> Arc<Galley> {
     if kinds.iter().all(|kind| *kind == RowKind::Normal) {
         return galley;
     }
@@ -128,6 +141,7 @@ fn spaced_code_galley(mut galley: Arc<Galley>, kinds: &[RowKind]) -> Arc<Galley>
     }
     galley_mut.rect.max.y += shift;
     galley_mut.rect.max.x = galley_mut.rect.min.x + width;
+    table::place(galley_mut, kinds, tables);
     galley_mut.mesh_bounds = galley_mut.rows.iter().fold(Rect::NOTHING, |bounds, row| {
         bounds.union(row.row.visuals.mesh_bounds.translate(row.pos.to_vec2()))
     });
@@ -185,6 +199,11 @@ impl Text {
     pub fn row_kinds(&self) -> &[RowKind] {
         &self.shared.row_kinds
     }
+
+    /// How each pipe table in the body lays out.
+    pub fn tables(&self) -> &[table::Layout] {
+        &self.shared.tables
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -208,6 +227,9 @@ struct Span {
     /// The quote marker that stands for the bar in plain text. The body
     /// layout leaves it out: the painted panel bar is the bar there.
     mark: bool,
+    /// A piece of a pipe-table line: (table, line role, piece); see
+    /// [`table::line_spans`].
+    table: Option<(usize, usize, usize)>,
 }
 
 /// Size multiplier for an emoji-only message: one emoji largest, two or
@@ -236,6 +258,12 @@ struct Built {
     blocks: Vec<(usize, Range<usize>)>,
     /// Character ranges of quoted lines in the job text.
     quotes: Vec<Range<usize>>,
+    /// Character ranges of the pipe tables' pieces and lines.
+    tables: table::Collector,
+    /// How each pipe table lays out.
+    table_layouts: Vec<table::Layout>,
+    /// Character positions of the tables' hidden line breaks.
+    table_breaks: Vec<usize>,
 }
 
 /// Lays text out within `max_width`. `grow_emoji` is false for text that
@@ -250,13 +278,14 @@ pub fn layout(
     max_width: f32,
     grow_emoji: bool,
 ) -> Text {
-    finish(
-        ui,
-        build(ui, text, mentions, style, max_width, grow_emoji),
-        None,
-        None,
-        Vec::new(),
-    )
+    let mut built = build(ui, text, mentions, style, max_width, grow_emoji);
+    if built.table_breaks.is_empty() {
+        return finish(ui, built, None, None, Vec::new());
+    }
+    let unbroken = built.job.text.clone();
+    let copy_links = built.links.clone();
+    let inserted = insert_breaks(&mut built, &[]);
+    finish(ui, built, Some(unbroken), Some(copy_links), inserted)
 }
 
 fn finish(
@@ -268,10 +297,10 @@ fn finish(
 ) -> Text {
     // The block and quote ranges are character-indexed; galley sections use
     // byte ranges, so convert with the final job text.
-    let mut galley = bidi::layout_job(ui, built.job);
+    let mut galley = bidi::layout_job(ui, built.job.clone());
     crate::list_layout::hanging(&mut galley, &inserted, built.list_indent);
-    let row_kinds = row_kinds(&galley, &built.blocks, &built.quotes);
-    let galley = spaced_code_galley(galley, &row_kinds);
+    let row_kinds = row_kinds(&galley, &built);
+    let galley = spaced_code_galley(galley, &row_kinds, &built.table_layouts);
     let copy_links = copy_links.unwrap_or_else(|| built.links.clone());
     Text {
         galley,
@@ -285,6 +314,7 @@ fn finish(
             unbroken,
             inserted,
             row_kinds,
+            tables: built.table_layouts,
         }),
     }
 }
@@ -329,11 +359,8 @@ fn list_indent(ui: &egui::Ui, job: &LayoutJob, size: f32, cap: f32) -> f32 {
         .min(cap.max(0.0) / 3.0)
 }
 
-fn row_kinds(
-    galley: &Galley,
-    blocks: &[(usize, Range<usize>)],
-    quotes: &[Range<usize>],
-) -> Vec<RowKind> {
+fn row_kinds(galley: &Galley, built: &Built) -> Vec<RowKind> {
+    let (blocks, quotes) = (&built.blocks, &built.quotes);
     let text = &galley.job.text;
     let char_bytes: Vec<usize> = text
         .char_indices()
@@ -366,6 +393,16 @@ fn row_kinds(
                 // A blank line is exactly its terminating newline.
                 let at = cursor;
                 cursor += 1;
+                // A pipe table's line-start row is the hidden break just
+                // before the line.
+                if let Some(((table, role), _)) = built
+                    .tables
+                    .lines
+                    .iter()
+                    .find(|(_, line)| line.start == at + 1)
+                {
+                    return RowKind::Table(*table, *role, table::ANCHOR);
+                }
                 // A blank quote line inside a quote is its empty range.
                 if quotes
                     .iter()
@@ -387,6 +424,14 @@ fn row_kinds(
             }
             cursor = byte_to_char(hi) + usize::from(row.ends_with_newline);
             let hit = |start: usize, end: usize| lo < end && start < hi;
+            if let Some(((table, role, piece), _)) = built
+                .tables
+                .pieces
+                .iter()
+                .find(|(_, range)| hit(to_byte(range.start), to_byte(range.end)))
+            {
+                return RowKind::Table(*table, *role, *piece);
+            }
             if let Some((index, _)) = blocks
                 .iter()
                 .find(|(_, range)| hit(to_byte(range.start), to_byte(range.end)))
@@ -421,6 +466,7 @@ fn build(
     let mut links = Vec::new();
     let mut blocks = Vec::new();
     let mut quotes = Vec::new();
+    let mut tables = table::Collector::default();
     let mut characters = 0;
     for span in display_spans(parse(text, mentions)) {
         if span.mark {
@@ -470,8 +516,16 @@ fn build(
             },
             ..Default::default()
         };
+        let format = if matches!(span.table, Some((_, _, table::PIPES))) {
+            table::hidden(size)
+        } else {
+            format
+        };
         let before = characters;
         let after = before + emoji::append(ui, &mut job, &mut placements, &span.text, &format);
+        if let Some(key) = span.table {
+            tables.add(ui, key, before..after, &span.text, &format);
+        }
         if let Some(url) = span.link {
             links.push((before..after, url));
         }
@@ -491,6 +545,7 @@ fn build(
         );
     }
     let list_indent = list_indent(ui, &job, size, max_width);
+    let (table_layouts, table_breaks) = tables.finish(ui, text, size, max_width);
     // Reserve both decorations before either greedy shaping or balancing.
     // The previous assignment replaced the code inset with the list cap.
     let panel_inset = if !blocks.is_empty() {
@@ -510,6 +565,9 @@ fn build(
         accessible_text: plain(text, mentions),
         blocks,
         quotes,
+        tables,
+        table_layouts,
+        table_breaks,
     }
 }
 
@@ -782,104 +840,53 @@ impl Prepared {
         max_width: f32,
         grow_emoji: bool,
     ) -> Self {
-        let built = build(ui, text, mentions, style, max_width, grow_emoji);
-        let whole = |built: Built| {
-            let galley = bidi::layout_job(ui, built.job.clone());
-            let row_kinds = row_kinds(&galley, &built.blocks, &built.quotes);
-            Self {
-                text: text.into(),
-                mentions: mentions.into(),
-                job: built.job,
-                links: built.links.clone(),
-                big: built.big,
-                shared: Arc::new(Shared {
-                    placements: built.placements,
-                    list_indent: built.list_indent,
-                    copy_links: built.links,
-                    accessible_text: built.accessible_text,
-                    unbroken: None,
-                    inserted: Vec::new(),
-                    row_kinds,
-                }),
-            }
-        };
-        if text.len() > BALANCED_BODY_MAX_BYTES {
+        let mut built = build(ui, text, mentions, style, max_width, grow_emoji);
+        let mut balanced = false;
+        let breaks = if text.len() > BALANCED_BODY_MAX_BYTES {
             // Some shapers also become expensive on one enormous paragraph.
             // Partition only the display job, never stored/copied content.
-            let breaks = bounded_shape_breaks(&built.job.text);
-            if breaks.is_empty() {
-                return whole(built);
-            }
+            bounded_shape_breaks(&built.job.text)
+        } else if built.big || max_width <= 0.0 {
+            // Emoji-only text never balances; a zero cap leaves nothing to do.
+            Vec::new()
+        } else {
+            let cap = built.job.wrap.max_width;
+            let breaks = balanced_breaks(ui, &built, style.size, cap);
+            balanced = !breaks.is_empty();
+            breaks.to_vec()
+        };
+        let (unbroken, copy_links, inserted) = if breaks.is_empty() && built.table_breaks.is_empty()
+        {
+            (None, built.links.clone(), Vec::new())
+        } else {
             let unbroken = built.job.text.clone();
             let copy_links = built.links.clone();
-            let (job, links, blocks, quotes, inserted) = insert_breaks(
-                built.job,
-                &built.links,
-                &built.blocks,
-                &built.quotes,
-                &breaks,
-            );
-            let galley = bidi::layout_job(ui, job.clone());
-            let row_kinds = row_kinds(&galley, &blocks, &quotes);
-            return Self {
-                text: text.into(),
-                mentions: mentions.into(),
-                job,
-                links,
-                big: built.big,
-                shared: Arc::new(Shared {
-                    placements: built.placements,
-                    list_indent: built.list_indent,
-                    copy_links,
-                    accessible_text: built.accessible_text,
-                    unbroken: Some(unbroken),
-                    inserted,
-                    row_kinds,
-                }),
-            };
-        }
-        if built.big || max_width <= 0.0 {
-            // Emoji-only text never balances; a zero cap leaves nothing to do.
-            return whole(built);
-        }
-        let cap = built.job.wrap.max_width;
-        let breaks = balanced_breaks(ui, &built, style.size, cap);
-        if breaks.is_empty() {
-            return whole(built);
-        }
-        let unbroken = built.job.text.clone();
-        let copy_links = built.links.clone();
-        let (mut job, links, blocks, quotes, inserted) = insert_breaks(
-            built.job,
-            &built.links,
-            &built.blocks,
-            &built.quotes,
-            &breaks,
-        );
+            let inserted = insert_breaks(&mut built, &breaks);
+            (Some(unbroken), copy_links, inserted)
+        };
         // Prose keeps its planned breaks. Fenced code must also retain a
         // hard shaping cap: token measurements can omit trailing whitespace,
         // but those glyphs still take room before the panel's right inset.
-        if blocks.is_empty() {
-            job.wrap.max_width = f32::INFINITY;
-        } else {
-            job.wrap.max_width = cap;
+        if balanced && built.blocks.is_empty() {
+            built.job.wrap.max_width = f32::INFINITY;
         }
-        let galley = bidi::layout_job(ui, job.clone());
-        let row_kinds = row_kinds(&galley, &blocks, &quotes);
+        let galley = bidi::layout_job(ui, built.job.clone());
+        let row_kinds = row_kinds(&galley, &built);
         Self {
             text: text.into(),
             mentions: mentions.into(),
-            job,
-            links,
+            job: built.job,
+            links: built.links,
             big: built.big,
             shared: Arc::new(Shared {
                 placements: built.placements,
                 list_indent: built.list_indent,
                 copy_links,
                 accessible_text: built.accessible_text,
-                unbroken: Some(unbroken),
+                unbroken,
                 inserted,
                 row_kinds,
+                tables: built.table_layouts,
             }),
         }
     }
@@ -895,7 +902,7 @@ impl Prepared {
                     &self.shared.inserted,
                     self.shared.list_indent,
                 );
-                spaced_code_galley(galley, &self.shared.row_kinds)
+                spaced_code_galley(galley, &self.shared.row_kinds, &self.shared.tables)
             },
             links: self.links.clone(),
             big: self.big,
@@ -1040,26 +1047,14 @@ fn balanced_breaks(
 }
 
 /// Rebuilds the job text with the balancer's breaks inserted as hard
-/// newlines (plus a hyphen glyph for hyphenated breaks), shifting section
-/// and link ranges. Breaks the text already makes itself (at its own
-/// newlines) are skipped.
-/// The job, link, code-block and quote ranges (all character-indexed) and
-/// inserted-character ranges after break insertion.
-type Broken = (
-    LayoutJob,
-    Vec<(Range<usize>, String)>,
-    Vec<(usize, Range<usize>)>,
-    Vec<Range<usize>>,
-    Vec<(usize, usize)>,
-);
-
-fn insert_breaks(
-    mut job: LayoutJob,
-    links: &[(Range<usize>, String)],
-    blocks: &[(usize, Range<usize>)],
-    quotes: &[Range<usize>],
-    breaks: &[crate::wrap::LineBreak],
-) -> Broken {
+/// newlines (plus a hyphen glyph for hyphenated breaks), shifting section,
+/// link, code-block, quote and table ranges (all character-indexed but the
+/// sections). Breaks the text already makes itself (at its own newlines)
+/// are skipped, and so are breaks inside a pipe table's line: the table's
+/// own hidden breaks (`table_breaks`, always inserted) lay it out. Returns
+/// the inserted-character ranges.
+fn insert_breaks(built: &mut Built, breaks: &[crate::wrap::LineBreak]) -> Vec<(usize, usize)> {
+    let mut job = std::mem::take(&mut built.job);
     let text = std::mem::take(&mut job.text);
     let char_bytes: Vec<usize> = text
         .char_indices()
@@ -1073,20 +1068,23 @@ fn insert_breaks(
         let at = byte_to_char(brk.byte);
         let preceded_by_newline =
             text[..brk.byte].ends_with('\n') || text[..brk.byte].ends_with('\r');
-        if preceded_by_newline {
+        let in_table = built
+            .tables
+            .lines
+            .iter()
+            .any(|(_, line)| line.start <= at && at <= line.end);
+        if preceded_by_newline || in_table {
             continue;
         }
         insertions.push((at, if brk.hyphen { "-\n" } else { "\n" }));
     }
+    insertions.extend(built.table_breaks.iter().map(|at| (*at, "\n")));
+    insertions.sort_by_key(|(at, _)| *at);
+    insertions.dedup_by_key(|(at, _)| *at);
     if insertions.is_empty() {
         job.text = text;
-        return (
-            job,
-            links.to_vec(),
-            blocks.to_vec(),
-            quotes.to_vec(),
-            Vec::new(),
-        );
+        built.job = job;
+        return Vec::new();
     }
     // shift[i] = inserted characters before original character i.
     let n_chars = char_bytes.len() - 1;
@@ -1143,7 +1141,8 @@ fn insert_breaks(
     }
     // Links are character ranges (sections above are bytes), so they keep
     // character coordinates out of the shift table.
-    let links = links
+    let links = built
+        .links
         .iter()
         .map(|(range, url)| {
             let start = range.start + shift[range.start.min(n_chars)];
@@ -1161,7 +1160,8 @@ fn insert_breaks(
             })
             .collect()
     };
-    let blocks = blocks
+    let blocks = built
+        .blocks
         .iter()
         .map(|(id, range)| {
             let start = range.start + shift[range.start.min(n_chars)];
@@ -1169,9 +1169,22 @@ fn insert_breaks(
             (*id, start..end)
         })
         .collect();
-    let quotes = shift_ranges(quotes);
+    let quotes = shift_ranges(&built.quotes);
+    let shifted = |range: &Range<usize>| {
+        range.start + shift[range.start.min(n_chars)]..range.end + shift[range.end.min(n_chars)]
+    };
+    for (_, range) in &mut built.tables.pieces {
+        *range = shifted(range);
+    }
+    for (_, range) in &mut built.tables.lines {
+        *range = shifted(range);
+    }
     job.text = new_text;
-    (job, links, blocks, quotes, inserted_ranges)
+    built.job = job;
+    built.links = links;
+    built.blocks = blocks;
+    built.quotes = quotes;
+    inserted_ranges
 }
 
 /// Paints laid-out text at `pos`.
@@ -1355,8 +1368,10 @@ fn parse(text: &str, mentions: &[Mention]) -> Vec<Span> {
         }
     }
     let text = tidy_quotes(text);
+    let lines: Vec<&str> = text.split('\n').collect();
+    let tables = table::line_roles(&lines);
     let mut first = true;
-    for line in text.split('\n') {
+    for (line, table) in lines.iter().copied().zip(tables) {
         if !first {
             spans.push(Span {
                 text: "\n".to_owned(),
@@ -1364,6 +1379,10 @@ fn parse(text: &str, mentions: &[Mention]) -> Vec<Span> {
             });
         }
         first = false;
+        if let Some((table, role)) = table {
+            spans.extend(table::line_spans(line, table, role, mentions));
+            continue;
+        }
         let trimmed = line.trim_end();
         // Only a bare fence closes. Language-labelled lines inside code
         // remain literal, matching the copy extractor below.
@@ -1621,7 +1640,7 @@ pub fn paint_row_panels(
     const BAR: f32 = 2.5;
     let mut panels = Vec::new();
     for (kind, start, end) in row_kind_spans(laid) {
-        if kind == RowKind::Normal {
+        if matches!(kind, RowKind::Normal | RowKind::Table(..)) {
             continue;
         }
         let Some(panel) = panel_rect(body, origin, laid, start, end, clip_height) else {

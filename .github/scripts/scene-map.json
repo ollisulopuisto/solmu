@@ -444,6 +444,14 @@
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
+    "src/markup/table.rs": {
+      "coverage": "full",
+      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
+    },
+    "src/markup/table_tests.rs": {
+      "coverage": [],
+      "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
+    },
     "src/media_pause.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
@@ -1009,6 +1017,7 @@
     "src/macos.rs": "546cbe7188e6fd061690034236ff385b6b2eada5ccb8d6483ceea68f01d461ea",
     "src/main.rs": "dcf7b81f6b49377bff392507a4fa2cc176117461e43504ef63b29731e0d36b97",
     "src/markup.rs": "e7b18f4854e2e8f6cae7b18b3e64334c8500e1248eb0515656480fb6d8f33347",
+    "src/markup/table.rs": "fd6a36085d929c45cc1b98e57a8b58ecd50c57c7c1a03b4ae5f8614fe429d681",
     "src/media_pause.rs": "21c9fa7e5446a8fa4e8046f379c678ad6341f7e54e0afa575dace7c2269d05ec",
     "src/media_tool_setup.rs": "eebbd76f917e33930c0142ba820afc86e77a75b9d0ac6c2402a017caf1757af5",
     "src/media_tools.rs": "94882819144d8e19c325d18df944f94274c2c07084048a69be911cf8562fadf8",
