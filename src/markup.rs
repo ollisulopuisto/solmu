@@ -3854,6 +3854,36 @@ mod monospace_tests {
         output.textures_delta.clear();
     }
 
+    /// A code panel that opens a message keeps a whole label band (the
+    /// language label's 20 pt height) above it inside the body, so the
+    /// label and the Copy code hint stay in the bubble.
+    #[test]
+    fn a_code_panel_that_opens_a_message_keeps_its_label_band_inside_the_body() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let style = Style {
+                size: 16.0,
+                color: Color32::WHITE,
+                secondary: Color32::GRAY,
+                link: Color32::LIGHT_BLUE,
+                mention: Color32::WHITE,
+            };
+            let text = "```\nconfirm-by: Monday\n```\nThen the hall is ours.";
+            for laid in [
+                Arc::new(layout(ui, text, &[], &style, 220.0, false)),
+                layout_balanced(ui, text, &[], &style, 220.0, false),
+            ] {
+                let body = Rect::from_min_size(Pos2::ZERO, laid.galley.size());
+                let (_, panel) = code_panel_rects(body, Pos2::ZERO, &laid, None)[0];
+                assert!(
+                    panel.top() >= 20.0 - 0.01,
+                    "a label band fits above {panel:?} inside the body"
+                );
+            }
+        });
+        output.textures_delta.clear();
+    }
+
     #[test]
     fn zoom_rebuilds_fenced_row_classifications_at_the_same_point_width() {
         let ctx = egui::Context::default();

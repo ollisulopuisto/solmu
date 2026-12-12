@@ -35571,3 +35571,419 @@ mod reaction_chip_tests {
         });
     }
 }
+
+#[cfg(test)]
+mod code_copy_tests {
+    //! A fenced code panel is its own Copy code control: a plain click
+    //! anywhere on it copies exactly its block, while drags, double clicks
+    //! and clicks on a selection keep selecting text as before. The hint
+    //! and the copied feedback sit in a band reserved above the panel, so
+    //! they never cover code, the language label or the text above.
+    use super::*;
+    use crate::ui::conversation::bubble_id;
+
+    const SIZE: egui::Vec2 = egui::vec2(1180.0, 1400.0);
+    /// The `quote-paragraph` bubble whose last block is a code panel.
+    const CODE: &str = "quote-paragraph-code";
+    const BLOCK: &str = "reference: HALL-4021\ndate: Thursday 18:00-22:00";
+    const ROWS: [&str; 2] = ["reference: HALL-4021", "date: Thursday 18:00-22:00"];
+    /// A code panel reaches this far above its first row (markup).
+    const PANEL_PAD: f32 = 8.0;
+    /// The language label's height, which the band above a panel matches.
+    const LABEL_HEIGHT: f32 = 20.0;
+
+    fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> egui::FullOutput {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        output
+    }
+
+    fn open(page: &str) -> (App, egui::Context) {
+        let mut app = super::tests::app();
+        apply_flags(&mut app, Some(page));
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        app.attach(&ctx);
+        for _ in 0..12 {
+            frame(&mut app, &ctx, vec![egui::Event::PointerGone]);
+        }
+        (app, ctx)
+    }
+
+    fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn flatten(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| flatten(shape, out)),
+            shape => out.push(shape.clone()),
+        }
+    }
+
+    fn shapes(output: &egui::FullOutput) -> Vec<egui::Shape> {
+        let mut out = Vec::new();
+        for clipped in &output.shapes {
+            flatten(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    /// Screen rects of every painted text row, with the row's text.
+    fn text_rows(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
+        shapes(output)
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .flat_map(|text| {
+                text.galley
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        let line: String = row.row.glyphs.iter().map(|glyph| glyph.chr).collect();
+                        (
+                            line.trim().to_owned(),
+                            row.rect().translate(text.pos.to_vec2()),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// The painted rect of the first text shape that reads `label`.
+    fn label_rect(output: &egui::FullOutput, label: &str) -> Option<egui::Rect> {
+        shapes(output).iter().find_map(|shape| match shape {
+            egui::Shape::Text(text) if text.galley.text() == label => {
+                Some(text.visual_bounding_rect())
+            }
+            _ => None,
+        })
+    }
+
+    /// The rows of `lines`, in order, as painted.
+    fn code_rows(output: &egui::FullOutput, lines: &[&str]) -> Vec<egui::Rect> {
+        let rows = text_rows(output);
+        lines
+            .iter()
+            .map(|line| {
+                rows.iter()
+                    .find(|(text, _)| text == line)
+                    .map(|(_, rect)| *rect)
+                    .unwrap_or_else(|| panic!("code row {line:?} is painted"))
+            })
+            .collect()
+    }
+
+    fn body(ctx: &egui::Context, id: &str) -> egui::Rect {
+        let key = bubble_id(SAMPLES[0].id, id).with("body");
+        ctx.data(|data| data.get_temp::<egui::Rect>(key))
+            .unwrap_or_else(|| panic!("{id} has a body on screen"))
+    }
+
+    /// The panel behind `rows`: the body's width, `PANEL_PAD` past the rows.
+    fn panel(ctx: &egui::Context, id: &str, rows: &[egui::Rect]) -> egui::Rect {
+        let body = body(ctx, id);
+        egui::Rect::from_min_max(
+            egui::pos2(body.left(), rows[0].top() - PANEL_PAD),
+            egui::pos2(body.right(), rows[rows.len() - 1].bottom() + PANEL_PAD),
+        )
+    }
+
+    /// Runs `events`, one batch per frame, then enough idle frames to pass
+    /// the double-click delay; returns every text put on the clipboard and
+    /// whether "Copied" was painted afterwards.
+    fn run(
+        app: &mut App,
+        ctx: &egui::Context,
+        batches: Vec<Vec<egui::Event>>,
+        at: egui::Pos2,
+    ) -> (Vec<String>, bool) {
+        let mut copied = Vec::new();
+        let mut feedback = false;
+        let idle = (0..40).map(|_| vec![egui::Event::PointerMoved(at)]);
+        for events in batches.into_iter().chain(idle) {
+            let output = frame(app, ctx, events);
+            feedback |= label_rect(&output, "Copied").is_some();
+            for command in &output.platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    copied.push(text.clone());
+                }
+            }
+        }
+        (copied, feedback)
+    }
+
+    fn click(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
+        vec![
+            vec![egui::Event::PointerMoved(at)],
+            vec![press(at, true)],
+            vec![press(at, false)],
+        ]
+    }
+
+    #[test]
+    fn a_plain_click_on_a_code_panel_copies_exactly_its_block() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let output = frame(&mut app, &ctx, vec![]);
+        let rows = code_rows(&output, &ROWS);
+        // Off the text but on the panel: the click target is the panel.
+        let panel = panel(&ctx, CODE, &rows);
+        for at in [
+            rows[0].center(),
+            panel.right_bottom() - egui::vec2(6.0, 3.0),
+        ] {
+            let (copied, feedback) = run(&mut app, &ctx, click(at), at);
+            assert_eq!(copied, vec![BLOCK.to_owned()], "click at {at:?}");
+            assert!(feedback, "the click shows Copied");
+            // Let the feedback run out before the next click.
+            std::thread::sleep(std::time::Duration::from_millis(1300));
+            run(&mut app, &ctx, vec![], egui::pos2(5.0, 5.0));
+        }
+    }
+
+    #[test]
+    fn a_drag_across_code_selects_text_and_does_not_copy_the_block() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let output = frame(&mut app, &ctx, vec![]);
+        let rows = code_rows(&output, &ROWS);
+        let from = rows[0].left_center() + egui::vec2(2.0, 0.0);
+        let to = rows[0].center();
+        let (copied, feedback) = run(
+            &mut app,
+            &ctx,
+            vec![
+                vec![egui::Event::PointerMoved(from)],
+                vec![press(from, true)],
+                vec![egui::Event::PointerMoved(from + egui::vec2(20.0, 0.0))],
+                vec![egui::Event::PointerMoved(to)],
+                vec![press(to, false)],
+            ],
+            to,
+        );
+        assert!(copied.is_empty(), "a drag copies nothing: {copied:?}");
+        assert!(!feedback, "a drag shows no Copied");
+        let (copied, _) = run(&mut app, &ctx, vec![vec![egui::Event::Copy]], to);
+        let [selection] = copied.as_slice() else {
+            panic!("the drag left one selection to copy: {copied:?}");
+        };
+        assert!(
+            !selection.is_empty() && BLOCK.contains(selection.as_str()) && selection != BLOCK,
+            "the drag selected part of the code: {selection:?}"
+        );
+    }
+
+    #[test]
+    fn a_double_click_in_code_selects_a_word_and_does_not_copy_the_block() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let output = frame(&mut app, &ctx, vec![]);
+        let rows = code_rows(&output, &ROWS);
+        let at = rows[0].right_center() - egui::vec2(12.0, 0.0);
+        let mut batches = click(at);
+        batches.extend([vec![press(at, true)], vec![press(at, false)]]);
+        let (copied, feedback) = run(&mut app, &ctx, batches, at);
+        assert!(
+            copied.is_empty(),
+            "a double click copies nothing: {copied:?}"
+        );
+        assert!(!feedback);
+        let (copied, _) = run(&mut app, &ctx, vec![vec![egui::Event::Copy]], at);
+        assert_eq!(
+            copied,
+            vec!["4021".to_owned()],
+            "the double click selected the word"
+        );
+    }
+
+    #[test]
+    fn a_click_on_a_code_selection_clears_it_and_does_not_copy() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let output = frame(&mut app, &ctx, vec![]);
+        let rows = code_rows(&output, &ROWS);
+        let from = rows[0].left_center() + egui::vec2(2.0, 0.0);
+        let to = rows[0].center();
+        run(
+            &mut app,
+            &ctx,
+            vec![
+                vec![egui::Event::PointerMoved(from)],
+                vec![press(from, true)],
+                vec![egui::Event::PointerMoved(to)],
+                vec![press(to, false)],
+            ],
+            to,
+        );
+        let at = rows[1].center();
+        let (copied, feedback) = run(&mut app, &ctx, click(at), at);
+        assert!(
+            copied.is_empty(),
+            "a click on a selection copies nothing: {copied:?}"
+        );
+        assert!(!feedback);
+        // The selection is gone; the next plain click copies.
+        let (copied, _) = run(&mut app, &ctx, click(at), at);
+        assert_eq!(copied, vec![BLOCK.to_owned()]);
+    }
+
+    #[test]
+    fn at_rest_a_code_panel_shows_no_copy_control() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let output = frame(&mut app, &ctx, vec![egui::Event::PointerGone]);
+        let rows = code_rows(&output, &ROWS);
+        let panel = panel(&ctx, CODE, &rows);
+        assert!(label_rect(&output, "Click to copy").is_none());
+        // Where the old Copy code icon sat: the panel's top right corner,
+        // above it and inside it.
+        let corner = egui::Rect::from_min_max(
+            egui::pos2(panel.right() - 32.0, panel.top() - 28.0),
+            egui::pos2(panel.right() + 1.0, panel.top() + 12.0),
+        );
+        let painted: Vec<_> = shapes(&output)
+            .iter()
+            .map(egui::Shape::visual_bounding_rect)
+            .filter(|rect| rect.is_positive() && corner.contains_rect(*rect))
+            .collect();
+        assert!(
+            painted.is_empty(),
+            "nothing at the panel's corner at rest: {painted:?}"
+        );
+    }
+
+    #[test]
+    fn hovering_a_code_panel_shows_its_hint_above_the_panel_clear_of_text_and_language() {
+        for page in ["quote-paragraph", "code-copy-preview"] {
+            let (mut app, ctx) = open(page);
+            let (id, lines): (&str, &[&str]) = if page == "quote-paragraph" {
+                (CODE, &ROWS)
+            } else {
+                (
+                    "code-copy-preview",
+                    &["print('Hello from Solmu')", "for item in messages:"],
+                )
+            };
+            let output = frame(&mut app, &ctx, vec![]);
+            let rows = code_rows(&output, lines);
+            let panel = panel(&ctx, id, &rows);
+            let rest = body(&ctx, id);
+            let at = rows[0].center();
+            frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+            let output = frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+            assert_eq!(
+                output.platform_output.cursor_icon,
+                egui::CursorIcon::PointingHand,
+                "{page}: the panel is a click target"
+            );
+            let hint = label_rect(&output, "Click to copy")
+                .unwrap_or_else(|| panic!("{page}: hovering shows the hint"));
+            assert!(
+                hint.bottom() <= panel.top() + 0.5,
+                "{page}: {hint:?} above {panel:?}"
+            );
+            assert!(
+                hint.top() >= panel.top() - LABEL_HEIGHT - 0.5,
+                "{page}: {hint:?} in the band"
+            );
+            assert!(
+                hint.right() <= panel.right() + 0.5,
+                "{page}: right-aligned in the panel"
+            );
+            let body_now = body(&ctx, id);
+            assert_eq!(rest, body_now, "{page}: hovering never reflows the bubble");
+            assert!(
+                hint.top() >= body_now.top() - 0.5,
+                "{page}: the hint stays in the body"
+            );
+            for (text, rect) in text_rows(&output) {
+                if text.is_empty() || text == "Click to copy" {
+                    continue;
+                }
+                assert!(
+                    !hint.intersects(rect),
+                    "{page}: hint {hint:?} covers {text:?} {rect:?}"
+                );
+            }
+            if page == "code-copy-preview" {
+                let language = label_rect(&output, "python").expect("the language label");
+                assert!(
+                    !language.intersects(hint),
+                    "{page}: {language:?} meets {hint:?}"
+                );
+                assert!(
+                    language.bottom() <= panel.top() + 0.5,
+                    "{page}: label above the panel"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_code_panel_copy_is_a_named_focusable_control_that_enter_and_space_use() {
+        for key in [egui::Key::Enter, egui::Key::Space] {
+            let (mut app, ctx) = open("quote-paragraph");
+            ctx.enable_accesskit();
+            let mut output = frame(&mut app, &ctx, vec![]);
+            let rows = code_rows(&output, &ROWS);
+            let panel = panel(&ctx, CODE, &rows);
+            let update = output
+                .platform_output
+                .accesskit_update
+                .take()
+                .expect("accessibility tree");
+            let target = update
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.label() == Some("Copy code"))
+                .filter(|(_, node)| {
+                    node.bounds().is_some_and(|bounds| {
+                        let ppp = f64::from(ctx.pixels_per_point());
+                        let center = egui::pos2(
+                            ((bounds.x0 + bounds.x1) / 2.0 / ppp) as f32,
+                            ((bounds.y0 + bounds.y1) / 2.0 / ppp) as f32,
+                        );
+                        panel
+                            .expand2(egui::vec2(0.0, LABEL_HEIGHT))
+                            .contains(center)
+                    })
+                })
+                .map(|(id, _)| *id)
+                .next()
+                .expect("a Copy code control at the code panel");
+            let focus = vec![egui::Event::AccessKitActionRequest(
+                egui::accesskit::ActionRequest {
+                    action: egui::accesskit::Action::Focus,
+                    target_node: target,
+                    target_tree: egui::accesskit::TreeId::ROOT,
+                    data: None,
+                },
+            )];
+            let keyed = vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }];
+            let away = egui::pos2(5.0, 5.0);
+            let (copied, _) = run(&mut app, &ctx, vec![focus, vec![], keyed], away);
+            assert_eq!(copied, vec![BLOCK.to_owned()], "{key:?} copies the block");
+        }
+    }
+}
