@@ -196,6 +196,9 @@ fn pipes_in_ordinary_messages_stay_prose() {
         "```\na | b | c\nd | e | f\ng | h | i\n```",
         "> a | b | c\n> d | e | f\n> g | h | i",
         "a | b | c\n\nd | e | f\n\ng | h | i",
+        // Shell pipelines of three stages are code, not rows.
+        "ps aux | grep x | head\nps aux | grep x | head\nps aux | grep x | head",
+        "ps aux | grep ssh | head -5\ncat app.log | sort | uniq -c\ndu -sh . | sort -h | tail -3",
     ] {
         laid_out(text, 600.0, |_, laid| {
             assert!(pipes_painted(laid), "{text:?} stays prose");
@@ -450,4 +453,153 @@ fn a_drag_over_a_table_lands_on_whole_lines() {
             );
         }
     });
+}
+
+/// Lines of `rows` rows with `columns` cells each, pipe-separated.
+fn grid_text(rows: usize, columns: usize) -> String {
+    (0..rows)
+        .map(|row| {
+            (0..columns)
+                .map(|column| format!("Cell {row}.{column}"))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn tables_in(text: &str) -> usize {
+    let lines: Vec<&str> = text.split('\n').collect();
+    table::detect(&lines).len()
+}
+
+/// A run of pipe lines too big for a grid stays prose: laying out and
+/// placing thousands of cells every frame costs more than it gives.
+#[test]
+fn a_table_over_the_size_cap_stays_prose() {
+    assert_eq!(tables_in(&grid_text(200, 3)), 1, "200 rows are a table");
+    assert_eq!(tables_in(&grid_text(201, 3)), 0, "201 rows stay prose");
+    assert_eq!(tables_in(&grid_text(2000, 3)), 0, "2,000 rows stay prose");
+    assert_eq!(tables_in(&grid_text(10, 20)), 1, "20 columns are a table");
+    assert_eq!(tables_in(&grid_text(10, 21)), 0, "21 columns stay prose");
+    let many = vec!["a|b|c"; 2000].join("\n");
+    laid_out(&many, 600.0, |_, laid| {
+        assert!(pipes_painted(laid), "2,000 lines of a|b|c stay prose");
+        assert!(laid.tables().is_empty());
+    });
+}
+
+/// A `Title (url)` at the end of a cell links its title only: the other
+/// cells of the row are no link.
+#[test]
+fn a_named_link_in_a_cell_links_only_its_cell() {
+    let text = "Name | Link\n---|---\nfoo | Docs (https://example.org)";
+    laid_out(text, 600.0, |_, laid| {
+        assert!(!pipes_painted(laid));
+        let foo = find(laid, "foo", 0);
+        assert_eq!(laid.link_at(foo.start), None, "the foo cell is no link");
+        let docs = find(laid, "Docs", 0);
+        assert_eq!(laid.link_at(docs.start), Some("https://example.org"));
+        assert!(
+            laid.links
+                .iter()
+                .all(|(range, _)| !range.contains(&foo.start))
+        );
+    });
+}
+
+/// An unbreakable cell wider than the bubble makes the table scroll; the
+/// body itself stays bubble-wide.
+#[test]
+fn an_unbreakable_cell_wider_than_the_bubble_keeps_the_body_bubble_wide() {
+    let address = format!("https://example.org/{}", "a".repeat(80));
+    let text = format!("Name | Link\n---|---\nAda | {address}\nGrace | short");
+    laid_out(&text, 300.0, |_, laid| {
+        assert!(!pipes_painted(laid));
+        assert!(laid.has_scrolling_table());
+        assert!(
+            laid.galley.rect.width() <= 300.5,
+            "the body stays bubble-wide: {}",
+            laid.galley.rect.width()
+        );
+        assert!(laid.galley.size().x <= 300.5);
+    });
+}
+
+/// Rows with fewer cells than the header get empty cells, with or without
+/// a trailing pipe, and stay in the table.
+#[test]
+fn a_short_row_pads_its_missing_cells() {
+    let text =
+        "| Item | Qty | Note |\n|---|---|---|\n| Disks | 4 |\n| Cables | 2 | spare |\nFans | 3 |";
+    laid_out(text, 600.0, |_, laid| {
+        assert!(!pipes_painted(laid), "every row is in the table");
+        let lefts: Vec<f32> = ["Item", "Disks", "Cables", "Fans"]
+            .into_iter()
+            .map(|needle| bounds(laid, needle, 0).left())
+            .collect();
+        assert_same(&lefts, "the Item column");
+        assert_same(
+            &[
+                bounds(laid, "Note", 0).left(),
+                bounds(laid, "spare", 0).left(),
+            ],
+            "the Note column",
+        );
+        assert_same(
+            &[bounds(laid, "Disks", 0).top(), bounds(laid, "4", 0).top()],
+            "a short row's cells",
+        );
+        assert!(bounds(laid, "Cables", 0).top() > bounds(laid, "Disks", 0).bottom());
+        assert!(bounds(laid, "Fans", 0).top() > bounds(laid, "Cables", 0).bottom());
+    });
+}
+
+/// `\|` is a pipe inside a cell, not a cell boundary.
+#[test]
+fn an_escaped_pipe_stays_in_its_cell() {
+    let text = "Expr | Meaning\n---|---\na \\| b | either\nc | other";
+    laid_out(text, 600.0, |_, laid| {
+        assert_same(
+            &[
+                bounds(laid, "Expr", 0).left(),
+                bounds(laid, "a \\| b", 0).left(),
+                bounds(laid, "c", 0).left(),
+            ],
+            "the Expr column",
+        );
+        assert_same(
+            &[
+                bounds(laid, "Meaning", 0).left(),
+                bounds(laid, "either", 0).left(),
+                bounds(laid, "other", 0).left(),
+            ],
+            "the Meaning column",
+        );
+    });
+}
+
+/// Only a matched pair of backticks hides pipes as code: a lone or escaped
+/// backtick is a character like any other.
+#[test]
+fn a_lone_or_escaped_backtick_keeps_the_pipes_after_it() {
+    for text in [
+        "it`s | here | now\nand | then | some\nmore | of | it",
+        "a \\`b | c | d\ne | f | g\nh | i | j",
+    ] {
+        laid_out(text, 600.0, |_, laid| {
+            assert!(!pipes_painted(laid), "{text:?} is a table");
+        });
+    }
+    // A matched pair still keeps its pipe as text.
+    laid_out(
+        "run `x | y` | c | d\ne | f | g\nh | i | j",
+        600.0,
+        |_, laid| {
+            assert_same(
+                &[bounds(laid, "c", 0).left(), bounds(laid, "f", 0).left()],
+                "the second column",
+            );
+        },
+    );
 }

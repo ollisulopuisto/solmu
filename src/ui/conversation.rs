@@ -19935,6 +19935,98 @@ mod tests {
         });
     }
 
+    /// Links in the columns of a table that scrolls past the body's edge
+    /// take clicks only where the body shows them.
+    #[test]
+    fn links_in_a_scrolling_table_hit_only_inside_the_body() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        with_still_view(|view| {
+            let text = "Site | Bandwidth | Durability | Redundancy | Availability | Mirror\nexample.org/a | considerable | eleven nines | triple | guaranteed | example.org/b\nexample.org/c | moderate | nine nines | double | contractual | example.org/d";
+            let mut message =
+                crate::archive::tests::message("1@s.whatsapp.net", "table-hits", 0, false);
+            message.content = Content::text(text);
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 900.0));
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ui| {
+                    rich_body(
+                        ui,
+                        view,
+                        &message,
+                        text,
+                        300.0,
+                        None,
+                        None,
+                        &mut Vec::new(),
+                        true,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            let key = bubble_id(&message.chat, &message.id);
+            let body = ctx
+                .data(|data| data.get_temp::<Rect>(key.with("body")))
+                .expect("the body was laid out");
+            assert!(
+                body.width() <= 300.5,
+                "the body stays bubble-wide: {body:?}"
+            );
+            let hits = ctx
+                .data(|data| data.get_temp::<Vec<(Rect, String)>>(key.with("web-link-hits")))
+                .unwrap_or_default();
+            assert!(
+                hits.iter().any(|(_, url)| url.ends_with("example.org/a")),
+                "the first column's link is shown: {hits:?}"
+            );
+            for (rect, url) in &hits {
+                assert!(
+                    body.expand(0.5).contains_rect(*rect),
+                    "{url} takes clicks at {rect:?}, outside the body {body:?}"
+                );
+            }
+        });
+    }
+
+    /// A table plans its bubble from its grid, like a fenced code block:
+    /// columns spaced apart are wider than the same text as prose.
+    #[test]
+    fn a_table_plans_its_bubble_from_its_grid_width() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let text = "Name | Note | Qty\nAda | a long note about the disks | 1\nGrace Hopper the admiral | ok | 2";
+            let style = markup::Style {
+                size: BODY_SIZE,
+                color: Color32::WHITE,
+                secondary: Color32::GRAY,
+                link: Color32::LIGHT_BLUE,
+                mention: Color32::WHITE,
+            };
+            let grid = markup::layout_balanced(ui, text, &[], &style, 560.0, true)
+                .galley
+                .size()
+                .x;
+            let width = natural_body_width(ui, text, &[], &style, 560.0, true);
+            assert!(
+                width + 0.5 >= grid,
+                "planned {width} for a grid {grid} wide"
+            );
+            assert!(width <= 560.0);
+            let laid = markup::layout_balanced(ui, text, &[], &style, width, true);
+            assert!(!laid.has_scrolling_table());
+            assert!(laid.galley.size().x <= width + 0.5);
+            // A table wider than the cap plans the cap.
+            let wide = "Throughput | Bandwidth | Durability | Redundancy | Availability | Encryption\nexcellent | considerable | eleven nines | triple | guaranteed | everywhere\nreasonable | moderate | nine nines | double | contractual | at rest";
+            let width = natural_body_width(ui, wide, &[], &style, 300.0, true);
+            assert!((299.5..=300.0).contains(&width), "{width}");
+        });
+        output.textures_delta.clear();
+    }
+
     #[test]
     fn long_bubble_collapse_toggles_resizes_and_keeps_the_full_transcript() {
         let ctx = egui::Context::default();
