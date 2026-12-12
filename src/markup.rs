@@ -3626,6 +3626,97 @@ mod monospace_tests {
         output.textures_delta.clear();
     }
 
+    /// An intro line and a quoted paragraph with the blank quote lines and
+    /// extra breaks a bridge leaves around it. The painted panel bar is the
+    /// only bar: no bar glyph in the text. Every row of the quote, wrapped
+    /// rows too, starts at one inset clear of the bar. The panel has no
+    /// empty rows at its edges, and one blank line separates the intro.
+    #[test]
+    fn a_wrapped_quote_hangs_clear_of_its_bar_without_empty_edges() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let style = Style {
+                size: 16.0,
+                color: Color32::WHITE,
+                secondary: Color32::GRAY,
+                link: Color32::LIGHT_BLUE,
+                mention: Color32::WHITE,
+            };
+            let text = "Intro:\n\n\n>\n>  This quoted paragraph is long enough to wrap over several rows of the bubble.\n>\n";
+            let check = |laid: &Text, path: &str| {
+                let rows = &laid.galley.rows;
+                let kinds = laid.row_kinds();
+                assert!(
+                    !laid.galley.text().contains('\u{258E}'),
+                    "{path}: the bar glyph doubles the painted bar: {:?}",
+                    laid.galley.text()
+                );
+                let quoted: Vec<usize> = (0..rows.len())
+                    .filter(|&index| kinds[index] == RowKind::Quote)
+                    .collect();
+                assert!(quoted.len() >= 3, "{path}: the quote wraps: {kinds:?}");
+                let visible = |index: usize| {
+                    rows[index]
+                        .row
+                        .glyphs
+                        .iter()
+                        .any(|glyph| !glyph.chr.is_whitespace() && glyph.chr != '\u{258E}')
+                };
+                let (first, last) = (quoted[0], *quoted.last().unwrap());
+                assert!(visible(first), "{path}: empty first quote row");
+                assert!(visible(last), "{path}: empty last quote row");
+                let starts: Vec<f32> = quoted
+                    .iter()
+                    .filter_map(|&index| {
+                        let row = &rows[index];
+                        row.row
+                            .glyphs
+                            .iter()
+                            .find(|glyph| !glyph.chr.is_whitespace() && glyph.chr != '\u{258E}')
+                            .map(|glyph| row.pos.x + glyph.pos.x)
+                    })
+                    .collect();
+                assert!(
+                    starts.iter().all(|x| (x - starts[0]).abs() < 0.5),
+                    "{path}: quote text starts at {starts:?}"
+                );
+                assert!(starts[0] >= 6.0, "{path}: text under the bar: {starts:?}");
+                let blank_before = rows[..first]
+                    .iter()
+                    .rev()
+                    .take_while(|row| row.row.glyphs.is_empty())
+                    .count();
+                assert_eq!(blank_before, 1, "{path}: gap above the quote");
+            };
+            check(&layout(ui, text, &[], &style, 220.0, false), "greedy");
+            check(
+                &layout_balanced(ui, text, &[], &style, 220.0, false),
+                "balanced",
+            );
+        });
+        output.textures_delta.clear();
+    }
+
+    /// Blank quote lines at a quote's edges carry nothing and go; a run of
+    /// blank lines inside a quote or around it becomes one break, and a
+    /// quoted line's leading spaces go.
+    #[test]
+    fn blank_quote_lines_collapse() {
+        assert_eq!(
+            plain("Intro:\n\n\n>\n>  quoted words\n> \n\n\nAfter", &[]),
+            "Intro:\n\n\u{258e} quoted words\n\nAfter"
+        );
+        assert_eq!(
+            plain("> one\n>\n> \n> two", &[]),
+            "\u{258e} one\n\u{258e} \n\u{258e} two"
+        );
+        // A quoted list keeps its nesting.
+        assert_eq!(
+            plain("> - one\n>   - two", &[]),
+            "\u{258e} •  one\n\u{258e}   •  two"
+        );
+    }
+
     /// Code lines never paint wider than their room: a fenced block with a
     /// very long line wraps to the layout width instead of overflowing the
     /// bubble.

@@ -9410,6 +9410,31 @@ mod tests {
         }
     }
 
+    /// An intro paragraph and a quote whose HTML has empty paragraphs at
+    /// its edges, a leading space in its text and pretty-printed source
+    /// breaks between the tags: one paragraph break before the quote, no
+    /// empty quote lines, no space after the quote marker.
+    #[test]
+    fn a_quote_after_an_intro_has_no_empty_lines_or_leading_space() {
+        let quoted = "Hello, this quoted sentence is long enough to wrap in a bubble.";
+        for raw in [
+            format!("<p>Intro then:</p><blockquote><p></p><p> {quoted}</p><p></p></blockquote>"),
+            format!(
+                "<p>Intro then:</p>\n<blockquote>\n<p></p>\n<p> {quoted}</p>\n<p></p>\n</blockquote>\n"
+            ),
+            format!(
+                "<p>Intro then:</p><blockquote><p><br></p><p>{quoted}</p><p><br></p></blockquote>"
+            ),
+            format!("<p>Intro then:</p><blockquote>\n\n {quoted}\n\n</blockquote>"),
+        ] {
+            assert_eq!(
+                plain_rich_text(&raw),
+                format!("Intro then:\n\n> {quoted}"),
+                "{raw:?}"
+            );
+        }
+    }
+
     /// The exact shapes behind the 2026-11-11 WhatsApp self-chat report:
     /// "*bold*", "_italics_", "~overstrike~" and a "* " bullet list
     /// arrived as unstyled plain text, overstrike as literal "<del>" tags.
