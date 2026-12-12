@@ -13627,7 +13627,7 @@ fn rich_body(
             width,
             grow_emoji,
         );
-        if laid.galley.rows.len() <= 25 {
+        if laid.line_count() <= 25 {
             return rich_body_full(
                 ui, view, message, text, width, reserve, span, actions, laid, None, None,
             );
@@ -13686,15 +13686,15 @@ fn rich_body(
             grow_emoji,
         ),
     };
-    let total = laid.galley.rows.len();
+    // A table counts one line per row, and the cut never splits a row.
+    let total = laid.line_count();
     let shown = if expanded { total } else { total.min(25) };
     // Lines the prefix left out count towards the label and the test hook.
     let total = total + left_out;
     let height = if expanded {
         laid.galley.size().y
     } else {
-        let row = &laid.galley.rows[shown - 1];
-        row.pos.y + row.row.size.y
+        laid.lines_height(shown)
     };
     // Allocate first: outgoing rows align to the right, so the cursor's
     // minimum is not necessarily the origin of the allocated body.
@@ -13816,7 +13816,7 @@ fn rich_body_full(
 ) -> Option<Rect> {
     let palette = view.palette;
     let rtl = crate::bidi::message_rtl(text);
-    let last_row = laid.galley.rows.last().map_or(0.0, |row| row.row.size.x);
+    let last_row = laid.last_line_width();
     // Right-aligned text ends at the block's edge. Like official WhatsApp,
     // only a single line keeps the time beside it; otherwise it gets a row.
     let single = laid.galley.rows.len() == 1 && span.is_none();
@@ -13987,6 +13987,28 @@ fn rich_body_full(
     } else {
         rect.min
     };
+    // Pipe tables: scrolled sideways when wider than the body, which then
+    // clips the cells to its own width; the panel and rules go under the text.
+    let table_offsets = markup::table::scroll(ui, id, origin, &laid);
+    let laid = laid.scrolled(&table_offsets);
+    let clip = ui.clip_rect();
+    if laid.has_scrolling_table() {
+        ui.set_clip_rect(clip.intersect(Rect::from_x_y_ranges(rect.x_range(), clip.y_range())));
+    }
+    if (visible || selection_alive) && !laid.tables().is_empty() {
+        markup::table::paint(
+            ui.painter(),
+            origin,
+            &laid,
+            &table_offsets,
+            displayed_height,
+            &markup::table::Colors {
+                fill: palette.text.gamma_multiply(0.05),
+                rule: palette.outline,
+                bar: palette.secondary.gamma_multiply(0.5),
+            },
+        );
+    }
     if visible || selection_alive {
         // Quiet inset panels behind fenced code and quote rows, painted
         // under the text. The code panels get a Copy code button each.
@@ -14010,6 +14032,7 @@ fn rich_body_full(
         );
         copy_code_buttons(ui, view, id, text, &code_panels, &palette);
     }
+    ui.set_clip_rect(clip);
     let web_links: Vec<(Rect, String)> = laid
         .links
         .iter()
@@ -14117,8 +14140,9 @@ fn rich_body_full(
             laid.galley.rows.iter().any(|row| {
                 Rect::from_min_size(origin + row.pos.to_vec2(), row.row.size).contains(pos)
             }) && {
-                let cursor = laid.galley.cursor_from_pos(pos - origin);
-                laid.link_at(cursor.index.0).is_some()
+                laid.char_at_pos(pos - origin)
+                    .and_then(|at| laid.link_at(at))
+                    .is_some()
             }
         });
     if response.clicked()
@@ -14143,14 +14167,14 @@ fn rich_body_full(
             .rows
             .iter()
             .any(|row| Rect::from_min_size(origin + row.pos.to_vec2(), row.row.size).contains(pos))
+        && let Some(url) = laid
+            .char_at_pos(pos - origin)
+            .and_then(|at| laid.link_at(at))
     {
-        let cursor = laid.galley.cursor_from_pos(pos - origin);
-        if let Some(url) = laid.link_at(cursor.index.0) {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            response.clone().on_hover_text(url);
-            if !url.starts_with("tel:") && response.clicked() {
-                actions.push(Action::OpenUrl(url.to_owned()));
-            }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        response.clone().on_hover_text(url);
+        if !url.starts_with("tel:") && response.clicked() {
+            actions.push(Action::OpenUrl(url.to_owned()));
         }
     }
     inline.map(|reserve| {
@@ -19627,6 +19651,133 @@ mod tests {
                 });
                 assert_eq!(rows, folds.then_some((25, total)), "{total} laid-out rows");
             }
+        });
+    }
+
+    /// A pipe table counts one line per row towards the fold: a short
+    /// message with a table stays whole, and a long one folds by lines.
+    #[test]
+    fn a_table_counts_one_line_per_row_towards_the_fold() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        with_still_view(|view| {
+            let table = (0..10)
+                .map(|row| format!("Row {row} | {row} kg | ok"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            for (prose, folds) in [(3, None), (20, Some((25, 31)))] {
+                let intro = (0..prose).map(|_| "One row").collect::<Vec<_>>().join("\n");
+                let text = format!("{intro}\n\n{table}");
+                let mut message = crate::archive::tests::message(
+                    "1@s.whatsapp.net",
+                    &format!("table-fold-{prose}"),
+                    0,
+                    false,
+                );
+                message.content = Content::text(&text);
+                if let Some(rows) = view.copy_rows {
+                    rows.lock().unwrap().clear();
+                }
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    rich_body(
+                        ui,
+                        view,
+                        &message,
+                        &text,
+                        600.0,
+                        None,
+                        Some(600.0),
+                        &mut Vec::new(),
+                        true,
+                    );
+                });
+                output.textures_delta.clear();
+                let rows = ctx.data(|data| {
+                    data.get_temp::<(usize, usize)>(
+                        bubble_id(&message.chat, &message.id).with("collapse-rows"),
+                    )
+                });
+                assert_eq!(rows, folds, "{prose} lines of prose and a table");
+                if let Some(rows) = view.copy_rows {
+                    let rows = rows.lock().unwrap();
+                    assert_eq!(rows[0].body, text, "copy keeps the pipe text");
+                }
+            }
+        });
+    }
+
+    /// A link inside a table cell opens on click, like one in prose.
+    #[test]
+    fn a_link_in_a_table_cell_opens_on_click() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        with_still_view(|view| {
+            let text = "Step | Owner | Notes\nOrder disks | Ada | see example.org/disks\nMigrate data | Grace | overnight";
+            let mut message =
+                crate::archive::tests::message("1@s.whatsapp.net", "table-link", 0, false);
+            message.content = Content::text(text);
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 900.0));
+            let draw = |events: Vec<egui::Event>| {
+                let mut actions = Vec::new();
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        rich_body(
+                            ui,
+                            view,
+                            &message,
+                            text,
+                            600.0,
+                            None,
+                            Some(600.0),
+                            &mut actions,
+                            true,
+                        );
+                    },
+                );
+                output.textures_delta.clear();
+                actions
+            };
+            draw(Vec::new());
+            let body = ctx
+                .data(|data| {
+                    data.get_temp::<Rect>(bubble_id(&message.chat, &message.id).with("body"))
+                })
+                .expect("the body was laid out");
+            let mut target = None;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let style = markup::Style {
+                    size: BODY_SIZE,
+                    color: view.palette.text,
+                    secondary: view.palette.secondary,
+                    link: view.palette.link,
+                    mention: view.palette.accent,
+                };
+                let laid = markup::layout_balanced(ui, text, &[], &style, 600.0, true);
+                let (range, _) = laid.links[0].clone();
+                let rect =
+                    crate::bidi::char_bounds_by_row(&laid.galley, range.start, range.end)[0].1;
+                target = Some(body.min + rect.center().to_vec2());
+            });
+            output.textures_delta.clear();
+            let at = target.expect("the link is painted");
+            draw(vec![egui::Event::PointerMoved(at)]);
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            draw(vec![press(true)]);
+            let actions = draw(vec![press(false)]);
+            assert!(
+                actions.contains(&Action::OpenUrl("https://example.org/disks".into())),
+                "{actions:?}"
+            );
         });
     }
 

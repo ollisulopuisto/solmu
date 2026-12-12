@@ -3182,6 +3182,41 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.conversations.get_mut(chat).unwrap().messages = vec![row, stored, code];
                 app.scroll_to_bottom = false;
             }
+            "bot-table" => {
+                // Plain-text pipe tables as bots send them: one without a
+                // separator row or edge pipes, wider than the bubble, and a
+                // Markdown one with `|---|`, plus a reply with a single pipe
+                // that stays prose.
+                app.typing.clear();
+                let chat = SAMPLES[0].id;
+                let bare = message(
+                    chat,
+                    "bot-table-bare",
+                    false,
+                    crate::util::now(),
+                    Content::text(
+                        "Here are the storage plans side by side:\n\nPlan | Monthly | Storage | Transfer | Restore time | Change\nKeep current | €0 | 2 TB | 400 GB/s | 4 h | —\n*Option two* | ~€1,424 | 8 TB | 400 GB/s | 1 h | 0%\nOption three | ~€2,180 | 16 TB | 1.2 TB/s | `15 min` | +180%\n\nOption two only buys space; option three is the only one that is faster.",
+                    ),
+                );
+                let markdown = message(
+                    chat,
+                    "bot-table-markdown",
+                    false,
+                    crate::util::now(),
+                    Content::text(
+                        "| Step | Owner | Due | Notes |\n|---|---|--:|---|\n| Order disks | Ada | 3 | see example.org/disks |\n| Migrate data | Grace | 7 | run overnight, check the checksums before switching |\n| Retire old array | Ada | 10 | — |",
+                    ),
+                );
+                let prose = message(
+                    chat,
+                    "bot-table-prose",
+                    true,
+                    crate::util::now(),
+                    Content::text("Thanks. Either two | three works for me, cheaper first."),
+                );
+                app.conversations.get_mut(chat).unwrap().messages = vec![bare, markdown, prose];
+                app.scroll_to_bottom = false;
+            }
             "quote-chat-preview" => {
                 app.typing.clear();
                 // Recent hides read chats when another row is unread. Show
@@ -11771,6 +11806,8 @@ mod tests {
             "bubble-joints,light",
             "quote-paragraph",
             "quote-paragraph,light",
+            "bot-table",
+            "bot-table,light",
             "locked",
             "locked-open",
             "locked-prompt",

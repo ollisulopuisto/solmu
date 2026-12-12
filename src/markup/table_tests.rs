@@ -370,3 +370,84 @@ fn the_greedy_layout_lines_up_columns_too() {
     });
     output.textures_delta.clear();
 }
+
+/// A table counts one line per grid row, and a cut after any number of
+/// lines (a folded long message) ends between rows, never inside one.
+#[test]
+fn a_table_counts_one_line_per_row_and_a_cut_never_splits_one() {
+    laid_out(BOT, 300.0, |_, laid| {
+        // Intro, blank, four table rows, blank, closing line.
+        assert_eq!(laid.line_count(), 8);
+        let rows: Vec<(f32, f32)> = laid
+            .galley
+            .rows
+            .iter()
+            .zip(laid.row_kinds())
+            .filter_map(|(row, kind)| match kind {
+                RowKind::Table(_, role, table::ANCHOR) if *role != table::SEPARATOR => {
+                    Some((row.pos.y, row.pos.y + row.row.size.y))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows.len(), 4);
+        let mut previous = 0.0;
+        for lines in 1..=laid.line_count() {
+            let cut = laid.lines_height(lines);
+            assert!(cut >= previous, "cuts move down");
+            previous = cut;
+            for (top, bottom) in &rows {
+                assert!(
+                    !(*top + 0.5 < cut && cut < *bottom - 0.5),
+                    "a cut after {lines} lines at {cut} splits a row {top}..{bottom}"
+                );
+            }
+        }
+        assert!(laid.last_line_width() < f32::INFINITY);
+    });
+    laid_out("a | b | c\nd | e | f\ng | h | i", 300.0, |_, laid| {
+        assert_eq!(
+            laid.last_line_width(),
+            f32::INFINITY,
+            "the time goes below a table that ends the body"
+        );
+    });
+}
+
+/// The pointer finds the cell under it, so a link in a cell opens; the
+/// gap between columns is no link.
+#[test]
+fn the_pointer_finds_a_link_in_its_cell() {
+    let text = "Step | Owner | Notes\nOrder disks | Ada | see example.org/disks\nMigrate data | Grace | overnight";
+    laid_out(text, 600.0, |_, laid| {
+        let (range, url) = laid.links[0].clone();
+        let link = crate::bidi::char_bounds_by_row(&laid.galley, range.start, range.end)[0].1;
+        let at = laid.char_at_pos(link.center().to_vec2());
+        assert_eq!(at.and_then(|at| laid.link_at(at)), Some(url.as_str()));
+        let gap = egui::vec2(
+            bounds(laid, "Ada", 0).right() + 4.0,
+            bounds(laid, "Ada", 0).center().y,
+        );
+        assert_eq!(laid.char_at_pos(gap).and_then(|at| laid.link_at(at)), None);
+    });
+}
+
+/// A drag lands on whole table lines: anywhere in a row, the selection
+/// point is the start of that row's source line, so a copy gets complete
+/// pipe lines.
+#[test]
+fn a_drag_over_a_table_lands_on_whole_lines() {
+    laid_out(BOT, 900.0, |_, laid| {
+        let text = laid.galley.text();
+        for (needle, line) in [("400 GB/s", "Option two"), ("+180%", "Option three")] {
+            let nth = usize::from(needle == "400 GB/s");
+            let cell = bounds(laid, needle, nth);
+            let cursor = laid.galley.cursor_from_pos(cell.center().to_vec2()).index.0;
+            let after: String = text.chars().skip(cursor).collect();
+            assert!(
+                after.trim_start_matches('\n').starts_with(line),
+                "a pointer on {needle:?} selects from the start of {line:?}: {after:?}"
+            );
+        }
+    });
+}
