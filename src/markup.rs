@@ -16,6 +16,9 @@ use crate::emoji;
 use crate::literal_hints::{opens_fence, tidy_quotes};
 use crate::theme;
 
+#[cfg(test)]
+mod table_tests;
+
 /// Balanced wrapping is quadratic in the number of break opportunities. Large
 /// pasted logs use egui's ordinary greedy wrapping instead, including during
 /// width planning. This is a work limit, not a message or copy limit.
