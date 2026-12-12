@@ -107,7 +107,8 @@ a reply to the middle one, from the other person or from you;
 of differing widths, each with a reaction chip part way through.
 `quote-paragraph` an intro and a long quoted paragraph from bridge HTML with
 empty paragraphs around the quote, the same shape as stored text, and a
-quote followed by a fenced code block with its Copy code icon.
+quote followed by a fenced code block that copies on a click, our reply ending
+in a `yaml` code block above a reaction, and a message that opens with code.
 `bot-table` bot replies with plain-text pipe tables: one without a separator
 row that is wider than the bubble and scrolls sideways, a Markdown one with
 `|---|`, and a reply with a single pipe that stays prose.
