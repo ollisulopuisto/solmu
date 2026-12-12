@@ -3168,7 +3168,18 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         "Sounds good:\n\n\n>\n>  We will bring the projector and the long table from the back room.\n>\n",
                     ),
                 );
-                app.conversations.get_mut(chat).unwrap().messages = vec![row, stored];
+                // A quote and a fenced code block side by side: both panels
+                // share the inset, and the block keeps its Copy code icon.
+                let code = message(
+                    chat,
+                    "quote-paragraph-code",
+                    false,
+                    crate::util::now(),
+                    Content::text(
+                        "For the booking form:\n\n> Use the reference from your confirmation email.\n\n```\nreference: HALL-4021\ndate: Thursday 18:00-22:00\n```",
+                    ),
+                );
+                app.conversations.get_mut(chat).unwrap().messages = vec![row, stored, code];
                 app.scroll_to_bottom = false;
             }
             "quote-chat-preview" => {
