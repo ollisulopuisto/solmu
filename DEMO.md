@@ -105,6 +105,8 @@ editable info; `meta-ai` a Meta AI reply with code and a table;
 a reply to the middle one, from the other person or from you;
 `bubble-joints` where the bubbles of a run meet: an incoming and an own run
 of differing widths, each with a reaction chip part way through.
+`quote-paragraph` an intro and a long quoted paragraph from bridge HTML with
+empty paragraphs around the quote, and the same shape as stored text.
 The editable group includes a multiline description; the locked group has none.
 For deterministic theme screenshots, `--demo-page settings,omarchy` and
 `--demo-page settings,omarchy-light` preview following dark and light Omarchy

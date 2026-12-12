@@ -1,3 +1,34 @@
+## 2026-12-12: Quote blocks: one bar, hanging inset, no empty edge lines (PR #728)
+
+Owner screenshot (real content, not reused): an intro line plus a quoted
+paragraph showed a grey "▎ " glyph next to the painted quote bar,
+glyph-only rows at the panel's top and bottom, wrapped quote rows under
+the bar, extra blank lines before the quote and a space before the quoted
+text. Causes: `markup::parse` pushed a "▎ " span per `> ` line while
+`paint_row_panels` also paints the bar; quote rows had no inset; bridge
+HTML with empty `<p>` and source line breaks inside `<blockquote>` became
+empty `> ` lines in `plain_rich_text` (src/backend/beeper.rs), and the
+renderer showed them. Fix: the glyph stays in `plain` (copy text, reply
+snippets, a11y) as a `mark` span but the body layout skips it; quote rows
+are set in by `PANEL_INSET` (10 pt, the code inset, now named) in
+`spaced_code_galley`, wrapped rows included, and the wrap width reserves
+it. New `markup::tidy_quotes` (used by `parse` and at the end of
+`plain_rich_text`): drops blank quote lines at a quote's edges, collapses
+runs inside a quote to one, keeps one blank line between a quote and other
+text and none at the message's ends, trims a quoted line's leading spaces
+unless they indent a list item; fenced code untouched. A remaining blank
+quote line inside a quote gets an empty quote range so its row stays in the
+panel. The mapper also skips whitespace-only source runs before
+`<blockquote>` and between tags inside a quote. Nested quotes: the mapper
+still flattens them to one level as before. Tests first (63b902a):
+`markup::monospace_tests::a_wrapped_quote_hangs_clear_of_its_bar_without_empty_edges`,
+`markup::monospace_tests::blank_quote_lines_collapse`,
+`backend::beeper::tests::a_quote_after_an_intro_has_no_empty_lines_or_leading_space`;
+red on 63b902a in job 150580668906 (Portable adapter and packaging, the
+mapper test on its assertion). New demo page `quote-paragraph`. Captures
+(Linux Xvfb, 2x, demo content): https://claude.ai/artifact/R3pYB25ZPvgKxE81xA8emo.
+No merge without owner yes.
+
 ## 2026-12-11: Bubble joints, design F (PR #726)
 
 Owner approved design F from the bubble joints sketch (artifact

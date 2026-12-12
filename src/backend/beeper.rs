@@ -3292,12 +3292,20 @@ pub(crate) fn plain_rich_text(raw: &str) -> String {
         let paragraph_source_indent = !in_pre
             && run.trim().is_empty()
             && out.ends_with("\n\n")
-            && ["<p", "<div"].iter().any(|name| {
+            && ["<p", "<div", "<blockquote"].iter().any(|name| {
                 rest.get(..name.len())
                     .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
                     && rest[name.len()..].starts_with(|c: char| c == '>' || c.is_ascii_whitespace())
             });
-        if blocked.is_some() || list_source_indent || paragraph_source_indent {
+        // The same source breaks between a quote's tags, where a new quote
+        // line has begun: as content they would add empty quote lines.
+        let quote_source_indent = !in_pre
+            && quote_depth > 0
+            && run.trim().is_empty()
+            && out.ends_with("> ")
+            && rest.starts_with('<');
+        if blocked.is_some() || list_source_indent || paragraph_source_indent || quote_source_indent
+        {
             continue;
         }
         let chars: Vec<_> = run.chars().collect();
@@ -3359,8 +3367,10 @@ pub(crate) fn plain_rich_text(raw: &str) -> String {
         }
     }
     // Text runs and URLs decode at emission, so `out` is already decoded:
-    // a second pass would misdecode literal entity-looking text.
-    out.trim().to_owned()
+    // a second pass would misdecode literal entity-looking text. Empty
+    // paragraphs and leading spaces inside a quote leave blank quote lines
+    // and a space after the marker; tidying drops them.
+    crate::markup::tidy_quotes(out.trim()).trim().to_owned()
 }
 
 /// A message with nothing to show: no text, no attachment, and a type that

@@ -86,10 +86,15 @@ struct Shared {
     row_kinds: Vec<RowKind>,
 }
 
+/// How far code and quote rows sit in from the panel's leading edge, clear
+/// of its accent bar.
+const PANEL_INSET: f32 = 10.0;
+
 /// Reserve an explicit code header and inset without adding copyable spaces or
-/// blank lines. Both cached and fresh layouts use these same row coordinates.
+/// blank lines, and set every quote row, wrapped rows too, in by the same
+/// inset. Both cached and fresh layouts use these same row coordinates.
 fn spaced_code_galley(mut galley: Arc<Galley>, kinds: &[RowKind]) -> Arc<Galley> {
-    if !kinds.iter().any(|kind| matches!(kind, RowKind::Code(_))) {
+    if kinds.iter().all(|kind| *kind == RowKind::Normal) {
         return galley;
     }
     let galley_mut = Arc::make_mut(&mut galley);
@@ -109,8 +114,11 @@ fn spaced_code_galley(mut galley: Arc<Galley>, kinds: &[RowKind]) -> Arc<Galley>
         }
         row.pos.y += shift;
         if matches!(kind, RowKind::Code(_)) {
-            row.pos.x += 10.0;
-            width = width.max(row.pos.x + row.row.size.x + 10.0);
+            row.pos.x += PANEL_INSET;
+            width = width.max(row.pos.x + row.row.size.x + PANEL_INSET);
+        } else if kind == RowKind::Quote {
+            row.pos.x += PANEL_INSET;
+            width = width.max(row.pos.x + row.row.size.x);
         }
         previous = kind;
     }
@@ -196,6 +204,9 @@ struct Span {
     mention: bool,
     /// Paints a quoted line's bar and indent.
     quote: bool,
+    /// The quote marker that stands for the bar in plain text. The body
+    /// layout leaves it out: the painted panel bar is the bar there.
+    mark: bool,
 }
 
 /// Size multiplier for an emoji-only message: one emoji largest, two or
@@ -354,6 +365,13 @@ fn row_kinds(
                 // A blank line is exactly its terminating newline.
                 let at = cursor;
                 cursor += 1;
+                // A blank quote line inside a quote is its empty range.
+                if quotes
+                    .iter()
+                    .any(|range| range.is_empty() && range.start == at)
+                {
+                    return RowKind::Quote;
+                }
                 return bounds
                     .iter()
                     .find(|(_, start, end)| *start <= at && at <= *end)
@@ -404,6 +422,15 @@ fn build(
     let mut quotes = Vec::new();
     let mut characters = 0;
     for span in display_spans(parse(text, mentions)) {
+        if span.mark {
+            continue;
+        }
+        if span.text.is_empty() {
+            if span.quote {
+                quotes.push(characters..characters);
+            }
+            continue;
+        }
         let font_id = if span.mono {
             FontId::monospace(size * 0.95)
         } else if span.bold || span.mention {
@@ -415,8 +442,6 @@ fn build(
             style.link
         } else if span.mention {
             style.mention
-        } else if span.quote && span.text.starts_with('▎') {
-            style.secondary
         } else {
             style.color
         };
@@ -467,8 +492,14 @@ fn build(
     let list_indent = list_indent(ui, &job, size, max_width);
     // Reserve both decorations before either greedy shaping or balancing.
     // The previous assignment replaced the code inset with the list cap.
-    let code_inset = if blocks.is_empty() { 0.0 } else { 20.0 };
-    job.wrap.max_width = (max_width - list_indent - code_inset).max(1.0);
+    let panel_inset = if !blocks.is_empty() {
+        2.0 * PANEL_INSET
+    } else if !quotes.is_empty() {
+        PANEL_INSET
+    } else {
+        0.0
+    };
+    job.wrap.max_width = (max_width - list_indent - panel_inset).max(1.0);
     Built {
         job,
         list_indent,
@@ -1305,6 +1336,122 @@ fn opens_fence(line: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '#' | '.'))
 }
 
+/// The content after a line's quote marker, or None for an unquoted line.
+fn quoted(line: &str) -> Option<&str> {
+    line.strip_prefix("> ").or_else(|| line.strip_prefix('>'))
+}
+
+/// Quote lines as they should read. Blank quote lines at a quote's edges
+/// carry nothing and go; a run of blank lines inside a quote, or right
+/// before or after one, becomes one; a quoted line's leading spaces go
+/// unless they indent a list item. Fenced code is never touched. Text with
+/// nothing left after tidying stays as it was.
+pub fn tidy_quotes(text: &str) -> std::borrow::Cow<'_, str> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind {
+        Other,
+        Blank,
+        Quote { empty: bool },
+    }
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut in_block = false;
+    let kinds: Vec<Kind> = lines
+        .iter()
+        .map(|line| {
+            let trimmed = line.trim_end();
+            if trimmed.trim() == "```" || (!in_block && opens_fence(trimmed)) {
+                in_block = !in_block;
+                return Kind::Other;
+            }
+            if in_block {
+                Kind::Other
+            } else if let Some(rest) = quoted(line) {
+                Kind::Quote {
+                    empty: rest.trim().is_empty(),
+                }
+            } else if line.trim().is_empty() {
+                Kind::Blank
+            } else {
+                Kind::Other
+            }
+        })
+        .collect();
+    if !kinds.iter().any(|kind| matches!(kind, Kind::Quote { .. })) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let filled = |index: usize| kinds.get(index) == Some(&Kind::Quote { empty: false });
+    let mut keep = vec![true; lines.len()];
+    let mut start = 0;
+    while start < lines.len() {
+        let kind = kinds[start];
+        let mut end = start + 1;
+        while end < lines.len()
+            && (kinds[end] == kind
+                || (matches!(kind, Kind::Quote { .. }) && matches!(kinds[end], Kind::Quote { .. })))
+        {
+            end += 1;
+        }
+        match kind {
+            Kind::Quote { .. } => {
+                let first = (start..end).find(|&index| filled(index));
+                let last = (start..end).rev().find(|&index| filled(index));
+                for index in start..end {
+                    if kinds[index] == (Kind::Quote { empty: true }) {
+                        keep[index] = match (first, last) {
+                            (Some(first), Some(last)) => {
+                                first < index && index < last && filled(index - 1)
+                            }
+                            _ => false,
+                        };
+                    }
+                }
+            }
+            Kind::Blank => {
+                let touches = |index: Option<usize>| {
+                    index.is_some_and(|index| matches!(kinds[index], Kind::Quote { .. }))
+                };
+                let before = start.checked_sub(1);
+                let after = (end < lines.len()).then_some(end);
+                if touches(before) || touches(after) {
+                    // One break between a quote and other text; none
+                    // between a quote and either end of the message.
+                    let edge = before.is_none() || after.is_none();
+                    let from = if edge { start } else { start + 1 };
+                    for slot in &mut keep[from..end] {
+                        *slot = false;
+                    }
+                }
+            }
+            Kind::Other => {}
+        }
+        start = end;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut wrote = false;
+    for (index, line) in lines.iter().enumerate() {
+        if !keep[index] {
+            continue;
+        }
+        if wrote {
+            out.push('\n');
+        }
+        wrote = true;
+        match (kinds[index], quoted(line)) {
+            (Kind::Quote { empty: false }, Some(rest))
+                if crate::list_layout::prefix_end(rest).is_none() =>
+            {
+                out.push_str(&line[..line.len() - rest.len()]);
+                out.push_str(rest.trim_start());
+            }
+            _ => out.push_str(line),
+        }
+    }
+    if out.trim().is_empty() {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 fn parse(text: &str, mentions: &[Mention]) -> Vec<Span> {
     let mut spans = Vec::new();
     let mut in_block = false;
@@ -1334,6 +1481,7 @@ fn parse(text: &str, mentions: &[Mention]) -> Vec<Span> {
             }
         }
     }
+    let text = tidy_quotes(text);
     let mut first = true;
     for line in text.split('\n') {
         if !first {
@@ -1390,8 +1538,18 @@ fn parse(text: &str, mentions: &[Mention]) -> Vec<Span> {
             spans.push(Span {
                 text: "▎ ".to_owned(),
                 quote: true,
+                mark: true,
                 ..Default::default()
             });
+            if content.trim().is_empty() {
+                // Only a blank line inside a quote remains after tidying:
+                // it keeps the quote's panel unbroken.
+                spans.push(Span {
+                    quote: true,
+                    ..Default::default()
+                });
+                continue;
+            }
         }
         let indent = content.len() - content.trim_start().len();
         let body = &content[indent..];
@@ -3706,6 +3864,8 @@ mod monospace_tests {
             plain("Intro:\n\n\n>\n>  quoted words\n> \n\n\nAfter", &[]),
             "Intro:\n\n\u{258e} quoted words\n\nAfter"
         );
+        // Nor does a quote leave blank lines at the message's ends.
+        assert_eq!(plain("> quoted\n>\n\n", &[]), "\u{258e} quoted");
         assert_eq!(
             plain("> one\n>\n> \n> two", &[]),
             "\u{258e} one\n\u{258e} \n\u{258e} two"
