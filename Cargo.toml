@@ -69,7 +69,7 @@ http = "1"
 base64 = "0.23"
 # SQLCipher encrypts the archive; the device store shares the same library.
 # Bundle OpenSSL so all release platforms use the same encryption provider.
-rusqlite = { version = "0.42", features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.42", features = ["bundled-sqlcipher-vendored-openssl", "functions"] }
 keyring-core = "1"
 getrandom = "0.4"
 zeroize = "1"
@@ -89,7 +89,7 @@ unicode-segmentation = "1"
 icu_properties = "2.3"
 # Unicode Bidirectional Algorithm for mixed Hebrew, Arabic, and Latin text.
 unicode-bidi = "0.3.18"
-# Canonical decomposition for accent-insensitive chat/contact search.
+# Canonical decomposition for accent-insensitive search.
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # Opens downloaded attachments in their default desktop apps.
 open = "5"

@@ -120,11 +120,11 @@ impl PaletteRow {
 ///
 /// Order: filters, then commands. Chat jumping belongs to Cmd+K.
 pub fn entries(app: &App, query: &str) -> Vec<PaletteEntry> {
-    let needle = query.trim().to_lowercase();
+    let needle = crate::util::search_needle(query);
     let mut out = Vec::new();
     for filter in ChatFilter::EVERY {
         let title = filter.label(app.locale).into_owned();
-        if !needle.is_empty() && !title.to_lowercase().contains(&needle) {
+        if !needle.is_empty() && !crate::util::search_key(&title).contains(&needle) {
             continue;
         }
         out.push(PaletteEntry {
@@ -144,7 +144,7 @@ pub fn entries(app: &App, query: &str) -> Vec<PaletteEntry> {
             continue;
         }
         let title = command.title(app.locale).into_owned();
-        if !needle.is_empty() && !title.to_lowercase().contains(&needle) {
+        if !needle.is_empty() && !crate::util::search_key(&title).contains(&needle) {
             continue;
         }
         out.push(PaletteEntry {
@@ -404,6 +404,21 @@ mod tests {
             !rows
                 .iter()
                 .any(|e| matches!(e.row, PaletteRow::Command(PaletteCommand::Unreplied)))
+        );
+    }
+
+    #[test]
+    fn palette_titles_match_ignoring_accents() {
+        let (_root, app) = app();
+        assert!(
+            entries(&app, "séttings")
+                .iter()
+                .any(|e| matches!(e.row, PaletteRow::Command(PaletteCommand::Settings)))
+        );
+        assert!(
+            entries(&app, "SETTINGS")
+                .iter()
+                .any(|e| matches!(e.row, PaletteRow::Command(PaletteCommand::Settings)))
         );
     }
 

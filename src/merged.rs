@@ -140,7 +140,8 @@ fn ascii_case_contains(text: &[u8], q: &[u8]) -> bool {
     false
 }
 
-/// Literal case-insensitive search of already-loaded data. No remote query.
+/// Literal search of already-loaded data, ignoring case and accents. No
+/// remote query.
 pub fn search_matches(body: &str, query: &str, network: &str, sender: &str) -> bool {
     let query = query.trim();
     if query.is_empty() {
@@ -149,26 +150,27 @@ pub fn search_matches(body: &str, query: &str, network: &str, sender: &str) -> b
     let body = crate::literal_hints::without_literal_hints(body);
     let body = body.as_ref();
     // Performance optimization:
-    // 1. Return immediately when `query.trim()` is empty without lowercase conversion.
-    // 2. An ASCII query against ASCII candidates matches with zero allocations;
-    //    non-ASCII candidates are lowercased first (they can fold onto ASCII),
-    //    and non-ASCII queries take the lowercasing path for both sides.
+    // 1. Return immediately when `query.trim()` is empty without folding.
+    // 2. A query that folds to ASCII against ASCII candidates matches with
+    //    zero allocations; non-ASCII candidates are folded first (they can
+    //    fold onto ASCII: ä to a, ß to ss, ı to i), and a query that stays
+    //    non-ASCII takes the folding path for both sides.
     // 3. Short-circuit across `[body, network, sender]` sequentially to avoid
     //    redundant checks and allocations once a match is found.
-    if query.is_ascii() {
-        let q = query.as_bytes();
+    let needle = crate::util::search_needle(query);
+    if needle.is_ascii() {
+        let q = needle.as_bytes();
         [body, network, sender].into_iter().any(|value| {
             if value.is_ascii() {
                 ascii_case_contains(value.as_bytes(), q)
             } else {
-                ascii_case_contains(value.to_lowercase().as_bytes(), q)
+                ascii_case_contains(crate::util::search_key(value).as_bytes(), q)
             }
         })
     } else {
-        let query_lower = query.to_lowercase();
         [body, network, sender]
             .into_iter()
-            .any(|value| value.to_lowercase().contains(&query_lower))
+            .any(|value| crate::util::search_key(value).contains(&needle))
     }
 }
 /// Keyboard-focusable fallback operates on the same filtered, ordered rows as the view.
@@ -809,5 +811,17 @@ mod catch_up_tests {
         let paging: Vec<_> = bridges.iter().map(Bridge::paging).collect();
         let mut catch_up = CatchUp::new(100);
         assert_eq!(catch_up.plan(&paging), (vec![], false));
+    }
+
+    #[test]
+    fn loaded_search_ignores_accents_case_and_folding_letters() {
+        assert!(search_matches("Päivää, öljyä Åbossa", "paivaa", "", ""));
+        assert!(search_matches("Paivaa", "PÄIVÄÄ", "", ""));
+        assert!(search_matches("Die Straße", "STRASSE", "", ""));
+        assert!(search_matches("STRASSE", "straße", "", ""));
+        assert!(search_matches("Aydın", "aydin", "", ""));
+        assert!(search_matches("hello", "paiva", "", "Päivä"));
+        assert!(!search_matches("hello", "päivä", "", ""));
+        assert!(!search_matches("hello", "\u{301}", "", ""));
     }
 }

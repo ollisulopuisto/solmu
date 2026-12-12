@@ -651,7 +651,7 @@ fn forward(app: &mut App, ui: &mut egui::Ui, messages: &[String]) {
     }
     ui.add_space(4.0);
 
-    let needle = app.forward_search.trim().to_lowercase();
+    let needle = crate::util::search_needle(&app.forward_search);
     let mut chats: Vec<_> = app
         .chats
         .iter()
