@@ -3328,6 +3328,11 @@ pub(crate) fn plain_rich_text(raw: &str) -> String {
                 }
                 continue;
             }
+            // Spaces that open a quote line are not content.
+            if quote_depth > 0 && matches!(ch, ' ' | '\t') && (out == "> " || out.ends_with("\n> "))
+            {
+                continue;
+            }
             // Markers covering this char materialize now: after a break,
             // after a neutral tag, wherever the text actually is. A
             // style that opens mid-word gets the zero-width boundary
@@ -3368,9 +3373,11 @@ pub(crate) fn plain_rich_text(raw: &str) -> String {
     }
     // Text runs and URLs decode at emission, so `out` is already decoded:
     // a second pass would misdecode literal entity-looking text. Empty
-    // paragraphs and leading spaces inside a quote leave blank quote lines
-    // and a space after the marker; tidying drops them.
-    crate::markup::tidy_quotes(out.trim()).trim().to_owned()
+    // paragraphs and text breaks inside a quote leave blank quote lines;
+    // tidying drops them.
+    crate::literal_hints::tidy_quotes(out.trim())
+        .trim()
+        .to_owned()
 }
 
 /// A message with nothing to show: no text, no attachment, and a type that
