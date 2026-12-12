@@ -9350,8 +9350,9 @@ fn natural_text_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f3
     ))
 }
 
-/// Fenced bodies include their panel inset in the settled outer width. Use
-/// the same cached layout as painting so planning cannot subtract it twice.
+/// Fenced bodies include their panel inset in the settled outer width, and
+/// pipe tables their grid's width. Use the same cached layout as painting so
+/// planning cannot subtract it twice.
 fn natural_body_width(
     ui: &egui::Ui,
     text: &str,
@@ -9360,7 +9361,10 @@ fn natural_body_width(
     cap: f32,
     grow: bool,
 ) -> f32 {
-    if text.len() > markup::BALANCED_BODY_MAX_BYTES || text.contains("```") {
+    if text.len() > markup::BALANCED_BODY_MAX_BYTES
+        || text.contains("```")
+        || markup::table::has_table(text)
+    {
         return markup::layout_balanced(ui, text, mentions, style, cap, grow)
             .galley
             .size()
@@ -14127,12 +14131,16 @@ fn rich_body_full(
     };
     // Pipe tables: scrolled sideways when wider than the body, which then
     // clips the cells to its own width; the panel and rules go under the text.
-    let table_offsets = markup::table::scroll(ui, id, origin, &laid);
+    let table_offsets = markup::table::scroll(ui, id, origin, &laid, visible);
     let laid = laid.scrolled(&table_offsets);
     let clip = ui.clip_rect();
-    if laid.has_scrolling_table() {
-        ui.set_clip_rect(clip.intersect(Rect::from_x_y_ranges(rect.x_range(), clip.y_range())));
-    }
+    // What the body shows: link hit areas stay inside it too.
+    let shown = if laid.has_scrolling_table() {
+        clip.intersect(Rect::from_x_y_ranges(rect.x_range(), clip.y_range()))
+    } else {
+        clip
+    };
+    ui.set_clip_rect(shown);
     if (visible || selection_alive) && !laid.tables().is_empty() {
         markup::table::paint(
             ui.painter(),
@@ -14196,7 +14204,7 @@ fn rich_body_full(
                 .into_iter()
                 .map(|(_, bounds)| {
                     (
-                        bounds.translate(origin.to_vec2()).intersect(ui.clip_rect()),
+                        bounds.translate(origin.to_vec2()).intersect(shown),
                         url.clone(),
                     )
                 })
@@ -14226,9 +14234,19 @@ fn rich_body_full(
             if displayed_height.is_some_and(|height| bounds.top() >= height) {
                 continue;
             }
+            // In a table scrolled past the body's edge, only the shown part.
+            let hit = bounds.translate(origin.to_vec2()).expand(2.0);
+            let hit = if laid.has_scrolling_table() {
+                hit.intersect(shown)
+            } else {
+                hit
+            };
+            if !hit.is_positive() {
+                continue;
+            }
             let link = ui
                 .interact(
-                    bounds.translate(origin.to_vec2()).expand(2.0),
+                    hit,
                     bubble_id(&view.chat.id, &message.id).with((
                         "phone-link",
                         range.start,

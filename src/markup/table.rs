@@ -52,23 +52,114 @@ pub(super) struct Spec {
     right: Vec<bool>,
 }
 
-/// Byte ranges of the cell segments of a line: between its pipes, without
-/// an empty segment before a leading pipe or after a trailing one. A `|`
-/// inside inline `code` does not separate. None for a line with no pipe or
-/// fewer than two cells, and for a quoted line.
+/// The most grid rows (header included) and columns a table may have.
+/// A bigger run of pipe lines stays prose: laying out and placing that
+/// many cells on every frame would cost more than the grid gives.
+const MAX_ROWS: usize = 200;
+const MAX_COLUMNS: usize = 20;
+
+/// Commands that read standard input: a row whose every later cell starts
+/// with one is a shell pipeline (`ps aux | grep x | head`), not a table row.
+const FILTERS: &[&str] = &[
+    "ag",
+    "awk",
+    "base64",
+    "bash",
+    "cat",
+    "column",
+    "cut",
+    "egrep",
+    "fgrep",
+    "fold",
+    "fzf",
+    "grep",
+    "gzip",
+    "head",
+    "jq",
+    "less",
+    "more",
+    "nl",
+    "paste",
+    "pbcopy",
+    "perl",
+    "python",
+    "python3",
+    "rev",
+    "rg",
+    "sed",
+    "sh",
+    "sort",
+    "sudo",
+    "tac",
+    "tail",
+    "tee",
+    "tr",
+    "uniq",
+    "wc",
+    "xargs",
+    "xclip",
+    "yq",
+    "zsh",
+    "Select-Object",
+    "Select-String",
+    "Sort-Object",
+    "Where-Object",
+    "ForEach-Object",
+    "Format-Table",
+    "Measure-Object",
+    "Out-File",
+];
+
+/// Byte positions of the pipes that separate cells. A `|` inside a matched
+/// pair of backtick runs (inline code) or escaped as `\|` does not; a lone
+/// or escaped backtick is an ordinary character.
+fn separating_pipes(line: &str) -> Vec<usize> {
+    // Only ASCII bytes are compared, and those never occur inside a
+    // multi-byte character, so stepping by bytes is safe.
+    let bytes = line.as_bytes();
+    let run_at = |at: usize| bytes[at..].iter().take_while(|b| **b == b'`').count();
+    let mut pipes = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' => at += 2,
+            b'`' => {
+                let run = run_at(at);
+                let mut close = None;
+                let mut k = at + run;
+                while k < bytes.len() {
+                    if bytes[k] == b'`' {
+                        let other = run_at(k);
+                        if other == run {
+                            close = Some(k + other);
+                            break;
+                        }
+                        k += other;
+                    } else {
+                        k += 1;
+                    }
+                }
+                at = close.unwrap_or(at + run);
+            }
+            b'|' => {
+                pipes.push(at);
+                at += 1;
+            }
+            _ => at += 1,
+        }
+    }
+    pipes
+}
+
+/// Byte ranges of the cell segments of a line: between its separating
+/// pipes, without an empty segment before a leading pipe or after a
+/// trailing one. None for a line with no separating pipe, and for a quoted
+/// line.
 fn segments(line: &str) -> Option<Vec<Range<usize>>> {
     if line.trim_start().starts_with('>') {
         return None;
     }
-    let mut pipes = Vec::new();
-    let mut code = false;
-    for (at, c) in line.char_indices() {
-        match c {
-            '`' => code = !code,
-            '|' if !code => pipes.push(at),
-            _ => {}
-        }
-    }
+    let pipes = separating_pipes(line);
     if pipes.is_empty() {
         return None;
     }
@@ -88,7 +179,25 @@ fn segments(line: &str) -> Option<Vec<Range<usize>>> {
     {
         segments.pop();
     }
-    (segments.len() >= 2).then_some(segments)
+    (!segments.is_empty()).then_some(segments)
+}
+
+/// Whether a line opens or closes with a pipe, as Markdown rows may.
+fn edge_pipe(line: &str) -> bool {
+    let line = line.trim();
+    line.starts_with('|') || (line.ends_with('|') && !line.ends_with("\\|"))
+}
+
+/// Whether a row reads as a shell pipeline: a `$ ` prompt, or every cell
+/// after the first starting with a command that filters its input.
+fn pipeline(cells: &[String]) -> bool {
+    cells.first().is_some_and(|first| first.starts_with("$ "))
+        || (cells.len() >= 2
+            && cells[1..].iter().all(|cell| {
+                cell.split_whitespace()
+                    .next()
+                    .is_some_and(|word| FILTERS.contains(&word))
+            }))
 }
 
 fn cells(line: &str) -> Option<Vec<String>> {
@@ -108,10 +217,12 @@ fn is_separator(cells: &[String]) -> bool {
 }
 
 /// Finds the tables among `lines`. A table is consecutive lines outside
-/// fenced code with the same number of cells: with a separator row right
-/// after the header, two rows of two cells or more; without one, three rows
-/// of three cells or more, so pipelines, signatures and short lists of
-/// alternatives stay prose.
+/// fenced code: a header of two cells or more, then rows of no more cells
+/// than the header (shorter rows get empty cells). With a separator row
+/// right after the header it needs two rows; without one, three rows of
+/// three cells and no row that reads as a shell pipeline, so pipelines,
+/// signatures and short lists of alternatives stay prose. A run bigger
+/// than [`MAX_ROWS`] by [`MAX_COLUMNS`] stays prose too.
 pub(super) fn detect(lines: &[&str]) -> Vec<Spec> {
     let mut found = Vec::new();
     let mut in_block = false;
@@ -127,53 +238,72 @@ pub(super) fn detect(lines: &[&str]) -> Vec<Spec> {
             i += 1;
             continue;
         }
-        if let Some(head) = cells(lines[i])
-            && !is_separator(&head)
+        let Some(head) = cells(lines[i]).filter(|head| head.len() >= 2 && !is_separator(head))
+        else {
+            i += 1;
+            continue;
+        };
+        let columns = head.len();
+        let mut shell = pipeline(&head);
+        let mut rows = vec![head];
+        let mut roles = vec![0];
+        let mut right = vec![false; columns];
+        let mut separated = false;
+        let mut j = i + 1;
+        if let Some(cells) = lines.get(j).and_then(|line| cells(line))
+            && cells.len() == columns
+            && is_separator(&cells)
         {
-            let columns = head.len();
-            let mut rows = vec![head];
-            let mut roles = vec![0];
-            let mut right = vec![false; columns];
-            let mut separated = false;
-            let mut j = i + 1;
-            if let Some(cells) = lines.get(j).and_then(|line| cells(line))
-                && cells.len() == columns
-                && is_separator(&cells)
-            {
-                for (column, cell) in cells.iter().enumerate() {
-                    right[column] = cell.ends_with(':') && !cell.starts_with(':');
-                }
-                separated = true;
-                roles.push(SEPARATOR);
-                j += 1;
+            for (column, cell) in cells.iter().enumerate() {
+                right[column] = cell.ends_with(':') && !cell.starts_with(':');
             }
-            while let Some(cells) = lines.get(j).and_then(|line| cells(line)) {
-                if cells.len() != columns || is_separator(&cells) {
-                    break;
-                }
-                roles.push(rows.len());
-                rows.push(cells);
-                j += 1;
-            }
-            let enough = if separated {
-                rows.len() >= 2
-            } else {
-                rows.len() >= 3 && columns >= 3
-            };
-            if enough {
-                found.push(Spec {
-                    first: i,
-                    lines: roles,
-                    rows,
-                    right,
-                });
-                i = j;
-                continue;
-            }
+            separated = true;
+            roles.push(SEPARATOR);
+            j += 1;
         }
-        i += 1;
+        while let Some(mut cells) = lines.get(j).and_then(|line| cells(line)) {
+            let short = cells.len() < 2 && !(separated && edge_pipe(lines[j]));
+            if short || cells.len() > columns || is_separator(&cells) {
+                break;
+            }
+            shell |= pipeline(&cells);
+            cells.resize(columns, String::new());
+            roles.push(rows.len());
+            rows.push(cells);
+            j += 1;
+        }
+        let enough = if separated {
+            rows.len() >= 2
+        } else {
+            rows.len() >= 3 && columns >= 3 && !shell
+        };
+        if enough && rows.len() <= MAX_ROWS && columns <= MAX_COLUMNS {
+            found.push(Spec {
+                first: i,
+                lines: roles,
+                rows,
+                right,
+            });
+            i = j;
+            continue;
+        }
+        // No line inside the run can start a table of its own, except its
+        // last as the header of a separator row that ended it: start there,
+        // so a long run is scanned once.
+        i = (j - 1).max(i + 1);
     }
     found
+}
+
+/// Whether `text` holds a pipe table, which lays out as a grid: its width
+/// is the grid's, not the width of its lines as prose.
+pub fn has_table(text: &str) -> bool {
+    if !text.contains('|') {
+        return false;
+    }
+    let tidied = tidy_quotes(text);
+    let lines: Vec<&str> = tidied.split('\n').collect();
+    !detect(&lines).is_empty()
 }
 
 /// Maps each line of `lines` to its (table, line role), for [`parse`].
@@ -301,6 +431,8 @@ pub(super) struct Collector {
     /// Character range of each table line, with its (table, role).
     pub(super) lines: Vec<((usize, usize), Range<usize>)>,
     cells: Vec<((usize, usize, usize), Cell)>,
+    /// Where each cell's entry is in `cells`.
+    index: std::collections::HashMap<(usize, usize, usize), usize>,
 }
 
 impl Collector {
@@ -319,19 +451,17 @@ impl Collector {
             _ => self.lines.push(((table, role), range.clone())),
         }
         if piece != PIPES {
-            let index = match self.cells.iter().position(|(cell, _)| *cell == key) {
-                Some(index) => index,
-                None => {
-                    self.cells.push((
-                        key,
-                        Cell {
-                            job: LayoutJob::default(),
-                            start: range.start,
-                        },
-                    ));
-                    self.cells.len() - 1
-                }
-            };
+            let cells = &mut self.cells;
+            let index = *self.index.entry(key).or_insert_with(|| {
+                cells.push((
+                    key,
+                    Cell {
+                        job: LayoutJob::default(),
+                        start: range.start,
+                    },
+                ));
+                cells.len() - 1
+            });
             let mut placements = Vec::new();
             emoji::append(
                 ui,
@@ -360,69 +490,90 @@ impl Collector {
         let tidied = tidy_quotes(text);
         let lines: Vec<&str> = tidied.split('\n').collect();
         let specs = detect(&lines);
-        let mut layouts = Vec::new();
         let mut breaks = Vec::new();
-        for (table, spec) in specs.iter().enumerate() {
-            let columns = spec.rows[0].len();
-            let measure = |job: &LayoutJob, wrap: f32| {
-                let mut job = job.clone();
-                job.wrap.max_width = wrap;
-                ui.fonts_mut(|fonts| fonts.layout_job(job))
+        let measure = |job: &LayoutJob, wrap: f32| {
+            let mut job = job.clone();
+            job.wrap.max_width = wrap;
+            ui.fonts_mut(|fonts| fonts.layout_job(job))
+        };
+        // Natural and widest-word widths per table and column, in one pass.
+        let columns_of: Vec<usize> = specs.iter().map(|spec| spec.rows[0].len()).collect();
+        let mut natural: Vec<Vec<f32>> = columns_of.iter().map(|n| vec![0.0; *n]).collect();
+        let mut widest_word = natural.clone();
+        for ((table, _, column), cell) in &self.cells {
+            if columns_of
+                .get(*table)
+                .is_none_or(|columns| column >= columns)
+            {
+                continue;
+            }
+            let (t, c) = (*table, *column);
+            natural[t][c] = natural[t][c].max(measure(&cell.job, f32::INFINITY).size().x);
+            widest_word[t][c] = widest_word[t][c].max(widest_word_of(ui, &cell.job));
+        }
+        let layouts: Vec<Layout> = specs
+            .iter()
+            .enumerate()
+            .map(|(table, spec)| {
+                let columns = columns_of[table];
+                let natural = &natural[table];
+                let floor: Vec<f32> = (0..columns)
+                    .map(|c| natural[c].min(widest_word[table][c].max(MIN_COLUMN_EMS * size)))
+                    .collect();
+                let available = max_width - 2.0 * PANEL_INSET - GAP * (columns - 1) as f32;
+                let widths = fit(natural, &floor, available, SCROLL_COLUMN_SHARE * max_width);
+                let right = (0..columns)
+                    .map(|c| {
+                        let body = || spec.rows[1..].iter().map(|row| row[c].as_str());
+                        spec.right[c]
+                            || (body().all(|cell| cell.is_empty() || amount(cell))
+                                && body().any(amount))
+                    })
+                    .collect();
+                Layout {
+                    columns: widths,
+                    right,
+                    view: max_width,
+                }
+            })
+            .collect();
+        // Wrap points of cells wider than their column.
+        for ((table, _, column), cell) in &self.cells {
+            let Some(layout) = layouts.get(*table) else {
+                continue;
             };
-            let mut natural = vec![0.0f32; columns];
-            let mut widest_word = vec![0.0f32; columns];
-            for ((t, _, column), cell) in &self.cells {
-                if *t != table || *column >= columns {
-                    continue;
-                }
-                natural[*column] = natural[*column].max(measure(&cell.job, f32::INFINITY).size().x);
-                widest_word[*column] = widest_word[*column].max(widest_word_of(ui, &cell.job));
+            let Some(width) = layout.columns.get(*column) else {
+                continue;
+            };
+            if natural[*table][*column] <= width + 0.5 {
+                continue;
             }
-            let floor: Vec<f32> = (0..columns)
-                .map(|c| natural[c].min(widest_word[c].max(MIN_COLUMN_EMS * size)))
-                .collect();
-            let available = max_width - 2.0 * PANEL_INSET - GAP * (columns - 1) as f32;
-            let widths = fit(&natural, &floor, available, SCROLL_COLUMN_SHARE * max_width);
-            let right = (0..columns)
-                .map(|c| {
-                    spec.right[c]
-                        || spec.rows[1..]
-                            .iter()
-                            .all(|row| row.get(c).is_some_and(|cell| amount(cell)))
-                })
-                .collect();
-            // Wrap points of cells wider than their column.
-            for ((t, _, column), cell) in &self.cells {
-                if *t != table || *column >= columns || natural[*column] <= widths[*column] + 0.5 {
-                    continue;
-                }
-                let galley = measure(&cell.job, widths[*column].max(1.0));
-                let mut at = cell.start;
-                for row in &galley.rows[..galley.rows.len().saturating_sub(1)] {
-                    at += row.char_count_including_newline().0;
-                    breaks.push(at);
-                }
+            let galley = measure(&cell.job, width.max(1.0));
+            let mut at = cell.start;
+            for row in &galley.rows[..galley.rows.len().saturating_sub(1)] {
+                at += row.char_count_including_newline().0;
+                breaks.push(at);
             }
-            layouts.push(Layout {
-                columns: widths,
-                right,
-                view: max_width,
-            });
         }
         // An empty row before each line, and a row of its own for every
-        // pipe run that is not at a line's end.
+        // pipe run that is not at a line's end. Pieces and lines are both
+        // in text order, so one walk pairs them.
         for ((_, _), range) in &self.lines {
             breaks.push(range.start);
         }
+        let mut next = 0;
         for ((_, _, piece), range) in &self.pieces {
             if *piece != PIPES {
                 continue;
             }
+            while next < self.lines.len() && self.lines[next].1.end < range.end {
+                next += 1;
+            }
             let line = self
                 .lines
-                .iter()
-                .find(|(_, line)| line.start <= range.start && range.end <= line.end)
+                .get(next)
                 .map(|(_, line)| line.clone())
+                .filter(|line| line.start <= range.start && range.end <= line.end)
                 .unwrap_or_else(|| range.clone());
             if range.start > line.start {
                 breaks.push(range.start);
@@ -540,28 +691,23 @@ pub(super) fn place(galley: &mut Galley, kinds: &[RowKind], tables: &[Layout]) {
             })
             .max()
             .unwrap_or(0);
-        // Each grid row is as tall as its tallest cell.
+        // Each grid row is as tall as its tallest cell. Cells are indexed
+        // by grid row and column: linear, as this runs on every draw.
+        let columns = layout.columns.len();
+        let cell = |role: usize, piece: usize| (piece < columns).then(|| role * columns + piece);
         let mut heights = vec![0.0f32; grid_rows];
-        let mut cell_heights: Vec<((usize, usize), f32)> = Vec::new();
+        let mut cell_heights = vec![0.0f32; grid_rows * columns];
         for (row, kind) in rows.iter().zip(kinds) {
             if let RowKind::Table(_, role, piece) = *kind
                 && role != SEPARATOR
             {
                 if piece == ANCHOR {
                     heights[role] = heights[role].max(row.row.size.y);
-                } else if piece != PIPES {
-                    match cell_heights
-                        .iter_mut()
-                        .find(|(key, _)| *key == (role, piece))
-                    {
-                        Some((_, height)) => *height += row.row.size.y,
-                        None => cell_heights.push(((role, piece), row.row.size.y)),
-                    }
+                } else if let Some(at) = cell(role, piece) {
+                    cell_heights[at] += row.row.size.y;
+                    heights[role] = heights[role].max(cell_heights[at]);
                 }
             }
-        }
-        for ((role, _), height) in &cell_heights {
-            heights[*role] = heights[*role].max(*height);
         }
         let mut tops = Vec::with_capacity(grid_rows + 1);
         let mut y = top + OUTER;
@@ -571,7 +717,7 @@ pub(super) fn place(galley: &mut Galley, kinds: &[RowKind], tables: &[Layout]) {
         }
         tops.push(y);
         let bottom = y + OUTER + if layout.scrolls() { BAR_SPACE } else { 0.0 };
-        let mut below: Vec<((usize, usize), f32)> = Vec::new();
+        let mut below = vec![0.0f32; grid_rows * columns];
         for (row, kind) in rows.iter_mut().zip(kinds) {
             let RowKind::Table(_, role, piece) = *kind else {
                 continue;
@@ -581,17 +727,10 @@ pub(super) fn place(galley: &mut Galley, kinds: &[RowKind], tables: &[Layout]) {
             if piece == ANCHOR && role != SEPARATOR {
                 row.pos = Pos2::new(ANCHOR_X, grid_top);
                 Arc::make_mut(&mut row.row).size = egui::vec2(0.0, tops[role + 1] - grid_top);
-            } else if piece == ANCHOR || piece == PIPES {
-                row.pos = Pos2::new(0.0, grid_top);
-                collapse(row);
-            } else {
-                let offset = match below.iter_mut().find(|(key, _)| *key == (role, piece)) {
-                    Some((_, offset)) => offset,
-                    None => {
-                        below.push(((role, piece), 0.0));
-                        &mut below.last_mut().unwrap().1
-                    }
-                };
+            } else if role != SEPARATOR
+                && let Some(at) = cell(role, piece)
+            {
+                let offset = &mut below[at];
                 let x = layout.column_x(piece);
                 let x = if layout.right.get(piece).copied().unwrap_or(false) {
                     x + layout.columns[piece] - ink_width(row)
@@ -600,6 +739,10 @@ pub(super) fn place(galley: &mut Galley, kinds: &[RowKind], tables: &[Layout]) {
                 };
                 row.pos = Pos2::new(x, grid_top + CELL_PAD + *offset);
                 *offset += row.row.size.y;
+            } else {
+                // Pipes, and the separator row's line start.
+                row.pos = Pos2::new(0.0, grid_top);
+                collapse(row);
             }
         }
         width = width.max(layout.shown());
@@ -732,14 +875,21 @@ impl Text {
             return Some(self.galley.cursor_from_pos(pos).index.0);
         }
         let frames = frames(self);
+        let mut shown_x = vec![None; self.tables().len()];
+        for frame in &frames {
+            if let Some(slot) = shown_x.get_mut(frame.table) {
+                *slot = Some(frame.rect.x_range());
+            }
+        }
         let mut index = 0;
         for (row, kind) in self.galley.rows.iter().zip(self.row_kinds()) {
             let count = row.char_count_including_newline().0;
             if let RowKind::Table(table, _, piece) = *kind {
-                let shown = frames
-                    .iter()
-                    .find(|frame| frame.table == table)
-                    .is_some_and(|frame| frame.rect.x_range().contains(pos.x));
+                let shown = shown_x
+                    .get(table)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|range| range.contains(pos.x));
                 if piece != ANCHOR && piece != PIPES && shown && row.rect().contains(pos.to_pos2())
                 {
                     return Some(index + row.row.char_at(pos.x - row.pos.x).0);
@@ -788,15 +938,25 @@ impl Text {
 /// Reads and updates how far each table of `laid` is scrolled: a sideways
 /// wheel or trackpad swipe over the table (Shift and the wheel with a
 /// mouse), or a drag on its position bar. `origin` is where the body is
-/// painted. Returns one offset per table.
-pub fn scroll(ui: &egui::Ui, id: egui::Id, origin: Pos2, laid: &Text) -> Vec<f32> {
+/// painted. Returns one offset per table. A body that is not `visible`
+/// keeps its offsets and takes no input.
+pub fn scroll(ui: &egui::Ui, id: egui::Id, origin: Pos2, laid: &Text, visible: bool) -> Vec<f32> {
     let mut offsets = vec![0.0; laid.tables().len()];
+    if !laid.has_scrolling_table() {
+        return offsets;
+    }
     for frame in frames(laid) {
         if frame.overflow <= 0.5 {
             continue;
         }
         let key = id.with(("table-scroll", frame.table));
         let mut offset: f32 = ui.ctx().data(|data| data.get_temp(key)).unwrap_or(0.0);
+        if !visible {
+            if let Some(slot) = offsets.get_mut(frame.table) {
+                *slot = offset.clamp(0.0, frame.overflow);
+            }
+            continue;
+        }
         let rect = frame.rect.translate(origin.to_vec2());
         if ui.rect_contains_pointer(rect) {
             let delta = ui.input(|input| input.smooth_scroll_delta.x);
@@ -909,6 +1069,57 @@ mod tests {
             found("| a | b | c |\n| d | e | f |\n| g | h | i |"),
             vec![(0, 3, 3)]
         );
+    }
+
+    #[test]
+    fn escapes_code_and_lone_backticks_decide_which_pipes_separate() {
+        let cells_of = |line: &str| cells(line).unwrap_or_default();
+        assert_eq!(cells_of("a \\| b | c"), ["a \\| b", "c"]);
+        assert_eq!(cells_of("`a | b` | c"), ["`a | b`", "c"]);
+        assert_eq!(cells_of("``a ` | b`` | c"), ["``a ` | b``", "c"]);
+        assert_eq!(cells_of("it`s | here"), ["it`s", "here"]);
+        assert_eq!(cells_of("a \\`b | c"), ["a \\`b", "c"]);
+        assert_eq!(cells_of("a \\\\| b"), ["a \\\\", "b"]);
+    }
+
+    #[test]
+    fn short_rows_pad_and_long_rows_end_the_table() {
+        let lines = [
+            "| a | b | c |",
+            "|---|---|---|",
+            "| d |",
+            "e | f |",
+            "g | h | i | j",
+        ];
+        let specs = detect(&lines);
+        assert_eq!(specs.len(), 1);
+        assert_eq!(specs[0].lines.len(), 4, "the four-cell row is not in it");
+        assert_eq!(specs[0].rows[1], ["d", "", ""]);
+        assert_eq!(specs[0].rows[2], ["e", "f", ""]);
+        // Without a separator, a lone cell is no row.
+        assert!(found("a | b | c\nd | e | f\ng").is_empty());
+    }
+
+    #[test]
+    fn a_shell_pipeline_is_no_row_without_a_separator() {
+        assert!(
+            found("ps aux | grep x | head\nls | sort | uniq\ndu . | sort -h | tail").is_empty()
+        );
+        assert!(found("$ cat a | b | c\nd | e | f\ng | h | i").is_empty());
+        // A Markdown table may hold one.
+        assert_eq!(
+            found("Task | Command | Then\n---|---|---\nlist | ps aux | grep x"),
+            vec![(0, 3, 3)]
+        );
+    }
+
+    #[test]
+    fn a_long_run_is_scanned_once_and_stays_prose() {
+        let run = vec!["a | b | c"; 5000].join("\n");
+        assert!(found(&run).is_empty());
+        // A separator row right after the run makes its last line a header.
+        let run = format!("{run}\n---|---|---\nd | e | f");
+        assert_eq!(found(&run), vec![(4999, 3, 3)]);
     }
 
     #[test]

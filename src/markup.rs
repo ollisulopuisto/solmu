@@ -133,10 +133,21 @@ fn spaced_code_galley(
     }
     let galley_mut = Arc::make_mut(&mut galley);
     let mut shift = 0.0;
-    let mut width = galley_mut
-        .rect
-        .width()
-        .max(100.0_f32.min(galley_mut.job.wrap.max_width + 20.0));
+    // Table rows still sit where the text flow put them, one cell or pipe
+    // run each; `table::place` adds the grid's own width instead.
+    let flow_width = if tables.is_empty() {
+        galley_mut.rect.width()
+    } else {
+        let left = galley_mut.rect.min.x;
+        galley_mut
+            .rows
+            .iter()
+            .zip(kinds)
+            .filter(|(_, kind)| !matches!(kind, RowKind::Table(..)))
+            .map(|(row, _)| row.pos.x + row.row.size.x - left)
+            .fold(0.0, f32::max)
+    };
+    let mut width = flow_width.max(100.0_f32.min(galley_mut.job.wrap.max_width + 20.0));
     let mut previous = RowKind::Normal;
     for (index, row) in galley_mut.rows.iter_mut().enumerate() {
         let kind = kinds[index];
@@ -415,13 +426,12 @@ fn row_kinds(galley: &Galley, built: &Built) -> Vec<RowKind> {
                 cursor += 1;
                 // A pipe table's line-start row is the hidden break just
                 // before the line.
-                if let Some(((table, role), _)) = built
-                    .tables
-                    .lines
-                    .iter()
-                    .find(|(_, line)| line.start == at + 1)
-                {
-                    return RowKind::Table(*table, *role, table::ANCHOR);
+                // Lines are in text order: a binary search keeps this linear
+                // in the rows.
+                let lines = &built.tables.lines;
+                if let Ok(index) = lines.binary_search_by_key(&(at + 1), |(_, line)| line.start) {
+                    let (table, role) = lines[index].0;
+                    return RowKind::Table(table, role, table::ANCHOR);
                 }
                 // A blank quote line inside a quote is its empty range.
                 if quotes
@@ -444,11 +454,13 @@ fn row_kinds(galley: &Galley, built: &Built) -> Vec<RowKind> {
             }
             cursor = byte_to_char(hi) + usize::from(row.ends_with_newline);
             let hit = |start: usize, end: usize| lo < end && start < hi;
-            if let Some(((table, role, piece), _)) = built
-                .tables
-                .pieces
-                .iter()
-                .find(|(_, range)| hit(to_byte(range.start), to_byte(range.end)))
+            // Pieces are in text order and disjoint: the first one ending
+            // after the row's start is the only one that can overlap it.
+            let pieces = &built.tables.pieces;
+            let first = pieces.partition_point(|(_, range)| to_byte(range.end) <= lo);
+            if let Some(((table, role, piece), _)) = pieces
+                .get(first)
+                .filter(|(_, range)| hit(to_byte(range.start), to_byte(range.end)))
             {
                 return RowKind::Table(*table, *role, *piece);
             }
@@ -1088,11 +1100,13 @@ fn insert_breaks(built: &mut Built, breaks: &[crate::wrap::LineBreak]) -> Vec<(u
         let at = byte_to_char(brk.byte);
         let preceded_by_newline =
             text[..brk.byte].ends_with('\n') || text[..brk.byte].ends_with('\r');
-        let in_table = built
-            .tables
-            .lines
-            .iter()
-            .any(|(_, line)| line.start <= at && at <= line.end);
+        // Table lines are in text order; only the last one starting at or
+        // before the break can hold it.
+        let lines = &built.tables.lines;
+        let in_table = lines
+            .partition_point(|(_, line)| line.start <= at)
+            .checked_sub(1)
+            .is_some_and(|index| at <= lines[index].1.end);
         if preceded_by_newline || in_table {
             continue;
         }
@@ -1784,14 +1798,19 @@ pub fn put_code_language(
 /// Collapse a trailing `Title (url)` only for painting. The source, plain
 /// text and copy/export paths retain the complete address. Each line is
 /// independent, so an unrelated preceding message line cannot become a title.
+/// In a pipe table each cell is a line of its own: a title links its cell,
+/// never the rest of the row.
 fn display_spans(spans: Vec<Span>) -> Vec<Span> {
     let mut out = Vec::new();
-    let mut line = Vec::new();
+    let mut line: Vec<Span> = Vec::new();
     for span in spans {
         if span.text == "\n" {
             out.extend(named_link_line(std::mem::take(&mut line)));
             out.push(span);
         } else {
+            if span.table.is_some() && line.last().is_some_and(|last| last.table != span.table) {
+                out.extend(named_link_line(std::mem::take(&mut line)));
+            }
             line.push(span);
         }
     }
