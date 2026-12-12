@@ -107,7 +107,8 @@ a reply to the middle one, from the other person or from you;
 of differing widths, each with a reaction chip part way through.
 `quote-paragraph` an intro and a long quoted paragraph from bridge HTML with
 empty paragraphs around the quote, the same shape as stored text, and a
-quote followed by a fenced code block with its Copy code icon.
+quote followed by a fenced code block that copies on a click, our reply ending
+in a `yaml` code block above a reaction, and a message that opens with code.
 The editable group includes a multiline description; the locked group has none.
 For deterministic theme screenshots, `--demo-page settings,omarchy` and
 `--demo-page settings,omarchy-light` preview following dark and light Omarchy

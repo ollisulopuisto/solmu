@@ -13754,50 +13754,188 @@ fn rich_body(
     None
 }
 
-/// One Copy code button at the top right of each fenced code panel. The
-/// click copies the exact block contents, fences and prose excluded, and the
-/// icon briefly swaps to a check. Plain selection drags stay untouched.
-fn copy_code_buttons(
+/// How long a code panel shows "Copied" after copying its block.
+const COPIED_FEEDBACK: Duration = Duration::from_millis(1200);
+
+/// The code panel under the pointer, if any, with its fill lifted by a
+/// second layer of the panel's own tint. Paint it before the text so the
+/// lift never tints the glyphs. A drag in progress gets no
+/// lift: it is selecting text, not aiming at the panel.
+fn code_panel_hover(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    panels: &[(usize, Rect)],
+    fill: Color32,
+) -> Option<usize> {
+    if !response.contains_pointer() || response.dragged() {
+        return None;
+    }
+    let pointer = ui.ctx().pointer_hover_pos()?;
+    let &(index, panel) = panels.iter().find(|(_, panel)| panel.contains(pointer))?;
+    ui.painter().rect_filled(panel, 4.0, fill);
+    Some(index)
+}
+
+/// Each fenced code panel copies its exact block, fences and prose
+/// excluded, on a plain click anywhere on it. "Click to copy" shows on
+/// hover or focus, and "Copied" with a check after a copy, in the band
+/// reserved above the panel; the language label keeps the band's start.
+///
+/// The panel uses the body's own click-and-drag response, so selection
+/// keeps working:
+/// - egui reports `clicked()` only for a press and release within the drag
+///   threshold, so a selection drag never copies.
+/// - A drag that ends on the body, or a double or triple click (word and
+///   line selection), marks the body as holding a selection. The mark
+///   clears when egui's label selection is gone or has moved to another
+///   widget. A click while marked only clears the selection, as before.
+/// - A plain click waits out the double-click delay before copying, so
+///   the first half of a double click never copies the block.
+/// - Clicks with modifiers and clicks in message-selection mode keep their
+///   own meaning.
+///
+/// Keyboard and screen readers: each panel has a focusable "Copy code"
+/// widget on its band; Enter or Space copies. It senses no clicks or drags:
+/// on top of the text it would take hover from the body, and egui would
+/// then drop the selection on every press.
+#[allow(clippy::too_many_arguments)]
+fn code_panel_copy(
     ui: &mut egui::Ui,
     view: &View<'_>,
     id: egui::Id,
+    response: &egui::Response,
     text: &str,
     panels: &[(usize, Rect)],
-    palette: &crate::theme::Palette,
+    hovered: Option<usize>,
+    palette: &Palette,
 ) {
     if panels.is_empty() {
         return;
     }
+    if hovered.is_some() {
+        // After the text, whose selection asks for a text cursor.
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     let blocks = markup::code_block_details(text);
+    let selection_id = id.with("code-copy-selection");
+    let pending_id = id.with("code-copy-pending");
+    let owns_selection = ui
+        .ctx()
+        .plugin_opt::<egui::text_selection::LabelSelectionState>()
+        .and_then(|plugin| plugin.lock().selection_widget_ids(ui.ctx().viewport_id()))
+        .is_some_and(|ids| ids.contains(&response.id));
+    let mut selected = owns_selection
+        && ui
+            .ctx()
+            .data(|data| data.get_temp::<bool>(selection_id))
+            .unwrap_or(false);
+    let selects = response.double_clicked() || response.triple_clicked();
+    if response.drag_stopped() || selects {
+        selected = true;
+    }
+    let now = ui.input(|input| input.time);
+    let delay = ui
+        .ctx()
+        .options(|options| options.input_options.max_double_click_delay);
+    let mut pending: Option<(usize, f64)> = ui.ctx().data(|data| data.get_temp(pending_id));
+    if selects {
+        pending = None;
+    } else if response.clicked() {
+        if selected {
+            // This click only collapsed the selection.
+            selected = false;
+        } else if !view.selecting && ui.input(|input| input.modifiers.is_none()) {
+            let pointer = response.interact_pointer_pos();
+            pending = panels
+                .iter()
+                .find(|(_, panel)| pointer.is_some_and(|pointer| panel.contains(pointer)))
+                .map(|(index, _)| (*index, now));
+        }
+    }
+    let mut copy = None;
+    if let Some((index, at)) = pending {
+        if now - at >= delay {
+            copy = Some(index);
+            pending = None;
+        } else {
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f64(delay - (now - at)));
+        }
+    }
+    let copy_code = crate::i18n::gettext(view.locale, "Copy code");
     for &(index, panel) in panels {
         let Some(block) = blocks.get(index) else {
             continue;
         };
-        if let Some(language) = &block.language {
-            markup::put_code_language(ui, panel, language, palette.surface_active, palette.text);
-        }
+        let focus = ui.interact(
+            markup::code_label_band(panel),
+            id.with(("code-copy-focus", index)),
+            Sense::FOCUSABLE,
+        );
+        focus.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                ui.is_enabled(),
+                copy_code.as_ref(),
+            )
+        });
+        theme::reveal_focus(&focus);
+        let keyed = focus.has_focus()
+            && ui.input(|input| {
+                input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space)
+            });
         let copied_id = id.with(("copied", index));
-        let copied_at: Option<std::time::Instant> = ui.ctx().data(|data| data.get_temp(copied_id));
-        let copied = copied_at.is_some_and(|at| at.elapsed().as_secs_f32() < 1.2);
-        if copied && let Some(at) = copied_at {
-            ui.ctx().request_repaint_after(
-                std::time::Duration::from_millis(1200).saturating_sub(at.elapsed()),
-            );
-        }
-        let label = if copied {
-            crate::i18n::gettext(view.locale, "Copied")
-        } else {
-            crate::i18n::gettext(view.locale, "Copy code")
-        };
-        let response = markup::put_copy_icon(ui, panel, label.as_ref(), palette.accent, copied);
-        if response.clicked() {
+        if keyed || copy == Some(index) {
             crate::transcript::copy_literal(ui.ctx(), block.text.clone());
             ui.ctx()
-                .data_mut(|data| data.insert_temp(copied_id, std::time::Instant::now()));
+                .data_mut(|data| data.insert_temp(copied_id, Instant::now()));
+            ui.ctx().request_repaint_after(COPIED_FEEDBACK);
+        }
+        let copied_at: Option<Instant> = ui.ctx().data(|data| data.get_temp(copied_id));
+        let copied = copied_at.is_some_and(|at| at.elapsed() < COPIED_FEEDBACK);
+        if copied && let Some(at) = copied_at {
             ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(1200));
+                .request_repaint_after(COPIED_FEEDBACK.saturating_sub(at.elapsed()));
+        }
+        let hint = if copied {
+            Some(markup::paint_code_hint(
+                ui,
+                panel,
+                crate::i18n::gettext(view.locale, "Copied").as_ref(),
+                palette.secondary,
+                Some(palette.accent),
+            ))
+        } else if hovered == Some(index) || focus.has_focus() {
+            Some(markup::paint_code_hint(
+                ui,
+                panel,
+                crate::i18n::gettext(view.locale, "Click to copy").as_ref(),
+                palette.secondary,
+                None,
+            ))
+        } else {
+            None
+        };
+        if let Some(language) = &block.language {
+            markup::put_code_language(
+                ui,
+                panel,
+                language,
+                palette.surface_active,
+                palette.text,
+                hint,
+            );
         }
     }
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(selection_id, selected);
+        match pending {
+            Some(pending) => {
+                data.insert_temp(pending_id, pending);
+            }
+            None => data.remove::<(usize, f64)>(pending_id),
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -13989,16 +14127,23 @@ fn rich_body_full(
     };
     if visible || selection_alive {
         // Quiet inset panels behind fenced code and quote rows, painted
-        // under the text. The code panels get a Copy code button each.
+        // under the text. Each code panel copies its block on a click; the
+        // hovered one lifts by a second layer of the same tint.
+        let panel_fill = palette.text.gamma_multiply(0.05);
         let code_panels = markup::paint_row_panels(
             ui.painter(),
             rect,
             origin,
             &laid,
             displayed_height,
-            palette.text.gamma_multiply(0.05),
+            panel_fill,
             palette.accent.gamma_multiply(0.5),
         );
+        let hovered_panel = if view.selecting {
+            None
+        } else {
+            code_panel_hover(ui, &response, &code_panels, panel_fill)
+        };
         markup::paint_selectable_height(
             ui,
             laid.as_ref(),
@@ -14008,7 +14153,16 @@ fn rich_body_full(
             visible,
             displayed_height,
         );
-        copy_code_buttons(ui, view, id, text, &code_panels, &palette);
+        code_panel_copy(
+            ui,
+            view,
+            id,
+            &response,
+            text,
+            &code_panels,
+            hovered_panel,
+            &palette,
+        );
     }
     let web_links: Vec<(Rect, String)> = laid
         .links
