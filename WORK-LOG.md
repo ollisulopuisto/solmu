@@ -1,3 +1,35 @@
+## 2026-12-12: Code panels copy their block on a click (PR #730)
+
+Owner chose variant D of the copy-control sketch (artifact
+https://claude.ai/artifact/EFf9dqxmBkw9rU8sCgGxa7): no copy icon; a plain
+click anywhere on a fenced code panel copies exactly its block. Hover
+lifts the panel (its own 5% tint painted twice, under the text), shows a
+hand cursor and "Click to copy" (new gettext string) right-aligned in the
+band above the panel, in the language label's 12 pt and the secondary
+colour; after a copy it reads "Copied" with a check for 1.2 s
+(`COPIED_FEEDBACK`). The language label moved fully into the same band
+(`markup::code_label_band`, `CODE_LABEL_HEIGHT` 20 pt) and shortens or
+hides to keep `CODE_LABEL_INSET` clear of the hint. No layout change: the
+band overlaps only the opening fence's blank row (`CODE_HEADER` 20 pt
+kept). `copy_button_rect`, `put_copy_icon` and `put_copy_button` are gone.
+Click vs drag vs selection (`ui::conversation::code_panel_copy`): uses
+the body's click-and-drag response; egui's `clicked()` excludes drags; a
+drag end or double/triple click marks the body as holding a selection
+until egui's selection is gone or moves, and a click while marked only
+clears it; a plain click waits egui's double-click delay on the input
+clock before copying. "Copy code" is a focusable widget on the band
+(Enter/Space copy); on the panel it took hover from the body and egui
+dropped the selection on every press (no double-click word selection).
+Tests first (082e1e1): `demo::code_copy_tests` (4 red on main: plain
+click copies, click after a selection then plain click copies, nothing at
+the panel corner at rest, hint above the panel clear of text and
+language; 4 guards) and
+`markup::monospace_tests::a_code_panel_that_opens_a_message_keeps_its_label_band_inside_the_body`.
+Old icon tests replaced (see PR). Demo `quote-paragraph` adds a `yaml`
+reply above a reaction and a bubble that opens with code. Captures:
+https://claude.ai/artifact/QJPsXkcEdLm14dLBZeX3na. No merge without owner
+yes.
+
 ## 2026-12-12: Quote blocks: one bar, hanging inset, no empty edge lines (PR #728)
 
 Owner screenshot (real content, not reused): an intro line plus a quoted

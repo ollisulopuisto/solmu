@@ -91,6 +91,26 @@ struct Shared {
 /// of its accent bar.
 const PANEL_INSET: f32 = 10.0;
 
+/// How far a code panel reaches above its first row and below its last.
+const CODE_PANEL_PAD: f32 = 8.0;
+
+/// Height of the language label, and of the band above every code panel
+/// that holds it and the Copy code hint, wholly outside the panel.
+const CODE_LABEL_HEIGHT: f32 = 20.0;
+
+/// Extra space before a code panel's first row. With the panel's pad it
+/// leaves 12 pt of the band below the opening fence's own blank row, which
+/// holds the band's top 8 pt: the band covers no other text, the same at
+/// rest and on hover, so the hint never reflows the bubble.
+const CODE_HEADER: f32 = 20.0;
+
+/// How far the language label and the Copy code hint sit in from the
+/// panel's edges, and the least space between the two.
+const CODE_LABEL_INSET: f32 = 8.0;
+
+/// Space between the check and "Copied" in the copy feedback.
+const CODE_HINT_ICON_GAP: f32 = 4.0;
+
 /// Reserve an explicit code header and inset without adding copyable spaces or
 /// blank lines, and set every quote row, wrapped rows too, in by the same
 /// inset. Both cached and fresh layouts use these same row coordinates.
@@ -111,7 +131,7 @@ fn spaced_code_galley(mut galley: Arc<Galley>, kinds: &[RowKind]) -> Arc<Galley>
             shift += 10.0;
         }
         if matches!(kind, RowKind::Code(_)) && kind != previous {
-            shift += 20.0;
+            shift += CODE_HEADER;
         }
         row.pos.y += shift;
         if matches!(kind, RowKind::Code(_)) {
@@ -1525,8 +1545,14 @@ fn panel_rect(
     }
     let bottom = clip_height.map_or(bottom, |clip| bottom.min(clip));
     Some(Rect::from_min_max(
-        Pos2::new(body.min.x, origin.y + top - if code { 8.0 } else { PAD }),
-        Pos2::new(body.max.x, origin.y + bottom + if code { 8.0 } else { PAD }),
+        Pos2::new(
+            body.min.x,
+            origin.y + top - if code { CODE_PANEL_PAD } else { PAD },
+        ),
+        Pos2::new(
+            body.max.x,
+            origin.y + bottom + if code { CODE_PANEL_PAD } else { PAD },
+        ),
     ))
 }
 
@@ -1549,65 +1575,66 @@ pub fn code_panel_rects(
         .collect()
 }
 
-/// Copy control outside and above the code panel, with a four-point gap.
-pub fn copy_button_rect(panel: Rect) -> Rect {
+/// The band above a code panel that holds its language label and Copy code
+/// hint: one label height tall, the panel's width, outside the panel. A
+/// collapse clip keeps it visible whenever any of the block is.
+pub fn code_label_band(panel: Rect) -> Rect {
     Rect::from_min_max(
-        Pos2::new(
-            (panel.max.x - 26.0).max(panel.min.x + 6.0),
-            panel.min.y - 24.0,
-        ),
-        Pos2::new(panel.max.x - 6.0, panel.min.y - 4.0),
+        Pos2::new(panel.left(), panel.top() - CODE_LABEL_HEIGHT),
+        Pos2::new(panel.right(), panel.top()),
     )
 }
 
-/// Render a real accessible button in the separate20pt control band.
-#[cfg(test)]
-pub fn put_copy_button(
-    ui: &mut egui::Ui,
+/// Paints the Copy code hint, or the copied feedback with a leading check
+/// in `check`, right-aligned in the band above the panel in the language
+/// label's type size. Returns its rect so the language label can keep clear.
+pub fn paint_code_hint(
+    ui: &egui::Ui,
     panel: Rect,
     label: &str,
     color: Color32,
-) -> egui::Response {
-    put_copy_icon(ui, panel, label, color, false)
-}
-
-/// An icon-only control with an accessible name and the same selection-safe band.
-pub fn put_copy_icon(
-    ui: &mut egui::Ui,
-    panel: Rect,
-    label: &str,
-    color: Color32,
-    copied: bool,
-) -> egui::Response {
-    let rect = copy_button_rect(panel);
-    let response = ui.interact(
-        rect,
-        ui.id().with(("code-copy", panel.min.y.to_bits())),
-        egui::Sense::click(),
-    );
-    let icon = if copied {
-        crate::theme::Icon::Check
+    check: Option<Color32>,
+) -> Rect {
+    let band = code_label_band(panel);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), color);
+    let icon = if check.is_some() {
+        galley.size().y + CODE_HINT_ICON_GAP
     } else {
-        crate::theme::Icon::Copy
+        0.0
     };
-    icon.image(color, 16.0).paint_at(
-        ui,
-        Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0)),
+    let right = band.right() - CODE_LABEL_INSET;
+    let rect = Rect::from_min_max(
+        Pos2::new(right - galley.size().x - icon, band.top()),
+        Pos2::new(right, band.bottom()),
     );
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-    });
-    crate::theme::reveal_focus(&response);
-    response
-        .on_hover_text(label)
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
+    if let Some(check) = check {
+        let size = galley.size().y;
+        crate::theme::Icon::Check.image(check, size).paint_at(
+            ui,
+            Rect::from_min_size(
+                Pos2::new(rect.left(), rect.center().y - size / 2.0),
+                egui::vec2(size, size),
+            ),
+        );
+    }
+    ui.painter().galley(
+        Pos2::new(
+            right - galley.size().x,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        color,
+    );
+    rect
 }
 
 /// Paints the quiet inset panels behind each run of [`RowKind::Code`] or
 /// [`RowKind::Quote`] rows: a low-alpha fill across the body width plus a
 /// pale accent bar on the leading edge. Returns each code panel with its
-/// index into [`code_blocks`], so callers can add a Copy code button per
-/// panel. `clip_height` limits painting to the visible rows of a collapsed
+/// index into [`code_blocks`], so callers can make each panel copy its
+/// block. `clip_height` limits painting to the visible rows of a collapsed
 /// message, in galley coordinates like [`paint_selectable_height`].
 pub fn paint_row_panels(
     painter: &egui::Painter,
@@ -1695,16 +1722,20 @@ pub fn code_block_details(text: &str) -> Vec<CodeBlock> {
     blocks
 }
 
-/// A passive label across the panel edge. Its bottom meets, never covers,
-/// the first code row; the existing header band reserves the upper half.
+/// A passive label in the band above the panel, at its leading edge. It
+/// ends `CODE_LABEL_INSET` before `hint` (the Copy code hint, when shown)
+/// or the panel's far edge, shortening or hiding to fit.
 pub fn put_code_language(
     ui: &egui::Ui,
     panel: Rect,
     language: &str,
     fill: Color32,
     text: Color32,
+    hint: Option<Rect>,
 ) -> Option<Rect> {
-    let max_width = (copy_button_rect(panel).left() - panel.left() - 20.0).min(160.0);
+    let left = panel.left() + CODE_LABEL_INSET;
+    let limit = hint.map_or(panel.right(), |hint| hint.left()) - CODE_LABEL_INSET;
+    let max_width = (limit - left).min(160.0);
     if max_width < 28.0 {
         return None;
     }
@@ -1718,10 +1749,11 @@ pub fn put_code_language(
     job.wrap.break_anywhere = true;
     let galley = ui.painter().layout_job(job);
     let rect = Rect::from_min_size(
-        Pos2::new(panel.left() + 8.0, panel.top() - 12.0),
-        egui::vec2(galley.size().x + 14.0, 20.0),
+        code_label_band(panel).left_top() + egui::vec2(CODE_LABEL_INSET, 0.0),
+        egui::vec2(galley.size().x + 14.0, CODE_LABEL_HEIGHT),
     );
-    ui.painter().rect_filled(rect, 10.0, fill);
+    ui.painter()
+        .rect_filled(rect, CODE_LABEL_HEIGHT / 2.0, fill);
     ui.painter().galley(
         Pos2::new(rect.left() + 7.0, rect.center().y - galley.size().y / 2.0),
         galley,
@@ -3812,7 +3844,7 @@ mod monospace_tests {
         output.textures_delta.clear();
     }
 
-    /// Copy code sits outside and above the panel, separate from code selection.
+    /// The label band sits outside and above the panel, clear of code rows.
     #[test]
     fn code_panels_have_inset_header_bottom_space_and_unchanged_copy() {
         let ctx = egui::Context::default();
@@ -3840,14 +3872,44 @@ mod monospace_tests {
                     .map(|(row, _)| row)
                     .collect();
                 assert!(rows[0].pos.x - panel.left() >= 9.5);
-                assert!(rows[0].pos.y - copy_button_rect(panel).bottom() >= 5.5);
+                assert!(rows[0].pos.y - code_label_band(panel).bottom() >= 7.5);
                 let last = rows.last().unwrap();
                 assert!(panel.bottom() - last.pos.y - last.row.size.y >= 7.5);
                 assert!(rows[1].pos.y - rows[0].pos.y >= 21.0);
                 assert_eq!(code_blocks(text), vec!["first line\nsecond line"]);
                 assert!(
-                    panel.top() >= 0.0,
+                    code_label_band(panel).top() >= 0.0,
                     "header must fit inside allocated text body"
+                );
+            }
+        });
+        output.textures_delta.clear();
+    }
+
+    /// A code panel that opens a message keeps a whole label band (the
+    /// language label's 20 pt height) above it inside the body, so the
+    /// label and the Copy code hint stay in the bubble.
+    #[test]
+    fn a_code_panel_that_opens_a_message_keeps_its_label_band_inside_the_body() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let style = Style {
+                size: 16.0,
+                color: Color32::WHITE,
+                secondary: Color32::GRAY,
+                link: Color32::LIGHT_BLUE,
+                mention: Color32::WHITE,
+            };
+            let text = "```\nconfirm-by: Monday\n```\nThen the hall is ours.";
+            for laid in [
+                Arc::new(layout(ui, text, &[], &style, 220.0, false)),
+                layout_balanced(ui, text, &[], &style, 220.0, false),
+            ] {
+                let body = Rect::from_min_size(Pos2::ZERO, laid.galley.size());
+                let (_, panel) = code_panel_rects(body, Pos2::ZERO, &laid, None)[0];
+                assert!(
+                    panel.top() >= 20.0 - 0.01,
+                    "a label band fits above {panel:?} inside the body"
                 );
             }
         });
@@ -3913,9 +3975,13 @@ mod monospace_tests {
         output.textures_delta.clear();
     }
 
+    /// The Copy code hint and the copied feedback sit in the band above the
+    /// panel and never cover code, even when the widest row reaches the
+    /// panel's right edge, where the old icon used to paint over text.
     #[test]
-    fn the_copy_button_never_covers_code_text() {
+    fn the_copy_hint_never_covers_code_text() {
         let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
         let mut output = ctx.run_ui(Default::default(), |ui| {
             let style = Style {
                 size: 16.0,
@@ -3924,143 +3990,62 @@ mod monospace_tests {
                 link: Color32::LIGHT_BLUE,
                 mention: Color32::WHITE,
             };
-            // Short lines: the widest code row reaches the panel's right
-            // edge, where the button used to paint over the text.
-            let text = "```\ncd ~/koodi/solmu\ncargo build\n```";
+            let text = "Before\n```\ncd ~/koodi/solmu\ncargo build\n```";
             let laid = layout_balanced(ui, text, &[], &style, 200.0, false);
             let body = Rect::from_min_size(Pos2::ZERO, laid.galley.size());
             for (_, panel) in code_panel_rects(body, Pos2::ZERO, &laid, None) {
-                let button = copy_button_rect(panel);
-                for (row, kind) in laid.galley.rows.iter().zip(laid.row_kinds().iter()) {
-                    if !matches!(kind, RowKind::Code(_)) || row.row.glyphs.is_empty() {
-                        continue;
-                    }
-                    let text_rect = Rect::from_min_size(row.pos, row.row.size);
+                let band = code_label_band(panel);
+                for (label, check) in [("Click to copy", None), ("Copied", Some(Color32::GREEN))] {
+                    let hint = paint_code_hint(ui, panel, label, Color32::GRAY, check);
                     assert!(
-                        !button.intersects(text_rect),
-                        "copy button {button:?} covers code row {text_rect:?}"
+                        band.contains_rect(hint),
+                        "{label}: {hint:?} outside {band:?}"
                     );
+                    assert!(
+                        hint.bottom() <= panel.top(),
+                        "{label}: {hint:?} in {panel:?}"
+                    );
+                    for row in &laid.galley.rows {
+                        if row.row.glyphs.is_empty() {
+                            continue;
+                        }
+                        let text_rect = Rect::from_min_size(row.pos, row.row.size);
+                        assert!(
+                            !hint.intersect(text_rect).is_positive(),
+                            "{label}: {hint:?} covers row {text_rect:?}"
+                        );
+                    }
                 }
             }
         });
         output.textures_delta.clear();
     }
 
-    /// The Copy code button's actual response rect, not just its
-    /// layout target: a themed Button expands to the theme's minimum
-    /// interact height under Ui::put and leaks from the reserved band
-    /// into the first code row, where it intercepts selection drags.
-    /// The response must stay inside the20pt band above the panel.
+    /// The hint and the copied feedback end at the same point, so the
+    /// feedback replaces the hint in place.
     #[test]
-    fn the_copy_button_response_stays_in_its_band() {
+    fn copy_hint_and_feedback_share_one_right_aligned_spot() {
         let ctx = egui::Context::default();
-        let mut output = ctx.run_ui(Default::default(), |ui| {
-            let style = Style {
-                size: 16.0,
-                color: Color32::WHITE,
-                secondary: Color32::GRAY,
-                link: Color32::LIGHT_BLUE,
-                mention: Color32::WHITE,
-            };
-            let text = "```\ncd ~/koodi/solmu\ncargo build\n```";
-            let laid = layout_balanced(ui, text, &[], &style, 200.0, false);
-            let body = Rect::from_min_size(Pos2::ZERO, laid.galley.size());
-            for (_, panel) in code_panel_rects(body, Pos2::ZERO, &laid, None) {
-                let response = put_copy_button(ui, panel, "Copy code", Color32::WHITE);
-                let band = copy_button_rect(panel);
-                assert!(band.bottom() <= panel.top() - 3.5);
-                assert!(!band.intersects(panel));
-                assert!(
-                    band.contains_rect(response.rect) && response.rect.height() <= 20.0,
-                    "copy button response {:?} outgrew its band {band:?}",
-                    response.rect
-                );
-                for (row, kind) in laid.galley.rows.iter().zip(laid.row_kinds().iter()) {
-                    if !matches!(kind, RowKind::Code(_)) || row.row.glyphs.is_empty() {
-                        continue;
-                    }
-                    let text_rect = Rect::from_min_size(row.pos, row.row.size);
-                    assert!(
-                        !response.rect.intersects(text_rect),
-                        "copy button response {:?} reaches code row {text_rect:?}",
-                        response.rect
-                    );
-                }
-            }
-        });
-        output.textures_delta.clear();
-    }
-
-    #[test]
-    fn copy_control_is_an_icon_with_stable_feedback_geometry() {
-        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
         let mut output = ctx.run_ui(Default::default(), |ui| {
             let panel = Rect::from_min_size(egui::pos2(0.0, 40.0), egui::vec2(200.0, 80.0));
-            let normal = put_copy_icon(ui, panel, "Copy code", Color32::WHITE, false);
-            let copied = put_copy_icon(ui, panel, "Copied", Color32::WHITE, true);
-            assert_eq!(normal.rect, copied.rect);
-            assert_eq!(normal.rect.size(), egui::vec2(20.0, 20.0));
-            assert!(!normal.rect.intersects(panel));
-            for layer in ui
-                .ctx()
-                .memory(|memory| memory.layer_ids().collect::<Vec<_>>())
-            {
-                ui.ctx().graphics(|graphics| {
-                    if let Some(list) = graphics.get(layer) {
-                        for shape in list.all_entries() {
-                            if let egui::Shape::Text(text) = &shape.shape {
-                                assert!(!["Copy code", "Copied"].contains(&text.galley.text()));
-                            }
-                        }
-                    }
-                });
-            }
+            let hint = paint_code_hint(ui, panel, "Click to copy", Color32::GRAY, None);
+            let copied = paint_code_hint(ui, panel, "Copied", Color32::GRAY, Some(Color32::GREEN));
+            assert_eq!(hint.right(), copied.right());
+            assert_eq!(hint.right(), panel.right() - CODE_LABEL_INSET);
+            assert_eq!(hint.y_range(), copied.y_range());
+            assert_eq!(hint.height(), CODE_LABEL_HEIGHT);
+            assert_eq!(hint.bottom(), panel.top());
         });
-        output.textures_delta.clear();
-    }
-
-    /// The Copy code control must be a real labelled widget: a bare
-    /// allocate_rect plus painted text keeps the geometry but gives a
-    /// screen reader an unnamed hit region (Devin finding on db154ed).
-    #[test]
-    fn the_copy_button_has_an_accessible_label() {
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let mut id = None;
-        let mut output = ctx.run_ui(Default::default(), |ui| {
-            let style = Style {
-                size: 16.0,
-                color: Color32::WHITE,
-                secondary: Color32::GRAY,
-                link: Color32::LIGHT_BLUE,
-                mention: Color32::WHITE,
-            };
-            let text = "```\ncd ~/koodi/solmu\ncargo build\n```";
-            let laid = layout_balanced(ui, text, &[], &style, 200.0, false);
-            let body = Rect::from_min_size(Pos2::ZERO, laid.galley.size());
-            for (_, panel) in code_panel_rects(body, Pos2::ZERO, &laid, None) {
-                id = Some(put_copy_button(ui, panel, "Copy code", Color32::WHITE).id);
-            }
-        });
-        let update = output
-            .platform_output
-            .accesskit_update
-            .expect("an accesskit tree update");
-        let labelled = update
-            .nodes
-            .iter()
-            .any(|(_, node)| node.label().is_some_and(|l| l == "Copy code"));
-        assert!(labelled, "copy button exposes no accessible label");
         output.textures_delta.clear();
     }
 
     /// A collapse clip can cut a code block mid-panel: the clamped
-    /// panel's bottom sits at the clip, so a button hanging below the
-    /// panel lands outside the visible body and Copy code is
-    /// unreachable. The button must hang off the panel's top, which
-    /// stays visible whenever any of the block is.
+    /// panel's bottom sits at the clip, so a hint hanging below the panel
+    /// would land outside the visible body. The label band sits above the
+    /// panel's top, which stays visible whenever any of the block is.
     #[test]
-    fn the_copy_button_stays_visible_on_a_clipped_block() {
+    fn the_copy_hint_stays_visible_on_a_clipped_block() {
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(Default::default(), |ui| {
             let style = Style {
@@ -4078,10 +4063,10 @@ mod monospace_tests {
             let panels = code_panel_rects(body, Pos2::ZERO, &laid, Some(clip));
             assert_eq!(panels.len(), 1, "expected one clipped code panel");
             for (_, panel) in panels {
-                let button = copy_button_rect(panel);
+                let band = code_label_band(panel);
                 assert!(
-                    button.max.y <= clip,
-                    "copy button {button:?} falls below the clip {clip}"
+                    band.max.y <= clip,
+                    "label band {band:?} falls below the clip {clip}"
                 );
             }
         });
@@ -4418,6 +4403,7 @@ mod fence_language_regression {
                     &laid,
                     None,
                 ) {
+                    let hint = paint_code_hint(ui, panel, "Click to copy", Color32::GRAY, None);
                     if let Some(language) = &details[index].language
                         && let Some(pill) = put_code_language(
                             ui,
@@ -4425,9 +4411,12 @@ mod fence_language_regression {
                             language,
                             Color32::DARK_GRAY,
                             Color32::WHITE,
+                            Some(hint),
                         )
                     {
-                        assert!(!pill.intersects(copy_button_rect(panel)));
+                        assert!(!pill.intersect(hint).is_positive());
+                        assert!(pill.right() <= hint.left() - CODE_LABEL_INSET + 0.1);
+                        assert!(pill.bottom() <= panel.top() + 0.1);
                         assert!(pill.right() <= panel.right());
                         let first = laid
                             .galley
