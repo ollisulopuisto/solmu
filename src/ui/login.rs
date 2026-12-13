@@ -1,4 +1,5 @@
-//! Sign-in to the local Beeper endpoint.
+//! The sign-in screen: the user's Beeper account and how its connection
+//! stands, in plain words.
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Stroke, Vec2};
 
@@ -9,40 +10,40 @@ use crate::theme::{self, Icon};
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if !app.settings.media_tools_onboarding_done {
         let tagline = crate::i18n::gettext(app.locale, "Voice and video transcription");
-        card(app, ui, "media-tools-onboarding", &tagline, |app, ui| {
-            super::media_tools::show(app, ui);
-            let busy = app.media_tool_setup.busy();
-            ui.add_enabled_ui(!busy, |ui| {
-                if ui
-                    .button(crate::i18n::gettext(app.locale, "Continue"))
-                    .clicked()
-                    || ui
-                        .button(crate::i18n::gettext(app.locale, "Skip for now"))
+        card(
+            app,
+            ui,
+            "media-tools-onboarding",
+            Some(&tagline),
+            |app, ui| {
+                super::media_tools::show(app, ui);
+                let busy = app.media_tool_setup.busy();
+                ui.add_enabled_ui(!busy, |ui| {
+                    if ui
+                        .button(crate::i18n::gettext(app.locale, "Continue"))
                         .clicked()
-                {
-                    app.settings.media_tools_onboarding_done = true;
-                    app.mark_settings_dirty();
-                }
-            });
-        });
+                        || ui
+                            .button(crate::i18n::gettext(app.locale, "Skip for now"))
+                            .clicked()
+                    {
+                        app.settings.media_tools_onboarding_done = true;
+                        app.mark_settings_dirty();
+                    }
+                });
+            },
+        );
         return;
     }
-    card(
-        app,
-        ui,
-        "login",
-        "One client for your Beeper accounts.",
-        body,
-    );
+    card(app, ui, "login", None, body);
 }
 
 /// The centred card of the sign-in and lock screens: the logo, the name,
-/// a line under it, and `body`.
+/// a line under it when there is one, and `body`.
 pub(super) fn card(
     app: &mut App,
     ui: &mut egui::Ui,
     salt: &str,
-    tagline: &str,
+    tagline: Option<&str>,
     body: impl FnOnce(&mut App, &mut egui::Ui),
 ) {
     let palette = app.palette;
@@ -86,7 +87,9 @@ pub(super) fn card(
                     theme::mark(ui, logo.center(), 64.0);
                     ui.add_space(4.0);
                     theme::text(ui, "Solmu", theme::bold(28.0), palette.text);
-                    theme::text(ui, tagline, theme::regular(14.5), palette.secondary);
+                    if let Some(tagline) = tagline {
+                        theme::text(ui, tagline, theme::regular(14.5), palette.secondary);
+                    }
                     ui.add_space(16.0);
                     body(app, ui);
                 });
@@ -101,61 +104,104 @@ pub(super) fn card(
 
 fn body(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    if ui.button("Sign in to local Beeper Server").clicked() {
-        app.beeper_signin.open = true;
-    }
-    match app.link.clone() {
-        LinkStatus::Starting | LinkStatus::Connecting => {
-            busy(ui, palette.accent, &app.link.connection_copy(true));
-        }
-        LinkStatus::Connected => {
-            busy(ui, palette.accent, &app.link.connection_copy(true));
+    let locale = app.locale;
+    // The state first, so the card says where the user stands before it
+    // offers the way forward.
+    let link = app.link.clone();
+    let line = link.sign_in_copy(locale);
+    match &link {
+        LinkStatus::Starting | LinkStatus::Connecting | LinkStatus::Connected => {
+            busy(ui, palette.accent, &line);
         }
         LinkStatus::Disconnected { .. } => {
             theme::icon(ui, Icon::WifiOff, 28.0, palette.warning);
-            theme::paragraph(
-                ui,
-                app.link.connection_copy(true),
-                theme::regular(13.5),
-                palette.text,
-            );
-            ui.add_space(8.0);
-            theme::paragraph(
-                ui,
-                "Solmu will keep checking this existing endpoint. No messages are queued for automatic sending.",
-                theme::regular(12.0),
-                palette.secondary,
-            );
+            theme::paragraph(ui, line, theme::regular(13.5), palette.text);
+            why(ui, locale, &palette, &link);
         }
+        // Nothing reconnects a signed-out account: no spinner, and no
+        // network icon, since it is not a network problem. The button
+        // below is the way back.
         LinkStatus::LoggedOut => {
-            theme::icon(ui, Icon::WifiOff, 28.0, palette.warning);
-            theme::paragraph(
-                ui,
-                "The endpoint signed this client out. Reconnecting.",
-                theme::regular(14.0),
-                palette.text,
-            );
-            ui.add_space(8.0);
-            busy(ui, palette.accent, &app.link.connection_copy(true));
+            theme::paragraph(ui, line, theme::regular(14.0), palette.text);
         }
-        LinkStatus::Failed(message) => {
+        LinkStatus::Failed(_) => {
             theme::icon(ui, Icon::CircleAlert, 28.0, palette.danger);
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(message)
-                        .font(theme::regular(13.5))
-                        .color(palette.danger),
-                )
-                .wrap(),
-            );
-            ui.add_space(12.0);
-            theme::paragraph(
-                ui,
-                "Check the existing API endpoint and local token, then relaunch Solmu. No accounts were linked or migrated.",
-                theme::regular(13.0),
-                palette.secondary,
-            );
+            theme::paragraph(ui, line, theme::regular(13.5), palette.danger);
+            why(ui, locale, &palette, &link);
         }
+    }
+    ui.add_space(12.0);
+    if ui
+        .button(crate::i18n::gettext(locale, "Sign in with Beeper"))
+        .clicked()
+    {
+        app.beeper_signin.open = true;
+    }
+}
+
+/// Under an offline or failed line: the cause when Solmu knows it, in
+/// the user's words, and the technical detail behind Details. Nothing
+/// is hover-only, and an unknown cause is not guessed at.
+fn why(
+    ui: &mut egui::Ui,
+    locale: crate::i18n::Locale,
+    palette: &theme::Palette,
+    link: &LinkStatus,
+) {
+    if let Some(cause) = link.cause() {
+        ui.add_space(4.0);
+        theme::paragraph(
+            ui,
+            cause.copy(locale),
+            theme::regular(13.0),
+            palette.secondary,
+        );
+    }
+    if let Some(detail) = link.detail() {
+        details(ui, locale, palette, "sign-in", detail);
+    }
+}
+
+/// A Details control that shows `detail` below it while open. A plain
+/// button, so the keyboard and screen readers reach and open it.
+pub(super) fn details(
+    ui: &mut egui::Ui,
+    locale: crate::i18n::Locale,
+    palette: &theme::Palette,
+    salt: &str,
+    detail: &str,
+) {
+    let id = egui::Id::new(("connection-details", salt));
+    let open = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(id))
+        .unwrap_or(false);
+    let label = if open {
+        crate::i18n::gettext(locale, "Hide details")
+    } else {
+        crate::i18n::gettext(locale, "Details")
+    };
+    let toggle = ui.add(
+        egui::Button::new(
+            egui::RichText::new(label.as_ref())
+                .font(theme::regular(12.5))
+                .color(palette.secondary),
+        )
+        .frame(false),
+    );
+    if toggle.clicked() {
+        ui.ctx().data_mut(|data| data.insert_temp(id, !open));
+    }
+    if open {
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(detail)
+                    .font(theme::regular(12.0))
+                    .color(palette.secondary),
+            )
+            .wrap()
+            .selectable(true),
+        );
     }
 }
 
