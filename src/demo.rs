@@ -13424,6 +13424,208 @@ mod tests {
         );
     }
 
+    /// What the composer shows in one state: the texts painted with the
+    /// pointer away, the same with it resting on the message box past the
+    /// tooltip delay, and the message box and composer rows.
+    struct MessageBox {
+        at_rest: Vec<(String, egui::Rect)>,
+        hovered: Vec<(String, egui::Rect)>,
+        field: egui::Rect,
+        tools: egui::Rect,
+    }
+
+    impl MessageBox {
+        /// Texts inside the composer that mention sending: the keys hint.
+        fn hints(texts: &[(String, egui::Rect)], tools: egui::Rect) -> Vec<(String, egui::Rect)> {
+            texts
+                .iter()
+                .filter(|(text, rect)| text.contains("sends") && tools.intersects(*rect))
+                .cloned()
+                .collect()
+        }
+
+        fn hint(&self) -> Vec<(String, egui::Rect)> {
+            Self::hints(&self.at_rest, self.tools)
+        }
+    }
+
+    fn look_at_message_box(app: &mut App, size: egui::Vec2) -> MessageBox {
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut clock = 10.0;
+        let mut run = |app: &mut App, pointer: Option<egui::Event>| {
+            clock += 0.3;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    time: Some(clock),
+                    events: pointer.into_iter().collect(),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|clipped| match clipped.shape {
+                    egui::Shape::Text(text) => {
+                        Some((text.galley.text().to_owned(), text.visual_bounding_rect()))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut at_rest = Vec::new();
+        for _ in 0..4 {
+            at_rest = run(app, None);
+        }
+        let editor = egui::Id::new("composer-text");
+        let field = ctx
+            .read_response(editor)
+            .expect("the open chat shows the message box")
+            .rect;
+        let tools = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::composer_tools_id()))
+            .expect("the composer row is laid out");
+        let mut hovered = run(app, Some(egui::Event::PointerMoved(field.center())));
+        for _ in 0..7 {
+            hovered = run(app, None);
+        }
+        assert!(
+            ctx.read_response(editor)
+                .is_some_and(|response| response.contains_pointer()),
+            "the pointer rests on the message box"
+        );
+        MessageBox {
+            at_rest,
+            hovered,
+            field,
+            tools,
+        }
+    }
+
+    const WIDE: egui::Vec2 = egui::vec2(1180.0, 780.0);
+    const NARROW: egui::Vec2 = egui::vec2(760.0, 780.0);
+
+    /// Before the first send, the empty message box shows its keys as dim
+    /// text inside the field, wide or narrow, in the Enter-sends variant.
+    #[test]
+    fn a_new_user_sees_the_keys_inside_the_empty_message_box() {
+        for size in [WIDE, NARROW] {
+            let mut app = app();
+            assert!(!app.settings.composer_hint_done);
+            app.composer.clear();
+            let shown = look_at_message_box(&mut app, size);
+            let hint = shown.hint();
+            assert_eq!(
+                hint.len(),
+                1,
+                "one keys hint at {size:?}: {:?}",
+                shown.at_rest
+            );
+            let (text, rect) = &hint[0];
+            assert!(
+                text.contains("new line"),
+                "Enter sends, Shift+Enter adds a line: {text:?}"
+            );
+            assert!(
+                shown.field.expand(0.5).contains_rect(*rect),
+                "the hint {rect:?} stays inside the field {:?} at {size:?}",
+                shown.field
+            );
+        }
+        let mut app = app();
+        app.settings.enter_sends = false;
+        app.composer.clear();
+        let hint = look_at_message_box(&mut app, WIDE).hint();
+        assert_eq!(hint.len(), 1, "{hint:?}");
+        assert!(
+            !hint[0].0.contains("new line"),
+            "Enter adds a line: {hint:?}"
+        );
+    }
+
+    /// Like a placeholder, the hint goes as soon as the field has text.
+    #[test]
+    fn the_keys_hint_goes_once_the_message_box_has_text() {
+        let mut app = app();
+        app.composer = "See you at the courtyard".into();
+        let shown = look_at_message_box(&mut app, WIDE);
+        assert!(
+            shown
+                .at_rest
+                .iter()
+                .any(|(text, _)| text.contains("courtyard")),
+            "the typed text is there: {:?}",
+            shown.at_rest
+        );
+        assert!(shown.hint().is_empty(), "no keys hint: {:?}", shown.hint());
+    }
+
+    /// After the first send the hint never shows again, even on an empty
+    /// message box.
+    #[test]
+    fn after_the_first_send_the_empty_message_box_shows_no_keys() {
+        let mut app = app();
+        app.settings.composer_hint_done = true;
+        app.composer.clear();
+        let shown = look_at_message_box(&mut app, WIDE);
+        assert!(shown.hint().is_empty(), "no keys hint: {:?}", shown.hint());
+    }
+
+    /// Resting the pointer on the message box adds nothing, in any state:
+    /// no tooltip over what the user is writing.
+    #[test]
+    fn resting_on_the_message_box_shows_no_tooltip() {
+        for (composer, done) in [("", false), ("See you at the courtyard", false), ("", true)] {
+            let mut app = app();
+            app.composer = composer.into();
+            app.settings.composer_hint_done = done;
+            let shown = look_at_message_box(&mut app, WIDE);
+            let before: Vec<&String> = shown.at_rest.iter().map(|(text, _)| text).collect();
+            let added: Vec<&String> = shown
+                .hovered
+                .iter()
+                .map(|(text, _)| text)
+                .filter(|text| !before.contains(text))
+                .collect();
+            assert!(
+                added.is_empty(),
+                "hovering the message box ({composer:?}, done {done}) adds {added:?}"
+            );
+        }
+    }
+
+    /// The hint fits the composer a returning user has: same field, same
+    /// row, wide or narrow.
+    #[test]
+    fn the_keys_hint_leaves_the_composer_height_alone() {
+        for size in [WIDE, NARROW] {
+            let mut fresh = app();
+            fresh.composer.clear();
+            let mut returning = app();
+            returning.settings.composer_hint_done = true;
+            returning.composer.clear();
+            let fresh = look_at_message_box(&mut fresh, size);
+            let returning = look_at_message_box(&mut returning, size);
+            assert_eq!(
+                fresh.field.height(),
+                returning.field.height(),
+                "field at {size:?}"
+            );
+            assert_eq!(
+                fresh.tools.height(),
+                returning.tools.height(),
+                "row at {size:?}"
+            );
+        }
+    }
+
     fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
         egui::Event::Key {
             key,

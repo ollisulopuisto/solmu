@@ -36837,6 +36837,23 @@ mod conversation_palette_tests {
     }
 
     #[test]
+    fn the_first_confirmed_send_retires_the_composer_hint() {
+        let mut app = app();
+        assert!(!app.settings.composer_hint_done);
+        app.settings_dirty = false;
+        app.apply_backend_event(
+            Event::BeeperSendConfirmed {
+                origin: "http://127.0.0.1:23376".into(),
+                account: "whatsapp".into(),
+                chat: "chat-1".into(),
+            },
+            true,
+        );
+        assert!(app.settings.composer_hint_done);
+        assert!(app.settings_dirty, "the flag is saved");
+    }
+
+    #[test]
     fn a_send_does_not_pull_a_chat_into_a_list_it_was_not_in() {
         use crate::model::ListMode;
         let mut app = app();
