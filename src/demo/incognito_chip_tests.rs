@@ -102,7 +102,13 @@ impl Bench {
     /// The demo with its sample chat open, at `width` points, with the
     /// account's read receipts and typing as given.
     fn new(width: f32, receipts: bool, typing: bool) -> Self {
+        Self::on_page(width, receipts, typing, None)
+    }
+
+    /// As [`Bench::new`], on the demo `page`.
+    fn on_page(width: f32, receipts: bool, typing: bool, page: Option<&str>) -> Self {
         let mut app = app();
+        apply_flags(&mut app, page);
         app.account_mut().settings.send_read_receipts = receipts;
         app.account_mut().settings.send_typing = typing;
         let ctx = egui::Context::default();
@@ -559,75 +565,168 @@ fn the_chip_label_reaches_aa_in_every_palette() {
     println!("lowest chip label contrast: {lowest:.2}:1, {lowest_at}");
 }
 
-/// A long status and the narrowest window: the status is cut short before
-/// the chip, the chip stays whole and clear of the buttons, and the header
-/// keeps its height and its status line where it was.
-#[test]
-fn a_long_status_in_a_narrow_window_is_elided_before_the_chip() {
-    for width in [400.0, 1180.0] {
-        let mut lines = Vec::new();
-        for quiet in [false, true] {
-            let mut bench = Bench::new(width, !quiet, !quiet);
-            let open = bench.open();
-            // A minute past noon on a day long ago: "last seen" with a date.
-            let seen = 1_700_000_000;
-            bench.app.presence.insert(
-                open,
-                crate::app::Presence {
-                    online: false,
-                    last_seen: Some(seen),
-                },
-            );
-            let status_text = crate::util::last_seen(bench.app.locale, seen);
-            assert!(!status_text.is_empty());
-            let frame = bench.settled();
-            let header = bench.header();
-            let status = frame
-                .painted(&status_text)
-                .unwrap_or_else(|| panic!("{width} pt: the status line {status_text:?}"));
-            lines.push((header, status));
-            if !quiet {
-                continue;
-            }
-            let chip = frame
-                .chip()
-                .unwrap_or_else(|| panic!("{width} pt: the chip"))
-                .rect;
-            let label = frame
-                .texts
-                .iter()
-                .find(|(text, rect)| text == LABEL && chip.expand(1.0).contains_rect(*rect))
-                .map(|(_, rect)| *rect)
-                .unwrap_or_else(|| panic!("{width} pt: the chip's whole label"));
-            assert!(chip.expand(1.0).contains_rect(label));
+/// The status shown with or without the chip, and the header's frame.
+struct StatusLine {
+    header: egui::Rect,
+    title: egui::Rect,
+    status: Option<egui::Rect>,
+    chip: Option<egui::Rect>,
+    nodes: Vec<String>,
+}
+
+/// The open chat at `width` with its status set to `status` (online, or
+/// last seen at `seen`), with and without the chip.
+fn status_line(width: f32, seen: Option<i64>, quiet: bool) -> (StatusLine, String) {
+    let mut bench = Bench::new(width, !quiet, !quiet);
+    let open = bench.open();
+    bench.app.presence.insert(
+        open,
+        crate::app::Presence {
+            online: seen.is_none(),
+            last_seen: seen,
+        },
+    );
+    let status = match seen {
+        Some(seen) => crate::util::last_seen(bench.app.locale, seen),
+        None => "online".to_owned(),
+    };
+    let frame = bench.settled();
+    let title = frame.painted("Ada Lovelace").expect("the chat's name");
+    for button in bench.header_buttons() {
+        if let Some(chip) = frame.chip() {
             assert!(
-                status.right() <= chip.left() + 0.5,
-                "{width} pt: the status ends before the chip: {status:?} {chip:?}"
+                !chip.rect.intersects(button),
+                "{width} pt: the chip stays clear of the header buttons: {:?} {button:?}",
+                chip.rect
             );
-            assert!(
-                chip.right() <= width,
-                "{width} pt: the chip is on screen: {chip:?}"
-            );
-            for button in bench.header_buttons() {
-                assert!(
-                    !chip.intersects(button),
-                    "{width} pt: the chip stays clear of the header buttons: {chip:?} {button:?}"
-                );
-            }
         }
-        let (plain, quiet) = (lines[0], lines[1]);
+    }
+    (
+        StatusLine {
+            header: bench.header(),
+            title,
+            status: frame.painted(&status),
+            chip: frame.chip().map(|chip| chip.rect),
+            nodes: frame.nodes.iter().map(|node| node.label.clone()).collect(),
+        },
+        status,
+    )
+}
+
+/// A day long ago: "last seen" with a date, the longest status.
+const SEEN: i64 = 1_700_000_000;
+
+/// In the narrowest window there is no room for even the status's first
+/// word before the chip: the status is left out, the chip takes its place
+/// with no gap, and the status is still in the header's accessible text.
+#[test]
+fn at_400_pt_the_status_gives_way_to_the_chip() {
+    for seen in [None, Some(SEEN)] {
+        let (plain, status) = status_line(400.0, seen, false);
+        let (quiet, _) = status_line(400.0, seen, true);
+        let chip = quiet.chip.expect("the chip");
         assert!(
-            (plain.0.height() - quiet.0.height()).abs() < 0.5,
-            "{width} pt: the header keeps its height: {:?} then {:?}",
-            plain.0,
-            quiet.0
+            quiet.status.is_none(),
+            "400 pt: no {status:?} cut down to an ellipsis beside the chip"
         );
         assert!(
-            (plain.1.top() - quiet.1.top()).abs() < 0.5
-                && (plain.1.height() - quiet.1.height()).abs() < 0.5,
-            "{width} pt: the status line stays put and on one line: {:?} then {:?}",
-            plain.1,
-            quiet.1
+            (chip.left() - quiet.title.left()).abs() < 1.0,
+            "400 pt: the chip starts the line, with no gap left for the status: chip {chip:?}, name {:?}",
+            quiet.title
+        );
+        assert!(
+            quiet.nodes.iter().any(|label| label.contains(&status)),
+            "400 pt: {status:?} stays in the header's accessible text: {:?}",
+            quiet.nodes
+        );
+        assert!(
+            (plain.header.height() - quiet.header.height()).abs() < 0.5,
+            "400 pt: the header keeps its height: {:?} then {:?}",
+            plain.header,
+            quiet.header
+        );
+        let plain_status = plain.status.expect("the status without the chip");
+        assert!(
+            chip.center().y > plain_status.top() && chip.center().y < plain_status.bottom(),
+            "400 pt: the chip sits on the status line: {chip:?} {plain_status:?}"
+        );
+    }
+}
+
+/// Where the first word and an ellipsis fit, the status is cut short
+/// before the chip, and keeps its place and height.
+#[test]
+fn a_shortened_status_keeps_its_start_before_the_chip() {
+    for width in [480.0, 1180.0] {
+        let (plain, status) = status_line(width, Some(SEEN), false);
+        let (quiet, _) = status_line(width, Some(SEEN), true);
+        let whole = plain.status.expect("the whole status");
+        let shown = quiet
+            .status
+            .unwrap_or_else(|| panic!("{width} pt: the status is kept, shortened"));
+        let chip = quiet.chip.expect("the chip");
+        if width < 600.0 {
+            assert!(
+                shown.width() < whole.width() - 1.0,
+                "{width} pt: the status is shortened: {shown:?} of {whole:?}"
+            );
+        }
+        assert!(
+            shown.right() <= chip.left() + 0.5,
+            "{width} pt: the status ends before the chip: {shown:?} {chip:?}"
+        );
+        assert!(
+            (shown.top() - whole.top()).abs() < 0.5
+                && (shown.height() - whole.height()).abs() < 0.5,
+            "{width} pt: the status line stays put and on one line: {whole:?} then {shown:?}"
+        );
+        assert!(
+            (plain.header.height() - quiet.header.height()).abs() < 0.5,
+            "{width} pt: the header keeps its height"
+        );
+        let _ = status;
+    }
+}
+
+/// A linked person's header follows the same rule for the account that
+/// sends from the chat in focus: the chip after "2 linked chats".
+#[test]
+fn the_linked_person_header_shows_the_chip() {
+    let mut bench = Bench::on_page(1180.0, false, false, Some("linked"));
+    let frame = bench.settled();
+    let tail = frame
+        .painted("2 linked chats")
+        .expect("the linked person's header");
+    let chip = frame
+        .chip()
+        .expect("the chip in the linked person's header");
+    assert_eq!(chip.role, Role::Button);
+    assert!(
+        chip.rect.left() >= tail.right()
+            && chip.rect.center().y > tail.top()
+            && chip.rect.center().y < tail.bottom(),
+        "the chip follows the linked chats line: chip {:?}, line {tail:?}",
+        chip.rect
+    );
+    let actions = bench.click(chip.rect.center());
+    let account = &bench.app.account().settings;
+    assert!(account.send_read_receipts && account.send_typing);
+    assert!(actions.contains(&crate::model::Action::SettingsChanged));
+    assert!(bench.settled().chip().is_none(), "the chip goes");
+}
+
+#[test]
+fn the_linked_person_header_has_no_chip_while_either_is_on() {
+    for (receipts, typing) in [(true, false), (false, true), (true, true)] {
+        let mut bench = Bench::on_page(1180.0, receipts, typing, Some("linked"));
+        let frame = bench.settled();
+        assert!(
+            frame.painted("2 linked chats").is_some(),
+            "the linked person's header"
+        );
+        assert!(
+            frame.chip().is_none() && frame.painted(LABEL).is_none(),
+            "receipts {receipts}, typing {typing}: no chip"
         );
     }
 }
