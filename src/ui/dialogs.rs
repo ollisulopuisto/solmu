@@ -1915,7 +1915,7 @@ fn confirm_remove(app: &mut App, ui: &mut egui::Ui, id: crate::model::AccountId)
 
 /// A confirmation for something that cannot be undone: the question, what it
 /// destroys (the first paragraph in the text colour, any after it as a smaller
-/// note), then Cancel and a red button that queues `action` and closes the
+/// note), then Cancel and a destructive button that queues `action` and closes the
 /// dialog. Callers pass translated text. Enter is deliberately not bound: a
 /// stray keypress must not destroy anything.
 fn confirm_destructive(
@@ -2433,12 +2433,12 @@ pub struct TimerRow {
 /// A filled button for a destructive action.
 pub(super) fn danger_button(ui: &mut egui::Ui, app: &mut App, label: &str) -> egui::Response {
     let palette = app.palette;
-    let galley = ui.painter().layout_no_wrap(
-        label.to_owned(),
-        theme::semibold(13.0),
-        egui::Color32::WHITE,
-    );
-    let size = galley.size() + egui::vec2(36.0, 16.0);
+    let font = theme::semibold(13.0);
+    let size = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), palette.text)
+        .size()
+        + egui::vec2(36.0, 16.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     // Announced like every other button: AccessKit reads its label. In a
     // dialog egui's own Tab order reaches it; in the info panel the caller
@@ -2449,17 +2449,24 @@ pub(super) fn danger_button(ui: &mut egui::Ui, app: &mut App, label: &str) -> eg
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });
     if ui.is_rect_visible(rect) {
-        let fill = if response.hovered() {
-            palette.danger.gamma_multiply(0.85)
+        // Outlined like a secondary pill button at rest; red only under the
+        // pointer, as the click is about to destroy something.
+        let radius = rect.height() / 2.0;
+        let color = if response.hovered() || response.is_pointer_button_down_on() {
+            ui.painter().rect_filled(rect, radius, palette.danger);
+            palette.on_danger()
         } else {
-            palette.danger
+            ui.painter().rect_stroke(
+                rect,
+                radius,
+                theme::secondary_outline(&palette, false),
+                egui::StrokeKind::Inside,
+            );
+            palette.text
         };
-        ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
-        ui.painter().galley(
-            rect.center() - galley.size() / 2.0,
-            galley,
-            egui::Color32::WHITE,
-        );
+        let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
+        ui.painter()
+            .galley(rect.center() - galley.size() / 2.0, galley, color);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -2478,6 +2485,197 @@ mod tests {
     }
     use crate::model::{Chat, ChatKind};
     use crate::theme;
+
+    /// The fills and label colours a `danger_button` paints in one frame
+    /// with the pointer at `pointer`, and the button's own rect.
+    fn danger_button_paint(
+        palette: theme::Palette,
+        pointer: Option<egui::Pos2>,
+        pressed: bool,
+    ) -> (egui::Rect, Vec<egui::Color32>, Vec<egui::Color32>) {
+        let paint = button_paint(palette, pointer, pressed, |ui, app| {
+            super::danger_button(ui, app, "Delete for everyone")
+        });
+        (paint.rect, paint.fills, paint.labels)
+    }
+
+    /// What one button paints: its rect, the fills and outlines of the rects
+    /// it draws, and its label colours.
+    struct Paint {
+        rect: egui::Rect,
+        fills: Vec<egui::Color32>,
+        outlines: Vec<egui::epaint::RectShape>,
+        labels: Vec<egui::Color32>,
+    }
+
+    /// Paints the button `draw` makes for two frames with the pointer at
+    /// `pointer`, pressed on the second frame if `pressed`.
+    fn button_paint(
+        palette: theme::Palette,
+        pointer: Option<egui::Pos2>,
+        pressed: bool,
+        mut draw: impl FnMut(&mut egui::Ui, &mut crate::app::App) -> egui::Response,
+    ) -> Paint {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = crate::app::App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        app.palette = palette;
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 200.0));
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        theme::apply(&ctx, &palette);
+        let mut rect = egui::Rect::NOTHING;
+        let mut shapes = Vec::new();
+        // Two frames: egui reports hover from the pointer of the frame before.
+        for frame in 0..2 {
+            let mut events = Vec::new();
+            if let Some(pos) = pointer {
+                events.push(egui::Event::PointerMoved(pos));
+                if pressed && frame == 1 {
+                    events.push(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    rect = draw(ui, &mut app).rect;
+                },
+            );
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        fn flat(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(parts) => parts.iter().for_each(|part| flat(part, out)),
+                shape => out.push(shape.clone()),
+            }
+        }
+        let mut all = Vec::new();
+        for clipped in &shapes {
+            flat(&clipped.shape, &mut all);
+        }
+        let fills = all
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Rect(part)
+                    if part.fill != egui::Color32::TRANSPARENT && part.rect.intersects(rect) =>
+                {
+                    Some(part.fill)
+                }
+                _ => None,
+            })
+            .collect();
+        let labels = all
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) if rect.intersects(text.visual_bounding_rect()) => {
+                    Some(text.galley.job.sections.iter().map(|section| {
+                        let color = text.override_text_color.unwrap_or(section.format.color);
+                        if color == egui::Color32::PLACEHOLDER {
+                            text.fallback_color
+                        } else {
+                            color
+                        }
+                    }))
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let outlines = all
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Rect(part)
+                    if part.stroke.width > 0.0
+                        && part.stroke.color != egui::Color32::TRANSPARENT
+                        && part.rect.intersects(rect) =>
+                {
+                    Some(part.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        Paint {
+            rect,
+            fills,
+            outlines,
+            labels,
+        }
+    }
+
+    fn built_in_palettes() -> [(&'static str, theme::Palette); 4] {
+        [
+            ("dark", theme::Palette::dark()),
+            ("light", theme::Palette::light()),
+            ("messages", theme::Palette::messages()),
+            ("messages light", theme::Palette::messages_light()),
+        ]
+    }
+
+    /// At rest a destructive button looks exactly like the secondary pill
+    /// button beside it in the same dialog: no fill, the same outline in
+    /// the same place, the same label colour. Never the red fill.
+    #[test]
+    fn a_destructive_button_rests_like_the_secondary_button() {
+        let label = "Delete for everyone";
+        for (name, palette) in built_in_palettes() {
+            let danger = button_paint(palette, None, false, |ui, app| {
+                super::danger_button(ui, app, label)
+            });
+            let secondary = button_paint(palette, None, false, |ui, _| {
+                theme::pill_button(ui, &palette, label, false)
+            });
+            assert!(
+                !danger.fills.contains(&palette.danger),
+                "{name}: red at rest"
+            );
+            assert_eq!(danger.rect, secondary.rect, "{name}: size");
+            assert_eq!(danger.fills, secondary.fills, "{name}: rest fill");
+            assert!(
+                !secondary.outlines.is_empty(),
+                "{name}: the secondary is outlined"
+            );
+            assert_eq!(danger.outlines, secondary.outlines, "{name}: rest outline");
+            assert!(!danger.labels.is_empty(), "{name}: the label is painted");
+            assert_eq!(danger.labels, secondary.labels, "{name}: rest label");
+        }
+    }
+
+    /// Hovering or pressing a destructive button gives it the solid danger
+    /// fill, with a label that reaches WCAG AA on it.
+    #[test]
+    fn a_destructive_button_turns_red_on_hover_and_press() {
+        for (name, palette) in built_in_palettes() {
+            let (rect, _, _) = danger_button_paint(palette, None, false);
+            for pressed in [false, true] {
+                let (_, fills, labels) = danger_button_paint(palette, Some(rect.center()), pressed);
+                assert_eq!(
+                    fills,
+                    vec![palette.danger],
+                    "{name}: fill (pressed {pressed})"
+                );
+                assert!(!labels.is_empty(), "{name}: the label is painted");
+                for label in labels {
+                    let ratio = theme::contrast(label, palette.danger);
+                    assert!(
+                        ratio >= 4.5,
+                        "{name}: label on danger is {ratio:.2}:1 (pressed {pressed})"
+                    );
+                }
+            }
+        }
+    }
 
     /// The timer line stays inside the chat info dialog's own width whatever it
     /// has to say: a label longer than the dialog is cut, not laid out wider,
