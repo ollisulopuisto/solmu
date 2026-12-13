@@ -29753,7 +29753,9 @@ mod tests {
     }
 
     /// With the field focused and empty, the caret stands just before the
-    /// placeholder instead of on its first letter.
+    /// placeholder instead of on its first letter. In a narrow window a new
+    /// user's short keys hint takes the placeholder's place; the caret
+    /// stands before that the same way.
     #[test]
     fn the_caret_stands_before_the_placeholder() {
         for width in [1180.0_f32, 420.0] {
@@ -29773,7 +29775,11 @@ mod tests {
                     {
                         caret = Some((points[0].x, stroke.width));
                     }
-                    egui::Shape::Text(text) if text.galley.text() == "Type a message" => {
+                    egui::Shape::Text(text)
+                        if text.galley.text() == "Type a message"
+                            || (text.galley.text().contains("sends")
+                                && field.intersects(text.visual_bounding_rect())) =>
+                    {
                         let glyph = text.galley.rows.iter().flat_map(|row| {
                             row.glyphs
                                 .iter()
@@ -29782,7 +29788,7 @@ mod tests {
                                     text.pos.x + row.pos.x + glyph.pos.x + glyph.uv_rect.offset.x
                                 })
                         });
-                        ink_left = glyph.reduce(f32::min);
+                        ink_left = glyph.chain(ink_left).reduce(f32::min);
                     }
                     _ => {}
                 }

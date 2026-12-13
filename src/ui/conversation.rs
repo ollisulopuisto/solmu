@@ -2061,12 +2061,16 @@ pub(crate) fn composer_with_capabilities(
                                 // through, the empty box also names its keys,
                                 // dim after the placeholder on its one row.
                                 let keys = (app.composer.is_empty() && !app.settings.composer_hint_done)
-                                    .then(|| composer_keys_hint(ui, app, enter_sends, &placeholder_text, wrap))
-                                    .flatten();
+                                    .then(|| composer_keys_hint(ui, app, enter_sends, &placeholder_text, wrap));
                                 let dim = |text: String| {
                                     egui::RichText::new(text)
                                         .color(palette.dim)
                                         .font(theme::regular(BODY_SIZE))
+                                };
+                                let (placeholder_text, keys) = match keys {
+                                    Some(KeysHint::Instead(short)) => (short, None),
+                                    Some(KeysHint::After(keys)) => (placeholder_text.into_owned(), Some(keys)),
+                                    None => (placeholder_text.into_owned(), None),
                                 };
                                 // The placeholder starts a caret's room in, so
                                 // the caret at the text's start stands before
@@ -2079,7 +2083,7 @@ pub(crate) fn composer_with_capabilities(
                                         (CARET_ROOM - ui.spacing().icon_spacing).max(0.0),
                                         line_height,
                                     )),
-                                    dim(placeholder_text.into_owned()).atom_shrink(keys.is_some()),
+                                    dim(placeholder_text).atom_shrink(keys.is_some()),
                                 ));
                                 if let Some(keys) = keys {
                                     placeholder.push_right(dim("·".to_owned()));
@@ -2531,17 +2535,26 @@ const COMPOSER_INSET: i8 = 2;
 /// the row's height minus twice this, centred on the row's centre line.
 const SEND_BUTTON_GAP: f32 = 3.0;
 
-/// The keys hint the empty message box shows a new user after its
-/// placeholder: the longest form that still fits on the placeholder's one
-/// row within `width`, or none when even the short form would wrap.
+/// Where a new user's keys hint goes in the empty message box.
+enum KeysHint {
+    /// The full form, after the placeholder on its row.
+    After(String),
+    /// The short form, in the placeholder's place: the window is too
+    /// narrow for both on one row.
+    Instead(String),
+}
+
+/// The keys hint the empty message box shows a new user: the full form
+/// after the placeholder when both fit on its one row within `width`,
+/// or else the short form in the placeholder's place.
 fn composer_keys_hint(
     ui: &egui::Ui,
     app: &App,
     enter_sends: bool,
     placeholder: &str,
     width: f32,
-) -> Option<String> {
-    let forms = if enter_sends {
+) -> KeysHint {
+    let [full, short] = if enter_sends {
         [
             crate::i18n::gettext(
                 app.locale,
@@ -2554,7 +2567,8 @@ fn composer_keys_hint(
             crate::i18n::gettext(app.locale, "Ctrl+Enter sends · *bold* _italic_ ~strike~"),
             crate::i18n::gettext(app.locale, "Ctrl+Enter sends"),
         ]
-    };
+    }
+    .map(|form| super::keys::label(form.as_ref()));
     let measure = |text: &str| {
         ui.painter()
             .layout_no_wrap(
@@ -2568,10 +2582,11 @@ fn composer_keys_hint(
     let gap = ui.spacing().icon_spacing;
     // The caret's room, the placeholder, then a gap, the dot and a gap.
     let lead = CARET_ROOM + measure(placeholder) + gap + measure("·") + gap;
-    forms
-        .into_iter()
-        .map(|form| super::keys::label(form.as_ref()))
-        .find(|form| lead + measure(form) <= width - 1.0)
+    if lead + measure(&full) <= width - 1.0 {
+        KeysHint::After(full)
+    } else {
+        KeysHint::Instead(short)
+    }
 }
 
 /// Where the composer's text was painted in the frame's last pass, for

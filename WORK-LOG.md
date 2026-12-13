@@ -6,8 +6,10 @@ _italic_ ~strike~ · Ctrl+V pastes a picture" and variants) was distracting.
 Removed it. Until the first message sent from Solmu is confirmed
 (`Event::BeeperSendConfirmed`), the empty message box shows the keys as dim
 text after its placeholder, on the placeholder's row: "Enter sends ·
-Shift+Enter for a new line · *bold* _italic_ ~strike~", or the short form
-without the formatting marks, or nothing when even that would not fit
+Shift+Enter for a new line · *bold* _italic_ ~strike~". When that does
+not fit (760 pt windows, down to the 400 pt minimum), the short form
+"Enter sends · Shift+Enter for a new line" replaces the placeholder
+instead (owner's decision), so a new user always sees a hint
 (`ui::conversation::composer_keys_hint`; Ctrl+Enter variants when Enter
 does not send). It goes as soon as the field has text. New persisted
 setting `composer_hint_done` (default off; old files load as off). The four
@@ -17,9 +19,11 @@ UI rules gain the owner's first-use hint rule. Tests first (acdd09a, red on
 both test legs): `demo::tests` new user sees the keys inside the field,
 gone with text, gone after the first send, no tooltip on hover in any
 state, composer height unchanged; settings round trip; app send confirmation
-sets the flag; keys help row. Not verified: the narrowest width at which
-the hint still shows, and languages other than English (strings not yet in
-the catalogs). No merge without owner yes.
+sets the flag; keys help row. Second tests-first commit (2fd804e) for the
+narrow case: short form in the placeholder's place at 760 and 400 pt, one
+row, same height; "Type a message" back after the first send. Not
+verified: languages other than English (strings not yet in the catalogs),
+where a longer translation of the short form could wrap at 400 pt. No merge without owner yes.
 
 ## 2026-12-13: Destructive buttons neutral at rest, danger on hover (PR #735)
 
