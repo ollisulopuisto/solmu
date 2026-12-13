@@ -747,7 +747,14 @@ fn hit_row(
         response.scroll_to_me(None);
     }
     theme::reveal_focus(&response);
-    theme::focus_outline(ui, response.id, rect.shrink(2.0), 6.0);
+    let card = if selected {
+        palette.surface_active
+    } else if response.hovered() {
+        palette.surface_hover
+    } else {
+        palette.panel
+    };
+    super::widgets::row_focus(ui, &palette, response.id, rect, card);
     let stamp = if hit.timestamp > 0 {
         util::chat_stamp(app.locale, hit.timestamp)
     } else {
