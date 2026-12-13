@@ -35,8 +35,23 @@ the composer; label ≥ 4.5:1 at rest, hovered and focused in the 4
 built-in themes and the 8 bundled palettes (lowest 4.51:1, Catppuccin
 Latte); a long "last seen" status at 400 pt and 1180 pt is elided before
 the chip, the chip clears Search and Back, the header and status line
-keep height and place. Not verified: the linked-person header
-(`ui/merged.rs`) has no chip; a long translation of "Incognito" itself
+keep height and place.
+
+Round 4 (red d5fb612): no lone ellipsis. `conversation::status_line`
+keeps the status whole, or cut short as long as its first word and "…"
+fit; otherwise it leaves the status out and the chip starts the line with
+no gap. The status then stays in the header block's accessible name
+("{name}, {status}") and its tooltip. Tests: at 400 pt "online" and a long
+"last seen …" give way to the chip; at 480 pt "last seen …" is shortened
+before it. The linked-person header (`ui/merged.rs`) shows the chip after
+"N linked chats" by the same rule, for the account that sends from the
+chat in focus (`state.destination`, else the representative chat;
+`conversation::sending_account`); click restores both. Mixed settings
+across linked chats cannot occur: linked chats are Beeper accounts inside
+one Solmu account, which holds the receipts and typing settings. Tests:
+merged header with the chip, and without it while either is on.
+
+Not verified: a long translation of "Incognito" itself
 is not elided; macOS native and drawn title bars by eye; screen reader
 output. Local test runs used a private target dir (shared-target
 fingerprints collide across worktrees). No merge without owner yes.
