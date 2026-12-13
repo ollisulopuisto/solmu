@@ -12495,8 +12495,9 @@ mod tests {
 
         /// A stand-in Beeper Desktop that answers each connection on its own
         /// thread, like the real one, and holds the requests `held` picks:
-        /// until `release`, until `barrier` held requests are waiting at
-        /// once, or for 8 s (inside the client's timeout), whichever is first.
+        /// until `release`, until `barrier` held requests have been waiting
+        /// at once, or for 8 s (inside the client's timeout), whichever is
+        /// first.
         struct SlowBeeper {
             url: String,
             requests: Arc<Mutex<Vec<(String, String)>>>,
@@ -12609,15 +12610,16 @@ mod tests {
                                 let count = now.fetch_add(1, Ordering::SeqCst) + 1;
                                 most.fetch_max(count, Ordering::SeqCst);
                                 let start = Instant::now();
+                                // Once `barrier` requests have waited at once
+                                // the barrier stays open: `most` never falls,
+                                // so a request that is slow to look still
+                                // leaves after the others have gone.
                                 while !released.load(Ordering::Relaxed)
-                                    && now.load(Ordering::SeqCst) < barrier
+                                    && most.load(Ordering::SeqCst) < barrier
                                     && start.elapsed() < Duration::from_secs(8)
                                 {
                                     std::thread::sleep(Duration::from_millis(5));
                                 }
-                                // Let the other held requests see the barrier
-                                // before this one leaves it.
-                                std::thread::sleep(Duration::from_millis(20));
                                 now.fetch_sub(1, Ordering::SeqCst);
                             }
                             let (base, query) = path.split_once('?').unwrap_or((&path, ""));
