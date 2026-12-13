@@ -329,3 +329,66 @@ fn a_message_past_the_delete_limit_says_it_is_too_old() {
     );
     assert_no_jargon(&drawn);
 }
+
+/// The sign-in card with `link`: where the state line and the button are
+/// painted, and which icons the card laid out.
+fn login_layout(
+    link: Option<LinkStatus>,
+    line: &str,
+) -> (egui::Rect, egui::Rect, Vec<crate::theme::Icon>) {
+    let (mut app, ctx) = login(link);
+    let painted = frame(&mut app, &ctx, Vec::new());
+    let find = |text: &str| {
+        painted
+            .iter()
+            .find(|(painted, _)| painted == text)
+            .map(|(_, rect)| *rect)
+            .unwrap_or_else(|| panic!("{text:?} is painted: {painted:?}"))
+    };
+    let icons = crate::theme::drawn_icons(&ctx)
+        .into_iter()
+        .map(|(icon, _)| icon)
+        .collect();
+    (find(line), find("Sign in with Beeper"), icons)
+}
+
+#[test]
+fn the_state_line_comes_before_the_sign_in_button() {
+    for (link, line) in [
+        (None, "You’re signed out of Beeper."),
+        (Some(LinkStatus::Connecting), "Connecting to Beeper…"),
+        (
+            Some(LinkStatus::Disconnected {
+                reason: "stream ended".into(),
+            }),
+            "Offline. Messages can’t be sent until Solmu reconnects.",
+        ),
+        (
+            Some(LinkStatus::Failed("no token".into())),
+            "Can’t connect to your Beeper account.",
+        ),
+    ] {
+        let (state, button, _) = login_layout(link, line);
+        assert!(
+            state.bottom() <= button.top(),
+            "{line:?} at {state:?} is above the button at {button:?}"
+        );
+    }
+}
+
+#[test]
+fn signed_out_is_not_shown_as_a_network_problem() {
+    let (_, _, icons) = login_layout(None, "You’re signed out of Beeper.");
+    assert!(
+        !icons.contains(&crate::theme::Icon::WifiOff),
+        "signed out draws {icons:?}"
+    );
+    // Offline still is one.
+    let (_, _, icons) = login_layout(
+        Some(LinkStatus::Disconnected {
+            reason: "stream ended".into(),
+        }),
+        "Offline. Messages can’t be sent until Solmu reconnects.",
+    );
+    assert!(icons.contains(&crate::theme::Icon::WifiOff), "{icons:?}");
+}
