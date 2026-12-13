@@ -766,6 +766,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 width: extras_width,
                 render: &mut render,
             }),
+            super::conversation::COMPOSER_MARGIN,
         );
         if had_quote && app.reply_to.is_none() {
             state.reply = None;

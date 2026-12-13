@@ -1,3 +1,31 @@
+## 2026-12-13: Composer lines up with the message column, nothing cut off (PR #742)
+
+Branch `claude/composer-bubble-align`. Owner report (macOS): the composer's
+right edge and an outgoing picture bubble's did not line up, and the bubble
+footer and the composer's More and microphone were cut off at the right.
+Causes: (1) the transcript kept `MESSAGES_SIDE_MARGIN`/`WHATSAPP_SIDE_MARGIN`
+(18) from the chat's edge to a tail's tip, the composer `COMPOSER_MARGIN`
+(16), so the field stood 2 pt past every tail on both sides; (2) the chat
+list keeps the width it was dragged to (up to 520 + the 52 rail), so near
+the narrow threshold the chat could be 48 pt wide: the composer's row ran
+past the window, cutting off its right controls, and footers left the
+transcript. Picture and text bubbles share the same column and tail room.
+Edge chosen: the outermost edge, a tail's tip (a tailless body sits a tail
+width inside, as every bubble reserves tail room). Fix: the conversation's
+composer keeps `conversation::transcript_side` on the left, right and
+bottom (`composer_with_capabilities` takes the margin; the linked timeline
+still passes `COMPOSER_MARGIN`); the list gives way down to its minimum so
+the chat keeps `ui::CHAT_MIN_WIDTH` (`NARROW_WIDTH - rail::COMPACT -
+settings::DEFAULT_SIDEBAR_WIDTH`, 268: what the default layout leaves at
+the threshold), via `chats::list_width`; the saved width is untouched and
+returns when the window widens. Named the list limits `LIST_MIN_WIDTH` /
+`LIST_MAX_WIDTH`. Tests first: `src/demo/composer_align_tests.rs` (3 tests,
+WhatsApp dark/light and Messages, 1180/760/620/400 pt, scrolling or not,
+default or widest list), red in 0bc4f01 and 5f25a4b on both test legs.
+Updated `the_composer_keeps_one_margin_from_the_window_on_three_sides`
+(16 -> the transcript margin). Not verified: the owner's exact macOS window
+and list width; the linked timeline's composer alignment (unchanged).
+
 ## 2026-12-13: Focus ring 2 pt, 2 pt outside the control (Selkeä S-24, PR #737)
 
 Branch `claude/selkea-focus-ring`. `theme::FOCUS_STROKE_WIDTH` 1 -> 2 and new
