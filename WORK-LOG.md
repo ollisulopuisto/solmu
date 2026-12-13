@@ -1,3 +1,72 @@
+## 2026-12-13: Incognito chip on the chat header's status line (Selkeä S-21, PR #736)
+
+Branch `claude/selkea-incognito-chip`. First version put a chip for the
+Beeper `incognito` setting after the chat list's search field; the owner
+moved it. Now: while the open chat's account sends neither read receipts
+nor typing (`AccountSettings.send_read_receipts` and `send_typing` both
+off; `conversation::incognito`), the chat header's second line shows the
+status, then an "Incognito" chip. The account's own settings decide: the
+window-wide `Settings.send_read_receipts`/`send_typing` are only the
+legacy defaults `AccountSettings::from_legacy` copies into a new account,
+and nothing reads them at runtime, so there is no global case to restore.
+The chat list's search row is main's again (`ui/chats.rs` unchanged).
+
+Chip (`conversation::incognito_chip`): `medium(11.5)` label (11 on
+vibrant), its own opaque fill (`panel` blended with 16% `warning`), label
+`warning` moved toward `text` only as far as 4.5:1 on it
+(`theme::readable_on`); same fill in every state, hover adds a 1 pt
+outline, focus the usual ring. The status line is one row: the status is
+elided before the chip (`widgets::rich_text` with the remaining width),
+the chip is as tall as the status line, so the header and status keep
+their height and place. Registered after the header's info block so it
+takes its own clicks. Tooltip "Others don't see when you read their
+messages or when you're typing. Click to turn both back on."; accessible
+name (button) "Incognito: others don't see … Turn both back on." Click or
+Enter sets both account settings on, marks the account's settings dirty
+and queues `Action::SettingsChanged`; after Enter focus goes to the
+composer. New `Stop::Incognito` before `Stop::ChatSearch`. Demo flag
+`incognito` turns both off for the sample account.
+
+Tests (`demo::incognito_chip_tests`, red 0f8df37/8ca29ed): chip after
+"online" with both off; none for either on, no chat open, window-wide
+defaults alone, or in the search row (search field spans the list again);
+tooltip; click and Tab+Enter restore both, queue SettingsChanged, focus on
+the composer; label ≥ 4.5:1 at rest, hovered and focused in the 4
+built-in themes and the 8 bundled palettes (lowest 4.51:1, Catppuccin
+Latte); a long "last seen" status at 400 pt and 1180 pt is elided before
+the chip, the chip clears Search and Back, the header and status line
+keep height and place.
+
+Round 4 (red d5fb612): no lone ellipsis. `conversation::status_line`
+keeps the status whole, or cut short as long as its first word and "…"
+fit; otherwise it leaves the status out and the chip starts the line with
+no gap. The status then stays in the header block's accessible name
+("{name}, {status}") and its tooltip. Tests: at 400 pt "online" and a long
+"last seen …" give way to the chip; at 480 pt "last seen …" is shortened
+before it. The linked-person header (`ui/merged.rs`) shows the chip after
+"N linked chats" by the same rule, for the account that sends from the
+chat in focus (`state.destination`, else the representative chat;
+`conversation::sending_account`); click restores both. Mixed settings
+across linked chats cannot occur: linked chats are Beeper accounts inside
+one Solmu account, which holds the receipts and typing settings. Tests:
+merged header with the chip, and without it while either is on.
+
+Round 5 (owner: "align the line vertically better"; red 40851f7):
+`status_line` laid the second line out in a `ui.horizontal`, which is at
+least `interact_size.y` (28 pt) tall with the text centred in it, so the
+status or chip rose 6.5 pt in the chat header and the merged header grew
+by 5.5 pt. It is now exactly one text line tall. Main's plain (not glass)
+header also sat 2 pt above the avatar's centre, for a lone name too: its
+column started at the row's top. Both now centre on the avatar. Tests:
+name + second line centred within 1 pt of the avatar and buttons, second
+line at the same height with status, chip or both (dark and Messages, 1180
+and 400 pt), a lone name centred, the linked header's lines unmoved.
+
+Not verified: a long translation of "Incognito" itself
+is not elided; macOS native and drawn title bars by eye; screen reader
+output. Local test runs used a private target dir (shared-target
+fingerprints collide across worktrees). No merge without owner yes.
+
 ## 2026-12-13: The chain icon's tooltip opens beside the icon, off the bubbles (PR #741)
 
 Selkeä, branch `claude/thread-link-tooltip`. Hovering a reply's chain icon

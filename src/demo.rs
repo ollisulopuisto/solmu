@@ -143,6 +143,8 @@ mod focus_trace;
 #[cfg(test)]
 mod frame_perf;
 #[cfg(test)]
+mod incognito_chip_tests;
+#[cfg(test)]
 mod proofread_tests;
 #[cfg(test)]
 mod user_copy_tests;
@@ -5504,6 +5506,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.settings.beeper.show_queue_counts = true;
             }
             "queue-counts-off" => app.settings.beeper.show_queue_counts = false,
+            // The account sends neither read receipts nor typing: the
+            // Incognito chip on the open chat's status line.
+            "incognito" => {
+                app.account_mut().settings.send_read_receipts = false;
+                app.account_mut().settings.send_typing = false;
+            }
             "active-avatar" => {
                 app.sidebar_visible = false;
                 app.open_chat = Some(SAMPLES[1].id.to_owned());
