@@ -115,6 +115,8 @@ mod frame_perf;
 mod incognito_chip_tests;
 #[cfg(test)]
 mod proofread_tests;
+#[cfg(test)]
+mod user_copy_tests;
 
 use std::collections::HashMap;
 
@@ -5074,6 +5076,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "login" => {
                 unlink(app);
                 app.link = LinkStatus::LoggedOut;
+                // The sign-in card itself, past the media tools card that
+                // opens a first launch (its own page: media-tools-onboarding).
+                app.settings.media_tools_onboarding_done = true;
             }
             "offline" => {
                 app.link = LinkStatus::Disconnected {
