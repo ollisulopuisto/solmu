@@ -29418,6 +29418,58 @@ mod tests {
         }
     }
 
+    /// Save as draft still keeps the text when the composer's automatic save
+    /// (650 ms after the last change) is being written and not yet
+    /// acknowledged. Under load the menu click comes after that autosave.
+    #[test]
+    fn save_as_draft_keeps_the_text_while_an_autosave_is_being_written() {
+        let mut app = app();
+        app.backend.record_demo_commands();
+        app.composer = "A synthetic draft".into();
+        app.draft_shelves_loaded = true;
+        let chat = app.open_chat.clone().unwrap();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        ctx.enable_accesskit();
+        open_send_menu(&mut app, &ctx);
+        // The autosave falls due, as it does once 650 ms have passed.
+        let state = app
+            .draft_states
+            .get_mut(&chat)
+            .expect("the composer is tracked");
+        let past = std::time::Instant::now() - std::time::Duration::from_secs(3);
+        state.changed = Some(past);
+        state.dirty_since = Some(past);
+        let row = accessible_nodes(&mut app, &ctx, Vec::new())
+            .into_iter()
+            .find(|(label, _, _)| label.starts_with("Save as draft"))
+            .expect("Save as draft is in the menu");
+        let writing = app.draft_states.get(&chat).and_then(|state| state.pending);
+        assert!(writing.is_some(), "the autosave is being written");
+        click_painted(&mut app, &ctx, row.2);
+        for _ in 0..3 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let state = &app.draft_states[&chat];
+        assert_eq!(
+            state.pending, writing,
+            "the autosave is still unacknowledged"
+        );
+        assert!(
+            state
+                .visible_shelf()
+                .iter()
+                .any(|draft| !draft.auto && draft.text == "A synthetic draft"),
+            "Save as draft puts the text on the shelf: {:?}",
+            state.visible_shelf()
+        );
+        assert_eq!(
+            state.clear_after_save.as_deref(),
+            Some("A synthetic draft"),
+            "the composer clears once the draft is saved"
+        );
+    }
+
     /// How many messages are scheduled is visible beside Send whatever the
     /// field holds, and the menu's Send later entry says it too.
     #[test]
