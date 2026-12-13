@@ -711,30 +711,21 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
         LinkStatus::Connected => return,
         LinkStatus::Starting | LinkStatus::Connecting => (
             Icon::Refresh,
-            if beeper {
-                app.link.connection_copy(true)
-            } else {
-                crate::i18n::gettext(app.locale, "Connecting to WhatsApp…").into_owned()
-            },
+            app.link.connection_copy(app.locale, beeper),
             palette.secondary,
             false,
             None,
         ),
-        LinkStatus::Disconnected { reason } => (
+        LinkStatus::Disconnected { .. } => (
             Icon::WifiOff,
-            crate::i18n::gettext(app.locale, "Offline ({reason}). Reconnecting…")
-                .replace("{reason}", reason),
+            app.link.connection_copy(app.locale, beeper),
             palette.warning,
             !beeper,
             None,
         ),
-        LinkStatus::Failed(message) => (
+        LinkStatus::Failed(_) => (
             Icon::CircleAlert,
-            if beeper {
-                format!("{message}. Check the existing API setup, then relaunch Solmu.")
-            } else {
-                message.clone()
-            },
+            app.link.connection_copy(app.locale, beeper),
             palette.danger,
             !beeper,
             None,
@@ -747,6 +738,12 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
             None,
         ),
     };
+    let detail = app.link.detail().map(str::to_owned);
+    let details_id = egui::Id::new(("connection-details", "banner"));
+    let details_open = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(details_id))
+        .unwrap_or(false);
     egui::Panel::top("banner")
         .show_separator_line(false)
         .frame(
@@ -767,9 +764,32 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
                 // sync must not redraw every message just to spin this icon.
                 theme::icon(ui, icon, 15.0, color);
                 theme::text(ui, text, theme::medium(13.0), palette.text);
-                if retry || download.is_some() {
+                // A known cause in the user's words; its Beeper wording
+                // only fits the Beeper backend.
+                if let Some(cause) = app.link.cause().filter(|_| beeper) {
+                    theme::text(
+                        ui,
+                        cause.copy(app.locale),
+                        theme::regular(13.0),
+                        palette.secondary,
+                    );
+                }
+                if retry || download.is_some() || detail.is_some() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(room.right);
+                        if detail.is_some() {
+                            let label = if details_open {
+                                crate::i18n::gettext(app.locale, "Hide details")
+                            } else {
+                                crate::i18n::gettext(app.locale, "Details")
+                            };
+                            if theme::soft_button(ui, &palette, None, &label, details_open)
+                                .clicked()
+                            {
+                                ui.ctx()
+                                    .data_mut(|data| data.insert_temp(details_id, !details_open));
+                            }
+                        }
                         if download.is_some() {
                             if theme::soft_button(
                                 ui,
@@ -782,20 +802,37 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
                             {
                                 app.actions.push(Action::ShowUpdate);
                             }
-                        } else if theme::soft_button(
-                            ui,
-                            &palette,
-                            Some(Icon::Refresh),
-                            &crate::i18n::gettext(app.locale, "Retry"),
-                            false,
-                        )
-                        .clicked()
+                        } else if retry
+                            && theme::soft_button(
+                                ui,
+                                &palette,
+                                Some(Icon::Refresh),
+                                &crate::i18n::gettext(app.locale, "Retry"),
+                                false,
+                            )
+                            .clicked()
                         {
                             app.actions.push(Action::Reconnect);
                         }
                     });
                 }
             });
+            // The technical detail, opened from Details: selectable, so it
+            // can be copied into a support request.
+            if let Some(detail) = detail.as_deref().filter(|_| details_open) {
+                ui.horizontal(|ui| {
+                    ui.add_space(room.left + 15.0 + ui.spacing().item_spacing.x);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(detail)
+                                .font(theme::regular(12.0))
+                                .color(palette.secondary),
+                        )
+                        .wrap()
+                        .selectable(true),
+                    );
+                });
+            }
         });
 }
 
