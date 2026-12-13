@@ -181,7 +181,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     drop_target(app, ctx);
     toasts(app, ctx);
     #[cfg(feature = "demo")]
-    crate::demo::hold_shot_focus(app, ctx);
+    crate::demo::hold_shot_focus(ctx);
     focus_ring(app, ctx);
     announce(app, ctx);
     window_chrome(app, ui);

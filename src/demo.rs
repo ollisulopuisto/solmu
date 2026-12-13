@@ -41,23 +41,21 @@ pub fn send_later_menu() -> bool {
 
 /// Set by the `focus-header`, `focus-search` and `focus-row` shot pages:
 /// keyboard focus held on the chat header's Search button, the chat search
-/// field or the open chat's list row, as after Tab, to capture its ring.
+/// field or Grace Hopper's chat list row, as after Tab, to capture its ring.
 /// 0 is none.
 static SHOT_FOCUS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Holds the keyboard focus a `focus-*` shot page asked for, each frame
 /// before the focus ring is drawn.
-pub fn hold_shot_focus(app: &crate::app::App, ctx: &egui::Context) {
+pub fn hold_shot_focus(ctx: &egui::Context) {
     let id = match SHOT_FOCUS.load(std::sync::atomic::Ordering::Relaxed) {
         1 => crate::ui::focus::stops(ctx)
             .into_iter()
             .find(|(stop, _)| *stop == crate::ui::focus::Stop::ChatSearch)
             .map(|(_, id)| id),
         2 => Some(egui::Id::new("chat-search")),
-        3 => app.open_chat.as_ref().and_then(|chat| {
-            ctx.data(|data| {
-                data.get_temp::<egui::Id>(crate::ui::chats::chat_row_id(chat).with("widget"))
-            })
+        3 => ctx.data(|data| {
+            data.get_temp::<egui::Id>(crate::ui::chats::chat_row_id(SAMPLES[2].id).with("widget"))
         }),
         _ => None,
     };
