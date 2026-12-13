@@ -254,14 +254,37 @@ pub fn verify(path: &Path, tool: &str) -> Result<(), String> {
     }
 }
 
+/// Writes an executable test script through a child shell, so this process
+/// never holds a writable descriptor on it. Another test thread that spawns
+/// a process in the meantime would inherit that descriptor until its exec,
+/// and running the script then fails with ETXTBSY ("Text file busy").
+#[cfg(all(test, unix))]
+pub(crate) fn write_test_script(path: &Path, body: &str) {
+    use std::io::Write;
+    let mut child = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("cat > \"$1\" && chmod 700 \"$1\"")
+        .arg("sh")
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(body.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success(), "wrote {}", path.display());
+}
+
 #[cfg(all(test, unix))]
 mod executable_checks {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     fn script(root: &Path, name: &str, body: &str) -> PathBuf {
         let path = root.join(name);
-        std::fs::write(&path, body).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        write_test_script(&path, body);
         path
     }
     #[test]
