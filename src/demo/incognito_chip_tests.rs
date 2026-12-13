@@ -1,7 +1,8 @@
-//! Incognito stays visible while it is on: a chip named after the mode
-//! beside the chat list's search field. Clicking it, or Enter on it from
-//! the keyboard, turns Incognito off as the setting does, and the chip goes.
-//! With Incognito off nothing is drawn in its place.
+//! While the open chat's account sends neither read receipts nor typing,
+//! the chat header says so: an "Incognito" chip on its second line, after
+//! the status ("online", "last seen …"). Clicking it, or Enter on it, turns
+//! both back on for that account. Nothing is drawn while either is on,
+//! with no chat open, or in the chat list's search row.
 
 use super::tests::app;
 use super::*;
@@ -11,17 +12,12 @@ use egui::epaint::Shape;
 const HEIGHT: f32 = 780.0;
 /// The chip's painted label.
 const LABEL: &str = "Incognito";
-/// The chip's accessible name: what activating it does, with its label.
-const NAME: &str = "Turn off Incognito";
-/// The narrowest the list's search field may get beside the chip.
-const MIN_SEARCH: f32 = 120.0;
-/// How much wider the search field is than its editor: the magnifier on the
-/// left and the clear button on the right (`widgets::search_field_sized`).
-const SEARCH_EDITOR_INSET: f32 = 64.0;
-/// WCAG AA for the chip's 12 pt label.
+/// The chip's accessible name: the mode, what it means and what
+/// activating it does.
+const NAME: &str = "Incognito: others don't see when you read their messages or when you're typing. Turn both back on.";
+const TOOLTIP: &str = "Others don't see when you read their messages or when you're typing. Click to turn both back on.";
+/// WCAG AA for the chip's small label.
 const AA: f32 = 4.5;
-const TOOLTIP: &str =
-    "Opening a chat leaves it unread, and others don't see you typing. Click to turn off.";
 
 struct Node {
     label: String,
@@ -42,17 +38,26 @@ impl Frame {
         self.nodes.iter().find(|node| node.label == NAME)
     }
 
+    /// Where `text` was painted, if it was.
+    fn painted(&self, text: &str) -> Option<egui::Rect> {
+        self.texts
+            .iter()
+            .find(|(painted, _)| painted == text)
+            .map(|(_, rect)| *rect)
+    }
+
     /// The chip's painted fill and label colour, as drawn.
     fn chip_colours(&self) -> (egui::Color32, egui::Color32) {
         let chip = self.chip().expect("the chip").rect;
         let fill = self
             .shapes
             .iter()
+            .rev()
             .find_map(|shape| match shape {
                 Shape::Rect(rect)
-                    if rect.rect.distance_to_pos(chip.center()) == 0.0
-                        && (rect.rect.width() - chip.width()).abs() < 1.0
-                        && (rect.rect.height() - chip.height()).abs() < 1.0
+                    if rect.rect.contains(chip.center())
+                        && rect.rect.width() >= chip.width() - 1.0
+                        && rect.rect.width() <= chip.width() + 1.0
                         && rect.fill != egui::Color32::TRANSPARENT =>
                 {
                     Some(rect.fill)
@@ -65,9 +70,10 @@ impl Frame {
             .iter()
             .find_map(|shape| match shape {
                 Shape::Text(text)
-                    if chip
-                        .expand(0.5)
-                        .contains_rect(text.galley.rect.translate(text.pos.to_vec2())) =>
+                    if text.galley.text() == LABEL
+                        && chip
+                            .expand(1.0)
+                            .contains_rect(text.galley.rect.translate(text.pos.to_vec2())) =>
                 {
                     let section = text.galley.job.sections.first()?.format.color;
                     Some(text.override_text_color.unwrap_or(
@@ -83,22 +89,6 @@ impl Frame {
             .expect("the chip's label");
         (fill, text)
     }
-
-    /// The chip's painted label, whatever it says.
-    fn chip_label(&self) -> Option<(String, egui::Rect)> {
-        let chip = self.chip()?.rect;
-        self.texts
-            .iter()
-            .find(|(_, rect)| chip.expand(0.5).contains_rect(*rect))
-            .cloned()
-    }
-
-    fn painted(&self, text: &str) -> Option<egui::Rect> {
-        self.texts
-            .iter()
-            .find(|(painted, _)| painted == text)
-            .map(|(_, rect)| *rect)
-    }
 }
 
 struct Bench {
@@ -109,14 +99,12 @@ struct Bench {
 }
 
 impl Bench {
-    fn new(width: f32, incognito: bool) -> Self {
+    /// The demo with its sample chat open, at `width` points, with the
+    /// account's read receipts and typing as given.
+    fn new(width: f32, receipts: bool, typing: bool) -> Self {
         let mut app = app();
-        app.settings.beeper.incognito = incognito;
-        if width < 600.0 {
-            // A narrow window shows the list across the window until a
-            // chat opens.
-            app.open_chat = None;
-        }
+        app.account_mut().settings.send_read_receipts = receipts;
+        app.account_mut().settings.send_typing = typing;
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         app.attach(&ctx);
@@ -132,13 +120,16 @@ impl Bench {
         bench
     }
 
+    fn quiet(width: f32) -> Self {
+        Self::new(width, false, false)
+    }
+
     fn frame(&mut self, events: Vec<egui::Event>) -> Frame {
         self.run(events, false)
     }
 
     /// One frame that keeps the actions the interface queued: it runs the
-    /// interface and then those actions, as `frame_ui` does, and returns
-    /// them with what it drew.
+    /// interface and then those actions, as `frame_ui` does.
     fn actions_frame(&mut self, events: Vec<egui::Event>) -> Frame {
         self.run(events, true)
     }
@@ -238,6 +229,29 @@ impl Bench {
         actions
     }
 
+    fn focused_stop(&self) -> Option<crate::ui::focus::Stop> {
+        let focused = self.ctx.memory(|memory| memory.focused())?;
+        crate::ui::focus::stops(&self.ctx)
+            .into_iter()
+            .find(|(_, id)| *id == focused)
+            .map(|(stop, _)| stop)
+    }
+
+    /// Tabs from the composer until focus is on the chip; returns whether
+    /// it got there within a full cycle of the main view's stops.
+    fn tab_to_chip(&mut self) -> bool {
+        self.app.focus_composer = true;
+        self.settled();
+        for _ in 0..60 {
+            self.key(egui::Key::Tab);
+            self.frame(Vec::new());
+            if self.focused_stop() == Some(crate::ui::focus::Stop::Incognito) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Shows `palette` as the app's theme, the way a chosen custom theme is.
     fn use_palette(&mut self, name: &str, palette: crate::theme::Palette) {
         let theme = crate::theme::CustomTheme {
@@ -252,34 +266,35 @@ impl Bench {
         }
     }
 
-    /// Where the list-mode buttons under the search field were drawn.
-    fn list_modes(&self) -> Vec<egui::Rect> {
-        crate::model::ListMode::EVERY
-            .iter()
-            .map(|mode| {
-                self.ctx
-                    .data(|data| {
-                        data.get_temp::<egui::Rect>(egui::Id::new(("list-mode", mode.key())))
-                    })
-                    .expect("the list header draws its list modes")
-            })
-            .collect()
-    }
-
-    fn focused_stop(&self) -> Option<crate::ui::focus::Stop> {
-        let focused = self.ctx.memory(|memory| memory.focused())?;
-        crate::ui::focus::stops(&self.ctx)
-            .into_iter()
-            .find(|(_, id)| *id == focused)
-            .map(|(stop, _)| stop)
-    }
-
-    /// Where the widget with keyboard focus was drawn.
-    fn focused_rect(&self) -> Option<egui::Rect> {
-        let focused = self.ctx.memory(|memory| memory.focused())?;
+    /// The open chat's header row.
+    fn header(&self) -> egui::Rect {
         self.ctx
-            .read_response(focused)
-            .map(|response| response.rect)
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::header_row_id()))
+            .expect("the open chat's header")
+    }
+
+    /// The header's buttons on the right: Search, and Back in a narrow
+    /// window.
+    fn header_buttons(&self) -> Vec<egui::Rect> {
+        let mut buttons = Vec::new();
+        if let Some(search) =
+            crate::ui::focus::control(&self.ctx, crate::ui::focus::Stop::ChatSearch)
+                .and_then(|id| self.ctx.read_response(id))
+        {
+            buttons.push(search.rect);
+        }
+        if let Some(back) = self
+            .ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::back_button_id()))
+        {
+            buttons.push(back);
+        }
+        buttons
+    }
+
+    /// The open chat's id.
+    fn open(&self) -> String {
+        self.app.open_chat.clone().expect("a chat is open")
     }
 }
 
@@ -301,71 +316,127 @@ fn painted(shape: &Shape, out: &mut Vec<(String, egui::Rect)>) {
     }
 }
 
-/// Where the list header's search field editor was drawn, found by its
-/// Tab stop so the lookup holds in every platform's chrome.
-fn search_rect(bench: &Bench) -> egui::Rect {
-    crate::ui::focus::control(&bench.ctx, crate::ui::focus::Stop::Search)
-        .and_then(|id| bench.ctx.read_response(id))
-        .map(|response| response.rect)
-        .expect("the list header's search field")
-}
-
+/// The chip sits in the open chat's header, on the status line, after
+/// "online".
 #[test]
-fn incognito_off_draws_no_chip() {
-    let mut bench = Bench::new(1180.0, false);
+fn the_header_shows_the_chip_when_the_account_sends_neither_receipts_nor_typing() {
+    let mut bench = Bench::quiet(1180.0);
     let frame = bench.settled();
-    assert!(frame.chip().is_none(), "no indicator for the normal state");
-    assert!(
-        frame.painted(LABEL).is_none(),
-        "nothing says Incognito while it is off"
-    );
-}
-
-#[test]
-fn incognito_on_shows_a_chip_beside_the_list_search() {
-    let mut bench = Bench::new(1180.0, true);
-    let frame = bench.settled();
-    let chip = frame.chip().expect("a chip while Incognito is on");
+    let chip = frame.chip().expect("a chip in the chat header");
     assert_eq!(chip.role, Role::Button, "the chip is a button");
-    let label = frame.painted(LABEL).expect("the chip names the mode");
+    let label = frame
+        .chip()
+        .and_then(|_| frame.painted(LABEL))
+        .expect("the chip names the mode");
     assert!(
-        chip.rect.expand(0.5).contains_rect(label),
+        chip.rect.expand(1.0).contains_rect(label),
         "the label sits inside the chip: {label:?} in {:?}",
         chip.rect
     );
-    let search = search_rect(&bench);
-    let rail = bench
-        .ctx
-        .data(|data| data.get_temp::<f32>(crate::ui::rail::width_id()))
-        .unwrap();
-    let list_right = rail + bench.app.settings.sidebar_width;
+    let header = bench.header();
     assert!(
-        chip.rect.left() >= search.right()
-            && chip.rect.right() <= list_right
-            && chip.rect.center().y > search.top()
-            && chip.rect.center().y < search.bottom(),
-        "the chip follows the search field on its row, inside the list: chip {:?}, search {:?}, list ends at {list_right}",
-        chip.rect,
-        search
+        header.expand(1.0).contains_rect(chip.rect),
+        "the chip is in the chat header: {:?} in {header:?}",
+        chip.rect
     );
-    for mode in bench.list_modes() {
+    let status = frame.painted("online").expect("the status line");
+    assert!(
+        chip.rect.left() >= status.right()
+            && chip.rect.center().y > status.top()
+            && chip.rect.center().y < status.bottom(),
+        "the chip follows the status on its line: chip {:?}, status {status:?}",
+        chip.rect
+    );
+    for button in bench.header_buttons() {
+        assert!(!chip.rect.intersects(button), "clear of the header buttons");
+    }
+}
+
+/// Only the account's own settings decide: the window-wide copies are what
+/// new accounts start from, not what this one sends.
+#[test]
+fn the_window_wide_settings_alone_show_no_chip() {
+    let mut bench = Bench::new(1180.0, true, true);
+    bench.app.settings.send_read_receipts = false;
+    bench.app.settings.send_typing = false;
+    let frame = bench.settled();
+    assert!(
+        frame.chip().is_none() && frame.painted(LABEL).is_none(),
+        "this account still sends receipts and typing"
+    );
+}
+
+#[test]
+fn no_chip_while_either_setting_is_on() {
+    for (receipts, typing) in [(true, false), (false, true), (true, true)] {
+        let mut bench = Bench::new(1180.0, receipts, typing);
+        let frame = bench.settled();
         assert!(
-            !chip.rect.intersects(mode),
-            "the chip stays clear of the list modes: {:?} {mode:?}",
-            chip.rect
+            frame.chip().is_none() && frame.painted(LABEL).is_none(),
+            "receipts {receipts}, typing {typing}: nothing to point out"
         );
     }
 }
 
 #[test]
-fn hovering_the_chip_says_what_incognito_means() {
-    let mut bench = Bench::new(1180.0, true);
+fn no_chip_without_an_open_chat() {
+    let mut bench = Bench::quiet(1180.0);
+    bench.app.open_chat = None;
+    let frame = bench.settled();
+    assert!(frame.chip().is_none() && frame.painted(LABEL).is_none());
+}
+
+/// The chat list's search row is as it was: no chip there for either
+/// mode, and the field as wide as the list allows.
+#[test]
+fn the_search_row_has_no_chip() {
+    let mut bench = Bench::quiet(1180.0);
+    bench.app.settings.beeper.incognito = true;
+    let frame = bench.settled();
+    let rail = bench
+        .ctx
+        .data(|data| data.get_temp::<f32>(crate::ui::rail::width_id()))
+        .unwrap();
+    let list_right = rail + bench.app.settings.sidebar_width;
+    for node in frame
+        .nodes
+        .iter()
+        .filter(|node| node.rect.right() <= list_right)
+    {
+        assert!(
+            !node.label.starts_with("Incognito") && !node.label.contains("Turn off Incognito"),
+            "nothing about Incognito in the chat list: {:?}",
+            node.label
+        );
+    }
+    assert!(
+        frame
+            .texts
+            .iter()
+            .all(|(text, rect)| text != LABEL || rect.left() > list_right),
+        "no Incognito label in the chat list"
+    );
+    let search = crate::ui::focus::control(&bench.ctx, crate::ui::focus::Stop::Search)
+        .and_then(|id| bench.ctx.read_response(id))
+        .expect("the search field")
+        .rect;
+    // The editor ends where the field's clear button begins, 30 pt before
+    // the field's end, which the list's 14 pt margin keeps off its edge.
+    assert!(
+        (list_right - 14.0 - 30.0 - search.right()).abs() < 2.0,
+        "the search field spans the list: editor ends at {}, list at {list_right}",
+        search.right()
+    );
+}
+
+#[test]
+fn hovering_the_chip_explains_it() {
+    let mut bench = Bench::quiet(1180.0);
     bench.ctx.all_styles_mut(|style| {
         style.interaction.tooltip_delay = 0.0;
         style.interaction.show_tooltips_only_when_still = false;
     });
     let chip = bench.settled().chip().expect("the chip").rect;
-    bench.frame(vec![egui::Event::PointerMoved(chip.center())]);
     let mut shown = false;
     for _ in 0..12 {
         let frame = bench.frame(vec![egui::Event::PointerMoved(chip.center())]);
@@ -378,109 +449,53 @@ fn hovering_the_chip_says_what_incognito_means() {
 }
 
 #[test]
-fn clicking_the_chip_turns_incognito_off_and_removes_it() {
-    let mut bench = Bench::new(1180.0, true);
+fn clicking_the_chip_turns_receipts_and_typing_back_on_for_the_account() {
+    let mut bench = Bench::quiet(1180.0);
+    bench.app.settings.send_read_receipts = false;
+    bench.app.settings.send_typing = false;
     let chip = bench.settled().chip().expect("the chip").rect;
     let actions = bench.click(chip.center());
+    let account = &bench.app.account().settings;
     assert!(
-        !bench.app.settings.beeper.incognito,
-        "a click turns Incognito off"
+        account.send_read_receipts && account.send_typing,
+        "a click turns both back on for this account"
     );
     assert!(
         actions.contains(&crate::model::Action::SettingsChanged),
-        "the change is saved, as the setting's own toggle saves it: {actions:?}"
+        "the change is saved: {actions:?}"
     );
-    let frame = bench.settled();
-    assert!(frame.chip().is_none(), "the chip goes with the mode");
-    assert!(frame.painted(LABEL).is_none());
+    assert!(
+        !bench.app.settings.send_read_receipts && !bench.app.settings.send_typing,
+        "the window-wide defaults for new accounts stay as they were"
+    );
+    assert!(bench.settled().chip().is_none(), "the chip goes");
 }
 
 #[test]
-fn tab_from_the_search_field_reaches_the_chip_and_enter_turns_incognito_off() {
+fn tab_reaches_the_chip_and_enter_turns_both_on_and_focuses_the_composer() {
     use crate::ui::focus::Stop;
-    let mut bench = Bench::new(1180.0, true);
-    bench.app.focus_search = true;
-    bench.settled();
-    assert_eq!(bench.focused_stop(), Some(Stop::Search));
-    bench.key(egui::Key::Tab);
-    let chip = bench.settled().chip().expect("the chip").rect;
-    let focused = bench.focused_rect().expect("a focused widget");
-    assert!(
-        focused.expand(1.0).contains_rect(chip) && chip.expand(1.0).contains_rect(focused),
-        "Tab moves from the search field to the chip beside it: focus on {focused:?}, chip {chip:?}"
-    );
+    let mut bench = Bench::quiet(1180.0);
+    assert!(bench.tab_to_chip(), "Tab reaches the chip");
     let actions = bench.key(egui::Key::Enter);
+    let account = &bench.app.account().settings;
     assert!(
-        !bench.app.settings.beeper.incognito,
-        "Enter on the chip turns Incognito off"
+        account.send_read_receipts && account.send_typing,
+        "Enter turns both back on"
     );
     assert!(
         actions.contains(&crate::model::Action::SettingsChanged),
-        "the change is saved, as the setting's own toggle saves it: {actions:?}"
+        "the change is saved: {actions:?}"
     );
     assert!(bench.settled().chip().is_none());
     assert_eq!(
         bench.focused_stop(),
-        Some(Stop::Search),
-        "focus goes back to the search field the chip followed, not nowhere"
+        Some(Stop::Composer),
+        "focus goes to the composer, where typing now shows, not nowhere"
     );
 }
 
-#[test]
-fn a_narrow_window_keeps_the_chip_whole_and_clear_of_the_header() {
-    let mut bench = Bench::new(400.0, true);
-    let frame = bench.settled();
-    let chip = frame.chip().expect("the chip in a 400 pt window");
-    let label = frame
-        .painted(LABEL)
-        .expect("the chip's label in a narrow window");
-    assert!(
-        chip.rect.expand(0.5).contains_rect(label),
-        "the label is not cut: {label:?} in {:?}",
-        chip.rect
-    );
-    let search = search_rect(&bench);
-    assert!(
-        !chip.rect.intersects(search) && chip.rect.right() <= 400.0 - 8.0,
-        "the chip fits beside the search field: chip {:?}, search {:?}",
-        chip.rect,
-        search
-    );
-    if let Some(hint) = frame.painted("Search") {
-        assert!(!chip.rect.intersects(hint), "chip over the search hint");
-    }
-    for mode in bench.list_modes() {
-        assert!(
-            !chip.rect.intersects(mode),
-            "the chip stays clear of the list modes: {:?} {mode:?}",
-            chip.rect
-        );
-    }
-}
-
-/// How wide the list's search field is, from its editor.
-fn search_width(bench: &Bench) -> f32 {
-    search_rect(bench).width() + SEARCH_EDITOR_INSET
-}
-
-/// `color`, as it shows over the opaque `under`.
-fn over(color: egui::Color32, under: egui::Color32) -> egui::Color32 {
-    let keep = 1.0 - f32::from(color.a()) / 255.0;
-    let channel = |top: u8, bottom: u8| {
-        (f32::from(top) + f32::from(bottom) * keep)
-            .round()
-            .min(255.0) as u8
-    };
-    egui::Color32::from_rgb(
-        channel(color.r(), under.r()),
-        channel(color.g(), under.g()),
-        channel(color.b(), under.b()),
-    )
-}
-
-/// The chip's label reaches AA on its own fill over the list header's
-/// background, at rest, under the pointer and with keyboard focus, in the
-/// built-in themes and every bundled palette.
+/// The label reaches AA on the chip at rest, under the pointer and with
+/// keyboard focus, in the built-in themes and every bundled palette.
 #[test]
 fn the_chip_label_reaches_aa_in_every_palette() {
     use crate::theme::{Palette, contrast, presets};
@@ -501,14 +516,11 @@ fn the_chip_label_reaches_aa_in_every_palette() {
     let mut failures = Vec::new();
     let mut lowest = f32::INFINITY;
     let mut lowest_at = String::new();
-    let mut bench = Bench::new(1180.0, true);
+    let mut bench = Bench::quiet(1180.0);
+    let mut count = 0;
     for (name, palette) in palettes {
+        count += 1;
         bench.use_palette(&name, palette);
-        let shown = bench.app.palette;
-        // The list header is painted on the chat list's background, which
-        // is the panel's colour unless it lets a window material through.
-        let header = over(shown.sidebar(), shown.window);
-        bench.app.focus_search = true;
         let rest = bench.settled();
         let chip = rest.chip().expect("the chip").rect;
         let hovered = {
@@ -516,104 +528,104 @@ fn the_chip_label_reaches_aa_in_every_palette() {
             bench.frame(vec![egui::Event::PointerMoved(chip.center())])
         };
         bench.frame(vec![egui::Event::PointerGone]);
-        bench.key(egui::Key::Tab);
+        assert!(bench.tab_to_chip(), "{name}: Tab reaches the chip");
         let focused = bench.settled();
-        assert_eq!(
-            bench.focused_stop(),
-            Some(crate::ui::focus::Stop::Incognito),
-            "{name}: Tab reaches the chip"
-        );
         for (state, frame) in [
             ("at rest", &rest),
             ("hovered", &hovered),
             ("focused", &focused),
         ] {
             let (fill, text) = frame.chip_colours();
-            let ratio = contrast(over(text, over(fill, header)), over(fill, header));
+            assert_eq!(
+                fill.a(),
+                255,
+                "{name} {state}: the chip has its own opaque fill"
+            );
+            let ratio = contrast(text, fill);
+            println!("{name} {state}: {ratio:.2}:1");
             if ratio < lowest {
                 lowest = ratio;
                 lowest_at = format!("{name} {state}");
             }
-            println!("{name} {state}: {ratio:.2}:1");
             if ratio < AA {
                 failures.push(format!("{name} {state}: {ratio:.2}:1"));
             }
         }
     }
+    assert_eq!(count, 14, "4 built-in themes and 10 bundled palettes");
     assert!(failures.is_empty(), "below {AA}:1: {failures:?}");
     println!("lowest chip label contrast: {lowest:.2}:1, {lowest_at}");
 }
 
-/// A narrow chat list keeps the search field usable beside the chip.
+/// A long status and the narrowest window: the status is cut short before
+/// the chip, the chip stays whole and clear of the buttons, and the header
+/// keeps its height and its status line where it was.
 #[test]
-fn the_narrowest_list_keeps_the_search_field_usable() {
-    let mut bench = Bench::new(1180.0, true);
-    bench.app.settings.sidebar_width = 260.0;
-    let frame = bench.settled();
-    let (label, _) = frame.chip_label().expect("the chip's label");
-    assert_eq!(
-        label, LABEL,
-        "the English label fits whole at the narrowest list"
-    );
-    assert!(
-        search_width(&bench) >= MIN_SEARCH,
-        "the search field keeps {MIN_SEARCH} pt: {}",
-        search_width(&bench)
-    );
-}
-
-/// A long translation of "Incognito" is cut short with an ellipsis instead
-/// of squeezing the search field; the accessible name and the tooltip keep
-/// the whole text.
-#[test]
-fn a_long_translated_label_is_elided_and_the_search_field_stays_usable() {
-    let long = "Incognito".repeat(3);
-    crate::ui::chats::INCOGNITO_LABEL.with(|label| *label.borrow_mut() = Some(long.clone()));
-    // The narrowest list a wide window allows, where the long label must be
-    // cut short, and the list across the narrowest window, which is wide
-    // enough to keep it whole beside a usable search field.
-    for (window, sidebar, cut) in [(1180.0, 260.0, true), (400.0, 0.0, false)] {
-        let mut bench = Bench::new(window, true);
-        if sidebar > 0.0 {
-            bench.app.settings.sidebar_width = sidebar;
-        }
-        let frame = bench.settled();
-        let chip = frame.chip().expect("the chip").rect;
-        let list_right = if sidebar > 0.0 {
-            bench
-                .ctx
-                .data(|data| data.get_temp::<f32>(crate::ui::rail::width_id()))
-                .unwrap()
-                + sidebar
-        } else {
-            window
-        };
-        assert!(
-            search_width(&bench) >= MIN_SEARCH,
-            "{window} pt window: the search field keeps {MIN_SEARCH} pt, has {}",
-            search_width(&bench)
-        );
-        assert!(
-            chip.right() <= list_right,
-            "{window} pt window: the chip stays inside the list: {chip:?}"
-        );
-        let (shown, rect) = frame.chip_label().expect("the chip's label");
-        if cut {
-            assert!(
-                shown.ends_with('…') && shown.len() < long.len(),
-                "{window} pt window: the long label is elided: {shown:?}"
+fn a_long_status_in_a_narrow_window_is_elided_before_the_chip() {
+    for width in [400.0, 1180.0] {
+        let mut lines = Vec::new();
+        for quiet in [false, true] {
+            let mut bench = Bench::new(width, !quiet, !quiet);
+            let open = bench.open();
+            // A minute past noon on a day long ago: "last seen" with a date.
+            let seen = 1_700_000_000;
+            bench.app.presence.insert(
+                open,
+                crate::app::Presence {
+                    online: false,
+                    last_seen: Some(seen),
+                },
             );
-        } else {
-            assert_eq!(shown, long, "{window} pt window: room for the whole label");
+            let status_text = crate::util::last_seen(bench.app.locale, seen);
+            assert!(!status_text.is_empty());
+            let frame = bench.settled();
+            let header = bench.header();
+            let status = frame
+                .painted(&status_text)
+                .unwrap_or_else(|| panic!("{width} pt: the status line {status_text:?}"));
+            lines.push((header, status));
+            if !quiet {
+                continue;
+            }
+            let chip = frame
+                .chip()
+                .unwrap_or_else(|| panic!("{width} pt: the chip"))
+                .rect;
+            let label = frame
+                .texts
+                .iter()
+                .find(|(text, rect)| text == LABEL && chip.expand(1.0).contains_rect(*rect))
+                .map(|(_, rect)| *rect)
+                .unwrap_or_else(|| panic!("{width} pt: the chip's whole label"));
+            assert!(chip.expand(1.0).contains_rect(label));
+            assert!(
+                status.right() <= chip.left() + 0.5,
+                "{width} pt: the status ends before the chip: {status:?} {chip:?}"
+            );
+            assert!(
+                chip.right() <= width,
+                "{width} pt: the chip is on screen: {chip:?}"
+            );
+            for button in bench.header_buttons() {
+                assert!(
+                    !chip.intersects(button),
+                    "{width} pt: the chip stays clear of the header buttons: {chip:?} {button:?}"
+                );
+            }
         }
+        let (plain, quiet) = (lines[0], lines[1]);
         assert!(
-            chip.expand(0.5).contains_rect(rect),
-            "the elided label fits the chip"
+            (plain.0.height() - quiet.0.height()).abs() < 0.5,
+            "{width} pt: the header keeps its height: {:?} then {:?}",
+            plain.0,
+            quiet.0
         );
         assert!(
-            frame.chip().is_some_and(|node| node.label == NAME),
-            "the accessible name keeps the whole text"
+            (plain.1.top() - quiet.1.top()).abs() < 0.5
+                && (plain.1.height() - quiet.1.height()).abs() < 0.5,
+            "{width} pt: the status line stays put and on one line: {:?} then {:?}",
+            plain.1,
+            quiet.1
         );
     }
-    crate::ui::chats::INCOGNITO_LABEL.with(|label| *label.borrow_mut() = None);
 }
