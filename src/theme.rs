@@ -1233,7 +1233,39 @@ pub(crate) fn tinted_strength(base: Color32, tint: Color32, amount: f32) -> Colo
 
 /// A static icon.
 pub fn icon(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) -> Response {
-    ui.add(icon.image(color, size))
+    let response = ui.add(icon.image(color, size));
+    #[cfg(test)]
+    record_drawn_icon(ui.ctx(), icon, response.rect);
+    response
+}
+
+/// Which icons `icon` laid out in the latest pass, and where, for tests:
+/// headless tests load no icon textures, so the icons leave no shapes.
+#[cfg(test)]
+pub(crate) fn drawn_icons(ctx: &egui::Context) -> Vec<(Icon, egui::Rect)> {
+    ctx.data(|data| {
+        data.get_temp::<(u64, Vec<(Icon, egui::Rect)>)>(drawn_icons_id())
+            .map(|(_, icons)| icons)
+            .unwrap_or_default()
+    })
+}
+
+#[cfg(test)]
+fn drawn_icons_id() -> egui::Id {
+    egui::Id::new("test-drawn-icons")
+}
+
+#[cfg(test)]
+fn record_drawn_icon(ctx: &egui::Context, icon: Icon, rect: egui::Rect) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| {
+        let drawn =
+            data.get_temp_mut_or_default::<(u64, Vec<(Icon, egui::Rect)>)>(drawn_icons_id());
+        if drawn.0 != pass {
+            *drawn = (pass, Vec::new());
+        }
+        drawn.1.push((icon, rect));
+    });
 }
 
 /// Paints a centered icon in `rect` without allocating space.
