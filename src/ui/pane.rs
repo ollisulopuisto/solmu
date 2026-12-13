@@ -864,27 +864,45 @@ fn snippet(line: &str, query: &str) -> (String, Option<Range<usize>>) {
     (format!("…{kept}"), Some(found))
 }
 
-/// Where `needle` first appears in `text`, compared in lower case, as a
-/// byte range of `text`. Lowercasing can change a letter's length, so the
-/// comparison walks `text` instead of searching a lowercased copy.
+/// Where `needle` first appears in `text`, ignoring case and accents as
+/// `util::search_key` does, as a byte range of `text`. Folding can change a
+/// letter's length, so `text` is folded once, letter by letter, remembering
+/// where each folded byte came from: ß compares as ss, so "WEISS" finds
+/// "Weiß", and "paivaa" finds "Päivää". Accents written as separate marks
+/// stay inside the range.
 fn find_ignoring_case(text: &str, needle: &str) -> Option<Range<usize>> {
-    let needle = needle.trim().to_lowercase();
+    // Trimmed after folding too: a query that starts with a lone accent folds
+    // to one that starts with a space, which would start the match on it.
+    let needle = crate::util::search_needle(needle);
+    let needle = needle.trim();
     if needle.is_empty() {
         return None;
     }
-    for (start, _) in text.char_indices() {
-        let mut lowered = String::new();
-        for (offset, letter) in text[start..].char_indices() {
-            lowered.extend(letter.to_lowercase());
-            if !needle.starts_with(&lowered) {
-                break;
-            }
-            if lowered.len() == needle.len() {
-                return Some(start..start + offset + letter.len_utf8());
-            }
+    let mut folded = String::with_capacity(text.len());
+    // For each byte of `folded`, where its letter starts in `text`.
+    let mut origin = Vec::with_capacity(text.len());
+    for (at, letter) in text.char_indices() {
+        if letter.is_ascii() {
+            folded.push(letter.to_ascii_lowercase());
+        } else {
+            folded.push_str(&crate::util::search_key(letter.encode_utf8(&mut [0; 4])));
         }
+        origin.resize(folded.len(), at);
     }
-    None
+    // A match can begin or end inside a letter that folds to several, such as
+    // the second s of a ß: "se" in "Straße", "weis" in "Weiß".
+    let found = folded.find(needle)?;
+    let after = found + needle.len();
+    let last = origin[after - 1];
+    let last_end = last + text[last..].chars().next().map_or(0, char::len_utf8);
+    // Letters that fold to nothing, such as separate marks, belong to the
+    // letter before them, so the range runs to the next letter that does not.
+    let end = origin[after..]
+        .iter()
+        .copied()
+        .find(|&next| next >= last_end)
+        .unwrap_or(text.len());
+    Some(origin[found]..end)
 }
 
 /// One line of preview with the match in bold, colour emoji, and
@@ -947,6 +965,12 @@ mod tests {
         // "İ" lowercases to two characters; the range still covers the
         // original letter.
         assert_eq!(find_ignoring_case("İstanbul", "i\u{307}s"), Some(0..3));
+        assert_eq!(find_ignoring_case("Päivää", "paivaa"), Some(0..9));
+        assert_eq!(find_ignoring_case("Paivaa", "PÄIVÄÄ"), Some(0..6));
+        assert_eq!(find_ignoring_case("Öljy Åbossa", "oljy abo"), Some(0..10));
+        assert_eq!(find_ignoring_case("Weiß", "WEISS"), Some(0..5));
+        assert_eq!(find_ignoring_case("WEISS", "weiß"), Some(0..5));
+        assert_eq!(find_ignoring_case("Aydın", "AYDIN"), Some(0..6));
         assert_eq!(find_ignoring_case("مرحبا بالعالم", "بالعالم"), Some(11..25));
         assert_eq!(find_ignoring_case("nothing here", "engine"), None);
         assert_eq!(find_ignoring_case("anything", "  "), None);

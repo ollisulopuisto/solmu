@@ -63,16 +63,16 @@ impl SavedMessage {
         self.member == *member && self.message == message
     }
 
-    /// Case-insensitive substring match over the saved text, sender and
-    /// chat title. An empty query matches everything.
+    /// Substring match over the saved text, sender and chat title, ignoring
+    /// case and accents. An empty query matches everything.
     pub fn matches_query(&self, query: &str) -> bool {
-        let query = query.trim().to_lowercase();
+        let query = crate::util::search_needle(query);
         if query.is_empty() {
             return true;
         }
         [&self.preview, &self.sender, &self.chat_title]
             .iter()
-            .any(|haystack| haystack.to_lowercase().contains(&query))
+            .any(|haystack| crate::util::search_key(haystack).contains(&query))
     }
 }
 
@@ -201,9 +201,13 @@ mod tests {
 
     #[test]
     fn the_query_matches_text_sender_and_chat() {
-        let list = [entry("c1", &msg("m1", "c1"), "Lunch tomorrow?")];
+        let list = [entry("c1", &msg("m1", "c1"), "Lunch päivää?")];
         assert!(list[0].matches_query("lunch"));
+        assert!(list[0].matches_query("lünch"));
+        assert!(list[0].matches_query("paivaa"));
+        assert!(list[0].matches_query("PÄIVÄÄ"));
         assert!(list[0].matches_query("ADA"));
+        assert!(list[0].matches_query("äda"));
         assert!(list[0].matches_query("chat c1"));
         assert!(list[0].matches_query("  "));
         assert!(!list[0].matches_query("dinner"));

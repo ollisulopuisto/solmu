@@ -1,3 +1,25 @@
+## 2026-12-12: Accent-insensitive search ported from ZapFast
+
+Branch `muse/solmu-accent-search`, owner-approved. Upstream crmne/zapfast
+2dcf4ead (message search, #1309), f1dd902c (forward, everyone-mention and
+sticker pack searches, #1154), 3193aad3 (ß against ss, #1111) and 80157595
+(Turkish dotless ı, #1330). Chat/contact/settings/switcher search already
+folded through `util::search_key`; that key now also folds ß/ẞ to ss, ı/İ to
+i and ς/Σ to σ, so Finnish ä/ö/å, ß and ı match with or without accents in
+every surface that uses it. New coverage: archive message search (a
+registered SQLite `search_key` function over the searched text, rusqlite
+`functions` feature; literal-hint stripping kept), search-result preview
+line and highlight range, merged-view loaded search, saved messages,
+command palette titles, link-picker name scoring and chat search, forward
+picker needle, everyone-mention alias, sticker pack names and composer
+mention candidates. `util::search_needle` keeps a lone accent matching
+nothing instead of everything. Beeper's remote linked search still sends
+the query as typed, since folding it could lose server-side matches; the
+loaded merged search folds locally. Emoji picker names/shortcodes stay
+plain lowercased (English names). Tests added in util, archive, model,
+pane, mentions, sticker_search, merged, saved, palette, ui/merged and
+app mention candidates. No merge without owner yes.
+
 ## 2026-12-12: Code panels copy their block on a click (PR #730)
 
 Owner chose variant D of the copy-control sketch (artifact

@@ -1755,10 +1755,11 @@ fn source_label(app: &App, valid: &[Member], member: &Member) -> String {
 }
 
 /// Fuzzy name matching for link suggestions: 0 exact, 1 prefix, 2
-/// substring, 3 subsequence; None when nothing matches. Case-insensitive.
+/// substring, 3 subsequence; None when nothing matches. Case and accents
+/// do not matter.
 pub(crate) fn name_score(query: &str, candidate: &str) -> Option<u32> {
-    let query = query.trim().to_lowercase();
-    let candidate = candidate.trim().to_lowercase();
+    let query = crate::util::search_needle(query);
+    let candidate = crate::util::search_key(candidate.trim());
     if query.is_empty() || candidate.is_empty() {
         return None;
     }
@@ -1871,11 +1872,11 @@ fn picker(
             .filter_map(Member::of)
             .collect();
     }
-    let query = state.search.trim().to_lowercase();
+    let query = crate::util::search_needle(&state.search);
     let matches = |c: &&Chat| {
         query.is_empty()
-            || c.name.to_lowercase().contains(&query)
-            || network_label(c).to_lowercase().contains(&query)
+            || crate::util::search_key(&c.name).contains(&query)
+            || crate::util::search_key(network_label(c)).contains(&query)
     };
     let row = |ui: &mut egui::Ui, state: &mut Picker, c: &Chat| {
         let account = account_name(app, c);
@@ -2392,6 +2393,15 @@ pub(crate) fn sidebar(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn name_score_ignores_accents_in_either_direction() {
+        assert_eq!(name_score("paiva", "Päivä Öljy"), Some(1));
+        assert_eq!(name_score("PÄIVÄ", "Paiva Oljy"), Some(1));
+        assert_eq!(name_score("strasse", "Die Straße"), Some(2));
+        assert_eq!(name_score("aydin", "Aydın"), Some(0));
+        assert_eq!(name_score("satama", "Päivä"), None);
+    }
 
     fn member_chat(id: &str, account: &str) -> Chat {
         Chat {

@@ -1482,9 +1482,10 @@ impl Content {
     }
 
     /// The first line of the text the archive search looks at that contains
-    /// `query`, trimmed, or `None` when no line has it.
+    /// `query`, trimmed, or `None` when no line has it. Case and accents do
+    /// not matter, as in the archive's search.
     pub fn text_matching(&self, query: &str) -> Option<String> {
-        let needle = query.trim().to_lowercase();
+        let needle = crate::util::search_needle(query);
         if needle.is_empty() {
             return None;
         }
@@ -1492,8 +1493,7 @@ impl Content {
             .into_iter()
             .flat_map(str::lines)
             .find(|line| {
-                crate::literal_hints::without_literal_hints(line)
-                    .to_lowercase()
+                crate::util::search_key(&crate::literal_hints::without_literal_hints(line))
                     .contains(&needle)
             })
             .map(|line| line.trim().to_owned())
@@ -3870,6 +3870,32 @@ mod tests {
             "case does not matter"
         );
         assert_eq!(text.text_matching("nowhere"), None);
+        assert_eq!(
+            super::Content::text("Oi\nPäivää, öljyä!")
+                .text_matching("paivaa")
+                .as_deref(),
+            Some("Päivää, öljyä!"),
+            "accents do not matter either"
+        );
+        assert_eq!(
+            super::Content::text("Paivaa")
+                .text_matching("PÄIVÄÄ")
+                .as_deref(),
+            Some("Paivaa"),
+            "in either direction"
+        );
+        assert_eq!(
+            super::Content::text("Die Straße in Aydın")
+                .text_matching("STRASSE")
+                .as_deref(),
+            Some("Die Straße in Aydın")
+        );
+        assert_eq!(
+            super::Content::text("Die Straße in Aydın")
+                .text_matching("aydin")
+                .as_deref(),
+            Some("Die Straße in Aydın")
+        );
         assert_eq!(
             text.text_matching("  "),
             None,

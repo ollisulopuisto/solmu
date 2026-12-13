@@ -949,10 +949,35 @@ pub fn search_key(text: &str) -> String {
     let mut key = String::with_capacity(text.len());
     let filtered_chars = NORMALIZER
         .normalize_iter(text.chars())
-        .filter(|c| c.is_ascii() || categories.get(*c) != GeneralCategory::NonspacingMark)
-        .flat_map(char::to_lowercase);
-    key.extend(filtered_chars);
+        .filter(|c| c.is_ascii() || categories.get(*c) != GeneralCategory::NonspacingMark);
+    for letter in filtered_chars {
+        // Letters decomposition leaves whole, folded as full case folding
+        // does: ß becomes ss, so "Weiß" matches "WEISS" typed; the Turkish
+        // dotless ı becomes i, as İ already does once its dot is stripped,
+        // so "Aydın" matches "aydin" or "AYDIN" typed on any layout; and a
+        // word-final ς becomes σ, so one sigma matches the other.
+        match letter {
+            'ß' | 'ẞ' => key.push_str("ss"),
+            'ı' | 'İ' => key.push('i'),
+            'ς' | 'Σ' => key.push('σ'),
+            _ => key.extend(letter.to_lowercase()),
+        }
+    }
     key
+}
+
+/// A search query folded as [`search_key`] folds the text it searches, so a
+/// query typed with or without accents matches either spelling. A lone
+/// accent folds to nothing; kept as typed, it matches nothing rather than
+/// everything.
+pub fn search_needle(query: &str) -> String {
+    let query = query.trim();
+    let key = search_key(query);
+    if key.is_empty() && !query.is_empty() {
+        query.to_lowercase()
+    } else {
+        key
+    }
 }
 
 /// Duration such as "0:12".
@@ -1739,6 +1764,20 @@ mod tests {
         assert_eq!(super::search_key("São Paulo"), "sao paulo");
         assert_eq!(super::search_key("München"), "munchen");
         assert_eq!(super::search_key("Crème Brûlée"), "creme brulee");
+        // Finnish ä, ö and å fold to a, o and a, in either direction: the
+        // query and the text go through the same key.
+        assert_eq!(super::search_key("Päivää"), "paivaa");
+        assert_eq!(super::search_key("PAIVAA"), "paivaa");
+        assert_eq!(super::search_key("ÖLJY"), "oljy");
+        assert_eq!(super::search_key("Åbo"), "abo");
+        assert_eq!(super::search_key("Straße"), "strasse");
+        assert_eq!(super::search_key("STRASSE"), "strasse");
+        assert_eq!(super::search_key("Aydın"), "aydin");
+        assert_eq!(super::search_key("AYDIN"), "aydin");
+        assert_eq!(super::search_key("İstanbul"), "istanbul");
+        assert_eq!(super::search_needle("  Päivää "), "paivaa");
+        assert_eq!(super::search_needle("\u{301}"), "\u{301}");
+        assert_eq!(super::search_needle("  "), "");
     }
 
     #[test]

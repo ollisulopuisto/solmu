@@ -132,8 +132,11 @@ pub fn rewrite_alias(text: &mut String, alias: &str) -> bool {
 ///
 /// An empty query matches, and so does a prefix of `all` or of `alias`.
 pub fn everyone_query_matches(query: &str, alias: &str) -> bool {
-    let query = query.trim().trim_start_matches('@').to_lowercase();
-    query.is_empty() || ALL_USER.starts_with(&query) || alias.to_lowercase().starts_with(&query)
+    let typed = query.trim().trim_start_matches('@');
+    let query = crate::util::search_needle(typed);
+    query.is_empty()
+        || ALL_USER.starts_with(&query)
+        || crate::util::search_key(alias).starts_with(&query)
 }
 
 fn token_end(text: &str, at: usize, token: &str, ignore_case: bool) -> Option<usize> {
@@ -232,6 +235,9 @@ mod tests {
         assert!(everyone_query_matches("@to", "todos"));
         assert!(!everyone_query_matches("tom", "todos"));
         assert!(!everyone_query_matches("todosa", "todos"));
+        assert!(everyone_query_matches("pai", "päivä"));
+        assert!(everyone_query_matches("PÄI", "paiva"));
+        assert!(everyone_query_matches("strass", "straße"));
         assert!(everyone_query_matches("所", "所有人"));
         assert!(!everyone_query_matches("人", "所有人"));
     }

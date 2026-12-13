@@ -310,10 +310,11 @@ const SEARCH_COLUMNS: &str = "chat, id, sender, sender_name, from_me, timestamp,
 /// never drawn.
 const BARE_COLUMNS: &str = "chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, NULL AS thumbnail, mentions, forwarded, delivered_at, read_at, history_order";
 
-/// The lowercased text a search matches: text, captions, file names, poll
-/// questions, contact names and places, one per line.
-/// `Content::text_matching` previews from the same fields.
-const SEARCHED_TEXT: &str = "lower(replace(replace(replace(replace(
+/// The text a search matches, folded by [`SEARCH_KEY`] so case and accents
+/// do not matter: text, captions, file names, poll questions, contact names
+/// and places, one per line. `Content::text_matching` previews from the same
+/// fields.
+const SEARCHED_TEXT: &str = "search_key(replace(replace(replace(replace(
     coalesce(json_extract(content, '$.text'), '') || char(10) ||
     coalesce(json_extract(content, '$.caption'), '') || char(10) ||
     coalesce(json_extract(content, '$.file_name'), '') || char(10) ||
@@ -322,15 +323,36 @@ const SEARCHED_TEXT: &str = "lower(replace(replace(replace(replace(
     coalesce(json_extract(content, '$.name'), '')
 , '*' || char(8291), '*'), '_' || char(8291), '_'), '~' || char(8291), '~'), '`' || char(8291), '`'))";
 
-/// A `LIKE` pattern that finds `needle` anywhere, with its wildcards taken
-/// as text, or `None` for a blank needle.
+/// The SQL function that folds text as [`crate::util::search_key`] does, so
+/// "paivaa" finds "Päivää" in the archive as it does in the chat list.
+const SEARCH_KEY: &str = "search_key";
+
+/// Lets the archive's SQL call [`SEARCH_KEY`].
+fn register_search_key(connection: &Connection) -> Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    connection.create_scalar_function(
+        SEARCH_KEY,
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| {
+            let text = context
+                .get_raw(0)
+                .as_str_or_null()
+                .map_err(|error| rusqlite::Error::UserFunctionError(error.into()))?;
+            Ok(text.map(crate::util::search_key))
+        },
+    )
+}
+
+/// A `LIKE` pattern that finds `needle` anywhere, folded as the searched
+/// text is and with its wildcards taken as text, or `None` for a blank
+/// needle.
 fn search_pattern(needle: &str) -> Option<String> {
     let needle = needle.trim();
     (!needle.is_empty()).then(|| {
         format!(
             "%{}%",
-            needle
-                .to_lowercase()
+            crate::util::search_needle(needle)
                 .replace('\\', "\\\\")
                 .replace('%', "\\%")
                 .replace('_', "\\_")
@@ -474,6 +496,7 @@ impl Archive {
 
     fn prepare(connection: Connection) -> Result<Self> {
         connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
+        register_search_key(&connection)?;
         connection.execute_batch(SCHEMA)?;
         connection.execute_batch(labels::SCHEMA)?;
         connection.execute_batch(polls::SCHEMA)?;
@@ -1558,7 +1581,7 @@ impl Archive {
     }
 
     /// Searches visible message text, filenames, polls, contacts, and places.
-    /// ASCII matching is case-insensitive; other text follows SQLite behavior.
+    /// Case and accents do not matter, in the query or in the message.
     pub fn search_messages(&self, needle: &str, limit: usize) -> Result<Vec<Message>> {
         let sql = format!(
             "SELECT {SEARCH_COLUMNS}
@@ -3521,6 +3544,43 @@ pub(crate) mod tests {
         let hits = archive.search_messages("e", 1).expect("search");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, "m3", "newest first");
+    }
+
+    #[test]
+    fn search_ignores_accents_in_either_direction() {
+        let archive = Archive::in_memory().expect("opens");
+        archive
+            .ensure_chat("1@s.whatsapp.net", "Ada")
+            .expect("chat");
+        for (id, at, text) in [
+            ("m1", 10, "Päivää, öljyä Åbossa"),
+            ("m2", 20, "Paivaa ilman aksentteja"),
+            ("m3", 30, "Die Straße ist lang"),
+            ("m4", 40, "Aydın'a gittik"),
+        ] {
+            let mut row = message("1@s.whatsapp.net", id, at, false);
+            row.content = Content::text(text);
+            archive.insert_message(&row, None).expect("insert");
+        }
+        let ids = |query: &str| {
+            archive
+                .search_messages(query, 10)
+                .expect("search")
+                .iter()
+                .map(|hit| hit.id.clone())
+                .collect::<Vec<_>>()
+        };
+        // A plain query finds the accented spelling, and the reverse.
+        assert_eq!(ids("paivaa"), vec!["m2", "m1"]);
+        assert_eq!(ids("PÄIVÄÄ"), vec!["m2", "m1"]);
+        assert_eq!(ids("oljya"), vec!["m1"]);
+        assert_eq!(ids("abossa"), vec!["m1"]);
+        assert_eq!(ids("strasse"), vec!["m3"]);
+        assert_eq!(ids("straße"), vec!["m3"]);
+        assert_eq!(ids("aydin"), vec!["m4"]);
+        assert_eq!(ids("AYDIN"), vec!["m4"]);
+        // A lone accent matches nothing rather than every message.
+        assert!(ids("\u{301}").is_empty());
     }
 
     #[test]

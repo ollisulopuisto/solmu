@@ -3868,7 +3868,7 @@ impl App {
         if !chat.is_group() {
             return Vec::new();
         }
-        let needle = query.trim().to_lowercase();
+        let needle = crate::util::search_needle(query);
         let digits: String = query.chars().filter(char::is_ascii_digit).collect();
         let mut found: Vec<(String, String)> = self
             .participant_list(chat)
@@ -3880,9 +3880,7 @@ impl App {
                 if needle.is_empty() {
                     return true;
                 }
-                name.trim_start_matches('~')
-                    .to_lowercase()
-                    .contains(&needle)
+                crate::util::search_key(name.trim_start_matches('~')).contains(&needle)
                     || (!digits.is_empty()
                         && id
                             .split('@')
@@ -33165,6 +33163,25 @@ mod tests {
 
         let direct = Chat::new("1@s.whatsapp.net".into(), "Ada".into());
         assert!(app.mention_candidates(&direct, "").is_empty());
+    }
+
+    #[test]
+    fn mention_candidates_ignore_accents() {
+        let mut app = app();
+        app.contacts.insert(
+            "1@s.whatsapp.net".into(),
+            Contact {
+                id: "1@s.whatsapp.net".into(),
+                full_name: Some("Päivä Öljy".into()),
+                first_name: Some("Päivä".into()),
+                push_name: None,
+            },
+        );
+        app.chats.push(group_chat(3));
+        let chat = app.chat("123@g.us").expect("the chat is loaded");
+        assert_eq!(app.mention_candidates(chat, "paiva").len(), 1);
+        assert_eq!(app.mention_candidates(chat, "ÖLJY").len(), 1);
+        assert!(app.mention_candidates(chat, "satama").is_empty());
     }
 
     #[test]
