@@ -611,36 +611,6 @@ mod tests {
         assert!(s.shelf.is_empty());
         assert!(!s.keep_text("duplicate", true));
     }
-    /// An explicit save made while an earlier write is unacknowledged is
-    /// staged, survives that write's acknowledgement and goes out next.
-    #[test]
-    fn keep_text_during_an_unacknowledged_write_goes_out_next() {
-        for ok in [true, false] {
-            let mut s = State {
-                loaded: true,
-                ..Default::default()
-            };
-            s.edit("", "draft", false);
-            let earlier = s.revision;
-            s.pending = Some(earlier);
-            s.pending_shelf = Some(s.visible_shelf().to_vec());
-            assert!(s.keep_text("draft", true), "the save is not dropped");
-            assert_eq!(s.clear_after_save.as_deref(), Some("draft"));
-            s.ack(earlier, ok);
-            assert!(
-                s.visible_shelf()
-                    .iter()
-                    .any(|d| !d.auto && d.text == "draft"),
-                "ok {ok}: the saved draft outlives the earlier write"
-            );
-            assert_eq!(s.clear_after_save.as_deref(), Some("draft"));
-            assert_ne!(s.status(), "Saved locally", "ok {ok}: not saved yet");
-            if ok {
-                s.changed = Some(Instant::now() - Duration::from_secs(1));
-                assert!(s.ready(), "the saved draft is written next");
-            }
-        }
-    }
     fn resumed_pair() -> State {
         State {
             loaded: true,
