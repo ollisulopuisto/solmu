@@ -610,3 +610,306 @@ fn resolve_quotes(api: &Api, chat: &ChatId, refs: Vec<(String, String)>, emit: &
         });
     }
 }
+
+/// A search jump that stops at the page limit continues on the next try,
+/// from where it stopped, only while the app still holds every page down to
+/// that stop. Otherwise it starts again from the newest page.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// The page that holds each chat's search result: past one jump's
+    /// page limit, inside two.
+    const TARGET_PAGE: usize = 600;
+
+    type Request = (String, Option<String>);
+
+    /// A stand-in history: page `n` of a chat holds one message, `<chat>-m<n>`
+    /// (`<chat>-target` on [`TARGET_PAGE`]), a minute older than page
+    /// `n - 1`. The newest page answers without a cursor; `c<n>` asks for the
+    /// page before page `n`.
+    struct History {
+        url: String,
+        /// Each request's chat and cursor, in order.
+        requests: Arc<Mutex<Vec<Request>>>,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl History {
+        fn start() -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let stop = Arc::new(AtomicBool::new(false));
+            let (log, done) = (requests.clone(), stop.clone());
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    if done.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let Ok(mut stream) = stream else { continue };
+                    let mut request = [0u8; 4096];
+                    let n = stream.read(&mut request).unwrap_or(0);
+                    let head = String::from_utf8_lossy(&request[..n]).to_string();
+                    let path = head.split_whitespace().nth(1).unwrap_or("").to_owned();
+                    let chat = path
+                        .strip_prefix("/v1/chats/")
+                        .and_then(|rest| rest.split('/').next())
+                        .unwrap_or("")
+                        .to_owned();
+                    let cursor = path
+                        .split(['?', '&'])
+                        .find_map(|part| part.strip_prefix("cursor=").map(str::to_owned));
+                    log.lock().unwrap().push((chat.clone(), cursor.clone()));
+                    let page = cursor
+                        .as_deref()
+                        .and_then(|c| c.strip_prefix('c'))
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .map_or(0, |n| n + 1);
+                    let id = if page == TARGET_PAGE {
+                        format!("{chat}-target")
+                    } else {
+                        format!("{chat}-m{page}")
+                    };
+                    let at = jiff::Timestamp::from_second(1_780_000_000 - 60 * page as i64)
+                        .unwrap()
+                        .to_string();
+                    let body = serde_json::json!({
+                        "items": [{"id": id, "chatID": chat, "senderID": "@bob:beeper.local", "senderName": "Bob", "timestamp": at, "text": "fixture", "type": "TEXT", "isSender": false}],
+                        "hasMore": true,
+                        "oldestCursor": format!("c{page}"),
+                        "newestCursor": "newest",
+                    })
+                    .to_string();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            });
+            Self {
+                url,
+                requests,
+                stop,
+            }
+        }
+    }
+
+    impl Drop for History {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            let _ = std::net::TcpStream::connect(self.url.trim_start_matches("http://"));
+        }
+    }
+
+    /// One account's history threads, driven one job at a time.
+    struct Session<'a> {
+        history: &'a History,
+        inner: Inner,
+        api: Api,
+        events: Mutex<Vec<Event>>,
+    }
+
+    /// What one search jump asked for and what it reached.
+    struct Attempt {
+        /// The older-history cursors it paged from, in order.
+        cursors: Vec<String>,
+        reached: bool,
+        /// The oldest message it delivered: the app's oldest loaded one.
+        oldest: String,
+        error: Option<String>,
+    }
+
+    impl<'a> Session<'a> {
+        /// A new connection to `history`, as after signing in again.
+        fn connect(history: &'a History) -> Self {
+            Self {
+                history,
+                inner: Inner {
+                    state: Mutex::new(State::default()),
+                    ready: Condvar::new(),
+                },
+                api: Api::new(&BeeperConfig {
+                    base_url: history.url.clone(),
+                    token: "fixture".into(),
+                })
+                .unwrap(),
+                events: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn send(&self, command: Command) {
+            let _ = self.inner.route(command);
+            loop {
+                let next = self.inner.lock().next();
+                let Some((id, job)) = next else { break };
+                run(&self.inner, &self.api, job, &|event| {
+                    self.events.lock().unwrap().push(event);
+                });
+                self.inner.release(id);
+            }
+        }
+
+        /// Opening the chat: the app asks for its newest page again.
+        fn open(&self, chat: &str) {
+            self.send(Command::LoadChat {
+                chat: chat.into(),
+                before: None,
+            });
+        }
+
+        /// A search jump to `target`, sent while the app's oldest loaded
+        /// message is `oldest`.
+        fn jump(&self, chat: &str, target: &str, oldest: &str) -> Attempt {
+            let request_mark = self.history.requests.lock().unwrap().len();
+            let event_mark = self.events.lock().unwrap().len();
+            self.send(Command::LoadUntil {
+                chat: chat.into(),
+                id: target.into(),
+                before: (0, oldest.into()),
+            });
+            let cursors = self.history.requests.lock().unwrap()[request_mark..]
+                .iter()
+                .filter(|(c, _)| c == chat)
+                .filter_map(|(_, cursor)| cursor.clone())
+                .collect();
+            let events = self.events.lock().unwrap();
+            let delivered: Vec<&Message> = events[event_mark..]
+                .iter()
+                .filter_map(|event| match event {
+                    Event::Messages {
+                        chat: c, messages, ..
+                    } if c == chat => Some(messages),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            let error = events[event_mark..]
+                .iter()
+                .rev()
+                .find_map(|event| match event {
+                    Event::BeeperHistoryState { chat: c, error } if c == chat => {
+                        Some(error.clone())
+                    }
+                    _ => None,
+                });
+            Attempt {
+                cursors,
+                reached: delivered.iter().any(|m| m.id == target),
+                oldest: delivered
+                    .iter()
+                    .min_by_key(|m| m.timestamp)
+                    .map(|m| m.id.clone())
+                    .unwrap_or_default(),
+                error: error.flatten(),
+            }
+        }
+
+        /// Opens `chat` and jumps to its result, which the page limit stops.
+        fn capped_jump(&self, chat: &str) -> Attempt {
+            self.open(chat);
+            let attempt = self.jump(chat, &format!("{chat}-target"), &format!("{chat}-m0"));
+            assert!(!attempt.reached);
+            assert_eq!(attempt.cursors.len(), SEARCH_JUMP_MAX_PAGES);
+            assert_eq!(attempt.cursors.first().map(String::as_str), Some("c0"));
+            assert!(
+                attempt
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("safety limit")),
+                "{:?}",
+                attempt.error
+            );
+            assert_eq!(attempt.oldest, format!("{chat}-m{SEARCH_JUMP_MAX_PAGES}"));
+            attempt
+        }
+    }
+
+    /// The app's second open of the result: the newest page first, then the
+    /// jump from the oldest message the app still holds.
+    fn reopen(session: &Session, chat: &str, oldest: &str) -> Attempt {
+        session.open(chat);
+        session.jump(chat, &format!("{chat}-target"), oldest)
+    }
+
+    fn assert_resumed(first: &Attempt, second: &Attempt) {
+        assert_eq!(
+            second.cursors.first().map(String::as_str),
+            Some(format!("c{SEARCH_JUMP_MAX_PAGES}").as_str()),
+            "the second jump starts where the first stopped"
+        );
+        assert!(
+            second.cursors.iter().all(|c| !first.cursors.contains(c)),
+            "no page is fetched twice"
+        );
+        assert!(second.reached, "{:?}", second.error);
+        assert_eq!(second.error, None);
+    }
+
+    #[test]
+    fn opening_a_capped_result_again_continues_where_the_jump_stopped() {
+        let history = History::start();
+        let session = Session::connect(&history);
+        let first = session.capped_jump("a");
+        let second = reopen(&session, "a", &first.oldest);
+        assert_resumed(&first, &second);
+    }
+
+    #[test]
+    fn a_trimmed_transcript_starts_the_jump_again_from_the_newest_page() {
+        let history = History::start();
+        let session = Session::connect(&history);
+        session.capped_jump("a");
+        // Leaving the chat kept only its newest 200 messages.
+        let restart = reopen(&session, "a", "a-m199");
+        assert_eq!(
+            restart.cursors.first().map(String::as_str),
+            Some("c0"),
+            "the pages the app let go of are fetched again, none skipped"
+        );
+        assert!(!restart.reached);
+        assert_eq!(restart.oldest, format!("a-m{SEARCH_JUMP_MAX_PAGES}"));
+        // That walk stopped at the limit too: the next open continues it.
+        let resumed = reopen(&session, "a", &restart.oldest);
+        assert_resumed(&restart, &resumed);
+    }
+
+    #[test]
+    fn another_chats_jump_neither_takes_nor_drops_a_capped_jump() {
+        let history = History::start();
+        let session = Session::connect(&history);
+        let first = session.capped_jump("a");
+        session.open("b");
+        let other = session.jump("b", "b-m3", "b-m0");
+        assert!(other.reached);
+        assert_eq!(
+            other.cursors,
+            ["c0", "c1", "c2"],
+            "the other chat pages from its own newest page"
+        );
+        let second = reopen(&session, "a", &first.oldest);
+        assert_resumed(&first, &second);
+    }
+
+    #[test]
+    fn a_new_connection_starts_a_capped_jump_again() {
+        let history = History::start();
+        let before = Session::connect(&history);
+        let first = before.capped_jump("a");
+        drop(before);
+        let after = Session::connect(&history);
+        let restart = reopen(&after, "a", &first.oldest);
+        assert_eq!(
+            restart.cursors.first().map(String::as_str),
+            Some("c0"),
+            "no cursor carries over from the earlier connection"
+        );
+        assert!(!restart.reached);
+        let resumed = reopen(&after, "a", &restart.oldest);
+        assert_resumed(&restart, &resumed);
+    }
+}
