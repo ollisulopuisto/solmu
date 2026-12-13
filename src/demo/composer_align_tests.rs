@@ -234,24 +234,7 @@ fn every_composer_control_lies_inside_the_composer_and_the_window() {
                 "the composer {pill:?} is cut off by the window {window:?}"
             ));
         }
-        // The row's clickable controls: as tall as the row, beside the
-        // composer's start, the chat list's controls left out.
-        let controls: Vec<egui::Rect> = ctx.viewport(|viewport| {
-            viewport
-                .prev_pass
-                .widgets
-                .layers()
-                .flat_map(|(_, widgets)| widgets.iter())
-                .filter(|widget| {
-                    widget.sense.senses_click()
-                        && widget.rect.is_positive()
-                        && widget.rect.center().x > pill.left()
-                        && widget.rect.width() < row.width() / 2.0
-                        && (row.top()..=row.bottom()).contains(&widget.rect.center().y)
-                })
-                .map(|widget| widget.rect)
-                .collect()
-        });
+        let controls = composer_controls(ctx, pill, row);
         if controls.len() < 4 {
             problems.push(format!(
                 "only {} of the row's controls were found: {controls:?}",
@@ -267,4 +250,131 @@ fn every_composer_control_lies_inside_the_composer_and_the_window() {
             }
         }
     });
+}
+
+/// The composer row's clickable controls: as tall as the row, beside the
+/// composer's start, the chat list's controls left out.
+fn composer_controls(ctx: &egui::Context, pill: egui::Rect, row: egui::Rect) -> Vec<egui::Rect> {
+    ctx.viewport(|viewport| {
+        viewport
+            .prev_pass
+            .widgets
+            .layers()
+            .flat_map(|(_, widgets)| widgets.iter())
+            .filter(|widget| {
+                widget.sense.senses_click()
+                    && widget.rect.is_positive()
+                    && widget.rect.center().x > pill.left()
+                    && widget.rect.width() < row.width() / 2.0
+                    && (row.top()..=row.bottom()).contains(&widget.rect.center().y)
+            })
+            .map(|widget| widget.rect)
+            .collect()
+    })
+}
+
+/// A group chat about 1000 by 700 points beside the chat list at its
+/// default width, the empty composer showing a new user's keys hint (in
+/// English and in longer translations), and a large picture of ours as the
+/// newest message: the composer ends on the column's outer edge, the
+/// picture's time and ticks and every composer control lie inside the
+/// window, as in every other layout.
+#[test]
+fn a_group_chat_ending_in_our_picture_keeps_the_composer_in_the_column() {
+    use crate::i18n::Locale;
+    let chat = SAMPLES[1].id;
+    let id = "align-group-picture";
+    let size = egui::vec2(1000.0, 700.0);
+    let mut problems = Vec::new();
+    for locale in [
+        Locale::English,
+        Locale::German,
+        Locale::Russian,
+        Locale::French,
+    ] {
+        let mut app = app();
+        apply_flags(&mut app, Some("photos"));
+        app.locale = locale;
+        app.settings.composer_hint_done = false;
+        app.open_chat = Some(chat.into());
+        let path = stock::save_photo(&app.dirs.media_cache_dir(), stock::DUSK);
+        let mut media = media(
+            "image/jpeg",
+            stock::DUSK.bytes.len() as u64,
+            Some(stock::DUSK.width),
+            Some(stock::DUSK.height),
+        );
+        media.path = Some(path);
+        let rows = &mut app.conversations.get_mut(chat).unwrap().messages;
+        let newest = rows
+            .iter()
+            .map(|row| row.timestamp)
+            .max()
+            .unwrap_or_else(crate::util::now);
+        let mut row = message(
+            chat,
+            id,
+            true,
+            newest + 1,
+            Content::Image {
+                motion: None,
+                caption: None,
+                media,
+            },
+        );
+        row.status = Delivery::Read;
+        rows.push(row);
+        app.scroll_to_bottom = true;
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        settle(&mut app, &ctx, size);
+        let window = ctx.content_rect();
+        let pill = rect(&ctx, composer_pill_id()).expect("the composer was drawn");
+        let tools = rect(&ctx, composer_tools_id()).expect("the composer's controls were drawn");
+        let bubble = bubble_id(chat, id);
+        let body = rect(&ctx, bubble.with("rect")).expect("the picture was drawn");
+        let painted = rect(&ctx, bubble.with("painted-rect")).expect("the picture was painted");
+        let tail = ctx
+            .data(|data| data.get_temp::<Option<Side>>(bubble.with("tail")))
+            .flatten();
+        let edge = if tail == Some(Side::Right) {
+            painted.right()
+        } else {
+            body.right() + TAIL_WIDTH
+        };
+        let mut found = Vec::new();
+        if (edge - pill.right()).abs() > SLACK {
+            found.push(format!(
+                "the picture's outer edge {edge} is not the composer's {}",
+                pill.right()
+            ));
+        }
+        let viewport = ctx
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::new("message-actions-viewport")))
+            .expect("the transcript was drawn");
+        match rect(&ctx, footer_id(chat, id)) {
+            Some(footer) if inside(viewport, footer) && inside(window, footer) => {}
+            footer => found.push(format!(
+                "the picture's footer {footer:?} is cut off by {viewport:?} or {window:?}"
+            )),
+        }
+        if !inside(window, pill) {
+            found.push(format!("the composer {pill:?} is cut off by the window"));
+        }
+        let controls = composer_controls(&ctx, pill, tools);
+        if controls.len() < 4 {
+            found.push(format!("only {} controls were found", controls.len()));
+        }
+        for control in controls {
+            if !(inside(pill, control) && inside(window, control)) {
+                found.push(format!("the control {control:?} is cut off by {pill:?}"));
+            }
+        }
+        problems.extend(
+            found
+                .into_iter()
+                .map(|problem| format!("{locale:?}: {problem}")),
+        );
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }

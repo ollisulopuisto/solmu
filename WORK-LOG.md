@@ -25,6 +25,18 @@ default or widest list), red in 0bc4f01 and 5f25a4b on both test legs.
 Updated `the_composer_keeps_one_margin_from_the_window_on_three_sides`
 (16 -> the transcript margin). Not verified: the owner's exact macOS window
 and list width; the linked timeline's composer alignment (unchanged).
+Follow-up: the owner's window was about 1000 pt with the list at its
+default width (the chat not squeezed), a group chat ending in our large
+picture, the old hover tooltip showing; cause (2) does not explain it.
+Added `a_group_chat_ending_in_our_picture_keeps_the_composer_in_the_column`
+(1000x700, default list, the in-field keys hint in English, German,
+Russian and French): it passes on this branch. Not reproduced headless in
+either the current code or a pre-#739 build (tooltip shown and wrapping,
+macOS preview style, 2x scale, a long group name and 60 members, captioned,
+portrait and dimensionless pictures, a window shrunk from 1400-2400 pt to
+1000): the composer, the picture's footer and every control stayed inside.
+Open: the real system font (tests use Inter), the real chat's state, and
+the owner's measurements leave 68 pt of the window unaccounted for.
 
 ## 2026-12-13: Focus ring 2 pt, 2 pt outside the control (Selkeä S-24, PR #737)
 
