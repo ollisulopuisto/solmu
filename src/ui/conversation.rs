@@ -730,14 +730,15 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                 ui.vertical(|ui| {
                                     let width = ui.available_width().max(30.0);
                                     ui.set_max_width(width);
-                                    // On glass the lines centre on the avatar: the
-                                    // column starts at the row's top otherwise.
-                                    if palette.vibrant() {
-                                        let column =
-                                            if !two_lines { 40.0 } else { NAME_GLASS_LINES };
-                                        let top = avatar.center().y - column / 2.0;
-                                        ui.add_space((top - ui.cursor().top()).max(0.0));
-                                    }
+                                    // The lines centre on the avatar, not on the
+                                    // row's top: on glass they sit a little closer.
+                                    let column = if two_lines && palette.vibrant() {
+                                        NAME_GLASS_LINES
+                                    } else {
+                                        40.0
+                                    };
+                                    let top = avatar.center().y - column / 2.0;
+                                    ui.add_space((top - ui.cursor().top()).max(0.0));
                                     if !two_lines {
                                         // Center the name on the avatar.
                                         ui.allocate_ui_with_layout(
@@ -1035,23 +1036,30 @@ pub(crate) fn status_line(
         chip: Rect::NOTHING,
         hidden: hidden && !status.is_empty(),
     };
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = CHIP_GAP;
-        if !hidden {
-            line.status = ui
-                .scope(|ui| {
-                    ui.set_max_width(room.max(1.0));
-                    widgets::rich_text(ui, status, font.clone(), color)
-                })
-                .inner
-                .rect;
-        }
-        if chip.is_some() {
-            line.chip = ui
-                .allocate_exact_size(vec2(chip_width, line_height), Sense::hover())
-                .0;
-        }
-    });
+    // Exactly one text line tall, so the status sits where a lone label
+    // would, with or without the chip: a plain row would be the taller
+    // interact height, with the line centred in it.
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), line_height),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = CHIP_GAP;
+            if !hidden {
+                line.status = ui
+                    .scope(|ui| {
+                        ui.set_max_width(room.max(1.0));
+                        widgets::rich_text(ui, status, font.clone(), color)
+                    })
+                    .inner
+                    .rect;
+            }
+            if chip.is_some() {
+                line.chip = ui
+                    .allocate_exact_size(vec2(chip_width, line_height), Sense::hover())
+                    .0;
+            }
+        },
+    );
     line
 }
 

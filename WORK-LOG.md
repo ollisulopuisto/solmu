@@ -51,6 +51,17 @@ across linked chats cannot occur: linked chats are Beeper accounts inside
 one Solmu account, which holds the receipts and typing settings. Tests:
 merged header with the chip, and without it while either is on.
 
+Round 5 (owner: "align the line vertically better"; red 40851f7):
+`status_line` laid the second line out in a `ui.horizontal`, which is at
+least `interact_size.y` (28 pt) tall with the text centred in it, so the
+status or chip rose 6.5 pt in the chat header and the merged header grew
+by 5.5 pt. It is now exactly one text line tall. Main's plain (not glass)
+header also sat 2 pt above the avatar's centre, for a lone name too: its
+column started at the row's top. Both now centre on the avatar. Tests:
+name + second line centred within 1 pt of the avatar and buttons, second
+line at the same height with status, chip or both (dark and Messages, 1180
+and 400 pt), a lone name centred, the linked header's lines unmoved.
+
 Not verified: a long translation of "Incognito" itself
 is not elided; macOS native and drawn title bars by eye; screen reader
 output. Local test runs used a private target dir (shared-target
