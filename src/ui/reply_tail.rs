@@ -114,16 +114,20 @@ fn paint_chain(painter: &Painter, centre: egui::Pos2, ink: Color32) {
 const TOOLTIP_GAP: f32 = 4.0;
 
 /// Where the chain icon's tooltip of `size` goes: next to the icon on the
-/// side away from the reply, inside `viewport` and clear of every bubble
-/// in `bubbles` (the reply's own included) and of the icon itself. egui
-/// would put it below and right of the pointer, which is over the reply.
+/// side away from the reply's text, inside `viewport` and clear of every
+/// bubble in `bubbles` (the reply's own included) and of the icon itself.
+/// egui would put it below and right of the pointer, over the reply.
 ///
 /// Tried in order: in the slot above the reply, reaching over it (left of
 /// an own reply's icon, right of an incoming one's), then the other way,
-/// then above the icon. Each is pushed back inside the viewport. When none
-/// is clear, the one that covers the least bubble wins.
+/// then above the icon; for a reply at the top of the conversation, where
+/// that slot is out of view, beside the reply on its open side (left of an
+/// own bubble, right of an incoming one), then under it. Each is pushed
+/// back inside the viewport. When none is clear, the one that covers the
+/// least bubble wins.
 pub fn tooltip_rect(
     chain: Rect,
+    body: Rect,
     own: bool,
     size: egui::Vec2,
     viewport: Rect,
@@ -131,7 +135,7 @@ pub fn tooltip_rect(
 ) -> Rect {
     let gap = TOOLTIP_GAP;
     // Horizontal spans: ending at the icon's inner side, starting at its
-    // outer side, and lined up with the icon over it.
+    // outer side, and lined up with the icon over or under it.
     let left_of = chain.left() - gap - size.x;
     let right_of = chain.right() + gap;
     let (first, second) = if own {
@@ -139,15 +143,16 @@ pub fn tooltip_rect(
     } else {
         (right_of, left_of)
     };
-    let over_inner = if own {
-        chain.right() - size.x
+    let (over_inner, over_outer) = if own {
+        (chain.right() - size.x, chain.left())
     } else {
-        chain.left()
+        (chain.left(), chain.right() - size.x)
     };
-    let over_outer = if own {
-        chain.left()
+    // Beside the reply, in the open space next to it.
+    let open_side = if own {
+        body.left() - gap - size.x
     } else {
-        chain.right() - size.x
+        body.right() + gap
     };
     // Vertical spans beside the icon: level with its bottom (the reply's top
     // edge lies just below), then with its middle; above it: over its top.
@@ -161,6 +166,12 @@ pub fn tooltip_rect(
     }
     for x in [over_inner, over_outer] {
         candidates.push(pos2(x, above));
+    }
+    for y in [body.top(), chain.top()] {
+        candidates.push(pos2(open_side, y));
+    }
+    for x in [over_inner, over_outer] {
+        candidates.push(pos2(x, body.bottom() + gap));
     }
     let inside = viewport.shrink(gap);
     let fit = |at: egui::Pos2| {

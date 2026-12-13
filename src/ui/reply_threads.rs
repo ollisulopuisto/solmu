@@ -35,6 +35,23 @@ struct Frame {
     stubs: Vec<DeferredStub>,
     /// Replies whose quoted original is not among the loaded messages.
     originals: HashMap<Key, Original>,
+    /// A chain icon's tooltip, placed by `finish` once every row is laid
+    /// out.
+    chain_tip: Option<ChainTip>,
+}
+
+/// A chain icon's tooltip waiting for its place.
+#[derive(Clone, Debug)]
+pub struct ChainTip {
+    pub widget: egui::Id,
+    pub layer: egui::LayerId,
+    pub chain: egui::Rect,
+    pub body: egui::Rect,
+    pub own: bool,
+    pub viewport: egui::Rect,
+    pub label: String,
+    pub hint: Option<String>,
+    pub dim: egui::Color32,
 }
 /// Where a reply's original stands when it has no loaded parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +91,7 @@ impl Default for Frame {
             included: HashSet::new(),
             stubs: Vec::new(),
             originals: HashMap::new(),
+            chain_tip: None,
         }
     }
 }
@@ -812,6 +830,18 @@ pub fn row(
         }
     }
 }
+/// Keeps a chain icon's tooltip for `finish` to place once every row is
+/// laid out. Hands it back when no conversation frame will run `finish`.
+pub fn defer_chain_tip(ctx: &egui::Context, tip: ChainTip) -> Option<ChainTip> {
+    match frame(ctx) {
+        Some(shared) if !active(ctx) => {
+            shared.lock().unwrap_or_else(|e| e.into_inner()).chain_tip = Some(tip);
+            None
+        }
+        _ => Some(tip),
+    }
+}
+
 /// The bubbles laid out so far in this pass, for keeping a popup off them.
 pub fn bubble_rects(ctx: &egui::Context) -> Vec<egui::Rect> {
     frame(ctx).map_or_else(Vec::new, |shared| {
@@ -906,6 +936,15 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
     let Some(shared) = frame(ui.ctx()) else {
         return;
     };
+    let tip = {
+        let mut f = shared.lock().unwrap_or_else(|e| e.into_inner());
+        f.chain_tip
+            .take()
+            .map(|tip| (tip, f.rects.values().copied().collect::<Vec<_>>()))
+    };
+    if let Some((tip, rects)) = tip {
+        super::conversation::show_chain_tooltip(ui, tip, rects);
+    }
     let f = shared.lock().unwrap_or_else(|e| e.into_inner());
     // A reply's hover draws its own line up to its parent. A source's hover
     // (on its stub, or on a message that only has replies) draws a line to

@@ -27594,7 +27594,6 @@ mod tests {
             checked += 1;
             let chain = t.chain();
             let reply = t.reply.clone();
-            let body = rect_of(&t.ctx, &t.chat, &reply, "rect").unwrap();
             let before = read_chain_tooltip(
                 &mut t.app,
                 &t.ctx,
@@ -27608,18 +27607,20 @@ mod tests {
             conversation.loading_older = false;
             conversation.complete = true;
             let first = read_chain_tooltip(&mut t.app, &t.ctx, CHAIN_WINDOW, &reply, None, 1);
-            assert_eq!(
-                rect_of(&t.ctx, &t.chat, &reply, "rect"),
-                Some(body),
-                "the reply stays where it was"
-            );
+            let first_chain = t.chain();
             let settled = read_chain_tooltip(&mut t.app, &t.ctx, CHAIN_WINDOW, &reply, None, 8);
             assert_eq!(settled.texts(), ["Original message not available"]);
+            // The list can still move a little once the transcript is
+            // complete, so each frame is read against its own chain icon.
+            let settled_chain = t.chain();
             let (first, settled) = (first.tooltip.unwrap(), settled.tooltip.unwrap());
+            let (at_first, at_settled) =
+                (first.min - first_chain.min, settled.min - settled_chain.min);
             assert!(
-                (first.min - settled.min).length() < 0.5,
-                "the first frame {first:?} sits where the tooltip settles {settled:?} \
-                 ({} reply {reply})",
+                (at_first - at_settled).length() < 0.5
+                    && (first.size() - settled.size()).length() < 0.5,
+                "the first frame {first:?} (beside {first_chain:?}) sits where the tooltip \
+                 settles {settled:?} (beside {settled_chain:?}) ({} reply {reply})",
                 if own { "own" } else { "incoming" }
             );
         }

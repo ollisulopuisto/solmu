@@ -17,17 +17,34 @@ colour, gettext "Ctrl+click jumps to the original message" through
 `keys::label` (macOS "⌘ click jumps to the original message"). The sender
 name is gone (the reply line shows who is quoted). "Load original message"
 and "Original message not available" are unchanged and use the same
-placement. The icon's accessible name is now the first line only. Tests
+placement. (Round 1 below restores the full accessible name.) Tests
 first (ef8f6eb, red on Ubuntu on their own assertions):
 `demo::tests::the_chain_icon_tooltip_covers_no_bubble` (own and incoming,
 dark and light) and `the_chain_icon_tooltip_names_the_action_then_the_jump`;
-`ScrollRoute::placed` is a test-only accessor. The two Unloaded tests now
-expect the label "Open thread". Not changed, same egui default placement and
+`ScrollRoute::placed` is a test-only accessor. Not changed, same egui default placement and
 possibly the same problem: the source stub's tooltip at the line's other
 end ("Open thread · known loaded replies only"), the hover action pill's
-buttons and the reaction chips' name tooltips. Not verified: macOS, rows
-below the reply (not laid out yet when the tooltip is placed; the places
-tried are all above the reply's top edge).
+buttons and the reaction chips' name tooltips. Not verified: macOS.
+
+Review round 1 (Muse, comment 7676229149). The tooltip is now placed by
+`reply_threads::finish`, after every row is laid out (`defer_chain_tip`;
+placed at once where no conversation frame runs `finish`), so rows below
+the reply count. New places after the slot and above the icon: beside the
+reply on its open side, then under it, for a reply at the top of the
+conversation. The size is measured from the lines every time, and the
+labels are laid out unwrapped at that width (an open tooltip's area kept
+its previous text's width and wrapped "Original message not available"
+into two lines). The accessible name is back to the gettext "Open thread
+replying to {sender} (Cmd/Ctrl-click to jump to the original message)";
+the visible tooltip stays two lines without the sender, and the
+unloaded-original test expects that name again. Tests first (1399477, merged
+with main as da89827): reply at the very top of the conversation (window
+1180x480, scrolled there by the wheel), narrow window (560x900),
+Load/Unavailable tooltips, first frame after a text change placed as it
+settles, accessible name. The text-change test compares each frame's
+tooltip against its own chain icon in the fix commit: the list moves 12 pt
+a frame after the transcript completes, which the red commit's absolute
+comparison also caught.
 
 ## 2026-12-13: Focus ring 2 pt, 2 pt outside the control (Selkeä S-24, PR #737)
 
