@@ -17,7 +17,7 @@ pub const PASSWORD_ID: &str = "app-lock-password";
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     keys(app, ui.ctx());
     let tagline = gettext(app.locale, "Solmu is locked");
-    super::login::card(app, ui, "lock", &tagline, |app, ui| {
+    super::login::card(app, ui, "lock", Some(&tagline), |app, ui| {
         match app.app_lock.forgetting {
             Forgetting::No => password(app, ui),
             Forgetting::Confirming => confirm_unlink(app, ui),

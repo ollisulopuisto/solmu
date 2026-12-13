@@ -85,6 +85,10 @@ rules apply to UI strings, layouts, demo content and review sketches alike.
 - No marketing voice: no "seamless", "powerful", "supercharge" or slogans.
   A hint does not repeat its button's label. A disabled control does not
   carry instructions in its label.
+- A first-use hint for an editable element (text field, composer) is dim
+  text inside the element, shown once and gone after the action is done
+  once; never a hover tooltip or popover. The keyboard help keeps it
+  findable. (owner, 2026-12-13)
 - Status marks are for exceptions and work in flight (failed, offline,
   sending, syncing with a count). Never show a badge for an always-true
   state such as "connected", "ready" or "synced". Animate only work that is

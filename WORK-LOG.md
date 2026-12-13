@@ -1,3 +1,72 @@
+## 2026-12-13: Composer keys hint is first-use text inside the field (PR #739)
+
+Branch `claude/composer-hint-first-use`. Owner: the hover tooltip over the
+whole message box ("Enter sends · Shift+Enter for a new line · *bold*
+_italic_ ~strike~ · Ctrl+V pastes a picture" and variants) was distracting.
+Removed it. Until the first message sent from Solmu is confirmed
+(`Event::BeeperSendConfirmed`), the empty message box shows the keys as dim
+text after its placeholder, on the placeholder's row: "Enter sends ·
+Shift+Enter for a new line · *bold* _italic_ ~strike~". When that does
+not fit (760 pt windows, down to the 400 pt minimum), the short form
+"Enter sends · Shift+Enter for a new line" replaces the placeholder
+instead (owner's decision), so a new user always sees a hint
+(`ui::conversation::composer_keys_hint`; Ctrl+Enter variants when Enter
+does not send). It goes as soon as the field has text. New persisted
+setting `composer_hint_done` (default off; old files load as off). The four
+old tooltip strings are gone; four new gettext strings. Keyboard help gains
+"*bold* _italic_ ~strike~" / "Format text" after the Enter row. AGENTS.md
+UI rules gain the owner's first-use hint rule. Tests first (acdd09a, red on
+both test legs): `demo::tests` new user sees the keys inside the field,
+gone with text, gone after the first send, no tooltip on hover in any
+state, composer height unchanged; settings round trip; app send confirmation
+sets the flag; keys help row. Second tests-first commit (2fd804e) for the
+narrow case: short form in the placeholder's place at 760 and 400 pt, one
+row, same height; "Type a message" back after the first send. Not
+verified: languages other than English (strings not yet in the catalogs),
+where a longer translation of the short form could wrap at 400 pt. No merge without owner yes.
+
+## 2026-12-13: Sign-in, connection and delete-limit copy in plain words (PR #738)
+
+Branch `claude/selkea-user-copy`, Selkeä S-49, S-34 and S-22. Sign-in
+screen (`ui/login.rs`): the "One client for your Beeper accounts." slogan
+is gone (`login::card` takes an optional line; the lock screen keeps
+its own), the button reads "Sign in with Beeper", signed out reads
+"You’re signed out of Beeper." without the spinner and "Reconnecting"
+(nothing reconnects a signed-out account), offline and failed say what
+happens and what to do, the endpoint/token lines are gone.
+`LinkStatus::connection_copy` now takes the locale and goes through
+gettext ("Connecting to Beeper…", "Loading your chats…", "Offline.
+Messages can’t be sent until Solmu reconnects.", "Can’t connect to your
+Beeper account."); the technical reason or failure moved to a hover
+tooltip (`LinkStatus::detail`, `login::with_detail`) on the sign-in card
+and the banner (`ui/mod.rs`, no more `format!`). Offline sends are
+refused and kept in the composer (`Refusal::Offline`), so the copy does
+not promise they send later. Delete for everyone (`ui/dialogs.rs`):
+`delete_window_line` states the limit in the largest whole unit (days,
+hours, minutes, seconds, rounded down) with ngettext; a non-positive
+limit shows nothing. `batch_actions::refusal_text` shows the delete
+refusals without "bridge" (the model's reason keys are unchanged).
+Tests first (2bc4afa, scene map c1c900c): `demo::user_copy_tests`
+(9 tests: login signed out/connecting/offline/failed, offline banner
+and its tooltip, failed banner, delete limit units, too-old message;
+jargon check by whole word); `backend::tests` updated. Not changed,
+listed in the PR: the sign-in dialog (`beeper_signin.rs`), backend
+failure texts, About, merged-chat and message-info strings. Lead review: the state line now
+sits above the Sign in with Beeper button, and signed out draws no
+icon (tests first in 49b16eb; `theme::icon` records its icons in test
+builds). Review round (comment 7671074195), tests first in 9d20b79: a
+known cause shows as a visible line (`LinkStatus::cause`,
+`ConnectionCause::copy`: not signed in, sign-in rejected, can't reach
+Beeper, address setting), an unknown one guesses nothing; the raw
+detail opens from a focusable Details control (`login::details`, also
+in the banner and the delete/archive reviews for unworded refusals)
+instead of a hover tooltip; the delete limit is exact up to two units
+and 0 or below reads "This chat doesn't allow deleting for everyone."
+(the backend refuses every such delete); unworded refusals and the
+WhatsApp failure show generic copy; offline reads "Your chats will load
+when Solmu reconnects." on the sign-in card and points at Retry on the
+WhatsApp banner. No merge without owner yes.
+
 ## 2026-12-13: Destructive buttons neutral at rest, danger on hover (PR #735)
 
 Selkeä S-17 with S-52, branch `claude/selkea-danger-button`.
