@@ -112,6 +112,8 @@ mod focus_trace;
 #[cfg(test)]
 mod frame_perf;
 #[cfg(test)]
+mod incognito_chip_tests;
+#[cfg(test)]
 mod proofread_tests;
 
 use std::collections::HashMap;
