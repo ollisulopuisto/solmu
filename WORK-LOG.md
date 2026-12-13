@@ -1,3 +1,27 @@
+## 2026-12-13: Incognito chip in the chat list header (Selkeä S-21, PR #736)
+
+Branch `claude/selkea-incognito-chip`. Incognito (Beeper view setting,
+`settings.beeper.incognito`) kept chats unread and hid typing with nothing
+on screen saying so. `ui::chats::search_field` now draws a status pill
+"Incognito" after the list's search field while it is on (both the main
+list header and the Starred/Saved/Archived/Locked header, which share the
+field): `medium(12)` label in `palette.warning`, a 16% warning fill (28% on
+hover or focus), radius half its height like `widgets::chip`. Tooltip:
+"Opening a chat leaves it unread, and others don't see you typing. Click
+to turn off." Accessible name "Turn off Incognito" (button). New
+`Stop::Incognito` after `Stop::Search`, so Tab goes from the field to the
+chip; a click or Enter sets `incognito = false` and pushes
+`Action::SettingsChanged`, as the settings toggle does. Nothing is drawn
+while Incognito is off. Demo flag `incognito`; DEMO.md and CHANGELOG
+updated. Tests first (31ab45e, scene map aa11cce):
+`demo::incognito_chip_tests` (6: off draws nothing; on shows a button
+beside the search inside the list, clear of the list modes; tooltip;
+click turns off and removes; Tab from search then Enter; 400 pt window
+keeps the chip whole and clear). Not verified: macOS native header and
+the drawn Windows/Linux title bar by eye (tests cover the default
+chrome), screen reader output on a real platform. No merge without owner
+yes.
+
 ## 2026-12-12: Accent-insensitive search ported from ZapFast
 
 Branch `muse/solmu-accent-search`, owner-approved. Upstream crmne/zapfast

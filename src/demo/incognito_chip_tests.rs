@@ -249,6 +249,10 @@ fn incognito_on_shows_a_chip_beside_the_list_search() {
 #[test]
 fn hovering_the_chip_says_what_incognito_means() {
     let mut bench = Bench::new(1180.0, true);
+    bench.ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
     let chip = bench.settled().chip().expect("the chip").rect;
     bench.frame(vec![egui::Event::PointerMoved(chip.center())]);
     let mut shown = false;

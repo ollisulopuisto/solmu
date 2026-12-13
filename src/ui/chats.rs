@@ -565,9 +565,72 @@ fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
     facet_row(app, ui);
 }
 
+/// The list's search field, with the Incognito chip after it while
+/// Incognito is on.
 fn search_field(app: &mut App, ui: &mut egui::Ui) {
+    if !app.settings.beeper.incognito {
+        search_input(app, ui, ui.available_width());
+        return;
+    }
+    ui.horizontal(|ui| {
+        let label = crate::i18n::gettext(app.locale, "Incognito");
+        let galley = ui.painter().layout_no_wrap(
+            label.clone().into_owned(),
+            theme::medium(12.0),
+            app.palette.warning,
+        );
+        let chip = galley.size() + INCOGNITO_PAD * 2.0;
+        let width = ui.available_width() - chip.x - ui.spacing().item_spacing.x;
+        search_input(app, ui, width.max(0.0));
+        incognito_chip(app, ui, galley, chip);
+    });
+}
+
+/// Room around the Incognito chip's label.
+const INCOGNITO_PAD: Vec2 = vec2(10.0, 5.0);
+
+/// A mode that stays visible while it is on: "Incognito" in the warning
+/// colour. Clicking it, or Enter on it, turns Incognito off as the
+/// setting does.
+fn incognito_chip(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    galley: std::sync::Arc<egui::Galley>,
+    size: Vec2,
+) {
     let palette = app.palette;
-    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let name = crate::i18n::gettext(app.locale, "Turn off Incognito");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+    let response = response
+        .tab_stop(Stop::Incognito)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(crate::i18n::gettext(
+            app.locale,
+            "Opening a chat leaves it unread, and others don't see you typing. Click to turn off.",
+        ));
+    theme::reveal_focus(&response);
+    let radius = rect.height() / 2.0;
+    if ui.is_rect_visible(rect) {
+        let strength = if response.hovered() || response.has_focus() {
+            0.28
+        } else {
+            0.16
+        };
+        ui.painter()
+            .rect_filled(rect, radius, palette.warning.gamma_multiply(strength));
+        ui.painter()
+            .galley(rect.center() - galley.size() / 2.0, galley, palette.warning);
+    }
+    theme::focus_outline(ui, response.id, rect, radius);
+    if response.clicked() {
+        app.settings.beeper.incognito = false;
+        app.actions.push(Action::SettingsChanged);
+    }
+}
+
+fn search_input(app: &mut App, ui: &mut egui::Ui, width: f32) {
+    let palette = app.palette;
     let mut text = app.search.clone();
     let response = widgets::search_field(
         ui,

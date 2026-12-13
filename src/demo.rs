@@ -5459,6 +5459,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.settings.beeper.show_queue_counts = true;
             }
             "queue-counts-off" => app.settings.beeper.show_queue_counts = false,
+            // Incognito on: its chip beside the chat list's search field.
+            "incognito" => app.settings.beeper.incognito = true,
             "active-avatar" => {
                 app.sidebar_visible = false;
                 app.open_chat = Some(SAMPLES[1].id.to_owned());

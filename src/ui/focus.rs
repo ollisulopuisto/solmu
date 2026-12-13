@@ -55,6 +55,8 @@ pub enum Stop {
     Back,
     Sidebar,
     Search,
+    /// The Incognito chip after the search field, while Incognito is on.
+    Incognito,
     Recent,
     UnreadMode,
     NeedsMe,
