@@ -1,3 +1,25 @@
+## 2026-12-13: history_lane side-by-side test: the stand-in's barrier stays open (test only)
+
+Branch `claude/history-lane-flake`.
+`backend::beeper::tests::history_lane::a_linked_persons_chats_load_side_by_side`
+failed on macOS for #737 (151027544105) and #743 (151190388988), both with
+`answered.iter().any(first_page(ALICE))` and `held_most == 2`. Cause: the
+test's stand-in Beeper (`SlowBeeper`). Each held request waited for the live
+count `now >= barrier`, then left 20 ms after seeing it. A second request
+descheduled for over 20 ms between its `fetch_add` and its first check found
+the count back at 1 and waited 8 s, past the test's 3 s window. Reproduced
+by sleeping 50 ms after the second request's increment: two of three runs
+failed with the CI message. The app is not at fault: both pages were
+requested at once (`held_most == 2`), and the first was answered. Fix: wait
+on the monotonic `most >= barrier`, so the barrier stays open once
+reached; the 20 ms grace sleep goes. With the same injected delay: 10 of 10
+pass. One-at-a-time loading still fails the test (the first request then
+waits 8 s). Other tests with this pattern: none (the other `SlowBeeper`
+users pass `usize::MAX` and wait for `release`; no other test barrier
+decrements a shared count). Not verified: the macOS runner's scheduling
+itself; that the 20 ms stall is what happened there is inferred from
+`held_most == 2` plus the missing second page.
+
 ## 2026-12-13: Focus ring 2 pt, 2 pt outside the control (Selkeä S-24, PR #737)
 
 Branch `claude/selkea-focus-ring`. `theme::FOCUS_STROKE_WIDTH` 1 -> 2 and new
