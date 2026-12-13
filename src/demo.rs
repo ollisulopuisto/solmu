@@ -26787,10 +26787,8 @@ mod tests {
             "the chain icon offers to load: {labels:?}"
         );
         assert!(
-            !labels
-                .iter()
-                .any(|label| label.starts_with("Open thread replying to")),
-            "instead of naming an unknown sender: {labels:?}"
+            !labels.iter().any(|label| label == "Open thread"),
+            "instead of offering a thread it cannot show yet: {labels:?}"
         );
         assert!(t.loads().is_empty(), "nothing loads before the click");
         let chain = t.chain();
@@ -26816,9 +26814,7 @@ mod tests {
         conversation.loading_older = false;
         let labels = t.labels();
         assert!(
-            labels
-                .iter()
-                .any(|label| label.starts_with("Open thread replying to")),
+            labels.iter().any(|label| label == "Open thread"),
             "the loaded original gives the normal tooltip back: {labels:?}"
         );
         assert!(!labels.iter().any(|label| label == "Load original message"));

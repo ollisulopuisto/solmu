@@ -812,6 +812,19 @@ pub fn row(
         }
     }
 }
+/// The bubbles laid out so far in this pass, for keeping a popup off them.
+pub fn bubble_rects(ctx: &egui::Context) -> Vec<egui::Rect> {
+    frame(ctx).map_or_else(Vec::new, |shared| {
+        shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .rects
+            .values()
+            .copied()
+            .collect()
+    })
+}
+
 /// Loaded history determines whether thread navigation is available, never a count label.
 pub fn has_replies(ctx: &egui::Context, m: &Message) -> bool {
     frame(ctx).is_some_and(|shared| {

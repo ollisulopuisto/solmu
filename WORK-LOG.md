@@ -1,3 +1,34 @@
+## 2026-12-13: The chain icon's tooltip opens beside the icon, off the bubbles (PR #741)
+
+Selkeä, branch `claude/thread-link-tooltip`. Hovering a reply's chain icon
+showed "Open thread replying to {sender} (Cmd-click to jump to the original
+message)" where egui puts a tooltip, below and right of the pointer: over
+the reply's text (on an own reply by the right edge it covered the bubble).
+Now `conversation::chain_tooltip` shows it with `egui::Tooltip::always_open`
+at a place from `reply_tail::tooltip_rect`: beside the icon in the slot above
+the reply (left of an own reply's icon, right of an incoming one's), else the
+other side, else above the icon, each pushed inside the conversation's
+viewport (the rows' clip rect) and kept 4 pt off every bubble laid out so far
+this pass (`reply_threads::bubble_rects`, plus the reply itself); when none
+is clear, the least covered wins. Same delay and show rules as before
+(`Tooltip::should_show_tooltip`); the global tooltip delay is unchanged.
+Copy: "Open thread", then a dimmer Small line in the palette's secondary
+colour, gettext "Ctrl+click jumps to the original message" through
+`keys::label` (macOS "⌘ click jumps to the original message"). The sender
+name is gone (the reply line shows who is quoted). "Load original message"
+and "Original message not available" are unchanged and use the same
+placement. The icon's accessible name is now the first line only. Tests
+first (ef8f6eb, red on Ubuntu on their own assertions):
+`demo::tests::the_chain_icon_tooltip_covers_no_bubble` (own and incoming,
+dark and light) and `the_chain_icon_tooltip_names_the_action_then_the_jump`;
+`ScrollRoute::placed` is a test-only accessor. The two Unloaded tests now
+expect the label "Open thread". Not changed, same egui default placement and
+possibly the same problem: the source stub's tooltip at the line's other
+end ("Open thread · known loaded replies only"), the hover action pill's
+buttons and the reaction chips' name tooltips. Not verified: macOS, rows
+below the reply (not laid out yet when the tooltip is placed; the places
+tried are all above the reply's top edge).
+
 ## 2026-12-13: Destructive buttons neutral at rest, danger on hover (PR #735)
 
 Selkeä S-17 with S-52, branch `claude/selkea-danger-button`.
