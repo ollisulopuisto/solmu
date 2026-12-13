@@ -525,3 +525,130 @@ fn a_card_picture_download_keeps_its_one_point_focus_edge() {
         "the download edge stays one point"
     );
 }
+
+/// Everything drawn inside `row` this frame, as clipped bounds, other than
+/// the row's own full-width card, shadow or line and the focus ring.
+fn drawn_in_row(shapes: &[ClippedShape], row: egui::Rect) -> Vec<(String, egui::Rect)> {
+    fn walk(shape: &Shape, clip: egui::Rect, row: egui::Rect, out: &mut Vec<(String, egui::Rect)>) {
+        if let Shape::Vec(shapes) = shape {
+            shapes.iter().for_each(|shape| walk(shape, clip, row, out));
+            return;
+        }
+        if let Shape::Rect(rect) = shape
+            && (is_ring(rect) || rect.rect.width() >= row.width() - 20.0)
+        {
+            return;
+        }
+        let bounds = shape.visual_bounding_rect().intersect(clip);
+        if bounds.is_positive() && row.expand(1.0).contains_rect(bounds) {
+            let kind = match shape {
+                Shape::Mesh(_) | Shape::Rect(_) => "icon or picture",
+                Shape::Text(text) => {
+                    out.push((format!("text {:?}", text.galley.text()), bounds));
+                    return;
+                }
+                Shape::Circle(_) => "dot",
+                _ => "shape",
+            };
+            out.push((kind.to_owned(), bounds));
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in shapes {
+        walk(&clipped.shape, clipped.clip_rect, row, &mut out);
+    }
+    out
+}
+
+/// A focused chat row's ring never crosses anything the row draws: the
+/// favourite heart in the left gutter, the avatar, the name, the time and
+/// the unread mark each lie wholly inside the ring or wholly outside it,
+/// whether the row is plain, hovered or selected. The ring keeps 3:1 on
+/// the row's card and on the list around the card.
+#[test]
+fn a_focused_chat_rows_ring_crosses_none_of_its_icons_or_text() {
+    let chat = super::SAMPLES[2].id;
+    for (theme, dark) in THEMES {
+        for state in ["plain", "hovered", "selected"] {
+            let (mut app, ctx) = themed(theme, dark, None);
+            let what = format!("{theme:?} dark={dark} {state}");
+            assert!(
+                app.chats
+                    .iter()
+                    .any(|listed| listed.id == chat && listed.favorite),
+                "{what}: the row shows the favourite heart"
+            );
+            if state == "selected" {
+                app.open_chat = Some(chat.into());
+                render(&mut app, &ctx);
+            }
+            let row = ctx
+                .data(|data| data.get_temp::<egui::Rect>(crate::ui::chats::chat_row_id(chat)))
+                .expect("the row's rect is kept");
+            if state == "hovered" {
+                frame(
+                    &mut app,
+                    &ctx,
+                    vec![egui::Event::PointerMoved(
+                        row.right_center() - egui::vec2(30.0, 0.0),
+                    )],
+                );
+            }
+            let widget = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Id>(crate::ui::chats::chat_row_id(chat).with("widget"))
+                })
+                .expect("the row is drawn");
+            let shapes = focus(&mut app, &ctx, widget);
+            let rings: Vec<_> = rects(&shapes)
+                .into_iter()
+                .filter(|(shape, _)| is_ring(shape) && shape.rect.intersects(row))
+                .collect();
+            assert_eq!(rings.len(), 1, "{what}: one ring on the row");
+            let ring = &rings[0].0;
+            let (outer, inner) = match ring.stroke_kind {
+                egui::StrokeKind::Inside => (ring.rect, ring.rect.shrink(WIDTH)),
+                egui::StrokeKind::Middle => {
+                    (ring.rect.expand(WIDTH / 2.0), ring.rect.shrink(WIDTH / 2.0))
+                }
+                egui::StrokeKind::Outside => (ring.rect.expand(WIDTH), ring.rect),
+            };
+            let drawn = drawn_in_row(&shapes, row);
+            let heart_gutter = row.left() + 14.0;
+            assert!(
+                drawn
+                    .iter()
+                    .any(|(kind, bounds)| kind == "icon or picture"
+                        && bounds.right() <= heart_gutter),
+                "{what}: the heart is drawn in the row's left gutter: {drawn:?}"
+            );
+            let palette = app.palette;
+            let card = if state == "plain" {
+                palette.panel
+            } else if palette.vibrant() {
+                let tint = if state == "selected" {
+                    crate::theme::TINT_SELECTED
+                } else {
+                    crate::theme::TINT_HOVER
+                };
+                over(palette.tint(tint), palette.panel)
+            } else if state == "selected" {
+                palette.surface_active
+            } else {
+                palette.surface_hover
+            };
+            assert_ring_contrast(
+                &what,
+                ring.stroke.color,
+                &[("row card", card), ("list beside the card", palette.panel)],
+            );
+            for (kind, bounds) in &drawn {
+                assert!(
+                    inner.contains_rect(*bounds) || !outer.intersects(*bounds),
+                    "{what}: the ring {outer:?} (row {row:?}, clip {:?}) crosses the {kind} at {bounds:?}",
+                    rings[0].1
+                );
+            }
+        }
+    }
+}
