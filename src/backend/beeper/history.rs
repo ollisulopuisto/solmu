@@ -38,8 +38,13 @@ pub(super) enum Job {
     },
     /// `FetchOlder`.
     Older { chat: ChatId },
-    /// `LoadUntil`: older pages until `id` is loaded.
-    Until { chat: ChatId, id: String },
+    /// `LoadUntil`: older pages until `id` is loaded. `before` is the app's
+    /// oldest loaded message when it asked.
+    Until {
+        chat: ChatId,
+        id: String,
+        before: crate::backend::PageKey,
+    },
     /// `ResolveQuotes`: originals fetched by id; nothing a page depends on.
     Quotes {
         chat: ChatId,
@@ -84,6 +89,10 @@ struct State {
     cursors: HashMap<ChatId, ChatCursors>,
     /// Chats Beeper answered 404 for, until the control worker takes them.
     dead: HashSet<ChatId>,
+    /// The search jump of each chat that last stopped at the page limit.
+    /// It lives here, beside the cursors, so a new connection, which starts
+    /// a new pool, never continues the old one's jump.
+    stops: HashMap<ChatId, JumpStop>,
 }
 
 impl State {
@@ -222,8 +231,8 @@ impl Inner {
                 });
                 Some(Command::LoadChat { chat, before: None })
             }
-            Command::LoadUntil { chat, id, .. } => {
-                self.submit(Job::Until { chat, id });
+            Command::LoadUntil { chat, id, before } => {
+                self.submit(Job::Until { chat, id, before });
                 None
             }
             Command::FetchOlder { chat, .. } => {
@@ -374,11 +383,20 @@ fn run(inner: &Inner, api: &Api, job: Job, emit: &dyn Fn(Event)) {
             let _span = crate::perf::timer("history:older");
             inner.with_cursors(&chat, |cursors| fetch_older(api, cursors, &chat, emit));
         }
-        Job::Until { chat, id } => {
+        Job::Until { chat, id, before } => {
             let _span = crate::perf::timer("history:until");
-            inner.with_cursors(&chat, |cursors| {
+            // Opening the result again continues the jump that stopped at
+            // the page limit, from where it stopped.
+            let stopped = inner.lock().stops.remove(&chat);
+            let stop = inner.with_cursors(&chat, |cursors| {
+                if let Some(stopped) = stopped {
+                    stopped.resume(cursors, &chat, &before.1);
+                }
                 load_until_message(api, cursors, &chat, &id, emit)
             });
+            if let Some(stop) = stop {
+                inner.lock().stops.insert(chat, stop);
+            }
         }
         Job::Quotes { chat, refs } => {
             let _span = crate::perf::timer("history:quotes");
@@ -614,10 +632,7 @@ fn resolve_quotes(api: &Api, chat: &ChatId, refs: Vec<(String, String)>, emit: &
 /// A search jump that stops at the page limit continues on the next try,
 /// from where it stopped, only while the app still holds every page down to
 /// that stop. Otherwise it starts again from the newest page.
-// Until the fix lands these run only in the native all-features suite: the
-// portable adapter check also stages this file, and a red portable job skips
-// the native test legs.
-#[cfg(all(test, feature = "demo"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};

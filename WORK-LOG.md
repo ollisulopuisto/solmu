@@ -1,3 +1,34 @@
+## 2026-12-13: Opening a capped search result again continues the jump (PR #746)
+
+Branch `claude/resume-capped-search-jump` (ROADMAP "Resume a capped
+search-result jump", owner-approved; the entry is removed). A search jump
+stops after 400 history pages. Opening the result again reloaded the chat's
+newest page, which reset the older-history cursor, so the next jump walked
+the same 400 pages and stopped at the same place.
+Fix (backend only): `load_until_message` returns a `JumpStop` (the cursor
+below the last walked page and that page's message ids) only when the
+400-page limit ended the walk; Beeper errors, repeated or missing cursors and
+exhausted history return none. The history pool keeps one stop per chat
+(`State::stops`), and the next `LoadUntil` for that chat puts the cursor back
+when the app's oldest loaded message (`before`, already sent by the app) is
+one of the stop page's messages, so the app still holds every page down to
+the stop. A trimmed or replaced transcript misses that check and restarts
+from the newest page, skipping nothing. A new connection starts a new pool,
+so no stop or cursor carries over. Each attempt keeps the 400-page budget.
+The app path is unchanged: `OpenMessage` still goes through `open_chat`'s
+locked-chat check before any `LoadUntil`. Diagnostic text unchanged: in a
+single chat, leaving it trims the transcript, so the copy does not promise a
+resume.
+Tests (`backend::beeper::history::tests`, driving the history pool against a
+stand-in history with the result on page 600): reopen continues from `c400`
+without refetching a page; a trimmed transcript restarts from `c0` and a
+further open continues; another chat's jump neither takes nor drops the
+stop; a new connection restarts and then continues. Red on 38f39ca (tests gated to the native all-features suite, since a red portable adapter job skips the native legs; the first push a8d824c failed only that job, 151283183073): Ubuntu 151285224022, macOS 151285224006.
+Green: GREEN_LINE
+Not verified: a real Beeper Desktop history walk; after switching chats a
+single chat is trimmed, so the resume applies there only to a retry in the
+open chat or a linked person's member.
+
 ## 2026-12-13: Test scripts written without a descriptor in the test process (test only)
 
 Branch `claude/media-tools-timeout-flake`.
