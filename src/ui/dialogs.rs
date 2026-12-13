@@ -1908,7 +1908,7 @@ fn confirm_remove(app: &mut App, ui: &mut egui::Ui, id: crate::model::AccountId)
 
 /// A confirmation for something that cannot be undone: the question, what it
 /// destroys (the first paragraph in the text colour, any after it as a smaller
-/// note), then Cancel and a red button that queues `action` and closes the
+/// note), then Cancel and a destructive button that queues `action` and closes the
 /// dialog. Callers pass translated text. Enter is deliberately not bound: a
 /// stray keypress must not destroy anything.
 fn confirm_destructive(
@@ -2426,10 +2426,12 @@ pub struct TimerRow {
 /// A filled button for a destructive action.
 pub(super) fn danger_button(ui: &mut egui::Ui, app: &mut App, label: &str) -> egui::Response {
     let palette = app.palette;
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), theme::semibold(13.0), palette.on_danger());
-    let size = galley.size() + egui::vec2(36.0, 16.0);
+    let font = theme::semibold(13.0);
+    let size = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), palette.text)
+        .size()
+        + egui::vec2(36.0, 16.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     // Announced like every other button: AccessKit reads its label. In a
     // dialog egui's own Tab order reaches it; in the info panel the caller
@@ -2440,17 +2442,17 @@ pub(super) fn danger_button(ui: &mut egui::Ui, app: &mut App, label: &str) -> eg
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });
     if ui.is_rect_visible(rect) {
-        let fill = if response.hovered() {
-            palette.danger.gamma_multiply(0.85)
+        // A secondary button at rest; red only under the pointer, as the
+        // click is about to destroy something.
+        let (fill, color) = if response.hovered() || response.is_pointer_button_down_on() {
+            (palette.danger, palette.on_danger())
         } else {
-            palette.danger
+            (palette.surface, palette.danger_label(palette.surface))
         };
+        let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
         ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
-        ui.painter().galley(
-            rect.center() - galley.size() / 2.0,
-            galley,
-            palette.on_danger(),
-        );
+        ui.painter()
+            .galley(rect.center() - galley.size() / 2.0, galley, color);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

@@ -496,9 +496,28 @@ impl Palette {
         Color32::from_rgba_unmultiplied(r, g, b, a.min(LIGHT_SHADOW_ALPHA))
     }
 
-    /// The label colour on a filled `danger` button.
+    /// The label colour on the `danger` fill a destructive button takes on
+    /// hover and press. White where it reaches WCAG AA, as on most themes'
+    /// deep reds; otherwise the theme's own dark (the window of a dark
+    /// theme, the text of a light one) or, failing both, black, which
+    /// reaches AA on any colour white does not.
     pub fn on_danger(&self) -> Color32 {
-        Color32::WHITE
+        let ink = if self.dark { self.window } else { self.text };
+        [Color32::WHITE, ink, Color32::BLACK]
+            .into_iter()
+            .find(|label| contrast(*label, self.danger) >= 4.5)
+            .unwrap_or(Color32::BLACK)
+    }
+
+    /// The label colour of a destructive button at rest, on `fill`: the
+    /// danger colour where it reads at WCAG AA there, the text colour
+    /// otherwise.
+    pub fn danger_label(&self, fill: Color32) -> Color32 {
+        if contrast(self.danger, fill) >= 4.5 {
+            self.danger
+        } else {
+            self.text
+        }
     }
 
     /// The faint light along the top edge of a raised surface of colour
