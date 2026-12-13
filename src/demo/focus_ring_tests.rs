@@ -123,12 +123,13 @@ fn ringed(ctx: &egui::Context) -> Option<egui::Rect> {
     ctx.data(|data| data.get_temp::<egui::Rect>(crate::ui::focus_ring_id()))
 }
 
-/// The corner radius of what is drawn at `element` this frame, the focus
-/// ring aside: a frame or fill at its rect (within a point, as a raised
-/// control sits a point up), or a disc filling it. `None` when nothing is
-/// drawn there, as for a frameless icon button.
-fn drawn_radius(shapes: &[ClippedShape], element: egui::Rect) -> Option<f32> {
-    fn walk(shape: &Shape, element: egui::Rect, out: &mut Vec<f32>) {
+/// What is drawn at `element` this frame, the focus ring aside: a frame or
+/// fill at its rect (within a point, as a raised control sits a point up),
+/// a disc filling it, or an outline (a Messages-style bubble) filling it.
+/// `None` when nothing is drawn there, as for a frameless icon button;
+/// `Some(radius)` with the drawn corner radius, unknown for an outline.
+fn drawn_radius(shapes: &[ClippedShape], element: egui::Rect) -> Option<Option<f32>> {
+    fn walk(shape: &Shape, element: egui::Rect, out: &mut Vec<Option<f32>>) {
         match shape {
             Shape::Rect(rect)
                 if !is_ring(rect)
@@ -137,17 +138,23 @@ fn drawn_radius(shapes: &[ClippedShape], element: egui::Rect) -> Option<f32> {
                     && near(rect.rect, element, 1.0) =>
             {
                 let corners = rect.corner_radius;
-                out.push(f32::from(
+                out.push(Some(f32::from(
                     corners.nw.max(corners.ne).max(corners.sw).max(corners.se),
-                ));
+                )));
             }
             Shape::Circle(circle)
                 if (circle.center - element.center()).length() < 0.5
                     && (circle.radius * 2.0 - element.width()).abs() < 1.0
                     && (element.width() - element.height()).abs() < 1.0 =>
             {
-                out.push(circle.radius);
+                out.push(Some(circle.radius));
             }
+            Shape::Path(path)
+                if path.fill.a() > 0 && near(path.visual_bounding_rect(), element, 1.0) =>
+            {
+                out.push(None);
+            }
+            Shape::Mesh(mesh) if near(mesh.calc_bounds(), element, 1.0) => out.push(None),
             Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, element, out)),
             _ => {}
         }
@@ -156,7 +163,8 @@ fn drawn_radius(shapes: &[ClippedShape], element: egui::Rect) -> Option<f32> {
     for clipped in shapes {
         walk(&clipped.shape, element, &mut out);
     }
-    out.into_iter().reduce(f32::max)
+    let radius = out.iter().flatten().copied().reduce(f32::max);
+    (!out.is_empty()).then_some(radius)
 }
 
 /// `top`, which may be see-through, laid over the opaque `base`.
@@ -257,7 +265,7 @@ fn assert_outside_ring(
         egui::StrokeKind::Outside,
         "{what}: the stroke lies outside its rect"
     );
-    if let Some(radius) = drawn {
+    if let Some(Some(radius)) = drawn {
         assert_eq!(
             shape.corner_radius,
             egui::CornerRadius::from(radius + OFFSET),
