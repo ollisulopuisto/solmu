@@ -5175,6 +5175,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.scroll_to_bottom = true;
             }
             "bars" => crate::theme::SHOT_BARS.store(true, std::sync::atomic::Ordering::Relaxed),
+            // A returning user: the first message has gone out, so the
+            // empty message box shows no keys.
+            "hint-done" => app.settings.composer_hint_done = true,
             "draft-one" => {
                 app.composer = "asdsa".into();
                 app.focus_composer = true;
