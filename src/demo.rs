@@ -36054,3 +36054,177 @@ mod code_copy_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod viewer_strip_tests {
+    //! The viewer's album strip shows each downloaded photo as a picture, even
+    //! when its message came with no stored thumbnail, as no Beeper message
+    //! does.
+    use super::*;
+
+    const CHAT: &str = "!album:beeper.local";
+    const SIZE: egui::Vec2 = egui::vec2(1180.0, 780.0);
+    /// The strip's height and tile side (`ui::image_preview`).
+    const STRIP: f32 = 78.0;
+    const THUMB: f32 = 56.0;
+
+    /// Opens the viewer over a Beeper chat whose album arrives through the
+    /// real path: one page of bridge messages mapped by the backend, the
+    /// album the gallery worker builds from it, and the app's handling of
+    /// that answer. Photos `p0` and `p1` and the clip `v0` are downloaded,
+    /// photo `p2` is not. No message has a stored thumbnail.
+    fn open_beeper_album(app: &mut App) {
+        let attachment = |id: &str, kind: &str, mime: &str| {
+            serde_json::json!({
+                "id": id, "chatID": CHAT,
+                "timestamp": format!("2026-11-11T10:00:0{}Z", &id[1..]),
+                "type": if kind == "img" { "IMAGE" } else { "VIDEO" },
+                "attachments": [{
+                    "id": format!("mxc://example/{id}"), "type": kind,
+                    "mimeType": mime, "srcURL": format!("mxc://example/{id}"),
+                }],
+            })
+        };
+        let page = serde_json::json!({
+            "items": [
+                attachment("p0", "img", "image/jpeg"),
+                attachment("p1", "img", "image/jpeg"),
+                attachment("p2", "img", "image/jpeg"),
+                attachment("v3", "video", "video/mp4"),
+            ],
+            "hasMore": false,
+        });
+        let (mut messages, items) = crate::backend::beeper::album_of_page(CHAT, page);
+        assert_eq!(items.len(), 4, "the album holds every photo and the clip");
+        assert!(
+            items.iter().all(|item| item.thumbnail.is_none()),
+            "a Beeper album item has no stored thumbnail"
+        );
+        let directory = app.dirs.media_cache_dir();
+        std::fs::create_dir_all(&directory).unwrap();
+        let shown = stock::save_photo(&directory, stock::ENGINE);
+        let other = stock::save_photo(&directory, stock::LAUNCH);
+        let clip = directory.join("album-clip.mp4");
+        std::fs::write(&clip, b"not a real clip").unwrap();
+        for message in &mut messages {
+            let path = match message.id.as_str() {
+                "p0" => shown.clone(),
+                "p1" => other.clone(),
+                "v3" => clip.clone(),
+                _ => continue,
+            };
+            match &mut message.content {
+                Content::Image { media, .. } | Content::Video { media, .. } => {
+                    media.path = Some(path);
+                }
+                other => panic!("a photo or a clip, not {other:?}"),
+            }
+        }
+        app.conversations.entry(CHAT.into()).or_default().messages = messages;
+        let (backend, _commands, events) = crate::backend::Backend::recording_with_events();
+        app.backend = backend;
+        // The viewer shows the open chat's album.
+        app.open_chat = Some(CHAT.into());
+        app.viewer_media_chat = Some(CHAT.into());
+        app.image_preview = Some(crate::image_preview::PreviewState::new(
+            Some(shown),
+            CHAT.into(),
+            "p0".into(),
+        ));
+        events
+            .send(crate::backend::Event::BeeperViewerMedia {
+                chat: CHAT.into(),
+                around: Some("p0".into()),
+                result: Ok((items, false)),
+            })
+            .unwrap();
+    }
+
+    fn frame(app: &mut App, ctx: &egui::Context) -> Vec<egui::epaint::ClippedShape> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        output.shapes
+    }
+
+    fn strip() -> egui::Rect {
+        egui::Rect::from_min_max(egui::pos2(0.0, SIZE.y - STRIP), SIZE.to_pos2())
+    }
+
+    /// The strip tiles drawn from a picture: textured, tile-sized, and
+    /// clipped to the strip (the chat behind and the stage are clipped
+    /// elsewhere).
+    fn picture_tiles(shapes: &[egui::epaint::ClippedShape]) -> usize {
+        shapes
+            .iter()
+            .filter(|clipped| {
+                let bounds = clipped.shape.visual_bounding_rect();
+                clipped.shape.texture_id() != egui::TextureId::default()
+                    && strip().contains_rect(clipped.clip_rect)
+                    && bounds.width().max(bounds.height()) > THUMB * 0.5
+            })
+            .count()
+    }
+
+    /// The strip tiles drawn as a kind icon instead of a picture.
+    fn icon_tiles(ctx: &egui::Context) -> usize {
+        ctx.data(|data| {
+            data.get_temp::<(u64, Vec<egui::Rect>)>(crate::theme::painted_icons_id())
+                .map(|(_, rects)| {
+                    rects
+                        .iter()
+                        // The tile icon is 22 pt; a clip's play mark is 12,
+                        // and the rail behind the viewer draws 20.
+                        .filter(|rect| {
+                            strip().contains(rect.center()) && (rect.width() - 22.0).abs() < 0.5
+                        })
+                        .count()
+                })
+                .unwrap_or(0)
+        })
+    }
+
+    /// Draws frames until the strip shows `wanted` pictures, for at most a
+    /// few seconds: the pictures are made and decoded on other threads.
+    fn settle(app: &mut App, ctx: &egui::Context, wanted: usize) -> usize {
+        let mut shown = 0;
+        for _ in 0..400 {
+            shown = picture_tiles(&frame(app, ctx));
+            if shown >= wanted {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        shown
+    }
+
+    #[test]
+    fn a_beeper_album_strip_shows_downloaded_photos_as_pictures() {
+        let mut app = super::tests::app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        open_beeper_album(&mut app);
+        let pictures = settle(&mut app, &ctx, 2);
+        assert_eq!(
+            app.viewer_media.len(),
+            4,
+            "the Beeper album reached the viewer"
+        );
+        assert_eq!(
+            pictures, 2,
+            "both downloaded photos are drawn from a picture, not the photo icon"
+        );
+        // A clip with no thumbnail and a photo not yet downloaded keep their
+        // kind icon.
+        assert_eq!(icon_tiles(&ctx), 2, "the clip and the photo not downloaded");
+    }
+}
