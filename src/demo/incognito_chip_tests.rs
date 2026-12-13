@@ -46,6 +46,14 @@ impl Frame {
             .map(|(_, rect)| *rect)
     }
 
+    /// Where `text` was painted inside `area`, if it was.
+    fn painted_in(&self, text: &str, area: egui::Rect) -> Option<egui::Rect> {
+        self.texts
+            .iter()
+            .find(|(painted, rect)| painted == text && area.contains_rect(*rect))
+            .map(|(_, rect)| *rect)
+    }
+
     /// The chip's painted fill and label colour, as drawn.
     fn chip_colours(&self) -> (egui::Color32, egui::Color32) {
         let chip = self.chip().expect("the chip").rect;
@@ -737,4 +745,165 @@ fn the_linked_person_header_has_no_chip_while_either_is_on() {
             "receipts {receipts}, typing {typing}: no chip"
         );
     }
+}
+
+/// The second line of a header in `area`: the status as drawn, the chip,
+/// or both.
+fn second_line(frame: &Frame, status: &str, area: egui::Rect) -> egui::Rect {
+    let line = frame
+        .painted_in(status, area)
+        .unwrap_or(egui::Rect::NOTHING);
+    frame.chip().map_or(line, |chip| line.union(chip.rect))
+}
+
+/// The name and the second line sit as one block centred on the avatar
+/// and the header's buttons, and the second line keeps its height whether
+/// it holds the status, the chip, or both: in a wide window, and at 400 pt
+/// where the chip takes the status's place, in a plain and a vibrant theme.
+#[test]
+fn the_header_lines_stay_centred_on_the_avatar_with_the_chip() {
+    use crate::theme::Palette;
+    for (name, palette) in [("dark", Palette::dark()), ("messages", Palette::messages())] {
+        for width in [1180.0, 400.0] {
+            let mut lines = Vec::new();
+            for quiet in [false, true] {
+                let mut bench = Bench::new(width, !quiet, !quiet);
+                bench.use_palette(name, palette);
+                let frame = bench.settled();
+                let header = bench.header().expand(1.0);
+                let title = frame
+                    .painted_in("Ada Lovelace", header)
+                    .expect("the chat's name in the header");
+                let line = second_line(&frame, "online", header);
+                assert!(line.is_positive(), "{name} {width} pt: a second line");
+                let middle = bench
+                    .header_buttons()
+                    .first()
+                    .expect("the header's Search button")
+                    .center()
+                    .y;
+                let block = title.union(line);
+                println!(
+                    "{name} {width} pt, chip {quiet}: name {title:?}, line {line:?}, buttons at y {middle}"
+                );
+                assert!(
+                    (block.center().y - middle).abs() < 1.0,
+                    "{name} {width} pt, chip {quiet}: the name and second line ({block:?}) \
+                     centre on the avatar and buttons at y {middle}"
+                );
+                lines.push(line);
+            }
+            assert!(
+                (lines[0].center().y - lines[1].center().y).abs() < 0.5,
+                "{name} {width} pt: the second line keeps its height with the chip: \
+                 {:?} then {:?}",
+                lines[0],
+                lines[1]
+            );
+        }
+    }
+}
+
+/// Without a status or the chip, the name alone centres on the avatar and
+/// the header's buttons.
+#[test]
+fn a_lone_name_centres_on_the_avatar() {
+    use crate::theme::Palette;
+    for (name, palette) in [("dark", Palette::dark()), ("messages", Palette::messages())] {
+        let mut bench = Bench::new(1180.0, true, true);
+        bench.use_palette(name, palette);
+        let open = bench.open();
+        // No presence, and a saved contact shows no number either.
+        bench.app.presence.remove(&open);
+        bench.app.contacts.insert(
+            open.clone(),
+            crate::model::Contact {
+                id: open.clone(),
+                full_name: Some("Ada Lovelace".to_owned()),
+                first_name: None,
+                push_name: None,
+            },
+        );
+        let frame = bench.settled();
+        let header = bench.header().expand(1.0);
+        let title = frame
+            .painted_in("Ada Lovelace", header)
+            .expect("the chat's name in the header");
+        let others: Vec<_> = frame
+            .texts
+            .iter()
+            .filter(|(text, rect)| {
+                header.contains_rect(*rect)
+                    && rect.left() >= title.left() - 0.5
+                    && rect.right() <= title.right() + 200.0
+                    && text != "Ada Lovelace"
+                    && !text.trim().is_empty()
+            })
+            .collect();
+        let middle = bench
+            .header_buttons()
+            .first()
+            .expect("the header's Search button")
+            .center()
+            .y;
+        println!("{name} lone name: {title:?}, buttons at y {middle}, other text {others:?}");
+        assert!(others.is_empty(), "{name}: the name alone: {others:?}");
+        assert!(
+            (title.center().y - middle).abs() < 1.0,
+            "{name}: the lone name ({title:?}) centres on the avatar and buttons at y {middle}"
+        );
+    }
+}
+
+/// The linked person's header keeps "2 linked chats" where it was with the
+/// chip after it, and the two lines stay centred on the header's buttons.
+#[test]
+fn the_linked_person_header_lines_stay_put_with_the_chip() {
+    let mut lines = Vec::new();
+    let mut names = Vec::new();
+    for quiet in [false, true] {
+        let mut bench = Bench::on_page(1180.0, !quiet, !quiet, Some("linked"));
+        let frame = bench.settled();
+        let tail = frame
+            .painted("2 linked chats")
+            .expect("the linked person's header");
+        let line = second_line(&frame, "2 linked chats", egui::Rect::EVERYTHING);
+        let title = frame
+            .texts
+            .iter()
+            .map(|(_, rect)| *rect)
+            .filter(|rect| rect.bottom() <= tail.top() + 0.5 && rect.top() >= tail.top() - 40.0)
+            .find(|rect| (rect.left() - tail.left()).abs() < 0.5)
+            .expect("the linked person's name above the line");
+        let middle = frame
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.role == Role::Button
+                    && node.label != NAME
+                    && node.rect.left() > line.right()
+                    && node.rect.center().y > title.top() - 20.0
+                    && node.rect.center().y < line.bottom() + 20.0
+            })
+            .map(|node| node.rect.center().y)
+            .next()
+            .expect("a button in the linked person's header");
+        let block = title.union(line);
+        println!("linked, chip {quiet}: name {title:?}, line {line:?}, buttons at y {middle}");
+        assert!(
+            (block.center().y - middle).abs() < 1.0,
+            "chip {quiet}: the name and line ({block:?}) centre on the buttons at y {middle}"
+        );
+        lines.push(line);
+        names.push(title);
+    }
+    assert!(
+        (names[0].center().y - names[1].center().y).abs() < 0.5
+            && (lines[0].center().y - lines[1].center().y).abs() < 0.5,
+        "the name and the linked chats line stay put with the chip: {:?} {:?} then {:?} {:?}",
+        names[0],
+        lines[0],
+        names[1],
+        lines[1]
+    );
 }
