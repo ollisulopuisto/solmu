@@ -654,10 +654,18 @@ fn at_400_pt_the_status_gives_way_to_the_chip() {
 }
 
 /// Where the first word and an ellipsis fit, the status is cut short
-/// before the chip, and keeps its place and height.
+/// before the chip, and keeps its place and height. Where that starts
+/// depends on the platform's fonts and title bar (macOS leaves room for
+/// its window buttons), so the window widens from 400 pt until the status
+/// comes back, and it must come back shortened there.
 #[test]
 fn a_shortened_status_keeps_its_start_before_the_chip() {
-    for width in [480.0, 1180.0] {
+    let mut first = 400.0;
+    while status_line(first, Some(SEEN), true).0.status.is_none() {
+        first += 10.0;
+        assert!(first <= 900.0, "the status comes back before 900 pt");
+    }
+    for width in [first, 1180.0] {
         let (plain, status) = status_line(width, Some(SEEN), false);
         let (quiet, _) = status_line(width, Some(SEEN), true);
         let whole = plain.status.expect("the whole status");
@@ -665,7 +673,7 @@ fn a_shortened_status_keeps_its_start_before_the_chip() {
             .status
             .unwrap_or_else(|| panic!("{width} pt: the status is kept, shortened"));
         let chip = quiet.chip.expect("the chip");
-        if width < 600.0 {
+        if width == first {
             assert!(
                 shown.width() < whole.width() - 1.0,
                 "{width} pt: the status is shortened: {shown:?} of {whole:?}"
