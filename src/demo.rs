@@ -13435,17 +13435,13 @@ mod tests {
     }
 
     impl MessageBox {
-        /// Texts inside the composer that mention sending: the keys hint.
-        fn hints(texts: &[(String, egui::Rect)], tools: egui::Rect) -> Vec<(String, egui::Rect)> {
-            texts
+        /// Texts over the message box that mention sending: the keys hint.
+        fn hint(&self) -> Vec<(String, egui::Rect)> {
+            self.at_rest
                 .iter()
-                .filter(|(text, rect)| text.contains("sends") && tools.intersects(*rect))
+                .filter(|(text, rect)| text.contains("sends") && self.field.intersects(*rect))
                 .cloned()
                 .collect()
-        }
-
-        fn hint(&self) -> Vec<(String, egui::Rect)> {
-            Self::hints(&self.at_rest, self.tools)
         }
     }
 
@@ -13513,7 +13509,9 @@ mod tests {
     const NARROW: egui::Vec2 = egui::vec2(760.0, 780.0);
 
     /// Before the first send, the empty message box shows its keys as dim
-    /// text inside the field, wide or narrow, in the Enter-sends variant.
+    /// text inside the field, in the Enter-sends variant. In a window too
+    /// narrow for them on the placeholder's row they stay out rather than
+    /// spill over or add a row.
     #[test]
     fn a_new_user_sees_the_keys_inside_the_empty_message_box() {
         for size in [WIDE, NARROW] {
@@ -13522,22 +13520,26 @@ mod tests {
             app.composer.clear();
             let shown = look_at_message_box(&mut app, size);
             let hint = shown.hint();
-            assert_eq!(
-                hint.len(),
-                1,
-                "one keys hint at {size:?}: {:?}",
-                shown.at_rest
-            );
-            let (text, rect) = &hint[0];
-            assert!(
-                text.contains("new line"),
-                "Enter sends, Shift+Enter adds a line: {text:?}"
-            );
-            assert!(
-                shown.field.expand(0.5).contains_rect(*rect),
-                "the hint {rect:?} stays inside the field {:?} at {size:?}",
-                shown.field
-            );
+            assert!(hint.len() <= 1, "one keys hint at most: {hint:?}");
+            if size == WIDE {
+                assert_eq!(
+                    hint.len(),
+                    1,
+                    "a keys hint at {size:?}: {:?}",
+                    shown.at_rest
+                );
+            }
+            for (text, rect) in &hint {
+                assert!(
+                    text.contains("new line"),
+                    "Enter sends, Shift+Enter adds a line: {text:?}"
+                );
+                assert!(
+                    shown.field.expand(0.5).contains_rect(*rect),
+                    "the hint {rect:?} stays inside the field {:?} at {size:?}",
+                    shown.field
+                );
+            }
         }
         let mut app = app();
         app.settings.enter_sends = false;

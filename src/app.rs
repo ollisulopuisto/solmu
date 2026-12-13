@@ -7515,6 +7515,12 @@ impl App {
                 account,
                 chat,
             } => {
+                // The first message sent from Solmu retires the empty
+                // message box's keys hint for good.
+                if !self.settings.composer_hint_done {
+                    self.settings.composer_hint_done = true;
+                    self.mark_settings_dirty();
+                }
                 // A successful send clears both Deal with later marks. Like
                 // reading from the Unread list, the row stays listed until
                 // the view changes (`later_kept`), only its mark goes.

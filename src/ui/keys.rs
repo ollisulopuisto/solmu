@@ -1859,6 +1859,7 @@ pub static REGISTRY: &[Row] = &[
     ),
     Row::Binding(&MESSAGE_EDIT),
     Row::Help("Enter", "Send (Shift+Enter for a new line)"),
+    Row::Help("*bold* _italic_ ~strike~", "Format text"),
     Row::Help(
         "Escape",
         "Dismiss the current action, return from search or Starred, or close the chat",
