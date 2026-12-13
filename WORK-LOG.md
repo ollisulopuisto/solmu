@@ -50,6 +50,17 @@ what is drawn there and the drawn corner radius, in all four themes. Not
 verified: contrast over the desktop when the Messages window is
 see-through (macOS).
 
+Heart-gutter round (owner: the row ring crossed the favourite heart):
+tests first in 57c7cdc, `a_focused_chat_rows_ring_crosses_none_of_its_icons_or_text`
+(a favourite row plain, hovered and selected, four themes: everything the
+row draws lies wholly inside or wholly outside the ring; 3:1 on the card
+and the list beside it), red on Ubuntu 151126040201 and macOS
+151126040131. Fix: the chat row's ring (`chats::chat_row_ring`) is the
+card widened left to the row's edge, still inside the row since the
+list starts flush against the rail, and the heart is 10 pt
+(`FAVORITE_MARK`, was 12) at a point from the avatar, so it sits a point
+inside the ring. Other row kinds have no gutter icon and keep the card.
+
 ## 2026-12-13: Sign-in, connection and delete-limit copy in plain words (PR #738)
 
 Branch `claude/selkea-user-copy`, Selkeä S-49, S-34 and S-22. Sign-in

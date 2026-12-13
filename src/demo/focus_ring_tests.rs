@@ -390,7 +390,9 @@ fn every_tab_stop_on_the_main_screen_rings_two_points_outside() {
 
 /// A chat list row fills the list edge to edge, its neighbours touching
 /// it, so its ring goes inside the row's card (the shape a selected or
-/// hovered row shows) instead: two points wide, the card's corners, and at
+/// hovered row shows) instead, widened left to the row's edge so that it
+/// goes around the favourite heart's gutter: two points wide, the card's
+/// corners, and at
 /// least 3:1 against the selected card as it shows, the Messages theme's
 /// see-through tint over the list included.
 #[test]
@@ -409,7 +411,9 @@ fn a_focused_chat_row_rings_its_card_inside_with_three_to_one_contrast() {
         let row = ctx
             .data(|data| data.get_temp::<egui::Rect>(crate::ui::chats::chat_row_id(&chat)))
             .expect("the row's rect is kept");
-        let card = row.shrink2(egui::vec2(8.0, 2.0));
+        // The card, widened left to the row's edge around the heart's gutter.
+        let mut card = row.shrink2(egui::vec2(8.0, 2.0));
+        card.min.x = row.left();
         let (shape, clip) = rects(&shapes)
             .into_iter()
             .find(|(shape, _)| is_ring(shape) && near(shape.rect, card, 0.01))
