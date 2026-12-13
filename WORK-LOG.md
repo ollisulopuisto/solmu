@@ -46,6 +46,29 @@ tooltip against its own chain icon in the fix commit: the list moves 12 pt
 a frame after the transcript completes, which the red commit's absolute
 comparison also caught.
 
+## 2026-12-13: Test scripts written without a descriptor in the test process (test only)
+
+Branch `claude/media-tools-timeout-flake`.
+`media_tools::executable_checks::rejects_wrong_non_executable_and_hung_files`
+failed on Ubuntu for #744 (151207296973):
+`verify(&hung, "ffmpeg").unwrap_err().contains("timed out")`. So `verify`
+returned an error other than the timeout. Cause: ETXTBSY. The test wrote its
+fake executable with `std::fs::write` in the multithreaded test process. A
+process spawned by another test thread at that moment inherits the writable
+descriptor until its own exec, and executing the script then fails with "Text
+file busy (os error 26)". Reproduced by keeping a writable descriptor open in
+a child (`sleep 2`) while calling `verify`: same assertion, error "Text file
+busy (os error 26)". The app is not at fault: `verify` only runs files the user
+picked, and Solmu does not write them (the whisper runtime is unpacked by a
+`tar` child). Fix: `media_tools::write_test_script` writes the script through a
+child `sh` (`cat > path && chmod 700`), so the test process never holds a
+writable descriptor on it. Same pattern, same fix: `proofread/tests.rs` `script`
+(fake `punakyna`). `transcriber_engine` tests already use checked-in fixtures
+for this reason. Earlier asserts in the same test (`verify(&wrong).is_err()`)
+passed even when this went wrong, because any error satisfies them. Not
+verified: the race itself on CI (it cannot be injected without the old write
+path); the error text on the failed run is not in the log.
+
 ## 2026-12-13: history_lane side-by-side test: the stand-in's barrier stays open (test only)
 
 Branch `claude/history-lane-flake`.
