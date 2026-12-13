@@ -7515,6 +7515,12 @@ impl App {
                 account,
                 chat,
             } => {
+                // The first message sent from Solmu retires the empty
+                // message box's keys hint for good.
+                if !self.settings.composer_hint_done {
+                    self.settings.composer_hint_done = true;
+                    self.mark_settings_dirty();
+                }
                 // A successful send clears both Deal with later marks. Like
                 // reading from the Unread list, the row stays listed until
                 // the view changes (`later_kept`), only its mark goes.
@@ -36834,6 +36840,23 @@ mod conversation_palette_tests {
         app.later_kept.clear();
         assert!(!app.chat_scope_matches(&app.chats[0]));
         assert!(!app.mode_matches_at(&app.chats[0], ListMode::NeedsMe, now));
+    }
+
+    #[test]
+    fn the_first_confirmed_send_retires_the_composer_hint() {
+        let mut app = app();
+        assert!(!app.settings.composer_hint_done);
+        app.settings_dirty = false;
+        app.apply_backend_event(
+            Event::BeeperSendConfirmed {
+                origin: "http://127.0.0.1:23376".into(),
+                account: "whatsapp".into(),
+                chat: "chat-1".into(),
+            },
+            true,
+        );
+        assert!(app.settings.composer_hint_done);
+        assert!(app.settings_dirty, "the flag is saved");
     }
 
     #[test]
