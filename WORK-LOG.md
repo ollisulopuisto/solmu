@@ -1942,6 +1942,7 @@ with_still_view_and) and asserts drawn == false and no actions. Verified by
 rustc parse-check only; fmt/clippy/tests run in CI (this Ubuntu box cannot
 build the crate: PipeWire headers too old).
 
+
 ## Larger reaction emoji,20 November
 
 Initial13px label inherited from initial commit0cd79a8, no documented size constraint found. Use17px emoji, keep count13px, same chip padding/click semantics. Measurement and painting share the exact mixed-size line. Footer metadata receives26px reacted row height so it does not constrain larger pills. Added font regression; native pixels/execution pending.
@@ -1999,6 +2000,7 @@ toggle, dim-on-read until SetListMode, flat list keeps nothing, keyboard walks
 shown rows only. Verified locally: cargo fmt only - this Linux box lacks the
 libxkbcommon/alsa/pipewire dev packages, so cargo check/test/clippy run in CI.
 No DMG, no release.
+
 
 ## 2026-11-17: Wyoming transcript read as empty (data_length framing)
 
