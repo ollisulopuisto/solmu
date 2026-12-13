@@ -32,6 +32,24 @@ path as buttons); the media download stroke in `conversation.rs` (now 2 pt
 inside) and the message menu outline keep their own drawing. No merge
 without owner yes.
 
+Review round (request changes on 4a8ad1d), tests first in bd3d2d5:
+menu items (unregistered widgets on an open popup's layer) ring inside
+the item, readable on the menu; the ring colour is `Palette::focus_ring`,
+the accent nudged toward the text until it keeps 3:1 on every
+`Palette::focus_grounds` colour (panel, window, surface, menu, chat,
+composer, and the Messages glass composited over an opaque window): only
+Messages light moves (its blue is 2.9:1 on its surface). Inset row rings
+are readable on `Palette::card_shown` (the Messages tint as it shows). The
+list's switch registers its pill radius (11, was ringed at 8). The carousel
+picture's download edge has its own `MEDIA_FOCUS_STROKE_WIDTH` (1.0). New
+tests: `a_focused_menu_item_rings_inside_the_item_and_its_menu`,
+`a_card_picture_download_keeps_its_one_point_focus_edge`,
+`theme::tests::selected_text_and_buttons_keep_the_accent_on_the_selection_wash`;
+the geometry tests now check the ring against the focused widget's rect or
+what is drawn there and the drawn corner radius, in all four themes. Not
+verified: contrast over the desktop when the Messages window is
+see-through (macOS).
+
 ## 2026-12-12: Accent-insensitive search ported from ZapFast
 
 Branch `muse/solmu-accent-search`, owner-approved. Upstream crmne/zapfast
