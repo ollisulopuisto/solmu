@@ -24,8 +24,10 @@ Tests first (2bc4afa, scene map c1c900c): `demo::user_copy_tests`
 and its tooltip, failed banner, delete limit units, too-old message;
 jargon check by whole word); `backend::tests` updated. Not changed,
 listed in the PR: the sign-in dialog (`beeper_signin.rs`), backend
-failure texts, About, merged-chat and message-info strings. No merge
-without owner yes.
+failure texts, About, merged-chat and message-info strings. Lead review: the state line now
+sits above the Sign in with Beeper button, and signed out draws no
+icon (tests first in 49b16eb; `theme::icon` records its icons in test
+builds). No merge without owner yes.
 
 ## 2026-12-12: Accent-insensitive search ported from ZapFast
 

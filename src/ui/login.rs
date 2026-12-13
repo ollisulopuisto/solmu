@@ -105,12 +105,8 @@ pub(super) fn card(
 fn body(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
-    if ui
-        .button(crate::i18n::gettext(locale, "Sign in with Beeper"))
-        .clicked()
-    {
-        app.beeper_signin.open = true;
-    }
+    // The state first, so the card says where the user stands before it
+    // offers the way forward.
     let link = app.link.clone();
     let line = link.connection_copy(locale, true);
     match &link {
@@ -124,10 +120,10 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
                 &link,
             );
         }
-        // Nothing reconnects a signed-out account: no spinner, the button
-        // above is the way back.
+        // Nothing reconnects a signed-out account: no spinner, and no
+        // network icon, since it is not a network problem. The button
+        // below is the way back.
         LinkStatus::LoggedOut => {
-            theme::icon(ui, Icon::WifiOff, 28.0, palette.warning);
             theme::paragraph(ui, line, theme::regular(14.0), palette.text);
         }
         LinkStatus::Failed(_) => {
@@ -147,6 +143,13 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
                 palette.secondary,
             );
         }
+    }
+    ui.add_space(12.0);
+    if ui
+        .button(crate::i18n::gettext(locale, "Sign in with Beeper"))
+        .clicked()
+    {
+        app.beeper_signin.open = true;
     }
 }
 
