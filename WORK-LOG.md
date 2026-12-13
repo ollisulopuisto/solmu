@@ -41,6 +41,33 @@ is not elided; macOS native and drawn title bars by eye; screen reader
 output. Local test runs used a private target dir (shared-target
 fingerprints collide across worktrees). No merge without owner yes.
 
+## 2026-12-13: Composer keys hint is first-use text inside the field (PR #739)
+
+Branch `claude/composer-hint-first-use`. Owner: the hover tooltip over the
+whole message box ("Enter sends · Shift+Enter for a new line · *bold*
+_italic_ ~strike~ · Ctrl+V pastes a picture" and variants) was distracting.
+Removed it. Until the first message sent from Solmu is confirmed
+(`Event::BeeperSendConfirmed`), the empty message box shows the keys as dim
+text after its placeholder, on the placeholder's row: "Enter sends ·
+Shift+Enter for a new line · *bold* _italic_ ~strike~". When that does
+not fit (760 pt windows, down to the 400 pt minimum), the short form
+"Enter sends · Shift+Enter for a new line" replaces the placeholder
+instead (owner's decision), so a new user always sees a hint
+(`ui::conversation::composer_keys_hint`; Ctrl+Enter variants when Enter
+does not send). It goes as soon as the field has text. New persisted
+setting `composer_hint_done` (default off; old files load as off). The four
+old tooltip strings are gone; four new gettext strings. Keyboard help gains
+"*bold* _italic_ ~strike~" / "Format text" after the Enter row. AGENTS.md
+UI rules gain the owner's first-use hint rule. Tests first (acdd09a, red on
+both test legs): `demo::tests` new user sees the keys inside the field,
+gone with text, gone after the first send, no tooltip on hover in any
+state, composer height unchanged; settings round trip; app send confirmation
+sets the flag; keys help row. Second tests-first commit (2fd804e) for the
+narrow case: short form in the placeholder's place at 760 and 400 pt, one
+row, same height; "Type a message" back after the first send. Not
+verified: languages other than English (strings not yet in the catalogs),
+where a longer translation of the short form could wrap at 400 pt. No merge without owner yes.
+
 ## 2026-12-13: Sign-in, connection and delete-limit copy in plain words (PR #738)
 
 Branch `claude/selkea-user-copy`, Selkeä S-49, S-34 and S-22. Sign-in
@@ -103,6 +130,37 @@ and `preset_danger_fills_keep_readable_labels` covers the bundled presets
 (Catppuccin was 2.32:1). Not changed: the egui `Button` filled with danger
 in dialogs.rs (not `danger_button`). Keyboard focus shows the accent ring
 around the resting outline; focus alone does not turn the button red.
+
+## 2026-12-13: Viewer strip shows Beeper photos as pictures (PR #740)
+
+Owner report (Beeper group chat, macOS): every tile of the image viewer's
+album strip showed the generic photo or clip icon, even with the photos
+loaded on the stage. Root cause: the strip drew only `MediaItem.thumbnail`
+(the stored thumbnail), and no Beeper message has one. `map_message`
+(src/backend/beeper.rs) sets `thumbnail: None` because the bridge's
+attachments carry no inline preview, and the gallery worker builds items with
+`None`; the app copies the path and the (empty) thumbnail from the loaded
+message. Fix: `image_preview::StripPictures` (App field
+`viewer_strip_pictures`) makes a 112 px square (middle crop, EXIF upright,
+JPEG or PNG with alpha) from a downloaded photo on one worker thread
+(`viewer-strip-pictures`), asked for only by visible tiles, once per
+(chat, message, card) and file, at most 256 kept; the frame that asks gets
+`None` and draws the icon until the worker asks for a repaint. Only the small
+encoded picture is kept; it is drawn under its own `bytes://thumb-...-strip`
+URI through the existing image cache. `ui::image_preview::Tile` gains `Made`;
+stored thumbnails still win; clips without a thumbnail and items not
+downloaded keep the icon. Tests first (0dc07f1):
+`demo::viewer_strip_tests::a_beeper_album_strip_shows_downloaded_photos_as_pictures`
+(album built through `backend::beeper::album_of_page`, a cfg(test) wrapper
+over the real mapping and gallery `Album::load`, delivered as
+`Event::BeeperViewerMedia`); red on both test legs (jobs 151046178755
+ubuntu, 151046178696 macOS) on its own assertion. Fix commit adds
+`image_preview::strip_picture_tests` (decode runs on another thread than
+the asking one, once per file, unreadable files not retried) and rewrites
+`tile_tests` to pin that a tile never reads the file. Captures (Linux Xvfb,
+2x, `--demo-page preview`, demo stock photos) handed to the lead. Not
+verified: on macOS by hand or against a real Beeper chat; stored thumbnails
+are still drawn fitted, not cropped, as before.
 
 ## 2026-12-12: Accent-insensitive search ported from ZapFast
 

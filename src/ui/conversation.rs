@@ -2170,29 +2170,48 @@ pub(crate) fn composer_with_capabilities(
                                 let deleting = ui.input(|input| input.events.iter().any(|event| matches!(event,
                                     egui::Event::Cut | egui::Event::Key { key: Key::Backspace | Key::Delete, pressed: true, .. }
                                 )));
+                                let placeholder_text = if app.pending.is_empty() {
+                                    crate::i18n::gettext(app.locale, "Type a message")
+                                } else {
+                                    crate::i18n::gettext(app.locale, "Add a caption")
+                                };
+                                // Until the first message sent from Solmu goes
+                                // through, the empty box also names its keys,
+                                // dim after the placeholder on its one row.
+                                let keys = (app.composer.is_empty() && !app.settings.composer_hint_done)
+                                    .then(|| composer_keys_hint(ui, app, enter_sends, &placeholder_text, wrap));
+                                let dim = |text: String| {
+                                    egui::RichText::new(text)
+                                        .color(palette.dim)
+                                        .font(theme::regular(BODY_SIZE))
+                                };
+                                let (placeholder_text, keys) = match keys {
+                                    Some(KeysHint::Instead(short)) => (short, None),
+                                    Some(KeysHint::After(keys)) => (placeholder_text.into_owned(), Some(keys)),
+                                    None => (placeholder_text.into_owned(), None),
+                                };
+                                // The placeholder starts a caret's room in, so
+                                // the caret at the text's start stands before
+                                // its first letter rather than on it. The
+                                // layout puts its atom gap after the spacer.
+                                // Marked as shrinking, the placeholder keeps
+                                // its own width and the keys follow it.
+                                let mut placeholder = egui::Atoms::new((
+                                    egui::Atom::default().atom_size(vec2(
+                                        (CARET_ROOM - ui.spacing().icon_spacing).max(0.0),
+                                        line_height,
+                                    )),
+                                    dim(placeholder_text).atom_shrink(keys.is_some()),
+                                ));
+                                if let Some(keys) = keys {
+                                    placeholder.push_right(dim("·".to_owned()));
+                                    placeholder.push_right(dim(keys));
+                                }
                                 let output = egui::TextEdit::multiline(&mut app.composer)
                                     .id(id)
                                     .frame(Frame::NONE)
                                     .margin(Margin::ZERO)
-                                    // The placeholder starts a caret's room in, so
-                                    // the caret at the text's start stands before
-                                    // its first letter rather than on it. The
-                                    // layout puts its atom gap after the spacer.
-                                    .hint_text((
-                                        egui::Atom::default().atom_size(vec2(
-                                            (CARET_ROOM - ui.spacing().icon_spacing).max(0.0),
-                                            line_height,
-                                        )),
-                                        egui::RichText::new(if app.pending.is_empty() {
-                                            crate::i18n::gettext(app.locale, "Type a message")
-                                                .into_owned()
-                                        } else {
-                                            crate::i18n::gettext(app.locale, "Add a caption")
-                                                .into_owned()
-                                        })
-                                        .color(palette.dim)
-                                        .font(theme::regular(BODY_SIZE)),
-                                    ))
+                                    .hint_text(placeholder)
                                     .font(theme::regular(BODY_SIZE))
                                     .text_color(palette.text)
                                     .desired_rows(1)
@@ -2209,15 +2228,6 @@ pub(crate) fn composer_with_capabilities(
                                     })
                                     .layouter(&mut layouter)
                                     .show(ui);
-                                // The keys the message box answers to, on hover
-                                // instead of a line of text under the bar.
-                                let keys_hint = match (enter_sends, attachments) {
-                                    (true, true) => crate::i18n::gettext(app.locale, "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~ · Ctrl+V pastes a picture"),
-                                    (false, true) => crate::i18n::gettext(app.locale, "Ctrl+Enter sends · *bold* _italic_ ~strike~ · Ctrl+V pastes a picture"),
-                                    (true, false) => crate::i18n::gettext(app.locale, "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~ · Text only"),
-                                    (false, false) => crate::i18n::gettext(app.locale, "Ctrl+Enter sends · *bold* _italic_ ~strike~ · Text only"),
-                                };
-                                let _ = output.response.response.clone().on_hover_text(super::keys::label(keys_hint.as_ref()));
                                 for (start, length, cluster) in &clusters {
                                     let Some(bounds) = crate::bidi::char_bounds(
                                         &output.galley,
@@ -2642,6 +2652,60 @@ const COMPOSER_INSET: i8 = 2;
 /// and right, beyond `COMPOSER_INSET`. The circle, and the edit buttons, are
 /// the row's height minus twice this, centred on the row's centre line.
 const SEND_BUTTON_GAP: f32 = 3.0;
+
+/// Where a new user's keys hint goes in the empty message box.
+enum KeysHint {
+    /// The full form, after the placeholder on its row.
+    After(String),
+    /// The short form, in the placeholder's place: the window is too
+    /// narrow for both on one row.
+    Instead(String),
+}
+
+/// The keys hint the empty message box shows a new user: the full form
+/// after the placeholder when both fit on its one row within `width`,
+/// or else the short form in the placeholder's place.
+fn composer_keys_hint(
+    ui: &egui::Ui,
+    app: &App,
+    enter_sends: bool,
+    placeholder: &str,
+    width: f32,
+) -> KeysHint {
+    let [full, short] = if enter_sends {
+        [
+            crate::i18n::gettext(
+                app.locale,
+                "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~",
+            ),
+            crate::i18n::gettext(app.locale, "Enter sends · Shift+Enter for a new line"),
+        ]
+    } else {
+        [
+            crate::i18n::gettext(app.locale, "Ctrl+Enter sends · *bold* _italic_ ~strike~"),
+            crate::i18n::gettext(app.locale, "Ctrl+Enter sends"),
+        ]
+    }
+    .map(|form| super::keys::label(form.as_ref()));
+    let measure = |text: &str| {
+        ui.painter()
+            .layout_no_wrap(
+                text.to_owned(),
+                theme::regular(BODY_SIZE),
+                egui::Color32::WHITE,
+            )
+            .size()
+            .x
+    };
+    let gap = ui.spacing().icon_spacing;
+    // The caret's room, the placeholder, then a gap, the dot and a gap.
+    let lead = CARET_ROOM + measure(placeholder) + gap + measure("·") + gap;
+    if lead + measure(&full) <= width - 1.0 {
+        KeysHint::After(full)
+    } else {
+        KeysHint::Instead(short)
+    }
+}
 
 /// Where the composer's text was painted in the frame's last pass, for
 /// layout tests.

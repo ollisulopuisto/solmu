@@ -5182,6 +5182,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.scroll_to_bottom = true;
             }
             "bars" => crate::theme::SHOT_BARS.store(true, std::sync::atomic::Ordering::Relaxed),
+            // A returning user: the first message has gone out, so the
+            // empty message box shows no keys.
+            "hint-done" => app.settings.composer_hint_done = true,
             "draft-one" => {
                 app.composer = "asdsa".into();
                 app.focus_composer = true;
@@ -13435,6 +13438,298 @@ mod tests {
             1,
             "an open menu hides the tooltip"
         );
+    }
+
+    /// What the composer shows in one state: the texts painted with the
+    /// pointer away, the same with it resting on the message box past the
+    /// tooltip delay, and the message box and composer rows.
+    struct MessageBox {
+        at_rest: Vec<(String, egui::Rect)>,
+        hovered: Vec<(String, egui::Rect)>,
+        field: egui::Rect,
+        tools: egui::Rect,
+    }
+
+    impl MessageBox {
+        /// Texts over the message box that mention sending: the keys hint.
+        fn hint(&self) -> Vec<(String, egui::Rect)> {
+            self.at_rest
+                .iter()
+                .filter(|(text, rect)| text.contains("sends") && self.field.intersects(*rect))
+                .cloned()
+                .collect()
+        }
+    }
+
+    fn look_at_message_box(app: &mut App, size: egui::Vec2) -> MessageBox {
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut clock = 10.0;
+        let mut run = |app: &mut App, pointer: Option<egui::Event>| {
+            clock += 0.3;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    time: Some(clock),
+                    events: pointer.into_iter().collect(),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|clipped| match clipped.shape {
+                    egui::Shape::Text(text) => {
+                        Some((text.galley.text().to_owned(), text.visual_bounding_rect()))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut at_rest = Vec::new();
+        for _ in 0..4 {
+            at_rest = run(app, None);
+        }
+        let editor = egui::Id::new("composer-text");
+        let field = ctx
+            .read_response(editor)
+            .expect("the open chat shows the message box")
+            .rect;
+        let tools = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::composer_tools_id()))
+            .expect("the composer row is laid out");
+        let mut hovered = run(app, Some(egui::Event::PointerMoved(field.center())));
+        for _ in 0..7 {
+            hovered = run(app, None);
+        }
+        assert!(
+            ctx.read_response(editor)
+                .is_some_and(|response| response.contains_pointer()),
+            "the pointer rests on the message box"
+        );
+        MessageBox {
+            at_rest,
+            hovered,
+            field,
+            tools,
+        }
+    }
+
+    const WIDE: egui::Vec2 = egui::vec2(1180.0, 780.0);
+    const NARROW: egui::Vec2 = egui::vec2(760.0, 780.0);
+    /// The narrowest window Solmu allows (`with_min_inner_size` in main.rs).
+    const NARROWEST: egui::Vec2 = egui::vec2(400.0, 780.0);
+
+    impl MessageBox {
+        /// Painted texts inside the message box that contain `needle`.
+        fn in_field(&self, needle: &str) -> Vec<(String, egui::Rect)> {
+            self.at_rest
+                .iter()
+                .filter(|(text, rect)| text.contains(needle) && self.field.intersects(*rect))
+                .cloned()
+                .collect()
+        }
+    }
+
+    /// Before the first send, the empty message box always shows its keys
+    /// as dim text inside the field, in the Enter-sends variant: after the
+    /// placeholder in a wide window, and in a window too narrow for both
+    /// on one row, the short form in the placeholder's place.
+    #[test]
+    fn a_new_user_sees_the_keys_inside_the_empty_message_box() {
+        for size in [WIDE, NARROW, NARROWEST] {
+            let mut app = app();
+            assert!(!app.settings.composer_hint_done);
+            app.composer.clear();
+            let shown = look_at_message_box(&mut app, size);
+            let hint = shown.hint();
+            assert_eq!(
+                hint.len(),
+                1,
+                "a keys hint at {size:?}: {:?}",
+                shown.at_rest
+            );
+            let (text, rect) = &hint[0];
+            assert!(
+                text.contains("new line"),
+                "Enter sends, Shift+Enter adds a line: {text:?}"
+            );
+            assert!(
+                shown.field.expand(0.5).contains_rect(*rect),
+                "the hint {rect:?} stays inside the field {:?} at {size:?}",
+                shown.field
+            );
+        }
+        let mut app = app();
+        app.settings.enter_sends = false;
+        app.composer.clear();
+        let hint = look_at_message_box(&mut app, WIDE).hint();
+        assert_eq!(hint.len(), 1, "{hint:?}");
+        assert!(
+            !hint[0].0.contains("new line"),
+            "Enter adds a line: {hint:?}"
+        );
+    }
+
+    /// In a narrow window the placeholder gives its place to the short
+    /// keys hint, on the placeholder's one row, until the first send; then
+    /// "Type a message" is back.
+    #[test]
+    fn a_narrow_window_shows_the_short_keys_in_place_of_the_placeholder() {
+        for size in [NARROW, NARROWEST] {
+            for enter_sends in [true, false] {
+                let mut returning = app();
+                returning.settings.enter_sends = enter_sends;
+                returning.settings.composer_hint_done = true;
+                returning.composer.clear();
+                let returning = look_at_message_box(&mut returning, size);
+                let placeholder = returning.in_field("Type a message");
+                assert_eq!(
+                    placeholder.len(),
+                    1,
+                    "a returning user sees the placeholder at {size:?}: {:?}",
+                    returning.at_rest
+                );
+                assert!(returning.hint().is_empty(), "{:?}", returning.hint());
+                let row = placeholder[0].1.height();
+
+                let mut fresh = app();
+                fresh.settings.enter_sends = enter_sends;
+                fresh.composer.clear();
+                let fresh = look_at_message_box(&mut fresh, size);
+                assert!(
+                    fresh.in_field("Type a message").is_empty(),
+                    "the short keys take the placeholder's place at {size:?}: {:?}",
+                    fresh.at_rest
+                );
+                let hint = fresh.hint();
+                assert_eq!(
+                    hint.len(),
+                    1,
+                    "one keys hint at {size:?}: {:?}",
+                    fresh.at_rest
+                );
+                let (text, rect) = &hint[0];
+                assert!(
+                    !text.contains("strike"),
+                    "the short form, without the formatting marks: {text:?}"
+                );
+                assert_eq!(
+                    text.contains("new line"),
+                    enter_sends,
+                    "the variant follows the Enter-sends setting: {text:?}"
+                );
+                assert!(
+                    fresh.field.expand(0.5).contains_rect(*rect),
+                    "the hint {rect:?} stays inside the field {:?} at {size:?}",
+                    fresh.field
+                );
+                assert!(
+                    rect.height() < row * 1.5,
+                    "the hint stays on one row at {size:?}: {rect:?} against {row}"
+                );
+                assert_eq!(
+                    fresh.field.height(),
+                    returning.field.height(),
+                    "field at {size:?}"
+                );
+                assert_eq!(
+                    fresh.tools.height(),
+                    returning.tools.height(),
+                    "row at {size:?}"
+                );
+            }
+        }
+    }
+
+    /// Like a placeholder, the hint goes as soon as the field has text.
+    #[test]
+    fn the_keys_hint_goes_once_the_message_box_has_text() {
+        let mut app = app();
+        app.composer = "See you at the courtyard".into();
+        let shown = look_at_message_box(&mut app, WIDE);
+        assert!(
+            shown
+                .at_rest
+                .iter()
+                .any(|(text, _)| text.contains("courtyard")),
+            "the typed text is there: {:?}",
+            shown.at_rest
+        );
+        assert!(shown.hint().is_empty(), "no keys hint: {:?}", shown.hint());
+    }
+
+    /// After the first send the hint never shows again, even on an empty
+    /// message box.
+    #[test]
+    fn after_the_first_send_the_empty_message_box_shows_no_keys() {
+        let mut app = app();
+        app.settings.composer_hint_done = true;
+        app.composer.clear();
+        for size in [WIDE, NARROW, NARROWEST] {
+            let shown = look_at_message_box(&mut app, size);
+            assert!(shown.hint().is_empty(), "no keys hint: {:?}", shown.hint());
+            assert_eq!(
+                shown.in_field("Type a message").len(),
+                1,
+                "the placeholder at {size:?}: {:?}",
+                shown.at_rest
+            );
+        }
+    }
+
+    /// Resting the pointer on the message box adds nothing, in any state:
+    /// no tooltip over what the user is writing.
+    #[test]
+    fn resting_on_the_message_box_shows_no_tooltip() {
+        for (composer, done) in [("", false), ("See you at the courtyard", false), ("", true)] {
+            let mut app = app();
+            app.composer = composer.into();
+            app.settings.composer_hint_done = done;
+            let shown = look_at_message_box(&mut app, WIDE);
+            let before: Vec<&String> = shown.at_rest.iter().map(|(text, _)| text).collect();
+            let added: Vec<&String> = shown
+                .hovered
+                .iter()
+                .map(|(text, _)| text)
+                .filter(|text| !before.contains(text))
+                .collect();
+            assert!(
+                added.is_empty(),
+                "hovering the message box ({composer:?}, done {done}) adds {added:?}"
+            );
+        }
+    }
+
+    /// The hint fits the composer a returning user has: same field, same
+    /// row, wide or narrow.
+    #[test]
+    fn the_keys_hint_leaves_the_composer_height_alone() {
+        for size in [WIDE, NARROW, NARROWEST] {
+            let mut fresh = app();
+            fresh.composer.clear();
+            let mut returning = app();
+            returning.settings.composer_hint_done = true;
+            returning.composer.clear();
+            let fresh = look_at_message_box(&mut fresh, size);
+            let returning = look_at_message_box(&mut returning, size);
+            assert_eq!(
+                fresh.field.height(),
+                returning.field.height(),
+                "field at {size:?}"
+            );
+            assert_eq!(
+                fresh.tools.height(),
+                returning.tools.height(),
+                "row at {size:?}"
+            );
+        }
     }
 
     fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
@@ -29471,7 +29766,9 @@ mod tests {
     }
 
     /// With the field focused and empty, the caret stands just before the
-    /// placeholder instead of on its first letter.
+    /// placeholder instead of on its first letter. In a narrow window a new
+    /// user's short keys hint takes the placeholder's place; the caret
+    /// stands before that the same way.
     #[test]
     fn the_caret_stands_before_the_placeholder() {
         for width in [1180.0_f32, 420.0] {
@@ -29491,7 +29788,11 @@ mod tests {
                     {
                         caret = Some((points[0].x, stroke.width));
                     }
-                    egui::Shape::Text(text) if text.galley.text() == "Type a message" => {
+                    egui::Shape::Text(text)
+                        if text.galley.text() == "Type a message"
+                            || (text.galley.text().contains("sends")
+                                && field.intersects(text.visual_bounding_rect())) =>
+                    {
                         let glyph = text.galley.rows.iter().flat_map(|row| {
                             row.glyphs
                                 .iter()
@@ -29500,7 +29801,7 @@ mod tests {
                                     text.pos.x + row.pos.x + glyph.pos.x + glyph.uv_rect.offset.x
                                 })
                         });
-                        ink_left = glyph.reduce(f32::min);
+                        ink_left = glyph.chain(ink_left).reduce(f32::min);
                     }
                     _ => {}
                 }
@@ -36065,5 +36366,179 @@ mod code_copy_tests {
             let (copied, _) = run(&mut app, &ctx, vec![focus, vec![], keyed], away);
             assert_eq!(copied, vec![BLOCK.to_owned()], "{key:?} copies the block");
         }
+    }
+}
+
+#[cfg(test)]
+mod viewer_strip_tests {
+    //! The viewer's album strip shows each downloaded photo as a picture, even
+    //! when its message came with no stored thumbnail, as no Beeper message
+    //! does.
+    use super::*;
+
+    const CHAT: &str = "!album:beeper.local";
+    const SIZE: egui::Vec2 = egui::vec2(1180.0, 780.0);
+    /// The strip's height and tile side (`ui::image_preview`).
+    const STRIP: f32 = 78.0;
+    const THUMB: f32 = 56.0;
+
+    /// Opens the viewer over a Beeper chat whose album arrives through the
+    /// real path: one page of bridge messages mapped by the backend, the
+    /// album the gallery worker builds from it, and the app's handling of
+    /// that answer. Photos `p0` and `p1` and the clip `v0` are downloaded,
+    /// photo `p2` is not. No message has a stored thumbnail.
+    fn open_beeper_album(app: &mut App) {
+        let attachment = |id: &str, kind: &str, mime: &str| {
+            serde_json::json!({
+                "id": id, "chatID": CHAT,
+                "timestamp": format!("2026-11-11T10:00:0{}Z", &id[1..]),
+                "type": if kind == "img" { "IMAGE" } else { "VIDEO" },
+                "attachments": [{
+                    "id": format!("mxc://example/{id}"), "type": kind,
+                    "mimeType": mime, "srcURL": format!("mxc://example/{id}"),
+                }],
+            })
+        };
+        let page = serde_json::json!({
+            "items": [
+                attachment("p0", "img", "image/jpeg"),
+                attachment("p1", "img", "image/jpeg"),
+                attachment("p2", "img", "image/jpeg"),
+                attachment("v3", "video", "video/mp4"),
+            ],
+            "hasMore": false,
+        });
+        let (mut messages, items) = crate::backend::beeper::album_of_page(CHAT, page);
+        assert_eq!(items.len(), 4, "the album holds every photo and the clip");
+        assert!(
+            items.iter().all(|item| item.thumbnail.is_none()),
+            "a Beeper album item has no stored thumbnail"
+        );
+        let directory = app.dirs.media_cache_dir();
+        std::fs::create_dir_all(&directory).unwrap();
+        let shown = stock::save_photo(&directory, stock::ENGINE);
+        let other = stock::save_photo(&directory, stock::LAUNCH);
+        let clip = directory.join("album-clip.mp4");
+        std::fs::write(&clip, b"not a real clip").unwrap();
+        for message in &mut messages {
+            let path = match message.id.as_str() {
+                "p0" => shown.clone(),
+                "p1" => other.clone(),
+                "v3" => clip.clone(),
+                _ => continue,
+            };
+            match &mut message.content {
+                Content::Image { media, .. } | Content::Video { media, .. } => {
+                    media.path = Some(path);
+                }
+                other => panic!("a photo or a clip, not {other:?}"),
+            }
+        }
+        app.conversations.entry(CHAT.into()).or_default().messages = messages;
+        let (backend, _commands, events) = crate::backend::Backend::recording_with_events();
+        app.backend = backend;
+        // The viewer shows the open chat's album.
+        app.open_chat = Some(CHAT.into());
+        app.viewer_media_chat = Some(CHAT.into());
+        app.image_preview = Some(crate::image_preview::PreviewState::new(
+            Some(shown),
+            CHAT.into(),
+            "p0".into(),
+        ));
+        events
+            .send(crate::backend::Event::BeeperViewerMedia {
+                chat: CHAT.into(),
+                around: Some("p0".into()),
+                result: Ok((items, false)),
+            })
+            .unwrap();
+    }
+
+    fn frame(app: &mut App, ctx: &egui::Context) -> Vec<egui::epaint::ClippedShape> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        output.shapes
+    }
+
+    fn strip() -> egui::Rect {
+        egui::Rect::from_min_max(egui::pos2(0.0, SIZE.y - STRIP), SIZE.to_pos2())
+    }
+
+    /// The strip tiles drawn from a picture: textured, tile-sized, and
+    /// clipped to the strip (the chat behind and the stage are clipped
+    /// elsewhere).
+    fn picture_tiles(shapes: &[egui::epaint::ClippedShape]) -> usize {
+        shapes
+            .iter()
+            .filter(|clipped| {
+                let bounds = clipped.shape.visual_bounding_rect();
+                clipped.shape.texture_id() != egui::TextureId::default()
+                    && strip().contains_rect(clipped.clip_rect)
+                    && bounds.width().max(bounds.height()) > THUMB * 0.5
+            })
+            .count()
+    }
+
+    /// The strip tiles drawn as a kind icon instead of a picture.
+    fn icon_tiles(ctx: &egui::Context) -> usize {
+        ctx.data(|data| {
+            data.get_temp::<(u64, Vec<egui::Rect>)>(crate::theme::painted_icons_id())
+                .map(|(_, rects)| {
+                    rects
+                        .iter()
+                        // The tile icon is 22 pt; a clip's play mark is 12,
+                        // and the rail behind the viewer draws 20.
+                        .filter(|rect| {
+                            strip().contains(rect.center()) && (rect.width() - 22.0).abs() < 0.5
+                        })
+                        .count()
+                })
+                .unwrap_or(0)
+        })
+    }
+
+    /// Draws frames until the strip shows `wanted` pictures, for at most a
+    /// few seconds: the pictures are made and decoded on other threads.
+    fn settle(app: &mut App, ctx: &egui::Context, wanted: usize) -> usize {
+        let mut shown = 0;
+        for _ in 0..400 {
+            shown = picture_tiles(&frame(app, ctx));
+            if shown >= wanted {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        shown
+    }
+
+    #[test]
+    fn a_beeper_album_strip_shows_downloaded_photos_as_pictures() {
+        let mut app = super::tests::app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        open_beeper_album(&mut app);
+        let pictures = settle(&mut app, &ctx, 2);
+        assert_eq!(
+            app.viewer_media.len(),
+            4,
+            "the Beeper album reached the viewer"
+        );
+        assert_eq!(
+            pictures, 2,
+            "both downloaded photos are drawn from a picture, not the photo icon"
+        );
+        // A clip with no thumbnail and a photo not yet downloaded keep their
+        // kind icon.
+        assert_eq!(icon_tiles(&ctx), 2, "the clip and the photo not downloaded");
     }
 }

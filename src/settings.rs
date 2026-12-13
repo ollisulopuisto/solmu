@@ -537,6 +537,10 @@ pub struct Settings {
     /// The hint bar under the composer, hidden with its × and shown again
     /// from the Keyboard shortcuts dialog.
     pub show_shortcut_hints: bool,
+    /// The first message sent from Solmu went through; the message box no
+    /// longer shows its keys on hover.
+    #[serde(default)]
+    pub composer_hint_done: bool,
     /// Skip decorative bubble reflow transitions.
     #[serde(default)]
     pub reduce_motion: bool,
@@ -730,6 +734,7 @@ impl Default for Settings {
             wallpaper_image: None,
             last_chat: None,
             show_shortcut_hints: true,
+            composer_hint_done: false,
             reduce_motion: false,
             recent_emoji: Vec::new(),
             reaction_emoji: Vec::new(),
@@ -2048,6 +2053,24 @@ mod media_tool_preferences_tests {
             .remove("media_tools_onboarding_done");
         let old: super::Settings = serde_json::from_value(value).unwrap();
         assert!(old.ffmpeg_path.is_none());
+    }
+
+    #[test]
+    fn the_composer_hint_flag_defaults_off_and_round_trips() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        assert!(!super::Settings::default().composer_hint_done);
+        let settings = super::Settings {
+            composer_hint_done: true,
+            ..Default::default()
+        };
+        settings.save(&path).unwrap();
+        assert!(super::Settings::load(&path).composer_hint_done);
+        // A file from before the flag existed: the hint still shows.
+        let mut value = serde_json::to_value(super::Settings::default()).unwrap();
+        value.as_object_mut().unwrap().remove("composer_hint_done");
+        let old: super::Settings = serde_json::from_value(value).unwrap();
+        assert!(!old.composer_hint_done);
     }
 
     #[test]

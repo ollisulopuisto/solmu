@@ -1859,6 +1859,7 @@ pub static REGISTRY: &[Row] = &[
     ),
     Row::Binding(&MESSAGE_EDIT),
     Row::Help("Enter", "Send (Shift+Enter for a new line)"),
+    Row::Help("*bold* _italic_ ~strike~", "Format text"),
     Row::Help(
         "Escape",
         "Dismiss the current action, return from search or Starred, or close the chat",
@@ -2429,6 +2430,7 @@ mod tests {
                 "Edit the context-menu message, or the latest own message",
             ),
             ("Enter", "Send (Shift+Enter for a new line)"),
+            ("*bold* _italic_ ~strike~", "Format text"),
             (
                 "Escape",
                 "Dismiss the current action, return from search or Starred, or close the chat",
@@ -2481,6 +2483,20 @@ mod tests {
             ("Ctrl+Q", "Quit"),
         ];
         assert_eq!(help_rows().collect::<Vec<_>>(), expected);
+    }
+
+    /// The message box shows its keys on hover only until the first send;
+    /// the keyboard help keeps listing its formatting marks, as typed on
+    /// every platform.
+    #[test]
+    fn the_help_lists_message_formatting() {
+        let marks = "*bold* _italic_ ~strike~";
+        assert!(
+            help_rows().any(|row| row == (marks, "Format text")),
+            "the help lists the formatting marks"
+        );
+        assert_eq!(label_for(marks, true), marks);
+        assert_eq!(label_for(marks, false), marks);
     }
 
     #[test]
