@@ -2194,6 +2194,123 @@ mod tests {
         }
     }
 
+    /// egui's selection stroke also colours selected text and the labels of
+    /// selected buttons. Whatever the focus ring does with its width, they
+    /// still draw in the accent on the selection's wash, the colours they
+    /// had before the ring changed, so their contrast is what it was: a
+    /// toggled button, a selected label, and text selected in a field.
+    #[test]
+    fn selected_text_and_buttons_keep_the_accent_on_the_selection_wash() {
+        for palette in [
+            Palette::dark(),
+            Palette::light(),
+            Palette::messages(),
+            Palette::messages_light(),
+        ] {
+            let ctx = egui::Context::default();
+            apply(&ctx, &palette);
+            let what = format!("dark {} vibrant {}", palette.dark, palette.vibrant());
+            let wash = palette.accent.gamma_multiply(0.35);
+            let style = ctx.global_style();
+            assert_eq!(style.visuals.selection.bg_fill, wash, "{what}: the wash");
+            assert_eq!(
+                style.visuals.selection.stroke.color, palette.accent,
+                "{what}: selected text's colour"
+            );
+            let field = egui::Id::new("selection-field");
+            let mut text = "Selected words".to_owned();
+            let run = |text: &mut String| {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(400.0, 300.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ui.add(egui::Button::new("Toggled").selected(true));
+                        let _ = ui.selectable_label(true, "Chosen");
+                        ui.add(egui::TextEdit::singleline(text).id(field));
+                    },
+                );
+                // Headless: the font atlas is not uploaded anywhere.
+                output.textures_delta.clear();
+                output.shapes
+            };
+            run(&mut text);
+            ctx.memory_mut(|memory| memory.request_focus(field));
+            let mut state = egui::TextEdit::load_state(&ctx, field).unwrap_or_default();
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(0),
+                    egui::text::CCursor::new(8),
+                )));
+            egui::TextEdit::store_state(&ctx, field, state);
+            run(&mut text);
+            let shapes = run(&mut text);
+            let mut labels = Vec::new();
+            let mut washes = Vec::new();
+            let mut field_colours = Vec::new();
+            fn walk(
+                shape: &egui::Shape,
+                labels: &mut Vec<(String, Color32)>,
+                washes: &mut Vec<egui::Rect>,
+                field_colours: &mut Vec<Color32>,
+                wash: Color32,
+            ) {
+                match shape {
+                    egui::Shape::Text(text) => {
+                        if text.galley.text() == "Selected words" {
+                            for row in &text.galley.rows {
+                                field_colours
+                                    .extend(row.visuals.mesh.vertices.iter().map(|v| v.color));
+                            }
+                        } else {
+                            let color = text.override_text_color.unwrap_or(text.fallback_color);
+                            labels.push((text.galley.text().to_owned(), color));
+                        }
+                    }
+                    egui::Shape::Rect(rect) if rect.fill == wash => washes.push(rect.rect),
+                    egui::Shape::Vec(shapes) => shapes
+                        .iter()
+                        .for_each(|shape| walk(shape, labels, washes, field_colours, wash)),
+                    _ => {}
+                }
+            }
+            for clipped in &shapes {
+                walk(
+                    &clipped.shape,
+                    &mut labels,
+                    &mut washes,
+                    &mut field_colours,
+                    wash,
+                );
+            }
+            for label in ["Toggled", "Chosen"] {
+                let color = labels
+                    .iter()
+                    .find(|(text, _)| text == label)
+                    .map(|(_, color)| *color)
+                    .unwrap_or_else(|| panic!("{what}: {label} is drawn"));
+                assert_eq!(color, palette.accent, "{what}: {label} in the accent");
+            }
+            assert!(
+                washes.len() >= 2,
+                "{what}: both selected buttons sit on the wash: {washes:?}"
+            );
+            assert!(
+                field_colours.contains(&wash),
+                "{what}: the selected words sit on the wash"
+            );
+            assert!(
+                field_colours.contains(&palette.accent),
+                "{what}: the selected words are drawn in the accent"
+            );
+        }
+    }
+
     /// Links in others' Messages bubbles reach WCAG AA, as does their
     /// secondary text.
     #[test]
