@@ -573,9 +573,8 @@ fn search_field(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     ui.horizontal(|ui| {
-        let label = crate::i18n::gettext(app.locale, "Incognito");
         let galley = ui.painter().layout_no_wrap(
-            label.clone().into_owned(),
+            incognito_label(app),
             theme::medium(12.0),
             app.palette.warning,
         );
@@ -584,6 +583,23 @@ fn search_field(app: &mut App, ui: &mut egui::Ui) {
         search_input(app, ui, width.max(0.0));
         incognito_chip(app, ui, galley, chip);
     });
+}
+
+/// The Incognito chip's label in the interface language.
+fn incognito_label(app: &App) -> String {
+    #[cfg(test)]
+    if let Some(label) = INCOGNITO_LABEL.with(|label| label.borrow().clone()) {
+        return label;
+    }
+    crate::i18n::gettext(app.locale, "Incognito").into_owned()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A stand-in translation of the Incognito chip's label, so layout
+    /// tests can try a long one.
+    pub(crate) static INCOGNITO_LABEL: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Room around the Incognito chip's label.
