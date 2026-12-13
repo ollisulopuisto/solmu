@@ -26849,6 +26849,183 @@ mod tests {
         assert!(t.loads().is_empty(), "nothing more can be loaded");
     }
 
+    /// What hovering a reply's chain icon shows: the tooltip's rect, its
+    /// text lines with their colours, every bubble in view and the
+    /// conversation's viewport.
+    struct ChainTooltip {
+        reply: String,
+        tooltip: Option<egui::Rect>,
+        lines: Vec<(String, egui::Color32)>,
+        bubbles: Vec<(String, egui::Rect)>,
+        viewport: egui::Rect,
+    }
+
+    /// Hovers the chain icon of the first reply with a loaded original, own
+    /// or incoming, that sits in the middle of the window, and reads its
+    /// tooltip once it shows.
+    fn hover_chain_tooltip(own: bool, dark: bool) -> ChainTooltip {
+        fn texts(shape: &egui::Shape, out: &mut Vec<(egui::Pos2, String, egui::Color32)>) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    let color = text
+                        .galley
+                        .job
+                        .sections
+                        .first()
+                        .map(|section| section.format.color)
+                        .filter(|color| *color != egui::Color32::PLACEHOLDER)
+                        .unwrap_or(text.fallback_color);
+                    let color = text.override_text_color.unwrap_or(color);
+                    out.push((
+                        text.pos + text.galley.rect.center().to_vec2(),
+                        text.galley.text().to_owned(),
+                        color,
+                    ));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let _clock = connector_clock();
+        let mut app = app();
+        apply_flags(&mut app, Some("quotes"));
+        app.settings.theme = if dark {
+            crate::settings::ThemeChoice::Dark
+        } else {
+            crate::settings::ThemeChoice::Light
+        };
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for _ in 0..8 {
+            frame_labels(&mut app, &ctx, Vec::new());
+        }
+        let chat = app.open_chat.clone().unwrap();
+        let viewport = app
+            .scroll_route
+            .placed(crate::app::ScrollPane::Messages)
+            .expect("the messages pane is drawn");
+        let loaded: std::collections::HashSet<String> = app.conversations[&chat]
+            .messages
+            .iter()
+            .map(|row| row.id.clone())
+            .collect();
+        let reply = app.conversations[&chat]
+            .messages
+            .iter()
+            .filter(|row| row.from_me == own)
+            .filter(|row| {
+                row.quoted
+                    .as_ref()
+                    .is_some_and(|q| q.chat.is_none() && loaded.contains(&q.id))
+            })
+            .map(|row| row.id.clone())
+            .find(|id| {
+                rect_of(&ctx, &chat, id, "quote").is_some_and(|chain| {
+                    chain.top() > viewport.top() + 120.0
+                        && chain.bottom() < viewport.bottom() - 120.0
+                })
+            })
+            .unwrap_or_else(|| panic!("an {} reply in view", if own { "own" } else { "incoming" }));
+        let chain = rect_of(&ctx, &chat, &reply, "quote").unwrap();
+        // The app keeps its own tooltip delay; frames advance the input
+        // clock by 1/60 s each, so 40 of them outlast it.
+        let mut shapes = Vec::new();
+        for i in 0..40 {
+            let events = if i == 0 {
+                vec![egui::Event::PointerMoved(chain.center())]
+            } else {
+                Vec::new()
+            };
+            shapes = frame_labels(&mut app, &ctx, events).0;
+        }
+        let widget = crate::ui::conversation::bubble_id(&chat, &reply).with("chain-open-thread");
+        let tooltip = ctx.memory(|m| m.area_rect(egui::Tooltip::tooltip_id(widget, 0)));
+        let mut painted = Vec::new();
+        for clipped in &shapes {
+            texts(&clipped.shape, &mut painted);
+        }
+        let lines = tooltip
+            .map(|tooltip| {
+                painted
+                    .into_iter()
+                    .filter(|(at, _, _)| tooltip.contains(*at))
+                    .map(|(_, text, color)| (text, color))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let bubbles = app.conversations[&chat]
+            .messages
+            .iter()
+            .filter_map(|row| Some((row.id.clone(), rect_of(&ctx, &chat, &row.id, "rect")?)))
+            .filter(|(_, rect)| rect.intersects(viewport))
+            .collect();
+        ChainTooltip {
+            reply,
+            tooltip,
+            lines,
+            bubbles,
+            viewport,
+        }
+    }
+
+    /// The chain icon's tooltip opens away from the bubbles: on an own reply
+    /// by the right edge and on an incoming one, in both themes, it covers no
+    /// bubble and stays inside the conversation.
+    #[test]
+    fn the_chain_icon_tooltip_covers_no_bubble() {
+        for own in [true, false] {
+            for dark in [true, false] {
+                let seen = hover_chain_tooltip(own, dark);
+                let what = format!(
+                    "{} reply {}, {} theme",
+                    if own { "own" } else { "incoming" },
+                    seen.reply,
+                    if dark { "dark" } else { "light" }
+                );
+                let tooltip = seen
+                    .tooltip
+                    .unwrap_or_else(|| panic!("hovering the chain icon shows a tooltip ({what})"));
+                for (id, bubble) in &seen.bubbles {
+                    assert!(
+                        !tooltip.intersects(*bubble),
+                        "the tooltip {tooltip:?} covers bubble {id} {bubble:?} ({what})"
+                    );
+                }
+                assert!(
+                    seen.viewport.contains_rect(tooltip),
+                    "the tooltip {tooltip:?} stays in the conversation {:?} ({what})",
+                    seen.viewport
+                );
+            }
+        }
+    }
+
+    /// The tooltip names the action, then a dimmer hint line with the
+    /// platform's modifier for the jump to the original.
+    #[test]
+    fn the_chain_icon_tooltip_names_the_action_then_the_jump() {
+        for own in [true, false] {
+            let seen = hover_chain_tooltip(own, true);
+            let texts: Vec<&str> = seen.lines.iter().map(|(text, _)| text.as_str()).collect();
+            assert_eq!(
+                texts,
+                [
+                    "Open thread".to_owned(),
+                    crate::ui::keys::label("Ctrl+click jumps to the original message"),
+                ],
+                "reply {}",
+                seen.reply
+            );
+            let (name, hint) = (seen.lines[0].1, seen.lines[1].1);
+            assert_ne!(name, hint, "the hint line is dimmer than the name");
+            assert!(
+                hint.a() < name.a()
+                    || egui::Rgba::from(hint).intensity() < egui::Rgba::from(name).intensity(),
+                "the hint line {hint:?} is dimmer than the name {name:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_message_reached_from_a_quote_flashes_across_the_view_then_fades() {
         fn rects(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
