@@ -2426,11 +2426,9 @@ pub struct TimerRow {
 /// A filled button for a destructive action.
 pub(super) fn danger_button(ui: &mut egui::Ui, app: &mut App, label: &str) -> egui::Response {
     let palette = app.palette;
-    let galley = ui.painter().layout_no_wrap(
-        label.to_owned(),
-        theme::semibold(13.0),
-        egui::Color32::WHITE,
-    );
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), theme::semibold(13.0), palette.on_danger());
     let size = galley.size() + egui::vec2(36.0, 16.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     // Announced like every other button: AccessKit reads its label. In a
@@ -2451,7 +2449,7 @@ pub(super) fn danger_button(ui: &mut egui::Ui, app: &mut App, label: &str) -> eg
         ui.painter().galley(
             rect.center() - galley.size() / 2.0,
             galley,
-            egui::Color32::WHITE,
+            palette.on_danger(),
         );
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -2471,6 +2469,147 @@ mod tests {
     }
     use crate::model::{Chat, ChatKind};
     use crate::theme;
+
+    /// The fills and label colours a `danger_button` paints in one frame
+    /// with the pointer at `pointer`, and the button's own rect.
+    fn danger_button_paint(
+        palette: theme::Palette,
+        pointer: Option<egui::Pos2>,
+        pressed: bool,
+    ) -> (egui::Rect, Vec<egui::Color32>, Vec<egui::Color32>) {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = crate::app::App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        app.palette = palette;
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 200.0));
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        theme::apply(&ctx, &palette);
+        let mut rect = egui::Rect::NOTHING;
+        let mut shapes = Vec::new();
+        // Two frames: egui reports hover from the pointer of the frame before.
+        for frame in 0..2 {
+            let mut events = Vec::new();
+            if let Some(pos) = pointer {
+                events.push(egui::Event::PointerMoved(pos));
+                if pressed && frame == 1 {
+                    events.push(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    rect = super::danger_button(ui, &mut app, "Delete for everyone").rect;
+                },
+            );
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        fn flat(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(parts) => parts.iter().for_each(|part| flat(part, out)),
+                shape => out.push(shape.clone()),
+            }
+        }
+        let mut all = Vec::new();
+        for clipped in &shapes {
+            flat(&clipped.shape, &mut all);
+        }
+        let fills = all
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Rect(part)
+                    if part.fill != egui::Color32::TRANSPARENT && part.rect.intersects(rect) =>
+                {
+                    Some(part.fill)
+                }
+                _ => None,
+            })
+            .collect();
+        let labels = all
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) if rect.intersects(text.visual_bounding_rect()) => {
+                    Some(text.galley.job.sections.iter().map(|section| {
+                        let color = text.override_text_color.unwrap_or(section.format.color);
+                        if color == egui::Color32::PLACEHOLDER {
+                            text.fallback_color
+                        } else {
+                            color
+                        }
+                    }))
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        (rect, fills, labels)
+    }
+
+    fn built_in_palettes() -> [(&'static str, theme::Palette); 4] {
+        [
+            ("dark", theme::Palette::dark()),
+            ("light", theme::Palette::light()),
+            ("messages", theme::Palette::messages()),
+            ("messages light", theme::Palette::messages_light()),
+        ]
+    }
+
+    /// At rest a destructive button is a neutral soft button: the surface
+    /// fill and a readable label, never the red fill. The danger colour
+    /// only reaches its label where it reads at WCAG AA on that fill.
+    #[test]
+    fn a_destructive_button_is_neutral_at_rest() {
+        for (name, palette) in built_in_palettes() {
+            let (_, fills, labels) = danger_button_paint(palette, None, false);
+            assert_eq!(fills, vec![palette.surface], "{name}: rest fill");
+            assert!(!labels.is_empty(), "{name}: the label is painted");
+            for label in labels {
+                assert!(
+                    label == palette.text || label == palette.danger,
+                    "{name}: rest label {label:?}"
+                );
+                let ratio = theme::contrast(label, palette.surface);
+                assert!(ratio >= 4.5, "{name}: rest label is {ratio:.2}:1");
+            }
+        }
+    }
+
+    /// Hovering or pressing a destructive button gives it the solid danger
+    /// fill, with a label that reaches WCAG AA on it.
+    #[test]
+    fn a_destructive_button_turns_red_on_hover_and_press() {
+        for (name, palette) in built_in_palettes() {
+            let (rect, _, _) = danger_button_paint(palette, None, false);
+            for pressed in [false, true] {
+                let (_, fills, labels) = danger_button_paint(palette, Some(rect.center()), pressed);
+                assert_eq!(
+                    fills,
+                    vec![palette.danger],
+                    "{name}: fill (pressed {pressed})"
+                );
+                assert!(!labels.is_empty(), "{name}: the label is painted");
+                for label in labels {
+                    let ratio = theme::contrast(label, palette.danger);
+                    assert!(
+                        ratio >= 4.5,
+                        "{name}: label on danger is {ratio:.2}:1 (pressed {pressed})"
+                    );
+                }
+            }
+        }
+    }
 
     /// The timer line stays inside the chat info dialog's own width whatever it
     /// has to say: a label longer than the dialog is cut, not laid out wider,

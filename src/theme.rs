@@ -496,6 +496,11 @@ impl Palette {
         Color32::from_rgba_unmultiplied(r, g, b, a.min(LIGHT_SHADOW_ALPHA))
     }
 
+    /// The label colour on a filled `danger` button.
+    pub fn on_danger(&self) -> Color32 {
+        Color32::WHITE
+    }
+
     /// The faint light along the top edge of a raised surface of colour
     /// `fill`. In a dark theme the fill moves a little toward the text
     /// colour, so it follows every dark palette, mid-dark ones included; in
@@ -2057,6 +2062,9 @@ mod tests {
                 pairs.push(("accent text on panel".into(), p.accent, p.panel));
                 pairs.push(("button label on accent".into(), p.on_accent, p.accent));
             }
+            // A destructive button takes the danger fill on hover and press,
+            // in every theme, the Messages ones included.
+            pairs.push(("button label on danger".into(), p.on_danger(), p.danger));
             let pairs: Vec<_> = pairs
                 .iter()
                 .map(|(what, color, background)| (what.as_str(), *color, *background))
@@ -2259,6 +2267,21 @@ mod tests {
                     theme.filename.as_str(),
                     "Catppuccin Latte.json" | "Rose Pine Dawn.json"
                 )
+            );
+        }
+    }
+
+    /// The bundled palettes' destructive buttons keep a readable label on
+    /// the danger fill too.
+    #[test]
+    fn preset_danger_fills_keep_readable_labels() {
+        for theme in presets() {
+            let palette = theme.palette;
+            let ratio = contrast(palette.on_danger(), palette.danger);
+            assert!(
+                ratio >= 4.5,
+                "{}: label on danger is {ratio:.2}:1",
+                theme.filename
             );
         }
     }
