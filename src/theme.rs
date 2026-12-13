@@ -509,17 +509,6 @@ impl Palette {
             .unwrap_or(Color32::BLACK)
     }
 
-    /// The label colour of a destructive button at rest, on `fill`: the
-    /// danger colour where it reads at WCAG AA there, the text colour
-    /// otherwise.
-    pub fn danger_label(&self, fill: Color32) -> Color32 {
-        if contrast(self.danger, fill) >= 4.5 {
-            self.danger
-        } else {
-            self.text
-        }
-    }
-
     /// The faint light along the top edge of a raised surface of colour
     /// `fill`. In a dark theme the fill moves a little toward the text
     /// colour, so it follows every dark palette, mid-dark ones included; in
@@ -1431,11 +1420,10 @@ pub fn pill_button(ui: &mut egui::Ui, palette: &Palette, label: &str, primary: b
             };
             ui.painter().rect_filled(rect, radius, fill);
         } else {
-            let stroke_color = if hovered { palette.text } else { palette.dim };
             ui.painter().rect_stroke(
                 rect,
                 radius,
-                Stroke::new(1.0, stroke_color),
+                secondary_outline(palette, hovered),
                 egui::StrokeKind::Inside,
             );
         }
@@ -1447,6 +1435,13 @@ pub fn pill_button(ui: &mut egui::Ui, palette: &Palette, label: &str, primary: b
     } else {
         response
     }
+}
+
+/// The outline of a secondary [`pill_button`], drawn inside its rect: dim
+/// at rest, the text colour under the pointer. A destructive button at
+/// rest wears the same one.
+pub fn secondary_outline(palette: &Palette, hovered: bool) -> Stroke {
+    Stroke::new(1.0, if hovered { palette.text } else { palette.dim })
 }
 
 /// Subtle button with an optional icon and label.

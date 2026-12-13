@@ -3,21 +3,21 @@
 Selkeä S-17 with S-52, branch `claude/selkea-danger-button`.
 `dialogs::danger_button` was a red pill with white text at rest; white on
 the dark theme's danger (#f15c6d) is 3.23:1 and on Messages dark's 3.41:1.
-Now it rests as a soft button (`palette.surface` fill, label in
-`Palette::danger_label`: the danger colour where it reaches 4.5:1 on the
-fill, else the text colour; no built-in theme reaches it, so all show the
-text colour) and takes the solid danger fill on hover or press, with the
+Now it rests exactly as the secondary `pill_button` beside it does (no
+fill, the 1 px `theme::secondary_outline` both now share, text-colour
+label; lead review: the first try, a faint surface fill, nearly vanished
+on the dark dialog) and takes the solid danger fill on hover or press, with the
 label from `Palette::on_danger`: white where it reaches 4.5:1, else the
 theme's dark (window in a dark theme, text in a light one), else black.
 Shape, size, focus outline, AccessKit info and the five callers (confirm
 dialogs, leave group/channel, info panel leave, lock unlink) are
-unchanged. Tests first: dialogs `a_destructive_button_is_neutral_at_rest`
-and `a_destructive_button_turns_red_on_hover_and_press` (all four built-in
+unchanged. Tests first: dialogs `a_destructive_button_rests_like_the_secondary_button`
+(same rect, fill, outline and label colour as `pill_button(.., false)`) and `a_destructive_button_turns_red_on_hover_and_press` (all four built-in
 palettes), the AA test in theme.rs gains the label on danger for all four,
 and `preset_danger_fills_keep_readable_labels` covers the bundled presets
 (Catppuccin was 2.32:1). Not changed: the egui `Button` filled with danger
 in dialogs.rs (not `danger_button`). Keyboard focus shows the accent ring
-on the neutral fill; focus alone does not turn the button red.
+around the resting outline; focus alone does not turn the button red.
 
 ## 2026-12-12: Accent-insensitive search ported from ZapFast
 

@@ -2442,15 +2442,22 @@ pub(super) fn danger_button(ui: &mut egui::Ui, app: &mut App, label: &str) -> eg
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });
     if ui.is_rect_visible(rect) {
-        // A secondary button at rest; red only under the pointer, as the
-        // click is about to destroy something.
-        let (fill, color) = if response.hovered() || response.is_pointer_button_down_on() {
-            (palette.danger, palette.on_danger())
+        // Outlined like a secondary pill button at rest; red only under the
+        // pointer, as the click is about to destroy something.
+        let radius = rect.height() / 2.0;
+        let color = if response.hovered() || response.is_pointer_button_down_on() {
+            ui.painter().rect_filled(rect, radius, palette.danger);
+            palette.on_danger()
         } else {
-            (palette.surface, palette.danger_label(palette.surface))
+            ui.painter().rect_stroke(
+                rect,
+                radius,
+                theme::secondary_outline(&palette, false),
+                egui::StrokeKind::Inside,
+            );
+            palette.text
         };
         let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
-        ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
         ui.painter()
             .galley(rect.center() - galley.size() / 2.0, galley, color);
     }
@@ -2479,6 +2486,29 @@ mod tests {
         pointer: Option<egui::Pos2>,
         pressed: bool,
     ) -> (egui::Rect, Vec<egui::Color32>, Vec<egui::Color32>) {
+        let paint = button_paint(palette, pointer, pressed, |ui, app| {
+            super::danger_button(ui, app, "Delete for everyone")
+        });
+        (paint.rect, paint.fills, paint.labels)
+    }
+
+    /// What one button paints: its rect, the fills and outlines of the rects
+    /// it draws, and its label colours.
+    struct Paint {
+        rect: egui::Rect,
+        fills: Vec<egui::Color32>,
+        outlines: Vec<egui::epaint::RectShape>,
+        labels: Vec<egui::Color32>,
+    }
+
+    /// Paints the button `draw` makes for two frames with the pointer at
+    /// `pointer`, pressed on the second frame if `pressed`.
+    fn button_paint(
+        palette: theme::Palette,
+        pointer: Option<egui::Pos2>,
+        pressed: bool,
+        mut draw: impl FnMut(&mut egui::Ui, &mut crate::app::App) -> egui::Response,
+    ) -> Paint {
         let root = tempfile::tempdir().unwrap();
         let (mut app, _) = crate::app::App::headless(
             crate::paths::AppDirs::under(root.path()),
@@ -2512,7 +2542,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    rect = super::danger_button(ui, &mut app, "Delete for everyone").rect;
+                    rect = draw(ui, &mut app).rect;
                 },
             );
             output.textures_delta.clear();
@@ -2556,7 +2586,25 @@ mod tests {
             })
             .flatten()
             .collect();
-        (rect, fills, labels)
+        let outlines = all
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Rect(part)
+                    if part.stroke.width > 0.0
+                        && part.stroke.color != egui::Color32::TRANSPARENT
+                        && part.rect.intersects(rect) =>
+                {
+                    Some(part.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        Paint {
+            rect,
+            fills,
+            outlines,
+            labels,
+        }
     }
 
     fn built_in_palettes() -> [(&'static str, theme::Palette); 4] {
@@ -2568,23 +2616,32 @@ mod tests {
         ]
     }
 
-    /// At rest a destructive button is a neutral soft button: the surface
-    /// fill and a readable label, never the red fill. The danger colour
-    /// only reaches its label where it reads at WCAG AA on that fill.
+    /// At rest a destructive button looks exactly like the secondary pill
+    /// button beside it in the same dialog: no fill, the same outline in
+    /// the same place, the same label colour. Never the red fill.
     #[test]
-    fn a_destructive_button_is_neutral_at_rest() {
+    fn a_destructive_button_rests_like_the_secondary_button() {
+        let label = "Delete for everyone";
         for (name, palette) in built_in_palettes() {
-            let (_, fills, labels) = danger_button_paint(palette, None, false);
-            assert_eq!(fills, vec![palette.surface], "{name}: rest fill");
-            assert!(!labels.is_empty(), "{name}: the label is painted");
-            for label in labels {
-                assert!(
-                    label == palette.text || label == palette.danger,
-                    "{name}: rest label {label:?}"
-                );
-                let ratio = theme::contrast(label, palette.surface);
-                assert!(ratio >= 4.5, "{name}: rest label is {ratio:.2}:1");
-            }
+            let danger = button_paint(palette, None, false, |ui, app| {
+                super::danger_button(ui, app, label)
+            });
+            let secondary = button_paint(palette, None, false, |ui, _| {
+                theme::pill_button(ui, &palette, label, false)
+            });
+            assert!(
+                !danger.fills.contains(&palette.danger),
+                "{name}: red at rest"
+            );
+            assert_eq!(danger.rect, secondary.rect, "{name}: size");
+            assert_eq!(danger.fills, secondary.fills, "{name}: rest fill");
+            assert!(
+                !secondary.outlines.is_empty(),
+                "{name}: the secondary is outlined"
+            );
+            assert_eq!(danger.outlines, secondary.outlines, "{name}: rest outline");
+            assert!(!danger.labels.is_empty(), "{name}: the label is painted");
+            assert_eq!(danger.labels, secondary.labels, "{name}: rest label");
         }
     }
 
