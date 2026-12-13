@@ -249,12 +249,11 @@ impl State {
             Some(remaining.as_secs_f32() / 10.0)
         }
     }
+    /// Stages `text` as a saved draft. A write still in flight (the composer's
+    /// autosave) does not refuse it: `ack` keeps this newer staged shelf, and
+    /// the next write carries it.
     pub fn keep_text(&mut self, text: &str, clear_composer: bool) -> bool {
-        if !self.loaded
-            || self.pending.is_some()
-            || self.clear_after_save.is_some()
-            || text.trim().is_empty()
-        {
+        if !self.loaded || self.clear_after_save.is_some() || text.trim().is_empty() {
             return false;
         }
         self.resumed = None;
@@ -610,6 +609,36 @@ mod tests {
         assert_ne!(s.status(), "Saved locally");
         assert!(s.shelf.is_empty());
         assert!(!s.keep_text("duplicate", true));
+    }
+    /// An explicit save made while an earlier write is unacknowledged is
+    /// staged, survives that write's acknowledgement and goes out next.
+    #[test]
+    fn keep_text_during_an_unacknowledged_write_goes_out_next() {
+        for ok in [true, false] {
+            let mut s = State {
+                loaded: true,
+                ..Default::default()
+            };
+            s.edit("", "draft", false);
+            let earlier = s.revision;
+            s.pending = Some(earlier);
+            s.pending_shelf = Some(s.visible_shelf().to_vec());
+            assert!(s.keep_text("draft", true), "the save is not dropped");
+            assert_eq!(s.clear_after_save.as_deref(), Some("draft"));
+            s.ack(earlier, ok);
+            assert!(
+                s.visible_shelf()
+                    .iter()
+                    .any(|d| !d.auto && d.text == "draft"),
+                "ok {ok}: the saved draft outlives the earlier write"
+            );
+            assert_eq!(s.clear_after_save.as_deref(), Some("draft"));
+            assert_ne!(s.status(), "Saved locally", "ok {ok}: not saved yet");
+            if ok {
+                s.changed = Some(Instant::now() - Duration::from_secs(1));
+                assert!(s.ready(), "the saved draft is written next");
+            }
+        }
     }
     fn resumed_pair() -> State {
         State {

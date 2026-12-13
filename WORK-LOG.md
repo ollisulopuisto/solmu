@@ -46,6 +46,60 @@ tooltip against its own chain icon in the fix commit: the list moves 12 pt
 a frame after the transcript completes, which the red commit's absolute
 comparison also caught.
 
+## 2026-12-13: history_lane side-by-side test: the stand-in's barrier stays open (test only)
+
+Branch `claude/history-lane-flake`.
+`backend::beeper::tests::history_lane::a_linked_persons_chats_load_side_by_side`
+failed on macOS for #737 (151027544105) and #743 (151190388988), both with
+`answered.iter().any(first_page(ALICE))` and `held_most == 2`. Cause: the
+test's stand-in Beeper (`SlowBeeper`). Each held request waited for the live
+count `now >= barrier`, then left 20 ms after seeing it. A second request
+descheduled for over 20 ms between its `fetch_add` and its first check found
+the count back at 1 and waited 8 s, past the test's 3 s window. Reproduced
+by sleeping 50 ms after the second request's increment: two of three runs
+failed with the CI message. The app is not at fault: both pages were
+requested at once (`held_most == 2`), and the first was answered. Fix: wait
+on the monotonic `most >= barrier`, so the barrier stays open once
+reached; the 20 ms grace sleep goes. With the same injected delay: 10 of 10
+pass. One-at-a-time loading still fails the test (the first request then
+waits 8 s). Other tests with this pattern: none (the other `SlowBeeper`
+users pass `usize::MAX` and wait for `release`; no other test barrier
+decrements a shared count). Not verified: the macOS runner's scheduling
+itself; that the 20 ms stall is what happened there is inferred from
+`held_most == 2` plus the missing second page.
+
+## 2026-12-13: Save as draft kept while an autosave is being written (PR #743)
+
+Branch `claude/send-caret-draft-flake`. Root cause of the intermittent
+`demo::tests::the_send_caret_menu_sends_now_and_saves_a_draft` failure
+(Ubuntu 151113679940 on #739, 151163461785 on #741, loaded local runs): a
+real app bug, not test timing alone. The composer's autosave falls due 650 ms
+(`draft_state::State::due`, `Instant`) after the last change; `App::tick` then
+sends `WriteDraftState` and sets `pending` until `DraftWritten`.
+`State::keep_text` (send caret Save as draft, Ctrl/Cmd+Shift+S) refused while
+`pending` was set, so the click closed the menu and saved nothing. The test's
+recording backend never acknowledges, so whenever the ~10 frames before the
+click took over 650 ms the save was dropped. Reproduced by a 700 ms sleep before
+the click: `WriteDraftState { revision: 1 }` recorded, `pending == Some(1)`,
+shelf empty. Users hit the same window between the autosave and its
+acknowledgement; the backend handles draft writes on its single command loop,
+so a busy loop or a slow disk widens it. The text stays in the box, but the
+draft is not saved.
+Fix: `keep_text` no longer refuses during a pending write; `ack` already keeps
+a newer staged shelf over a stale acknowledgement, and `DraftWritten` clears
+the composer only for the matching revision. Tests first:
+`save_as_draft_keeps_the_text_while_an_autosave_is_being_written` (backdates
+the autosave `Instant`s, no sleeps; red on 88e3105, Ubuntu 151181345112, macOS 151181345174) and
+`draft_state::tests::keep_text_during_an_unacknowledged_write_goes_out_next`
+(stale ack ok and failed). The unit test was in the first tests commit
+(0abb9b0), failed the portable job (151177355611) and so skipped the native
+legs. It was taken out in 88e3105 and comes back with the fix. Other tests
+with the same pattern: none found. `delete_draft`/`undo_delete` still refuse
+during a pending write, which is deliberate for their undo bookkeeping, and no
+UI test drives them after frames. Not verified: a real backend under load (only
+the state machine and the demo UI path); `delete_draft` behaviour during a
+pending write is unchanged.
+
 ## 2026-12-13: Focus ring 2 pt, 2 pt outside the control (Selkeä S-24, PR #737)
 
 Branch `claude/selkea-focus-ring`. `theme::FOCUS_STROKE_WIDTH` 1 -> 2 and new
