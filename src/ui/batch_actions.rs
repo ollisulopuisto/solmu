@@ -232,6 +232,7 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let ids = app.batch_ui.selected_chats.clone();
+    let mut unexplained = Vec::new();
     let refusals: Vec<_> = ids
         .iter()
         .filter_map(|id| match app.chat(id) {
@@ -252,6 +253,9 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
                 )
             }
             Some(chat) => archive_refusal(chat).map(|why| {
+                if let Some(raw) = refusal_detail(why) {
+                    unexplained.push(raw.to_owned());
+                }
                 format!(
                     "{}: {}",
                     app.chat_title(chat),
@@ -281,6 +285,15 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
         ));
         for refusal in &refusals {
             ui.label(refusal);
+        }
+        if !unexplained.is_empty() {
+            super::login::details(
+                ui,
+                app.locale,
+                &app.palette,
+                "archive-review",
+                &unexplained.join("\n"),
+            );
         }
         if !refusals.is_empty() {
             ui.label(crate::i18n::gettext(
@@ -338,11 +351,9 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
 /// Keep refusal literals visible to gettext extraction, without translating backend logic.
 pub fn refusal_text(locale: Locale, reason: &str) -> String {
     match reason {
-        "Archive support not confirmed by this chat's bridge" => gettext(
-            locale,
-            "Archive support not confirmed by this chat's bridge",
-        )
-        .into_owned(),
+        "Archive support not confirmed by this chat's bridge" => {
+            gettext(locale, "Archiving isn’t available for this chat.").into_owned()
+        }
         "Delete for me is not confirmed by this bridge" => {
             gettext(locale, "Delete for me isn’t available in this chat.").into_owned()
         }
@@ -355,13 +366,29 @@ pub fn refusal_text(locale: Locale, reason: &str) -> String {
         )
         .into_owned(),
         "Message age could not be verified" => {
-            gettext(locale, "Message age could not be verified").into_owned()
+            gettext(locale, "Solmu can’t tell when this message was sent.").into_owned()
         }
         "The bridge's delete age limit has passed" => {
             gettext(locale, "This message is too old to delete for everyone.").into_owned()
         }
-        _ => reason.to_owned(),
+        // A reason with no wording yet: say what it means for the user and
+        // keep the raw text for Details (`refusal_detail`).
+        _ => gettext(locale, "Solmu can’t do this in this chat.").into_owned(),
     }
+}
+
+/// The raw text of a refusal `refusal_text` has no wording for, to show
+/// behind a Details control. `None` for the reasons it words.
+pub fn refusal_detail(reason: &str) -> Option<&str> {
+    const WORDED: [&str; 6] = [
+        "Archive support not confirmed by this chat's bridge",
+        "Delete for me is not confirmed by this bridge",
+        "Delete for everyone is not confirmed by this bridge",
+        "Only your own messages can be deleted for everyone here",
+        "Message age could not be verified",
+        "The bridge's delete age limit has passed",
+    ];
+    (!WORDED.contains(&reason)).then_some(reason)
 }
 
 #[cfg(test)]

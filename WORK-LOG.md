@@ -27,7 +27,18 @@ listed in the PR: the sign-in dialog (`beeper_signin.rs`), backend
 failure texts, About, merged-chat and message-info strings. Lead review: the state line now
 sits above the Sign in with Beeper button, and signed out draws no
 icon (tests first in 49b16eb; `theme::icon` records its icons in test
-builds). No merge without owner yes.
+builds). Review round (comment 7671074195), tests first in 9d20b79: a
+known cause shows as a visible line (`LinkStatus::cause`,
+`ConnectionCause::copy`: not signed in, sign-in rejected, can't reach
+Beeper, address setting), an unknown one guesses nothing; the raw
+detail opens from a focusable Details control (`login::details`, also
+in the banner and the delete/archive reviews for unworded refusals)
+instead of a hover tooltip; the delete limit is exact up to two units
+and 0 or below reads "This chat doesn't allow deleting for everyone."
+(the backend refuses every such delete); unworded refusals and the
+WhatsApp failure show generic copy; offline reads "Your chats will load
+when Solmu reconnects." on the sign-in card and points at Retry on the
+WhatsApp banner. No merge without owner yes.
 
 ## 2026-12-12: Accent-insensitive search ported from ZapFast
 

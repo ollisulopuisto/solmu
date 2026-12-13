@@ -1637,11 +1637,10 @@ fn confirm_delete_messages(
                 });
             }
         }
-        if let Some(limit) = caps.delete_max_age.filter(|_| for_everyone)
-            && let Some(line) = delete_window_line(app.locale, limit)
-        {
-            ui.label(line);
+        if let Some(limit) = caps.delete_max_age.filter(|_| for_everyone) {
+            ui.label(delete_window_line(app.locale, limit));
         }
+        let mut unexplained = Vec::new();
         let failures: Vec<_> = ids
             .iter()
             .filter_map(|id| {
@@ -1678,6 +1677,9 @@ fn confirm_delete_messages(
                             crate::util::now(),
                         )
                         .map(|why| {
+                            if let Some(raw) = super::batch_actions::refusal_detail(why) {
+                                unexplained.push(raw);
+                            }
                             format!(
                                 "{id}: {}",
                                 super::batch_actions::refusal_text(app.locale, why)
@@ -1688,6 +1690,15 @@ fn confirm_delete_messages(
             .collect();
         for failure in &failures {
             ui.label(failure);
+        }
+        if !unexplained.is_empty() {
+            super::login::details(
+                ui,
+                app.locale,
+                &app.palette,
+                "delete-review",
+                &unexplained.join("\n"),
+            );
         }
         if !supported || !failures.is_empty() {
             ui.label(crate::i18n::gettext(
@@ -3338,62 +3349,58 @@ mod scheduling_layout_tests {
     }
 }
 
-/// How long after sending a message can still be deleted for everyone,
-/// from the network's limit in seconds, in the largest whole unit that
-/// fits (rounded down, so it never promises more time than there is).
-/// `None` for a limit that allows no time at all.
-pub(crate) fn delete_window_line(locale: crate::i18n::Locale, limit: i64) -> Option<String> {
-    use crate::i18n::ngettext;
+/// What the network's delete-for-everyone limit, in seconds, means for
+/// the user. Exact up to two units ("1 day and 12 hours"); a third unit
+/// is dropped, which only understates the time left. The backend refuses
+/// every delete for everyone at 0 or below
+/// (`MutationCapabilities::delete_refusal`), so that says so.
+pub(crate) fn delete_window_line(locale: crate::i18n::Locale, limit: i64) -> String {
+    use crate::i18n::{gettext, ngettext};
     const MINUTE: i64 = 60;
     const HOUR: i64 = 60 * MINUTE;
     const DAY: i64 = 24 * HOUR;
     if limit <= 0 {
-        return None;
+        return gettext(locale, "This chat doesn’t allow deleting for everyone.").into_owned();
     }
+    let count = |n: i64| u32::try_from(n).unwrap_or(u32::MAX);
     // One literal pair per unit, so each reaches the catalogs.
-    let (count, text) = if limit >= DAY {
-        let n = limit / DAY;
+    let units = [
         (
-            n,
+            limit / DAY,
+            ngettext(locale, "{} day", "{} days", count(limit / DAY)),
+        ),
+        (
+            limit % DAY / HOUR,
+            ngettext(locale, "{} hour", "{} hours", count(limit % DAY / HOUR)),
+        ),
+        (
+            limit % HOUR / MINUTE,
             ngettext(
                 locale,
-                "You can delete a message for everyone only within {} day of sending it.",
-                "You can delete a message for everyone only within {} days of sending it.",
-                u32::try_from(n).unwrap_or(u32::MAX),
+                "{} minute",
+                "{} minutes",
+                count(limit % HOUR / MINUTE),
             ),
-        )
-    } else if limit >= HOUR {
-        let n = limit / HOUR;
+        ),
         (
-            n,
-            ngettext(
-                locale,
-                "You can delete a message for everyone only within {} hour of sending it.",
-                "You can delete a message for everyone only within {} hours of sending it.",
-                n as u32,
-            ),
-        )
-    } else if limit >= MINUTE {
-        let n = limit / MINUTE;
-        (
-            n,
-            ngettext(
-                locale,
-                "You can delete a message for everyone only within {} minute of sending it.",
-                "You can delete a message for everyone only within {} minutes of sending it.",
-                n as u32,
-            ),
-        )
-    } else {
-        (
-            limit,
-            ngettext(
-                locale,
-                "You can delete a message for everyone only within {} second of sending it.",
-                "You can delete a message for everyone only within {} seconds of sending it.",
-                limit as u32,
-            ),
-        )
+            limit % MINUTE,
+            ngettext(locale, "{} second", "{} seconds", count(limit % MINUTE)),
+        ),
+    ];
+    let mut parts = units
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, text)| text.replace("{}", &n.to_string()));
+    let first = parts.next().unwrap_or_default();
+    let duration = match parts.next() {
+        Some(second) => gettext(locale, "{first} and {second}")
+            .replace("{first}", &first)
+            .replace("{second}", &second),
+        None => first,
     };
-    Some(text.replace("{}", &count.to_string()))
+    gettext(
+        locale,
+        "You can delete a message for everyone only within {duration} of sending it.",
+    )
+    .replace("{duration}", &duration)
 }

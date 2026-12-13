@@ -108,17 +108,15 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
     // The state first, so the card says where the user stands before it
     // offers the way forward.
     let link = app.link.clone();
-    let line = link.connection_copy(locale, true);
+    let line = link.sign_in_copy(locale);
     match &link {
         LinkStatus::Starting | LinkStatus::Connecting | LinkStatus::Connected => {
             busy(ui, palette.accent, &line);
         }
         LinkStatus::Disconnected { .. } => {
             theme::icon(ui, Icon::WifiOff, 28.0, palette.warning);
-            with_detail(
-                theme::paragraph(ui, line, theme::regular(13.5), palette.text),
-                &link,
-            );
+            theme::paragraph(ui, line, theme::regular(13.5), palette.text);
+            why(ui, locale, &palette, &link);
         }
         // Nothing reconnects a signed-out account: no spinner, and no
         // network icon, since it is not a network problem. The button
@@ -128,20 +126,8 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
         }
         LinkStatus::Failed(_) => {
             theme::icon(ui, Icon::CircleAlert, 28.0, palette.danger);
-            with_detail(
-                theme::paragraph(ui, line, theme::regular(13.5), palette.danger),
-                &link,
-            );
-            ui.add_space(12.0);
-            theme::paragraph(
-                ui,
-                crate::i18n::gettext(
-                    locale,
-                    "Make sure Beeper is running, then restart Solmu or sign in again.",
-                ),
-                theme::regular(13.0),
-                palette.secondary,
-            );
+            theme::paragraph(ui, line, theme::regular(13.5), palette.danger);
+            why(ui, locale, &palette, &link);
         }
     }
     ui.add_space(12.0);
@@ -153,11 +139,69 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Shows the technical reason behind `link` on hover, under the plain line.
-pub(super) fn with_detail(response: egui::Response, link: &LinkStatus) -> egui::Response {
-    match link.detail() {
-        Some(detail) => response.on_hover_text(detail.to_owned()),
-        None => response,
+/// Under an offline or failed line: the cause when Solmu knows it, in
+/// the user's words, and the technical detail behind Details. Nothing
+/// is hover-only, and an unknown cause is not guessed at.
+fn why(
+    ui: &mut egui::Ui,
+    locale: crate::i18n::Locale,
+    palette: &theme::Palette,
+    link: &LinkStatus,
+) {
+    if let Some(cause) = link.cause() {
+        ui.add_space(4.0);
+        theme::paragraph(
+            ui,
+            cause.copy(locale),
+            theme::regular(13.0),
+            palette.secondary,
+        );
+    }
+    if let Some(detail) = link.detail() {
+        details(ui, locale, palette, "sign-in", detail);
+    }
+}
+
+/// A Details control that shows `detail` below it while open. A plain
+/// button, so the keyboard and screen readers reach and open it.
+pub(super) fn details(
+    ui: &mut egui::Ui,
+    locale: crate::i18n::Locale,
+    palette: &theme::Palette,
+    salt: &str,
+    detail: &str,
+) {
+    let id = egui::Id::new(("connection-details", salt));
+    let open = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(id))
+        .unwrap_or(false);
+    let label = if open {
+        crate::i18n::gettext(locale, "Hide details")
+    } else {
+        crate::i18n::gettext(locale, "Details")
+    };
+    let toggle = ui.add(
+        egui::Button::new(
+            egui::RichText::new(label.as_ref())
+                .font(theme::regular(12.5))
+                .color(palette.secondary),
+        )
+        .frame(false),
+    );
+    if toggle.clicked() {
+        ui.ctx().data_mut(|data| data.insert_temp(id, !open));
+    }
+    if open {
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(detail)
+                    .font(theme::regular(12.0))
+                    .color(palette.secondary),
+            )
+            .wrap()
+            .selectable(true),
+        );
     }
 }
 

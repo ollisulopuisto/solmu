@@ -54,10 +54,10 @@ impl LinkStatus {
         matches!(self, Self::Connected)
     }
 
-    /// Connection wording shared by the sign-in card and the banner: what
-    /// the state means for the user's messages, never how Solmu reaches
-    /// Beeper. A technical reason or failure stays out of it; callers show
-    /// that secondarily (`detail`).
+    /// The banner's connection wording: what the state means for the
+    /// user's messages, never how Solmu reaches the network. A technical
+    /// reason or failure stays out of it; callers show a known `cause`
+    /// beside it and the raw `detail` behind a Details control.
     pub fn connection_copy(&self, locale: crate::i18n::Locale, beeper: bool) -> String {
         use crate::i18n::gettext;
         // One literal per branch, so each reaches the catalogs.
@@ -76,15 +76,25 @@ impl LinkStatus {
                     gettext(locale, "Linked. Waiting for your chats…")
                 }
             }
-            Self::Disconnected { .. } => gettext(
-                locale,
-                "Offline. Messages can’t be sent until Solmu reconnects.",
-            ),
-            Self::Failed(message) => {
+            Self::Disconnected { .. } => {
+                if beeper {
+                    gettext(
+                        locale,
+                        "Offline. Messages can’t be sent until Solmu reconnects.",
+                    )
+                } else {
+                    // This banner has a Retry button.
+                    gettext(
+                        locale,
+                        "Offline. Messages can’t be sent until Solmu reconnects. Retry to reconnect now.",
+                    )
+                }
+            }
+            Self::Failed(_) => {
                 if beeper {
                     gettext(locale, "Can’t connect to your Beeper account.")
                 } else {
-                    return message.clone();
+                    gettext(locale, "Can’t connect to WhatsApp.")
                 }
             }
             Self::LoggedOut => {
@@ -98,8 +108,49 @@ impl LinkStatus {
         .into_owned()
     }
 
-    /// The technical reason behind an offline or failed state, for a
-    /// tooltip under the plain copy. `None` for the other states.
+    /// The sign-in card's wording, which has no messages to send: while
+    /// offline, the chats are what waits. Otherwise as `connection_copy`.
+    pub fn sign_in_copy(&self, locale: crate::i18n::Locale) -> String {
+        match self {
+            Self::Disconnected { .. } => crate::i18n::gettext(
+                locale,
+                "Offline. Your chats will load when Solmu reconnects.",
+            )
+            .into_owned(),
+            _ => self.connection_copy(locale, true),
+        }
+    }
+
+    /// The cause behind an offline or failed state, when the technical
+    /// detail names one the user can act on. `None` when it is unknown.
+    pub fn cause(&self) -> Option<ConnectionCause> {
+        let text = self.detail()?.to_lowercase();
+        let any = |needles: &[&str]| needles.iter().any(|needle| text.contains(needle));
+        if any(&["beeper_access_token is empty"]) {
+            Some(ConnectionCause::NotSignedIn)
+        } else if any(&["returned 401", "returned 403", "invalid token characters"]) {
+            Some(ConnectionCause::SignInRejected)
+        } else if any(&[
+            "endpoint url",
+            "root url",
+            "must use https",
+            "credentials in the endpoint",
+        ]) {
+            Some(ConnectionCause::AddressSetting)
+        } else if any(&[
+            "could not connect",
+            "connection refused",
+            "timed out",
+            "transport failed",
+        ]) {
+            Some(ConnectionCause::Unreachable)
+        } else {
+            None
+        }
+    }
+
+    /// The technical reason behind an offline or failed state, for the
+    /// Details control under the plain copy. `None` for the other states.
     pub fn detail(&self) -> Option<&str> {
         match self {
             Self::Disconnected { reason: text } | Self::Failed(text) => {
@@ -110,9 +161,38 @@ impl LinkStatus {
     }
 }
 
+/// A connection problem whose cause Solmu knows and the user can act on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionCause {
+    NotSignedIn,
+    SignInRejected,
+    Unreachable,
+    AddressSetting,
+}
+
+impl ConnectionCause {
+    /// The cause in the user's words, with what they can do about it.
+    pub fn copy(self, locale: crate::i18n::Locale) -> String {
+        use crate::i18n::gettext;
+        match self {
+            Self::NotSignedIn => gettext(locale, "Solmu isn’t signed in to Beeper yet."),
+            Self::SignInRejected => gettext(
+                locale,
+                "Beeper didn’t accept the saved sign-in. Sign in again.",
+            ),
+            Self::Unreachable => gettext(
+                locale,
+                "Solmu can’t reach Beeper. Make sure Beeper is running.",
+            ),
+            Self::AddressSetting => gettext(locale, "The Beeper address in Settings isn’t valid."),
+        }
+        .into_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::LinkStatus;
+    use super::{ConnectionCause, LinkStatus};
     use crate::i18n::Locale;
 
     #[test]
@@ -146,6 +226,19 @@ mod tests {
             "Can’t connect to your Beeper account."
         );
         assert_eq!(failed.detail(), Some("BEEPER_ACCESS_TOKEN is empty"));
+        assert_eq!(failed.cause(), Some(ConnectionCause::NotSignedIn));
+        assert_eq!(
+            LinkStatus::Disconnected {
+                reason: "Beeper chat refresh failed: connection timed out".into()
+            }
+            .cause(),
+            Some(ConnectionCause::Unreachable)
+        );
+        assert_eq!(LinkStatus::Failed("odd".into()).cause(), None);
+        assert_eq!(
+            disconnected.sign_in_copy(en),
+            "Offline. Your chats will load when Solmu reconnects."
+        );
         assert_eq!(LinkStatus::Connected.detail(), None);
     }
 }

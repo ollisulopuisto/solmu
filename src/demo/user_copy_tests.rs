@@ -505,7 +505,7 @@ fn the_state_line_comes_before_the_sign_in_button() {
             Some(LinkStatus::Disconnected {
                 reason: "stream ended".into(),
             }),
-            "Offline. Messages can’t be sent until Solmu reconnects.",
+            "Offline. Your chats will load when Solmu reconnects.",
         ),
         (
             Some(LinkStatus::Failed("no token".into())),
@@ -532,7 +532,7 @@ fn signed_out_is_not_shown_as_a_network_problem() {
         Some(LinkStatus::Disconnected {
             reason: "stream ended".into(),
         }),
-        "Offline. Messages can’t be sent until Solmu reconnects.",
+        "Offline. Your chats will load when Solmu reconnects.",
     );
     assert!(icons.contains(&crate::theme::Icon::WifiOff), "{icons:?}");
 }
@@ -568,4 +568,15 @@ fn whatsapp_copy_points_at_retry_and_hides_the_raw_failure() {
     );
     let failed = LinkStatus::Failed("token store bridge error".into()).connection_copy(en, false);
     assert_eq!(failed, "Can’t connect to WhatsApp.");
+}
+
+#[test]
+fn the_beeper_offline_banner_offers_details_but_no_retry() {
+    let (mut app, ctx) = banner(LinkStatus::Disconnected {
+        reason: "stream ended".into(),
+    });
+    let drawn = drawn(&mut app, &ctx);
+    assert!(drawn.iter().any(|text| text == "Details"), "{drawn:?}");
+    // Beeper reconnects by itself; Retry is the WhatsApp banner's.
+    assert!(!drawn.iter().any(|text| text == "Retry"), "{drawn:?}");
 }
