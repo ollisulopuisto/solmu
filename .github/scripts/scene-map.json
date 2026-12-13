@@ -308,6 +308,10 @@
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
+    "src/demo/focus_ring_tests.rs": {
+      "coverage": [],
+      "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
+    },
     "src/demo/focus_trace.rs": {
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."

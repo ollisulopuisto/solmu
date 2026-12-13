@@ -1024,6 +1024,7 @@ pub fn search_field_sized(
 pub fn switch(ui: &mut Ui, palette: &Palette, on: &mut bool) -> egui::Response {
     let size = vec2(40.0, 22.0);
     let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+    theme::focus_outline(ui, response.id, rect, rect.height() / 2.0);
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
@@ -1114,13 +1115,36 @@ pub fn paint_vertical_gradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color3
 /// The hover or selection behind a chat-list row: a rounded card inset from
 /// the list's edges rather than a full-width band.
 pub fn row_highlight(ui: &Ui, palette: &Palette, rect: Rect, color: Color32) {
-    highlight_card(ui, palette, rect.shrink2(vec2(8.0, 2.0)), color);
+    highlight_card(ui, palette, row_card(rect), color);
+}
+
+/// The card [`row_highlight`] paints for a row at `rect`.
+pub fn row_card(rect: Rect) -> Rect {
+    rect.shrink2(vec2(8.0, 2.0))
+}
+
+/// The corner radius of [`highlight_card`]'s card.
+pub const CARD_RADIUS: u8 = theme::RADIUS + 2;
+
+/// Registers the keyboard focus ring of a full-width list row drawn with
+/// [`row_highlight`]: inside the row's card, as the rows around it touch
+/// it and an outside ring would lie over them. `fill` is the card's colour
+/// this frame (the panel's when no card shows), as passed to
+/// [`row_highlight`].
+pub fn row_focus(ui: &Ui, palette: &Palette, id: egui::Id, rect: Rect, fill: Color32) {
+    theme::focus_outline_inset(
+        ui,
+        id,
+        row_card(rect),
+        f32::from(CARD_RADIUS),
+        palette.card_shown(fill),
+    );
 }
 
 /// The card `row_highlight` paints, over `card` itself: the rail's lit and
 /// hovered plates look as the selected and hovered chat rows do.
 pub fn highlight_card(ui: &Ui, palette: &Palette, card: Rect, color: Color32) {
-    let radius = CornerRadius::same(theme::RADIUS + 2);
+    let radius = CornerRadius::same(CARD_RADIUS);
     // Over a vibrant window's material, a flat tint: the selected row
     // stronger than the one under the pointer.
     if palette.vibrant() {

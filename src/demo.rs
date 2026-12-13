@@ -39,6 +39,35 @@ pub fn send_later_menu() -> bool {
     SHOT_SEND_LATER.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Set by the `focus-header`, `focus-search` and `focus-row` shot pages:
+/// keyboard focus held on the chat header's Search button, the chat search
+/// field or Grace Hopper's chat list row, as after Tab, to capture its ring.
+/// 0 is none.
+static SHOT_FOCUS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Holds the keyboard focus a `focus-*` shot page asked for, each frame
+/// before the focus ring is drawn.
+pub fn hold_shot_focus(ctx: &egui::Context) {
+    let id = match SHOT_FOCUS.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => crate::ui::focus::stops(ctx)
+            .into_iter()
+            .find(|(stop, _)| *stop == crate::ui::focus::Stop::ChatSearch)
+            .map(|(_, id)| id),
+        2 => Some(egui::Id::new("chat-search")),
+        3 => ctx.data(|data| {
+            data.get_temp::<egui::Id>(crate::ui::chats::chat_row_id(SAMPLES[2].id).with("widget"))
+        }),
+        _ => None,
+    };
+    if let Some(id) = id {
+        ctx.data_mut(|data| data.insert_temp(crate::theme::keyboard_focus_id(), true));
+        if !ctx.memory(|memory| memory.has_focus(id)) {
+            ctx.memory_mut(|memory| memory.request_focus(id));
+            ctx.request_repaint();
+        }
+    }
+}
+
 static SHOT_COMPOSE_MORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Set by the `compose-more` shot page: the composer's More actions menu is
@@ -107,6 +136,8 @@ pub fn rail_content_height() -> f32 {
 mod chat_names_tests;
 #[cfg(test)]
 mod failed_send_tests;
+#[cfg(test)]
+mod focus_ring_tests;
 #[cfg(test)]
 mod focus_trace;
 #[cfg(test)]
@@ -3615,6 +3646,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // The compose bar: idle (only the frequent controls), with a
             // message, saved drafts and a scheduled message waiting, and
             // with the More actions menu open.
+            "focus-header" | "focus-search" | "focus-row" => {
+                let target = match part {
+                    "focus-header" => 1,
+                    "focus-search" => 2,
+                    _ => 3,
+                };
+                SHOT_FOCUS.store(target, std::sync::atomic::Ordering::Relaxed);
+            }
             "compose-idle" | "compose-context" | "compose-more" | "compose-scheduled"
             | "scheduled-queue" => {
                 let chat = SAMPLES[0].id.to_owned();
@@ -28172,8 +28211,8 @@ mod tests {
         );
     }
 
-    /// Whether this frame's shapes edge the composer's whole field in the
-    /// accent, one focus-stroke wide.
+    /// Whether this frame's shapes ring the composer's whole field in the
+    /// accent, one focus-stroke wide, the focus ring's gap outside it.
     fn composer_edged(
         app: &App,
         ctx: &egui::Context,
@@ -28186,7 +28225,7 @@ mod tests {
         shapes.iter().any(|clipped| {
             matches!(&clipped.shape,
                 egui::Shape::Rect(part)
-                    if part.rect == pill
+                    if part.rect == pill.expand(crate::theme::FOCUS_RING_OFFSET)
                         && part.stroke.color == accent
                         && part.stroke.width == crate::theme::FOCUS_STROKE_WIDTH)
         })
@@ -28432,7 +28471,7 @@ mod tests {
         assert!(
             shapes.iter().any(|clipped| matches!(&clipped.shape,
                 egui::Shape::Rect(part)
-                    if part.rect == field.rect
+                    if part.rect == field.rect.expand(crate::theme::FOCUS_RING_OFFSET)
                         && part.stroke.color == accent
                         && part.stroke.width == crate::theme::FOCUS_STROKE_WIDTH)),
             "the accent edge is painted around the whole field"
@@ -29284,12 +29323,16 @@ mod tests {
             let accent = app.palette.accent;
             let outlined = |shapes: &[egui::epaint::ClippedShape]| {
                 strokes(shapes).into_iter().any(|shape| {
-                    (shape.rect.min - focus.rect.min).length() < 0.5
-                        && (shape.rect.max - focus.rect.max).length() < 0.5
+                    let ring = focus.rect.expand(crate::theme::FOCUS_RING_OFFSET);
+                    (shape.rect.min - ring.min).length() < 0.5
+                        && (shape.rect.max - ring.max).length() < 0.5
                         && shape.stroke.width == crate::theme::FOCUS_STROKE_WIDTH
                         && shape.stroke.color == accent
-                        && shape.corner_radius == egui::CornerRadius::from(focus.radius)
-                        && shape.stroke_kind == egui::StrokeKind::Inside
+                        && shape.corner_radius
+                            == egui::CornerRadius::from(
+                                focus.radius + crate::theme::FOCUS_RING_OFFSET,
+                            )
+                        && shape.stroke_kind == egui::StrokeKind::Outside
                 })
             };
             assert!(
@@ -30694,20 +30737,47 @@ mod tests {
         ctx: &egui::Context,
         shapes: &[egui::epaint::ClippedShape],
     ) {
-        let rect = ring(ctx).expect("a visible focus border at every stop");
+        let element = ring(ctx).expect("a visible focus border at every stop");
         let outline = ctx.memory(|memory| memory.focused()).and_then(|id| {
             ctx.data(|data| data.get_temp::<crate::theme::FocusOutline>(id.with("focus-outline")))
         });
-        let color = if outline.is_some_and(|outline| outline.fill == app.palette.accent) {
-            app.palette.on_accent
-        } else {
-            app.palette.accent
+        let palette = app.palette;
+        // A full-width row rings its card inside, readable on the card;
+        // everything else is ringed in the accent, the gap outside its edge.
+        let inset = outline.filter(|outline| outline.inset);
+        let (rect, kind, color, reach) = match inset {
+            Some(outline) => (
+                element,
+                egui::StrokeKind::Inside,
+                if outline.fill == palette.accent {
+                    palette.on_accent
+                } else {
+                    crate::theme::readable_on(
+                        outline.fill,
+                        palette.focus_ring(),
+                        palette.text,
+                        crate::theme::FOCUS_RING_CONTRAST,
+                    )
+                },
+                0.0,
+            ),
+            None => (
+                element.expand(crate::theme::FOCUS_RING_OFFSET),
+                egui::StrokeKind::Outside,
+                palette.focus_ring(),
+                crate::theme::FOCUS_RING_REACH,
+            ),
         };
-        fn borders(shape: &egui::Shape, rect: egui::Rect, accent: egui::Color32) -> usize {
+        fn borders(
+            shape: &egui::Shape,
+            rect: egui::Rect,
+            accent: egui::Color32,
+            kind: egui::StrokeKind,
+        ) -> usize {
             match shape {
                 egui::Shape::Vec(shapes) => shapes
                     .iter()
-                    .map(|shape| borders(shape, rect, accent))
+                    .map(|shape| borders(shape, rect, accent, kind))
                     .sum(),
                 egui::Shape::Rect(shape)
                     if shape.stroke.color == accent
@@ -30715,8 +30785,12 @@ mod tests {
                         && shape.stroke.width > 0.0 =>
                 {
                     assert_eq!(shape.rect, rect, "no second inner or outer border");
-                    assert_eq!(shape.stroke.width, 1.0, "every focus border is one point");
-                    assert_eq!(shape.stroke_kind, egui::StrokeKind::Inside);
+                    assert_eq!(
+                        shape.stroke.width,
+                        crate::theme::FOCUS_STROKE_WIDTH,
+                        "every focus border is the focus ring's width"
+                    );
+                    assert_eq!(shape.stroke_kind, kind);
                     1
                 }
                 _ => 0,
@@ -30724,10 +30798,10 @@ mod tests {
         }
         let mut count = 0;
         for shape in shapes {
-            let found = borders(&shape.shape, rect, color);
+            let found = borders(&shape.shape, rect, color, kind);
             if found > 0 {
                 assert!(
-                    shape.clip_rect.contains_rect(rect),
+                    shape.clip_rect.contains_rect(element.expand(reach)),
                     "unclipped border: {rect:?} in {:?}, stop {:?}",
                     shape.clip_rect,
                     focused_stop(ctx)

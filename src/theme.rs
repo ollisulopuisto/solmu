@@ -528,6 +528,64 @@ impl Palette {
     /// stands out from the bubbles and its raised edge and shadow show on a
     /// near-black chat. A light theme keeps the incoming bubble's colour,
     /// which its shadow already lifts off the tinted chat.
+    /// The keyboard focus ring's colour: the accent, nudged toward the text
+    /// until it keeps [`FOCUS_RING_CONTRAST`] against everything an outside
+    /// ring can lie on ([`Palette::focus_grounds`]). Only the Messages light
+    /// palette moves: its blue is 2.9:1 on its surface.
+    pub fn focus_ring(&self) -> Color32 {
+        let grounds = self.focus_grounds();
+        let mut step = 0.0_f32;
+        loop {
+            let candidate = blend(self.accent, self.text, step);
+            if step >= 1.0
+                || grounds
+                    .iter()
+                    .all(|ground| contrast(candidate, *ground) >= FOCUS_RING_CONTRAST)
+            {
+                return candidate;
+            }
+            step = (step + 0.05).min(1.0);
+        }
+    }
+
+    /// What an outside focus ring can lie on: panels, banners and headers,
+    /// the window, cards and fields, menus and toasts, the chat, the
+    /// composer, and the Messages theme's glass (its see-through chat,
+    /// pills and header veil, here over an opaque window).
+    pub fn focus_grounds(&self) -> Vec<Color32> {
+        let mut grounds = vec![
+            self.panel,
+            self.window,
+            self.surface,
+            self.overlay,
+            self.chat,
+            self.composer_fill(),
+        ];
+        if self.vibrant() {
+            let chat = over(self.vibrant_chat(self.chat), self.window);
+            grounds.push(chat);
+            grounds.push(over(self.glass(), chat));
+            grounds.push(over(self.vibrant_header(self.chat), chat));
+        }
+        grounds
+    }
+
+    /// The colour a [`highlight_card`](crate::ui::widgets::highlight_card)
+    /// of `color` shows over the chat list: `color` itself, or in the
+    /// Messages theme its see-through tint over the list (over an opaque
+    /// window; over the desktop it depends on what is behind).
+    pub fn card_shown(&self, color: Color32) -> Color32 {
+        if !self.vibrant() || (color != self.surface_active && color != self.surface_hover) {
+            return color;
+        }
+        let strength = if color == self.surface_active {
+            TINT_SELECTED
+        } else {
+            TINT_HOVER
+        };
+        over(self.tint(strength), self.panel)
+    }
+
     pub fn composer_fill(&self) -> Color32 {
         if self.dark {
             self.bubble_in.lerp_to_gamma(self.text, DARK_COMPOSER_LIFT)
@@ -714,7 +772,14 @@ fn hsl(hue: f32, saturation: f32, lightness: f32) -> Color32 {
 
 pub const RADIUS: u8 = 8;
 pub const RADIUS_SMALL: u8 = 4;
-pub const FOCUS_STROKE_WIDTH: f32 = 1.0;
+/// The keyboard focus ring's width.
+pub const FOCUS_STROKE_WIDTH: f32 = 2.0;
+/// The gap between a focused control's edge and its focus ring.
+pub const FOCUS_RING_OFFSET: f32 = 2.0;
+/// How far past a control's edge its focus ring reaches.
+pub const FOCUS_RING_REACH: f32 = FOCUS_RING_OFFSET + FOCUS_STROKE_WIDTH;
+/// The contrast a focus ring keeps against what it lies on (WCAG 1.4.11).
+pub const FOCUS_RING_CONTRAST: f32 = 3.0;
 pub const ROW_HEIGHT: f32 = 68.0;
 pub const TOP_BAR_HEIGHT: f32 = 60.0;
 
@@ -796,7 +861,10 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     visuals.weak_text_color = Some(palette.secondary);
     visuals.hyperlink_color = palette.link;
     visuals.selection.bg_fill = palette.accent.gamma_multiply(0.35);
-    visuals.selection.stroke = Stroke::new(FOCUS_STROKE_WIDTH, palette.accent);
+    // Zero wide: egui edges a focused framed text field in this stroke,
+    // inside the field, while `ui::focus_ring` already rings it outside.
+    // Its colour still marks selected text and selected buttons' labels.
+    visuals.selection.stroke = Stroke::new(0.0, palette.accent);
     visuals.window_stroke = Stroke::new(1.0, palette.outline);
     visuals.window_corner_radius = CornerRadius::same(RADIUS + 2);
     visuals.menu_corner_radius = CornerRadius::same(RADIUS);
@@ -1553,12 +1621,35 @@ pub struct FocusOutline {
     pub clip: egui::Rect,
     pub frame: u64,
     pub fill: Color32,
+    /// Ring inside `rect` rather than outside: a full-width list row, whose
+    /// neighbours touch it (see [`focus_outline_inset`]).
+    pub inset: bool,
 }
 
 /// Paints the keyboard-focus ring, as `ui::focus_ring` draws it around the
 /// focused control. A bubble being replied to borrows the same look while
 /// focus stays in the composer.
+///
+/// The ring is [`FOCUS_STROKE_WIDTH`] wide and [`FOCUS_RING_OFFSET`] outside
+/// `rect`, its corners `radius` plus that gap, so it follows the control's
+/// own corners at an even distance.
 pub fn paint_focus_ring(painter: &egui::Painter, rect: egui::Rect, radius: f32, color: Color32) {
+    painter.rect_stroke(
+        rect.expand(FOCUS_RING_OFFSET),
+        radius + FOCUS_RING_OFFSET,
+        egui::Stroke::new(FOCUS_STROKE_WIDTH, color),
+        egui::StrokeKind::Outside,
+    );
+}
+
+/// The focus ring of a full-width list row: inside `rect`, as wide as the
+/// outside ring, where an outside ring would lie over the rows around it.
+pub fn paint_inset_focus_ring(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: f32,
+    color: Color32,
+) {
     painter.rect_stroke(
         rect,
         radius,
@@ -1567,8 +1658,60 @@ pub fn paint_focus_ring(painter: &egui::Painter, rect: egui::Rect, radius: f32, 
     );
 }
 
+/// The clip for a focus ring around `rect`, drawn under `clip`: widened by
+/// [`FOCUS_RING_REACH`] on each side where `rect` lies within `clip`, so
+/// the ring of a control in full view is never cut by its scroll area,
+/// bar or row, while a side scrolled out of view stays cut at the edge.
+pub fn focus_ring_clip(clip: egui::Rect, rect: egui::Rect) -> egui::Rect {
+    const SLACK: f32 = 0.5;
+    let mut out = clip;
+    if rect.left() >= clip.left() - SLACK {
+        out.min.x = out.min.x.min(rect.left() - FOCUS_RING_REACH);
+    }
+    if rect.top() >= clip.top() - SLACK {
+        out.min.y = out.min.y.min(rect.top() - FOCUS_RING_REACH);
+    }
+    if rect.right() <= clip.right() + SLACK {
+        out.max.x = out.max.x.max(rect.right() + FOCUS_RING_REACH);
+    }
+    if rect.bottom() <= clip.bottom() + SLACK {
+        out.max.y = out.max.y.max(rect.bottom() + FOCUS_RING_REACH);
+    }
+    out
+}
+
 pub fn focus_outline(ui: &egui::Ui, id: egui::Id, rect: egui::Rect, radius: f32) {
     focus_outline_on_fill(ui, id, rect, radius, Color32::TRANSPARENT);
+}
+
+/// [`focus_outline`] for a full-width list row: the ring goes inside
+/// `rect`, the row's card, drawn on `fill`, the card's colour.
+pub fn focus_outline_inset(
+    ui: &egui::Ui,
+    id: egui::Id,
+    rect: egui::Rect,
+    radius: f32,
+    fill: Color32,
+) {
+    register_focus_outline(ui, id, rect, radius, fill, true);
+}
+
+/// Marks `id`'s focus this frame as given by the app rather than the user:
+/// `ui::focus_ring` draws no ring around it (a text field the app focused
+/// keeps its neutral edge until the user acts on it).
+pub fn no_focus_ring(ui: &egui::Ui, id: egui::Id) {
+    let frame = ui.ctx().cumulative_frame_nr();
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(no_focus_ring_id(id), frame));
+}
+
+/// Whether [`no_focus_ring`] marked `id` this frame.
+pub fn has_no_focus_ring(ctx: &egui::Context, id: egui::Id) -> bool {
+    ctx.data(|data| data.get_temp::<u64>(no_focus_ring_id(id))) == Some(ctx.cumulative_frame_nr())
+}
+
+fn no_focus_ring_id(id: egui::Id) -> egui::Id {
+    id.with("no-focus-ring")
 }
 
 fn focus_outline_on_fill(
@@ -1578,12 +1721,24 @@ fn focus_outline_on_fill(
     radius: f32,
     fill: Color32,
 ) {
+    register_focus_outline(ui, id, rect, radius, fill, false);
+}
+
+fn register_focus_outline(
+    ui: &egui::Ui,
+    id: egui::Id,
+    rect: egui::Rect,
+    radius: f32,
+    fill: Color32,
+    inset: bool,
+) {
     let outline = FocusOutline {
         rect,
         radius,
         clip: ui.clip_rect(),
         frame: ui.ctx().cumulative_frame_nr(),
         fill,
+        inset,
     };
     ui.ctx()
         .data_mut(|data| data.insert_temp(id.with("focus-outline"), outline));
@@ -1729,6 +1884,18 @@ pub fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
         mix(a.g(), b.g()),
         mix(a.b(), b.b()),
         mix(a.a(), b.a()),
+    )
+}
+
+/// `top`, which may be see-through (premultiplied, as [`Color32`] is),
+/// laid over the opaque `base`.
+pub fn over(top: Color32, base: Color32) -> Color32 {
+    let keep = 1.0 - f32::from(top.a()) / 255.0;
+    let mix = |t: u8, b: u8| (f32::from(t) + f32::from(b) * keep).round().min(255.0) as u8;
+    Color32::from_rgb(
+        mix(top.r(), base.r()),
+        mix(top.g(), base.g()),
+        mix(top.b(), base.b()),
     )
 }
 
@@ -2126,6 +2293,148 @@ mod tests {
             ],
             4.5,
         );
+    }
+
+    /// The keyboard focus ring is drawn in the accent just outside the
+    /// focused control, so it lies on whatever the control sits on: a
+    /// panel, the window, the chat, a menu. WCAG 1.4.11 asks 3:1 of it
+    /// against each, in every built-in theme.
+    #[test]
+    fn the_focus_ring_reaches_three_to_one_on_every_built_in_surface() {
+        for (name, p) in [
+            ("dark", Palette::dark()),
+            ("light", Palette::light()),
+            ("messages", Palette::messages()),
+            ("messages light", Palette::messages_light()),
+        ] {
+            assert_readable(
+                name,
+                &[
+                    ("focus ring on panel", p.accent, p.panel),
+                    ("focus ring on window", p.accent, p.window),
+                    ("focus ring on chat", p.accent, p.chat),
+                    ("focus ring on menu", p.accent, p.overlay),
+                ],
+                3.0,
+            );
+        }
+    }
+
+    /// egui's selection stroke also colours selected text and the labels of
+    /// selected buttons. Whatever the focus ring does with its width, they
+    /// still draw in the accent on the selection's wash, the colours they
+    /// had before the ring changed, so their contrast is what it was: a
+    /// toggled button, a selected label, and text selected in a field.
+    #[test]
+    fn selected_text_and_buttons_keep_the_accent_on_the_selection_wash() {
+        for palette in [
+            Palette::dark(),
+            Palette::light(),
+            Palette::messages(),
+            Palette::messages_light(),
+        ] {
+            let ctx = egui::Context::default();
+            apply(&ctx, &palette);
+            let what = format!("dark {} vibrant {}", palette.dark, palette.vibrant());
+            let wash = palette.accent.gamma_multiply(0.35);
+            let style = ctx.global_style();
+            assert_eq!(style.visuals.selection.bg_fill, wash, "{what}: the wash");
+            assert_eq!(
+                style.visuals.selection.stroke.color, palette.accent,
+                "{what}: selected text's colour"
+            );
+            let field = egui::Id::new("selection-field");
+            let mut text = "Selected words".to_owned();
+            let run = |text: &mut String| {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(400.0, 300.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ui.add(egui::Button::new("Toggled").selected(true));
+                        let _ = ui.selectable_label(true, "Chosen");
+                        ui.add(egui::TextEdit::singleline(text).id(field));
+                    },
+                );
+                // Headless: the font atlas is not uploaded anywhere.
+                output.textures_delta.clear();
+                output.shapes
+            };
+            run(&mut text);
+            ctx.memory_mut(|memory| memory.request_focus(field));
+            let mut state = egui::TextEdit::load_state(&ctx, field).unwrap_or_default();
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(0),
+                    egui::text::CCursor::new(8),
+                )));
+            egui::TextEdit::store_state(&ctx, field, state);
+            run(&mut text);
+            let shapes = run(&mut text);
+            let mut labels = Vec::new();
+            let mut washes = Vec::new();
+            let mut field_colours = Vec::new();
+            fn walk(
+                shape: &egui::Shape,
+                labels: &mut Vec<(String, Color32)>,
+                washes: &mut Vec<egui::Rect>,
+                field_colours: &mut Vec<Color32>,
+                wash: Color32,
+            ) {
+                match shape {
+                    egui::Shape::Text(text) => {
+                        if text.galley.text() == "Selected words" {
+                            for row in &text.galley.rows {
+                                field_colours
+                                    .extend(row.visuals.mesh.vertices.iter().map(|v| v.color));
+                            }
+                        } else {
+                            let color = text.override_text_color.unwrap_or(text.fallback_color);
+                            labels.push((text.galley.text().to_owned(), color));
+                        }
+                    }
+                    egui::Shape::Rect(rect) if rect.fill == wash => washes.push(rect.rect),
+                    egui::Shape::Vec(shapes) => shapes
+                        .iter()
+                        .for_each(|shape| walk(shape, labels, washes, field_colours, wash)),
+                    _ => {}
+                }
+            }
+            for clipped in &shapes {
+                walk(
+                    &clipped.shape,
+                    &mut labels,
+                    &mut washes,
+                    &mut field_colours,
+                    wash,
+                );
+            }
+            for label in ["Toggled", "Chosen"] {
+                let color = labels
+                    .iter()
+                    .find(|(text, _)| text == label)
+                    .map(|(_, color)| *color)
+                    .unwrap_or_else(|| panic!("{what}: {label} is drawn"));
+                assert_eq!(color, palette.accent, "{what}: {label} in the accent");
+            }
+            assert!(
+                washes.len() >= 2,
+                "{what}: both selected buttons sit on the wash: {washes:?}"
+            );
+            assert!(
+                field_colours.contains(&wash),
+                "{what}: the selected words sit on the wash"
+            );
+            assert!(
+                field_colours.contains(&palette.accent),
+                "{what}: the selected words are drawn in the accent"
+            );
+        }
     }
 
     /// Links in others' Messages bubbles reach WCAG AA, as does their

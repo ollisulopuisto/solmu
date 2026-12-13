@@ -423,6 +423,7 @@ fn network_plate(
         .interact(plate, network_plate_id(network), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::reveal_focus(&response);
+    theme::focus_outline(ui, response.id, plate, f32::from(widgets::CARD_RADIUS));
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::SelectableLabel,
@@ -562,6 +563,7 @@ fn destination_plate(
         .interact(plate, destination_id(destination), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::reveal_focus(&response);
+    theme::focus_outline(ui, response.id, plate, f32::from(widgets::CARD_RADIUS));
     let spoken = if badge > 0 {
         format!("{label}, {badge}")
     } else {
