@@ -1084,7 +1084,7 @@ fn strip_bar(
                         );
                     }
                     if ui.is_rect_visible(thumb_rect) {
-                        thumb(ui, &palette, chat, item, thumb_rect, is_current(item));
+                        thumb(app, ui, chat, item, thumb_rect, is_current(item));
                     }
                     // Custom-painted and clickable, so it needs the same focus
                     // reveal and label every other custom control registers.
@@ -1124,21 +1124,39 @@ fn strip_bar(
 /// Where a strip tile's picture comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tile {
-    /// The thumbnail the archive stored with the message: already the 56 px the
-    /// strip wants.
+    /// The thumbnail the archive stored with the message: already the size
+    /// the strip wants.
     Stored,
-    /// The message's kind icon. A tile is never drawn from the file itself: a
-    /// 56 px square is not worth decoding a whole photo on the interface
-    /// thread, nor holding its full-size texture for a strip that scrolls.
+    /// A small picture made from the downloaded photo on a worker thread
+    /// (`StripPictures`), for a message with no stored thumbnail, as no
+    /// Beeper message has one.
+    Made,
+    /// The message's kind icon, until either of those is ready. A tile is
+    /// never decoded from the file here: a 56 px square is not worth decoding
+    /// a whole photo on the interface thread, nor holding its full-size
+    /// texture for a strip that scrolls.
     Icon,
 }
 
-fn tile_of(item: &MediaItem) -> Tile {
+/// The tile for `item`, given the picture made for it, if one is ready.
+fn tile_of(item: &MediaItem, made: Option<&[u8]>) -> Tile {
     if item.thumbnail.is_some() {
         Tile::Stored
+    } else if made.is_some() {
+        Tile::Made
     } else {
         Tile::Icon
     }
+}
+
+/// The picture to make for a tile: a downloaded photo with no stored
+/// thumbnail. A clip's file is not a picture, so a clip without one keeps
+/// its icon, as does an item not downloaded yet.
+fn wants_picture(item: &MediaItem) -> Option<&Path> {
+    if item.thumbnail.is_some() || item.video {
+        return None;
+    }
+    item.path.as_deref()
 }
 
 #[cfg(test)]
@@ -1147,11 +1165,12 @@ mod tile_tests {
     use crate::model::MediaItem;
     use std::path::PathBuf;
 
-    /// The strip draws the thumbnail the archive stored, and the message's
-    /// kind icon when there is none: decoding the file for a 56 px tile
-    /// would run on the interface thread and hold its full-size texture.
+    /// The strip draws the thumbnail the archive stored, or a picture made
+    /// off the interface thread, and the message's kind icon until one is
+    /// ready. The tile never reads the file itself: decoding it for a 56 px
+    /// tile would run on the interface thread and hold its full-size texture.
     #[test]
-    fn a_tile_is_drawn_from_the_stored_thumbnail_or_not_at_all() {
+    fn a_tile_is_drawn_from_a_ready_picture_never_from_the_file() {
         let stored = MediaItem {
             card: None,
             id: "m1".into(),
@@ -1160,45 +1179,67 @@ mod tile_tests {
             path: Some(PathBuf::from("/photos/a.jpg")),
             thumbnail: Some(vec![1, 2, 3]),
         };
-        assert_eq!(tile_of(&stored), Tile::Stored);
+        assert_eq!(tile_of(&stored, None), Tile::Stored);
+        assert_eq!(wants_picture(&stored), None, "a stored one is enough");
         let file_only = MediaItem {
             thumbnail: None,
             ..stored.clone()
         };
-        assert_eq!(tile_of(&file_only), Tile::Icon);
+        assert_eq!(tile_of(&file_only, None), Tile::Icon);
+        assert_eq!(tile_of(&file_only, Some(&[4, 5])), Tile::Made);
+        assert_eq!(
+            wants_picture(&file_only),
+            Some(Path::new("/photos/a.jpg")),
+            "a downloaded photo gets a picture made"
+        );
+        let missing = MediaItem {
+            path: None,
+            ..file_only.clone()
+        };
+        assert_eq!(wants_picture(&missing), None, "nothing to make it from");
         let clip = MediaItem {
             video: true,
             ..file_only
         };
-        assert_eq!(tile_of(&clip), Tile::Icon);
+        assert_eq!(tile_of(&clip, None), Tile::Icon);
+        assert_eq!(wants_picture(&clip), None, "a clip is not a picture");
     }
 }
 
-fn thumb(
-    ui: &egui::Ui,
-    palette: &crate::theme::Palette,
-    chat: &str,
-    item: &MediaItem,
-    rect: Rect,
-    current: bool,
-) {
+fn thumb(app: &App, ui: &egui::Ui, chat: &str, item: &MediaItem, rect: Rect, current: bool) {
+    let palette = &app.palette;
     ui.painter().rect_filled(rect, 6.0, palette.surface_hover);
-    match (tile_of(item), item.thumbnail.as_deref()) {
-        // A message id is only unique inside its chat, and the image cache
-        // keeps the first bytes for a URI, so the chat has to be part of it.
-        (Tile::Stored, Some(bytes)) => {
-            // A carousel's cards share their message's id, and each has its
-            // own preview, so the card is part of the key too.
-            let key = match item.card {
-                Some(card) => format!("{}#{card}", item.id),
-                None => item.id.clone(),
-            };
-            egui::Image::new(thumbnail_uri(ui.ctx(), chat, &key, bytes))
+    let made = wants_picture(item).and_then(|path| {
+        app.viewer_strip_pictures
+            .get(ui.ctx(), chat, &item.id, item.card, path)
+    });
+    // A carousel's cards share their message's id, and each has its own
+    // preview, so the card is part of the key too.
+    let key = match item.card {
+        Some(card) => format!("{}#{card}", item.id),
+        None => item.id.clone(),
+    };
+    // A message id is only unique inside its chat, and the image cache keeps
+    // the first bytes for a URI, so the chat has to be part of it. A made
+    // picture is kept apart from the bubble's stored thumbnail.
+    let picture = match (tile_of(item, made.as_deref()), &item.thumbnail, &made) {
+        (Tile::Stored, Some(bytes), _) => Some(thumbnail_uri(ui.ctx(), chat, &key, bytes)),
+        (Tile::Made, _, Some(bytes)) => Some(thumbnail_uri(
+            ui.ctx(),
+            chat,
+            &format!("{key}-strip"),
+            bytes,
+        )),
+        _ => None,
+    };
+    match picture {
+        Some(uri) => {
+            egui::Image::new(uri)
                 .fit_to_exact_size(rect.size())
                 .corner_radius(6.0)
                 .paint_at(ui, rect);
         }
-        _ => {
+        None => {
             theme::paint_icon(
                 ui,
                 if item.video { Icon::Video } else { Icon::Image },

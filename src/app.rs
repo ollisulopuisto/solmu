@@ -778,6 +778,9 @@ pub struct App {
     /// album reaches messages the transcript has not paged in, so their
     /// progress and their failure have nowhere else to live.
     pub viewer_media_state: HashMap<String, MediaState>,
+    /// The album strip's pictures of downloaded photos that came without a
+    /// stored thumbnail, made off the interface thread.
+    pub viewer_strip_pictures: crate::image_preview::StripPictures,
     /// Message bodies registered for transcript copy formatting.
     pub copy_rows: std::sync::Arc<std::sync::Mutex<Vec<crate::transcript::Row>>>,
     /// Previous message-list rect used by the selection hook.
@@ -1846,6 +1849,7 @@ impl App {
             viewer_step_pending: None,
             viewer_media_chat: None,
             viewer_media_state: HashMap::new(),
+            viewer_strip_pictures: Default::default(),
             copy_rows: Default::default(),
             selection_view: Default::default(),
             gif_query: String::new(),

@@ -136,6 +136,29 @@ pub(super) fn worker(
     tx
 }
 
+/// One page of bridge messages as the app receives it: the transcript rows
+/// the messages map to, and the album the gallery worker builds from the same
+/// page. For tests outside the backend that need a real Beeper-shaped album.
+#[cfg(test)]
+pub(crate) fn album_of_page(
+    chat: &str,
+    page: serde_json::Value,
+) -> (Vec<crate::model::Message>, Vec<crate::model::MediaItem>) {
+    let page: Page<BeeperMessage> = serde_json::from_value(page).expect("a page of messages");
+    let messages = page
+        .items
+        .iter()
+        .flat_map(|wire| map_messages(wire, chat))
+        .collect();
+    let mut once = Some(page);
+    let (items, _) = Album::default()
+        .load(chat, None, |_| {
+            once.take().ok_or_else(|| "one page only".to_owned())
+        })
+        .expect("the album loads");
+    (messages, items)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -27,6 +27,8 @@ use crate::model::{Chat, ChatId, ChatKind, Content, Delivery, LastMessage, Messa
 use crate::paths::AccountDirs;
 
 mod gallery;
+#[cfg(test)]
+pub(crate) use gallery::album_of_page;
 mod history;
 mod linked_search;
 mod send_later;

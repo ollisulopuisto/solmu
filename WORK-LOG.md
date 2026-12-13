@@ -88,6 +88,37 @@ and `preset_danger_fills_keep_readable_labels` covers the bundled presets
 in dialogs.rs (not `danger_button`). Keyboard focus shows the accent ring
 around the resting outline; focus alone does not turn the button red.
 
+## 2026-12-13: Viewer strip shows Beeper photos as pictures (PR #740)
+
+Owner report (Beeper group chat, macOS): every tile of the image viewer's
+album strip showed the generic photo or clip icon, even with the photos
+loaded on the stage. Root cause: the strip drew only `MediaItem.thumbnail`
+(the stored thumbnail), and no Beeper message has one. `map_message`
+(src/backend/beeper.rs) sets `thumbnail: None` because the bridge's
+attachments carry no inline preview, and the gallery worker builds items with
+`None`; the app copies the path and the (empty) thumbnail from the loaded
+message. Fix: `image_preview::StripPictures` (App field
+`viewer_strip_pictures`) makes a 112 px square (middle crop, EXIF upright,
+JPEG or PNG with alpha) from a downloaded photo on one worker thread
+(`viewer-strip-pictures`), asked for only by visible tiles, once per
+(chat, message, card) and file, at most 256 kept; the frame that asks gets
+`None` and draws the icon until the worker asks for a repaint. Only the small
+encoded picture is kept; it is drawn under its own `bytes://thumb-...-strip`
+URI through the existing image cache. `ui::image_preview::Tile` gains `Made`;
+stored thumbnails still win; clips without a thumbnail and items not
+downloaded keep the icon. Tests first (0dc07f1):
+`demo::viewer_strip_tests::a_beeper_album_strip_shows_downloaded_photos_as_pictures`
+(album built through `backend::beeper::album_of_page`, a cfg(test) wrapper
+over the real mapping and gallery `Album::load`, delivered as
+`Event::BeeperViewerMedia`); red on both test legs (jobs 151046178755
+ubuntu, 151046178696 macOS) on its own assertion. Fix commit adds
+`image_preview::strip_picture_tests` (decode runs on another thread than
+the asking one, once per file, unreadable files not retried) and rewrites
+`tile_tests` to pin that a tile never reads the file. Captures (Linux Xvfb,
+2x, `--demo-page preview`, demo stock photos) handed to the lead. Not
+verified: on macOS by hand or against a real Beeper chat; stored thumbnails
+are still drawn fitted, not cropped, as before.
+
 ## 2026-12-12: Accent-insensitive search ported from ZapFast
 
 Branch `muse/solmu-accent-search`, owner-approved. Upstream crmne/zapfast
