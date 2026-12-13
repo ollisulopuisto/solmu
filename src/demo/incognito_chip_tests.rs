@@ -190,12 +190,12 @@ fn painted(shape: &Shape, out: &mut Vec<(String, egui::Rect)>) {
     }
 }
 
-/// The search field's accessible node: its editor.
-fn search_node(frame: &Frame) -> &Node {
-    frame
-        .nodes
-        .iter()
-        .find(|node| node.role == Role::TextInput && node.rect.top() < 60.0)
+/// Where the list header's search field editor was drawn, found by its
+/// Tab stop so the lookup holds in every platform's chrome.
+fn search_rect(bench: &Bench) -> egui::Rect {
+    crate::ui::focus::control(&bench.ctx, crate::ui::focus::Stop::Search)
+        .and_then(|id| bench.ctx.read_response(id))
+        .map(|response| response.rect)
         .expect("the list header's search field")
 }
 
@@ -222,20 +222,20 @@ fn incognito_on_shows_a_chip_beside_the_list_search() {
         "the label sits inside the chip: {label:?} in {:?}",
         chip.rect
     );
-    let search = search_node(&frame);
+    let search = search_rect(&bench);
     let rail = bench
         .ctx
         .data(|data| data.get_temp::<f32>(crate::ui::rail::width_id()))
         .unwrap();
     let list_right = rail + bench.app.settings.sidebar_width;
     assert!(
-        chip.rect.left() >= search.rect.right()
+        chip.rect.left() >= search.right()
             && chip.rect.right() <= list_right
-            && chip.rect.center().y > search.rect.top()
-            && chip.rect.center().y < search.rect.bottom(),
+            && chip.rect.center().y > search.top()
+            && chip.rect.center().y < search.bottom(),
         "the chip follows the search field on its row, inside the list: chip {:?}, search {:?}, list ends at {list_right}",
         chip.rect,
-        search.rect
+        search
     );
     for mode in bench.list_modes() {
         assert!(
@@ -315,12 +315,12 @@ fn a_narrow_window_keeps_the_chip_whole_and_clear_of_the_header() {
         "the label is not cut: {label:?} in {:?}",
         chip.rect
     );
-    let search = search_node(&frame);
+    let search = search_rect(&bench);
     assert!(
-        !chip.rect.intersects(search.rect) && chip.rect.right() <= 400.0 - 8.0,
+        !chip.rect.intersects(search) && chip.rect.right() <= 400.0 - 8.0,
         "the chip fits beside the search field: chip {:?}, search {:?}",
         chip.rect,
-        search.rect
+        search
     );
     if let Some(hint) = frame.painted("Search") {
         assert!(!chip.rect.intersects(hint), "chip over the search hint");
