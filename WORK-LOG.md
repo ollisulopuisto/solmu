@@ -1,3 +1,51 @@
+## 2026-12-13: The chain icon's tooltip opens beside the icon, off the bubbles (PR #741)
+
+Selkeä, branch `claude/thread-link-tooltip`. Hovering a reply's chain icon
+showed "Open thread replying to {sender} (Cmd-click to jump to the original
+message)" where egui puts a tooltip, below and right of the pointer: over
+the reply's text (on an own reply by the right edge it covered the bubble).
+Now `conversation::chain_tooltip` shows it with `egui::Tooltip::always_open`
+at a place from `reply_tail::tooltip_rect`: beside the icon in the slot above
+the reply (left of an own reply's icon, right of an incoming one's), else the
+other side, else above the icon, each pushed inside the conversation's
+viewport (the rows' clip rect) and kept 4 pt off every bubble laid out so far
+this pass (`reply_threads::bubble_rects`, plus the reply itself); when none
+is clear, the least covered wins. Same delay and show rules as before
+(`Tooltip::should_show_tooltip`); the global tooltip delay is unchanged.
+Copy: "Open thread", then a dimmer Small line in the palette's secondary
+colour, gettext "Ctrl+click jumps to the original message" through
+`keys::label` (macOS "⌘ click jumps to the original message"). The sender
+name is gone (the reply line shows who is quoted). "Load original message"
+and "Original message not available" are unchanged and use the same
+placement. (Round 1 below restores the full accessible name.) Tests
+first (ef8f6eb, red on Ubuntu on their own assertions):
+`demo::tests::the_chain_icon_tooltip_covers_no_bubble` (own and incoming,
+dark and light) and `the_chain_icon_tooltip_names_the_action_then_the_jump`;
+`ScrollRoute::placed` is a test-only accessor. Not changed, same egui default placement and
+possibly the same problem: the source stub's tooltip at the line's other
+end ("Open thread · known loaded replies only"), the hover action pill's
+buttons and the reaction chips' name tooltips. Not verified: macOS.
+
+Review round 1 (Muse, comment 7676229149). The tooltip is now placed by
+`reply_threads::finish`, after every row is laid out (`defer_chain_tip`;
+placed at once where no conversation frame runs `finish`), so rows below
+the reply count. New places after the slot and above the icon: beside the
+reply on its open side, then under it, for a reply at the top of the
+conversation. The size is measured from the lines every time, and the
+labels are laid out unwrapped at that width (an open tooltip's area kept
+its previous text's width and wrapped "Original message not available"
+into two lines). The accessible name is back to the gettext "Open thread
+replying to {sender} (Cmd/Ctrl-click to jump to the original message)";
+the visible tooltip stays two lines without the sender, and the
+unloaded-original test expects that name again. Tests first (1399477, merged
+with main as da89827): reply at the very top of the conversation (window
+1180x480, scrolled there by the wheel), narrow window (560x900),
+Load/Unavailable tooltips, first frame after a text change placed as it
+settles, accessible name. The text-change test compares each frame's
+tooltip against its own chain icon in the fix commit: the list moves 12 pt
+a frame after the transcript completes, which the red commit's absolute
+comparison also caught.
+
 ## 2026-12-13: Test scripts written without a descriptor in the test process (test only)
 
 Branch `claude/media-tools-timeout-flake`.
