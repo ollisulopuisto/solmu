@@ -500,6 +500,7 @@ fn the_chip_label_reaches_aa_in_every_palette() {
     }));
     let mut failures = Vec::new();
     let mut lowest = f32::INFINITY;
+    let mut lowest_at = String::new();
     let mut bench = Bench::new(1180.0, true);
     for (name, palette) in palettes {
         bench.use_palette(&name, palette);
@@ -529,14 +530,18 @@ fn the_chip_label_reaches_aa_in_every_palette() {
         ] {
             let (fill, text) = frame.chip_colours();
             let ratio = contrast(over(text, over(fill, header)), over(fill, header));
-            lowest = lowest.min(ratio);
+            if ratio < lowest {
+                lowest = ratio;
+                lowest_at = format!("{name} {state}");
+            }
+            println!("{name} {state}: {ratio:.2}:1");
             if ratio < AA {
                 failures.push(format!("{name} {state}: {ratio:.2}:1"));
             }
         }
     }
     assert!(failures.is_empty(), "below {AA}:1: {failures:?}");
-    eprintln!("lowest chip label contrast: {lowest:.2}:1");
+    println!("lowest chip label contrast: {lowest:.2}:1, {lowest_at}");
 }
 
 /// A narrow chat list keeps the search field usable beside the chip.
@@ -564,32 +569,50 @@ fn the_narrowest_list_keeps_the_search_field_usable() {
 fn a_long_translated_label_is_elided_and_the_search_field_stays_usable() {
     let long = "Incognito".repeat(3);
     crate::ui::chats::INCOGNITO_LABEL.with(|label| *label.borrow_mut() = Some(long.clone()));
-    for sidebar in [260.0, 340.0] {
-        let mut bench = Bench::new(1180.0, true);
-        bench.app.settings.sidebar_width = sidebar;
+    // The narrowest list a wide window allows, where the long label must be
+    // cut short, and the list across the narrowest window, which is wide
+    // enough to keep it whole beside a usable search field.
+    for (window, sidebar, cut) in [(1180.0, 260.0, true), (400.0, 0.0, false)] {
+        let mut bench = Bench::new(window, true);
+        if sidebar > 0.0 {
+            bench.app.settings.sidebar_width = sidebar;
+        }
         let frame = bench.settled();
         let chip = frame.chip().expect("the chip").rect;
-        let rail = bench
-            .ctx
-            .data(|data| data.get_temp::<f32>(crate::ui::rail::width_id()))
-            .unwrap();
+        let list_right = if sidebar > 0.0 {
+            bench
+                .ctx
+                .data(|data| data.get_temp::<f32>(crate::ui::rail::width_id()))
+                .unwrap()
+                + sidebar
+        } else {
+            window
+        };
         assert!(
             search_width(&bench) >= MIN_SEARCH,
-            "{sidebar} pt list: the search field keeps {MIN_SEARCH} pt, has {}",
+            "{window} pt window: the search field keeps {MIN_SEARCH} pt, has {}",
             search_width(&bench)
         );
         assert!(
-            chip.right() <= rail + sidebar,
-            "{sidebar} pt list: the chip stays inside the list: {chip:?}"
+            chip.right() <= list_right,
+            "{window} pt window: the chip stays inside the list: {chip:?}"
         );
         let (shown, rect) = frame.chip_label().expect("the chip's label");
-        assert!(
-            shown.ends_with('…') && shown.len() < long.len(),
-            "{sidebar} pt list: the long label is elided: {shown:?}"
-        );
+        if cut {
+            assert!(
+                shown.ends_with('…') && shown.len() < long.len(),
+                "{window} pt window: the long label is elided: {shown:?}"
+            );
+        } else {
+            assert_eq!(shown, long, "{window} pt window: room for the whole label");
+        }
         assert!(
             chip.expand(0.5).contains_rect(rect),
             "the elided label fits the chip"
+        );
+        assert!(
+            frame.chip().is_some_and(|node| node.label == NAME),
+            "the accessible name keeps the whole text"
         );
     }
     crate::ui::chats::INCOGNITO_LABEL.with(|label| *label.borrow_mut() = None);

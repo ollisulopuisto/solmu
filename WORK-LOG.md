@@ -5,8 +5,15 @@ Branch `claude/selkea-incognito-chip`. Incognito (Beeper view setting,
 on screen saying so. `ui::chats::search_field` now draws a status pill
 "Incognito" after the list's search field while it is on (both the main
 list header and the Starred/Saved/Archived/Locked header, which share the
-field): `medium(12)` label in `palette.warning`, a 16% warning fill (28% on
-hover or focus), radius half its height like `widgets::chip`. Tooltip:
+field): `medium(12)` label, a 16% warning fill in every state, radius half
+its height like `widgets::chip`. The label is `palette.warning` moved
+toward `palette.text` only as far as AA (4.5:1) on that fill over the list
+background takes (`theme::readable_on`); hover adds a 1 pt outline in the
+label colour, focus the usual ring (a stronger hover tint fell below AA
+in Nord and Tokyo Night). The search field keeps at least 120 pt; a label
+that would squeeze it is elided with "…" (the tooltip and the accessible
+name keep the whole text). Enter on the chip sends focus back to the
+search field. Tooltip:
 "Opening a chat leaves it unread, and others don't see you typing. Click
 to turn off." Accessible name "Turn off Incognito" (button). New
 `Stop::Incognito` after `Stop::Search`, so Tab goes from the field to the
@@ -17,7 +24,14 @@ updated. Tests first (31ab45e, scene map aa11cce):
 `demo::incognito_chip_tests` (6: off draws nothing; on shows a button
 beside the search inside the list, clear of the list modes; tooltip;
 click turns off and removes; Tab from search then Enter; 400 pt window
-keeps the chip whole and clear). Not verified: macOS native header and
+keeps the chip whole and clear). Review round (red 59ef93c): contrast in
+the 4 built-in themes and 10 bundled palettes at rest, hovered and focused
+(lowest 4.51:1, Catppuccin Latte), 120 pt search at the 260 pt list, a 3x
+label elided there and whole in a 400 pt window, focus back on Search
+after Enter, SettingsChanged queued by click and Enter. Local test runs in
+the shared target can run another worktree's binary (fingerprints
+collide); remove `target/debug/.fingerprint/solmu-*` and check
+`--list` before trusting a result. Not verified: macOS native header and
 the drawn Windows/Linux title bar by eye (tests cover the default
 chrome), screen reader output on a real platform. No merge without owner
 yes.
