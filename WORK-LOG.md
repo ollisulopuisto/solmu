@@ -67,6 +67,51 @@ is not elided; macOS native and drawn title bars by eye; screen reader
 output. Local test runs used a private target dir (shared-target
 fingerprints collide across worktrees). No merge without owner yes.
 
+## 2026-12-13: Test scripts written without a descriptor in the test process (test only)
+
+Branch `claude/media-tools-timeout-flake`.
+`media_tools::executable_checks::rejects_wrong_non_executable_and_hung_files`
+failed on Ubuntu for #744 (151207296973):
+`verify(&hung, "ffmpeg").unwrap_err().contains("timed out")`. So `verify`
+returned an error other than the timeout. Cause: ETXTBSY. The test wrote its
+fake executable with `std::fs::write` in the multithreaded test process. A
+process spawned by another test thread at that moment inherits the writable
+descriptor until its own exec, and executing the script then fails with "Text
+file busy (os error 26)". Reproduced by keeping a writable descriptor open in
+a child (`sleep 2`) while calling `verify`: same assertion, error "Text file
+busy (os error 26)". The app is not at fault: `verify` only runs files the user
+picked, and Solmu does not write them (the whisper runtime is unpacked by a
+`tar` child). Fix: `media_tools::write_test_script` writes the script through a
+child `sh` (`cat > path && chmod 700`), so the test process never holds a
+writable descriptor on it. Same pattern, same fix: `proofread/tests.rs` `script`
+(fake `punakyna`). `transcriber_engine` tests already use checked-in fixtures
+for this reason. Earlier asserts in the same test (`verify(&wrong).is_err()`)
+passed even when this went wrong, because any error satisfies them. Not
+verified: the race itself on CI (it cannot be injected without the old write
+path); the error text on the failed run is not in the log.
+
+## 2026-12-13: history_lane side-by-side test: the stand-in's barrier stays open (test only)
+
+Branch `claude/history-lane-flake`.
+`backend::beeper::tests::history_lane::a_linked_persons_chats_load_side_by_side`
+failed on macOS for #737 (151027544105) and #743 (151190388988), both with
+`answered.iter().any(first_page(ALICE))` and `held_most == 2`. Cause: the
+test's stand-in Beeper (`SlowBeeper`). Each held request waited for the live
+count `now >= barrier`, then left 20 ms after seeing it. A second request
+descheduled for over 20 ms between its `fetch_add` and its first check found
+the count back at 1 and waited 8 s, past the test's 3 s window. Reproduced
+by sleeping 50 ms after the second request's increment: two of three runs
+failed with the CI message. The app is not at fault: both pages were
+requested at once (`held_most == 2`), and the first was answered. Fix: wait
+on the monotonic `most >= barrier`, so the barrier stays open once
+reached; the 20 ms grace sleep goes. With the same injected delay: 10 of 10
+pass. One-at-a-time loading still fails the test (the first request then
+waits 8 s). Other tests with this pattern: none (the other `SlowBeeper`
+users pass `usize::MAX` and wait for `release`; no other test barrier
+decrements a shared count). Not verified: the macOS runner's scheduling
+itself; that the 20 ms stall is what happened there is inferred from
+`held_most == 2` plus the missing second page.
+
 ## 2026-12-13: Save as draft kept while an autosave is being written (PR #743)
 
 Branch `claude/send-caret-draft-flake`. Root cause of the intermittent

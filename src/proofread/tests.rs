@@ -695,10 +695,8 @@ fn http_errors_and_bad_answers_are_failures() {
 
 #[cfg(unix)]
 fn script(dir: &Path, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let path = dir.join("punakyna");
-    std::fs::write(&path, body).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::media_tools::write_test_script(&path, body);
     path
 }
 
