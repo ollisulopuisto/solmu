@@ -496,6 +496,19 @@ impl Palette {
         Color32::from_rgba_unmultiplied(r, g, b, a.min(LIGHT_SHADOW_ALPHA))
     }
 
+    /// The label colour on the `danger` fill a destructive button takes on
+    /// hover and press. White where it reaches WCAG AA, as on most themes'
+    /// deep reds; otherwise the theme's own dark (the window of a dark
+    /// theme, the text of a light one) or, failing both, black, which
+    /// reaches AA on any colour white does not.
+    pub fn on_danger(&self) -> Color32 {
+        let ink = if self.dark { self.window } else { self.text };
+        [Color32::WHITE, ink, Color32::BLACK]
+            .into_iter()
+            .find(|label| contrast(*label, self.danger) >= 4.5)
+            .unwrap_or(Color32::BLACK)
+    }
+
     /// The faint light along the top edge of a raised surface of colour
     /// `fill`. In a dark theme the fill moves a little toward the text
     /// colour, so it follows every dark palette, mid-dark ones included; in
@@ -1475,11 +1488,10 @@ pub fn pill_button(ui: &mut egui::Ui, palette: &Palette, label: &str, primary: b
             };
             ui.painter().rect_filled(rect, radius, fill);
         } else {
-            let stroke_color = if hovered { palette.text } else { palette.dim };
             ui.painter().rect_stroke(
                 rect,
                 radius,
-                Stroke::new(1.0, stroke_color),
+                secondary_outline(palette, hovered),
                 egui::StrokeKind::Inside,
             );
         }
@@ -1491,6 +1503,13 @@ pub fn pill_button(ui: &mut egui::Ui, palette: &Palette, label: &str, primary: b
     } else {
         response
     }
+}
+
+/// The outline of a secondary [`pill_button`], drawn inside its rect: dim
+/// at rest, the text colour under the pointer. A destructive button at
+/// rest wears the same one.
+pub fn secondary_outline(palette: &Palette, hovered: bool) -> Stroke {
+    Stroke::new(1.0, if hovered { palette.text } else { palette.dim })
 }
 
 /// Subtle button with an optional icon and label.
@@ -2224,6 +2243,9 @@ mod tests {
                 pairs.push(("accent text on panel".into(), p.accent, p.panel));
                 pairs.push(("button label on accent".into(), p.on_accent, p.accent));
             }
+            // A destructive button takes the danger fill on hover and press,
+            // in every theme, the Messages ones included.
+            pairs.push(("button label on danger".into(), p.on_danger(), p.danger));
             let pairs: Vec<_> = pairs
                 .iter()
                 .map(|(what, color, background)| (what.as_str(), *color, *background))
@@ -2568,6 +2590,21 @@ mod tests {
                     theme.filename.as_str(),
                     "Catppuccin Latte.json" | "Rose Pine Dawn.json"
                 )
+            );
+        }
+    }
+
+    /// The bundled palettes' destructive buttons keep a readable label on
+    /// the danger fill too.
+    #[test]
+    fn preset_danger_fills_keep_readable_labels() {
+        for theme in presets() {
+            let palette = theme.palette;
+            let ratio = contrast(palette.on_danger(), palette.danger);
+            assert!(
+                ratio >= 4.5,
+                "{}: label on danger is {ratio:.2}:1",
+                theme.filename
             );
         }
     }
