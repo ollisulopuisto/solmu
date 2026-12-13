@@ -41,6 +41,69 @@ is not elided; macOS native and drawn title bars by eye; screen reader
 output. Local test runs used a private target dir (shared-target
 fingerprints collide across worktrees). No merge without owner yes.
 
+## 2026-12-13: Focus ring 2 pt, 2 pt outside the control (Selkeä S-24, PR #737)
+
+Branch `claude/selkea-focus-ring`. `theme::FOCUS_STROKE_WIDTH` 1 -> 2 and new
+`FOCUS_RING_OFFSET` (2) / `FOCUS_RING_REACH` (4). `theme::paint_focus_ring`
+strokes `rect.expand(2)` outside, corners radius + 2, so it follows the
+control's own corners; the replied-to bubble's borrowed ring follows. Still
+only after keyboard navigation (or a text field the user focused).
+Clipping: `ui::focus_ring` paints in the control's own layer (not a top
+layer, which would rise above dialogs and menus) with
+`theme::focus_ring_clip`: the registered clip widened by 4 pt on each side
+where the control lies inside it, so a ring in a scroll area, bar or the
+composer is never cut, and a side scrolled out of view stays cut. Fallback:
+full-width list rows drawn with `widgets::row_highlight` (chat list rows,
+locked/search-hit/action/person rows, the flat-group expander, chat search
+hits) register `widgets::row_focus`: an inset 2 pt ring on the row's card
+(`row_card`, `CARD_RADIUS`), coloured `readable_on(card, accent, text, 3.0)`
+because Messages light's accent is 2.4:1 on its selected row. Unregistered
+egui widgets (buttons, framed text fields, menu items) use the widgets'
+corner radius (6) instead of 4; egui's own 1 pt inside stroke on a focused
+framed text field is gone (`selection.stroke` is 0 wide; its colour still
+marks selected text), so those fields get the same outside ring. An
+app-focused frameless field marks itself with `theme::no_focus_ring` and
+keeps its neutral edge, as before. Rail plates register their card. New
+shot pages `focus-header`, `focus-search`, `focus-row` hold keyboard focus
+for captures (`demo::hold_shot_focus`). Tests first (3acfd92, map 51531d4):
+`demo::focus_ring_tests` (3, red on Ubuntu 151007508990, macOS
+151007509067) and `theme::tests::the_focus_ring_reaches_three_to_one_on_every_built_in_surface`
+(guard). Updated: `composer_edged`, `a_clicked_separate_send_field_is_edged_in_the_accent`,
+`the_replied_message_wears_the_focus_outline_while_the_composer_keeps_focus`,
+`assert_single_focus_border`. Not verified: menu items by test (same default
+path as buttons); the media download stroke in `conversation.rs` (now 2 pt
+inside) and the message menu outline keep their own drawing. No merge
+without owner yes.
+
+Review round (request changes on 4a8ad1d), tests first in bd3d2d5:
+menu items (unregistered widgets on an open popup's layer) ring inside
+the item, readable on the menu; the ring colour is `Palette::focus_ring`,
+the accent nudged toward the text until it keeps 3:1 on every
+`Palette::focus_grounds` colour (panel, window, surface, menu, chat,
+composer, and the Messages glass composited over an opaque window): only
+Messages light moves (its blue is 2.9:1 on its surface). Inset row rings
+are readable on `Palette::card_shown` (the Messages tint as it shows). The
+list's switch registers its pill radius (11, was ringed at 8). The carousel
+picture's download edge has its own `MEDIA_FOCUS_STROKE_WIDTH` (1.0). New
+tests: `a_focused_menu_item_rings_inside_the_item_and_its_menu`,
+`a_card_picture_download_keeps_its_one_point_focus_edge`,
+`theme::tests::selected_text_and_buttons_keep_the_accent_on_the_selection_wash`;
+the geometry tests now check the ring against the focused widget's rect or
+what is drawn there and the drawn corner radius, in all four themes. Not
+verified: contrast over the desktop when the Messages window is
+see-through (macOS).
+
+Heart-gutter round (owner: the row ring crossed the favourite heart):
+tests first in 57c7cdc, `a_focused_chat_rows_ring_crosses_none_of_its_icons_or_text`
+(a favourite row plain, hovered and selected, four themes: everything the
+row draws lies wholly inside or wholly outside the ring; 3:1 on the card
+and the list beside it), red on Ubuntu 151126040201 and macOS
+151126040131. Fix: the chat row's ring (`chats::chat_row_ring`) is the
+card widened left to the row's edge, still inside the row since the
+list starts flush against the rail, and the heart is 10 pt
+(`FAVORITE_MARK`, was 12) at a point from the avatar, so it sits a point
+inside the ring. Other row kinds have no gutter icon and keep the card.
+
 ## 2026-12-13: Composer keys hint is first-use text inside the field (PR #739)
 
 Branch `claude/composer-hint-first-use`. Owner: the hover tooltip over the
@@ -1148,7 +1211,6 @@ row) green before and after. Unit test
 captures (group-stacks, hover on "Which account should we use?", 2x, dark
 and light) were made for the PR description, not committed.
 
-
 ## 2026-12-07: Reopen the launcher's SSH tunnel instead of quitting Solmu (PR #693, part of #640)
 
 Owner's debug log for #640 showed `signal 15 (SIGTERM)` with the Mac awake:
@@ -1852,7 +1914,6 @@ rustc parse-check only; fmt/clippy/tests run in CI (this Ubuntu box cannot
 build the crate: PipeWire headers too old).
 
 
-
 ## Larger reaction emoji,20 November
 
 Initial13px label inherited from initial commit0cd79a8, no documented size constraint found. Use17px emoji, keep count13px, same chip padding/click semantics. Measurement and painting share the exact mixed-size line. Footer metadata receives26px reacted row height so it does not constrain larger pills. Added font regression; native pixels/execution pending.
@@ -1912,7 +1973,6 @@ libxkbcommon/alsa/pipewire dev packages, so cargo check/test/clippy run in CI.
 No DMG, no release.
 
 
-
 ## 2026-11-17: Wyoming transcript read as empty (data_length framing)
 
 Branch fix/wyoming-data-length. Read README/WORK-LOG; no root agent/board file
@@ -1927,7 +1987,6 @@ error string), framed non-transcript events skipped, framed empty text still an
 error; existing inline-data tests kept. Verified in a standalone crate against
 the real module sources (this Linux box cannot link the full egui/pipewire lib);
 full suite runs in CI. No DMG, no release.
-
 
 ## 2026-11-11: scoped archive/delete batches
 
@@ -1970,7 +2029,6 @@ Approved scope: hide the misleading photo View once toggle on Beeper chats. No s
 - No draft state is cleared or downgraded. The existing backend refusal is unchanged.
 - Red-green: compiled the unchanged production visibility leaf as a standalone Rust test module. The Beeper test failed with the old predicate and both tests passed after the guard. This does not claim full native test-suite execution.
 - Native demo build passed on Linux. Full native test compilation exceeds this environment's 2 GB memory; final CI and macOS/live-network interaction remain unverified.
-
 
 ## 2026-11-13 - Failure-only media send status
 
@@ -2016,7 +2074,6 @@ Full test linking/native demo code generation exceeds the local 120-second
 execution limit; no test-suite or pixel-verification pass claimed. CI and
 runtime capture remain required. No merge or release claimed.
 
-
 Follow-up: maintainer removed the pre-existing Filters row after the first
 capture. It exposed type/favorite/unreplied/category/network/account/label scopes
 and link suggestions. Shared palette actions and predicates remain, while
@@ -2025,7 +2082,6 @@ type/favorite filters. Captures refreshed and visually inspected in both themes.
 Updated obsolete favorite/draft ordering tests to the approved latest-first
 Recent semantics, preserving legacy favorites-filter ordering. Native demo
 build now passes after local shared-library setup; full tests remain on CI.
-
 
 Maintainer picked sketch A for group headers: static 16-point thin dividers
 with 11-point labels. Implemented the same treatment for Other, preserving
@@ -2084,7 +2140,6 @@ Chat-level Same person? cards remain in merged.rs, capped at three with accept
 and dismiss actions. Migrated the contract to assert that shipped bounded path
 and that the removed menu stays removed. Standalone rustc execution passes.
 
-
 ## 2026-11-17 About build identity
 
 About reads the package-owned Resources/build-version.txt, written by bundle.sh before signing. Initialization runs before the event loop; About rendering reads memory only. The numeric Info.plist version and update ordering remain unchanged. Non-bundled binaries fall back to Cargo version. Package regression was red before the metadata writer, green after; all 8 package tests and standalone version-selection Rust test pass. Native CI and full packaged UI capture are still required.
@@ -2094,7 +2149,6 @@ About reads the package-owned Resources/build-version.txt, written by bundle.sh 
 The linked-person renderer did not apply the traffic-light clearance used by ordinary chat headers. With only the 52-point icon rail left after Cmd+B, the green button overlapped the linked name. Added real-input coverage for repeated hide/show at three zoom levels in both themes. Capture and test results are recorded in the PR; never use private chat data as review media.
 
 About build identity is tracked in a separate PR.
-
 
 ## 2026-11-17 - Local Whisper setup (approved sketch C, in progress)
 
@@ -2164,7 +2218,6 @@ version directory only after fresh verified archive is staged. Runtime signature
 and hash rechecked for every transcription, model hash once per worker. A fully
 malicious same-user process can still race file paths; no stronger claim made.
 ProviderNone and actual-app/mac-specific installer tests remain merge blockers.
-
 
 ## 2026-11-17 - Local Whisper settings presence review
 
@@ -2357,7 +2410,6 @@ a small-scroll-area regression that tabs to a placeholder below the viewport.
 No appearance change; prior inspected synthetic captures remain representative.
 Local Rust execution unavailable; CI must validate this regression.
 
-
 ## 2026-11-19: Fix PR #402 CI (clippy + album viewer regression)
 
 - Clippy: the `Api::download_media` convenience wrapper is only called by
@@ -2418,7 +2470,6 @@ has no existing copy. Require items so malformed search leaves reconciliation
 Unknown. A failing-first real-HTTP regression reproduced NotFound before the
 fix; valid-empty pages still report NotFound. No automatic resend policy is
 changed, and no real messages or Server configuration were touched.
-
 
 ## Shortcut edit targets,20 November
 
@@ -2725,7 +2776,6 @@ A real-daemon fixture test verifies a separate enqueue client exits before
 due time and the daemon still delivers once and persists Sent. This does not
 verify the user's live Studio installation or real-network delivery.
 
-
 ## Scheduler persistence failure,20 November
 
 Daemon now exits nonzero on any queue.save failure, before dispatch proceeds or control HTTP success is sent. Durable Sending recovers as Uncertain, no retry. Subprocess regression verifies save failure cannot return to caller. Existing closed-client acceptance verifies direct queue.json and restart/no-duplicate. Runtime test execution pending focused harness.
@@ -2774,7 +2824,6 @@ Devin follow-up on #420: the clear partial-failure test depended on filesystem d
 Review: Instinct, branch `agent/security-pilot-free`, isolated security-pilot worktree. Adds report-only, pinned scanners and weekly staggered public-hosted runs. See `docs/security-pilot.md` for coverage, output and limits. No app behavior/version change, fixes, releases, private CI, or merges.
 
 Security pilot review follow-up: include merge-resolution patches, tolerate null RustSec advisory warnings, fix native Go scan tags, and conform to repository lint. Added two regressions (both failed against the old implementation). CodeQL pin resolves in hosted CI; no change based solely on an external 404 claim.
-
 
 ## 2026-11-22: Preserve history jump stop reasons
 
@@ -2830,7 +2879,6 @@ because this environment lacks PipeWire development files and sudo access.
 Version26.11.5 avoids colliding with26.11.4 on the independent diagnostics PR.
 No merge without explicit owner word.
 
-
 2026-11-22 18:20: Rebased443 after442 merged at4f9cfe5 under the owner's
 explicit merge-order instruction. Kept sequential26.11.5 and preserved26.11.4
 release notes without duplication. Previous full native CI failed only the new
@@ -2840,7 +2888,6 @@ reached the pointer assertion. Match existing cache tests by checking reuse only
 in an unchanged epoch, with bounded retries and a failure if none stays stable.
 No production test expectation or performance path is weakened. Added an exact
 1024-grapheme boundary/combining-mark/hard-newline regression. Fresh CI required.
-
 
 2026-11-22: Current-head Devin review of443 found two real follow-ups. A literal
 Copy code command could collide with a synthetic-break occurrence in a visible
@@ -2882,7 +2929,6 @@ hooks. A nested-child literal-copy test failed first. Pair input/output pass
 scopes instead of looking up the already-popped viewport in the output hook;
 this preserves the parent exemption too. All37 focused tests then passed.
 
-
 2026-11-22: The next443 review marks the copy/list defects fixed and finds a
 narrow marker-only display-line difference. Confirmed with a failing-first
 geometry regression: a synthetic break after "12. " added26px to the next row,
@@ -2893,7 +2939,6 @@ The hook-order note is informational: native setup registers CopyAnnotator
 before DetachedLinks removes URL commands on Linux/BSD. No current defect was
 reported there. Full native demo captures remain unrun, not claimed satisfied.
 Fresh CI and Devin are requested on this new head; do not use de8c3c3 checks.
-
 
 ## 2026-11-22: Expire accepted-delete receipt notices
 
@@ -2917,7 +2962,6 @@ rendering: the expired receipt disappears, pending/error rows remain. This is
 not a full-app demo capture or real-Mac test. Full native suite/Clippy/docs await
 public CI because local PipeWire development files and sudo are unavailable.
 Version26.11.6 is distinct from442/443. No merge without explicit owner word.
-
 
 2026-11-22 18:23: Native Mac and Ubuntu tests passed for444; quality rejected
 only field_reassign_with_default in the new expiry test fixture. Initialize
@@ -3061,7 +3105,6 @@ mutation fails, restored passes. Full-app/native verification pending.
 Floating actions follow-up: native second run 2646 passed, five failed. A failing-first real-egui lower-edge click test received zero of two clicks with clamped overlapping geometry and both clicks with a no-overlap placement guard. Full bar now falls back if edge clamping covers its own message. Added equivalent native helper regression; original full-app failures remain the acceptance gate, not waived.
 
 Native evidence follow-up: add existing demo capture pages for the actual grouped helper in dark/light, with a synthetic resting-pointer position on one designated fixture message. Normal app and tests never enable it. No workflow/job or upload setting added; existing smoke loop and artifact path reused. Fresh exact-head checks required.
-
 
 ## 2026-11-24 - first-run top tail (Instinct)
 
@@ -3210,7 +3253,6 @@ Native interaction regression adds actual pointer toggles, occupied/empty
 resume behavior, retained count and list/composer geometry at two widths.
 Local native compile/test and actual current-head captures still pending.
 No merge; existing workflow trims and DB-layer scope still await owner word.
-
 
 ## 2026-11-25 - draft shelf integration
 
@@ -3674,7 +3716,6 @@ ack and pin paths. No merge; stacked base512 remains separately unapproved.
 - No backend, persistence, dependencies, network access or version change.
 - Local verification: cargo fmt; cargo check --features demo passed. Added a regression test for quick look versus embedded-composer mode. Full local test compilation did not finish within the available execution window. Native tests and actual dark/light captures are pending CI, not claimed as passed.
 - Own review traced modal callers, composer panel IDs, keyboard focus, default send targets, explicit cross-chat quotes, narrow layout, thread close and loading/source guards. A follow-up visual check is required before treating this UI as ready.
-
 
 ## 2026-11-30 Short Load older note (#540)
 

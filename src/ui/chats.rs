@@ -985,12 +985,25 @@ fn network_badge_slots(count: usize, first: usize) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// The favourite heart's size: small enough to stand a point clear of the
+/// avatar and of a focused row's ring along the row's edge.
+const FAVORITE_MARK: f32 = 10.0;
+
 /// The left gutter of the avatar, opposite its source-network badges.
 fn favorite_indicator_rect(avatar: Rect) -> Rect {
     Rect::from_center_size(
-        pos2(avatar.left() - 7.0, avatar.center().y),
-        Vec2::splat(12.0),
+        pos2(avatar.left() - 1.0 - FAVORITE_MARK / 2.0, avatar.center().y),
+        Vec2::splat(FAVORITE_MARK),
     )
+}
+
+/// A chat row's keyboard focus ring: the row's card widened left to the
+/// row's edge, so that it goes around the favourite heart in the gutter
+/// instead of through it. Still inside the row, as rows touch.
+fn chat_row_ring(rect: Rect) -> Rect {
+    let mut ring = widgets::row_card(rect);
+    ring.min.x = rect.left();
+    ring
 }
 
 /// Stable main-list row id used by interaction tests.
@@ -2341,7 +2354,7 @@ fn list_for_layout(app: &mut App, ui: &mut egui::Ui) {
                 // Store the row rect for interaction tests.
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(chat_row_id(&display.id), response.rect));
-                #[cfg(test)]
+                #[cfg(any(test, feature = "demo"))]
                 ui.ctx().data_mut(|data| {
                     data.insert_temp(chat_row_id(&display.id).with("widget"), response.id);
                 });
@@ -2401,6 +2414,12 @@ fn locked_entry(app: &mut App, ui: &mut egui::Ui) {
         vec2(ui.available_width(), theme::ROW_HEIGHT),
         Sense::click(),
     );
+    let card = if response.hovered() {
+        palette.surface_hover
+    } else {
+        palette.panel
+    };
+    widgets::row_focus(ui, &palette, response.id, rect, card);
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
@@ -2641,6 +2660,12 @@ fn hit_row(app: &mut App, ui: &mut egui::Ui, hit: &Message) {
         Sense::click(),
     );
     theme::reveal_focus(&response);
+    let card = if response.hovered() {
+        palette.surface_hover
+    } else {
+        palette.panel
+    };
+    widgets::row_focus(ui, &palette, response.id, rect, card);
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
@@ -2782,6 +2807,12 @@ pub(super) fn action_row(app: &App, ui: &mut egui::Ui, icon: Icon, label: &str) 
     );
     theme::reveal_focus(&response);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let card = if response.hovered() || response.has_focus() {
+        palette.surface_hover
+    } else {
+        palette.panel
+    };
+    widgets::row_focus(ui, &palette, response.id, rect, card);
     if ui.is_rect_visible(rect) {
         if response.hovered() || response.has_focus() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
@@ -2822,6 +2853,12 @@ fn person_row(
         Sense::click(),
     );
     theme::reveal_focus(&response);
+    let card = if response.hovered() {
+        palette.surface_hover
+    } else {
+        palette.panel
+    };
+    widgets::row_focus(ui, &palette, response.id, rect, card);
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
@@ -2930,6 +2967,20 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
             unread_announcement(&title, chat),
         )
     });
+    let card = if selected || batch_selected {
+        palette.surface_active
+    } else if response.hovered() {
+        palette.surface_hover
+    } else {
+        palette.panel
+    };
+    theme::focus_outline_inset(
+        ui,
+        response.id,
+        chat_row_ring(rect),
+        f32::from(widgets::CARD_RADIUS),
+        palette.card_shown(card),
+    );
     if ui.is_rect_visible(rect) {
         if app.open_chat.as_ref() == Some(&chat.id) {
             let pass = ui.ctx().cumulative_pass_nr();
@@ -2961,7 +3012,7 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
             // Paint only: the row remains the sole click target.
             let heart = favorite_indicator_rect(avatar_rect);
             Icon::Heart
-                .image(palette.secondary, 12.0)
+                .image(palette.secondary, FAVORITE_MARK)
                 .paint_at(ui, heart);
         }
 

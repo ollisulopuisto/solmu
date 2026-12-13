@@ -543,6 +543,12 @@ fn expander_row(app: &mut App, ui: &mut egui::Ui, section: &Section) {
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.clone())
     });
+    let card = if response.hovered() {
+        palette.surface_hover
+    } else {
+        palette.panel
+    };
+    super::widgets::row_focus(ui, &palette, response.id, rect, card);
     if response.hovered() {
         super::widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
     }

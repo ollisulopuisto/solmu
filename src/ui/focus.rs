@@ -252,7 +252,7 @@ fn next(controls: &[(Stop, Id)], movement: Move) -> Option<Id> {
     Some(controls[index.rem_euclid(controls.len() as i32) as usize].1)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "demo"))]
 pub fn stops(ctx: &Context) -> Vec<(Stop, Id)> {
     ctx.data(|data| {
         data.get_temp::<Order>(order_id())
