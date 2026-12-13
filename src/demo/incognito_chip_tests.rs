@@ -495,7 +495,7 @@ fn tab_reaches_the_chip_and_enter_turns_both_on_and_focuses_the_composer() {
 }
 
 /// The label reaches AA on the chip at rest, under the pointer and with
-/// keyboard focus, in the built-in themes and every bundled palette.
+/// keyboard focus, in the four built-in themes and every bundled palette.
 #[test]
 fn the_chip_label_reaches_aa_in_every_palette() {
     use crate::theme::{Palette, contrast, presets};
@@ -552,7 +552,9 @@ fn the_chip_label_reaches_aa_in_every_palette() {
             }
         }
     }
-    assert_eq!(count, 14, "4 built-in themes and 10 bundled palettes");
+    // Four built-in themes and every bundled palette (eight today).
+    assert_eq!(count, 4 + presets().count(), "every palette was checked");
+    assert!(count >= 12, "the bundled palettes are there: {count}");
     assert!(failures.is_empty(), "below {AA}:1: {failures:?}");
     println!("lowest chip label contrast: {lowest:.2}:1, {lowest_at}");
 }

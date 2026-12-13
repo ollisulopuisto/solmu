@@ -1,40 +1,45 @@
-## 2026-12-13: Incognito chip in the chat list header (Selkeä S-21, PR #736)
+## 2026-12-13: Incognito chip on the chat header's status line (Selkeä S-21, PR #736)
 
-Branch `claude/selkea-incognito-chip`. Incognito (Beeper view setting,
-`settings.beeper.incognito`) kept chats unread and hid typing with nothing
-on screen saying so. `ui::chats::search_field` now draws a status pill
-"Incognito" after the list's search field while it is on (both the main
-list header and the Starred/Saved/Archived/Locked header, which share the
-field): `medium(12)` label, a 16% warning fill in every state, radius half
-its height like `widgets::chip`. The label is `palette.warning` moved
-toward `palette.text` only as far as AA (4.5:1) on that fill over the list
-background takes (`theme::readable_on`); hover adds a 1 pt outline in the
-label colour, focus the usual ring (a stronger hover tint fell below AA
-in Nord and Tokyo Night). The search field keeps at least 120 pt; a label
-that would squeeze it is elided with "…" (the tooltip and the accessible
-name keep the whole text). Enter on the chip sends focus back to the
-search field. Tooltip:
-"Opening a chat leaves it unread, and others don't see you typing. Click
-to turn off." Accessible name "Turn off Incognito" (button). New
-`Stop::Incognito` after `Stop::Search`, so Tab goes from the field to the
-chip; a click or Enter sets `incognito = false` and pushes
-`Action::SettingsChanged`, as the settings toggle does. Nothing is drawn
-while Incognito is off. Demo flag `incognito`; DEMO.md and CHANGELOG
-updated. Tests first (31ab45e, scene map aa11cce):
-`demo::incognito_chip_tests` (6: off draws nothing; on shows a button
-beside the search inside the list, clear of the list modes; tooltip;
-click turns off and removes; Tab from search then Enter; 400 pt window
-keeps the chip whole and clear). Review round (red 59ef93c): contrast in
-the 4 built-in themes and 10 bundled palettes at rest, hovered and focused
-(lowest 4.51:1, Catppuccin Latte), 120 pt search at the 260 pt list, a 3x
-label elided there and whole in a 400 pt window, focus back on Search
-after Enter, SettingsChanged queued by click and Enter. Local test runs in
-the shared target can run another worktree's binary (fingerprints
-collide); remove `target/debug/.fingerprint/solmu-*` and check
-`--list` before trusting a result. Not verified: macOS native header and
-the drawn Windows/Linux title bar by eye (tests cover the default
-chrome), screen reader output on a real platform. No merge without owner
-yes.
+Branch `claude/selkea-incognito-chip`. First version put a chip for the
+Beeper `incognito` setting after the chat list's search field; the owner
+moved it. Now: while the open chat's account sends neither read receipts
+nor typing (`AccountSettings.send_read_receipts` and `send_typing` both
+off; `conversation::incognito`), the chat header's second line shows the
+status, then an "Incognito" chip. The account's own settings decide: the
+window-wide `Settings.send_read_receipts`/`send_typing` are only the
+legacy defaults `AccountSettings::from_legacy` copies into a new account,
+and nothing reads them at runtime, so there is no global case to restore.
+The chat list's search row is main's again (`ui/chats.rs` unchanged).
+
+Chip (`conversation::incognito_chip`): `medium(11.5)` label (11 on
+vibrant), its own opaque fill (`panel` blended with 16% `warning`), label
+`warning` moved toward `text` only as far as 4.5:1 on it
+(`theme::readable_on`); same fill in every state, hover adds a 1 pt
+outline, focus the usual ring. The status line is one row: the status is
+elided before the chip (`widgets::rich_text` with the remaining width),
+the chip is as tall as the status line, so the header and status keep
+their height and place. Registered after the header's info block so it
+takes its own clicks. Tooltip "Others don't see when you read their
+messages or when you're typing. Click to turn both back on."; accessible
+name (button) "Incognito: others don't see … Turn both back on." Click or
+Enter sets both account settings on, marks the account's settings dirty
+and queues `Action::SettingsChanged`; after Enter focus goes to the
+composer. New `Stop::Incognito` before `Stop::ChatSearch`. Demo flag
+`incognito` turns both off for the sample account.
+
+Tests (`demo::incognito_chip_tests`, red 0f8df37/8ca29ed): chip after
+"online" with both off; none for either on, no chat open, window-wide
+defaults alone, or in the search row (search field spans the list again);
+tooltip; click and Tab+Enter restore both, queue SettingsChanged, focus on
+the composer; label ≥ 4.5:1 at rest, hovered and focused in the 4
+built-in themes and the 8 bundled palettes (lowest 4.51:1, Catppuccin
+Latte); a long "last seen" status at 400 pt and 1180 pt is elided before
+the chip, the chip clears Search and Back, the header and status line
+keep height and place. Not verified: the linked-person header
+(`ui/merged.rs`) has no chip; a long translation of "Incognito" itself
+is not elided; macOS native and drawn title bars by eye; screen reader
+output. Local test runs used a private target dir (shared-target
+fingerprints collide across worktrees). No merge without owner yes.
 
 ## 2026-12-13: Sign-in, connection and delete-limit copy in plain words (PR #738)
 

@@ -186,7 +186,7 @@ The four queue segments remain visible while typing. Filters composes category, 
 two days ago, three days ago and the previous year, for checking localized date labels.
 Use `linked-day-separators` for the same dates in a linked-person timeline.
 
-`--demo-page incognito` turns Incognito on, which shows its chip beside the chat list's search field; add `,light` for the light theme and `--demo-size 400x780` for the narrowest window.
+`--demo-page incognito` turns off read receipts and typing for the sample account, which shows the Incognito chip after "online" in the open chat's header; add `,light` for the light theme and `--demo-size 400x780` for the narrowest window.
 
 `--demo-page queue-counts` shows 12 available chats, 3 unread, 5 Reply later and 2 Read later. Add `,queue-counts-off` for the original icon-only control, `,light` for light theme, or `,settings-search=queue` for the preference. Counts are local queue items, not message totals.
 
