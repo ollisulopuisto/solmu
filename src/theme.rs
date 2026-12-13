@@ -701,7 +701,12 @@ fn hsl(hue: f32, saturation: f32, lightness: f32) -> Color32 {
 
 pub const RADIUS: u8 = 8;
 pub const RADIUS_SMALL: u8 = 4;
-pub const FOCUS_STROKE_WIDTH: f32 = 1.0;
+/// The keyboard focus ring's width.
+pub const FOCUS_STROKE_WIDTH: f32 = 2.0;
+/// The gap between a focused control's edge and its focus ring.
+pub const FOCUS_RING_OFFSET: f32 = 2.0;
+/// How far past a control's edge its focus ring reaches.
+pub const FOCUS_RING_REACH: f32 = FOCUS_RING_OFFSET + FOCUS_STROKE_WIDTH;
 pub const ROW_HEIGHT: f32 = 68.0;
 pub const TOP_BAR_HEIGHT: f32 = 60.0;
 
@@ -783,7 +788,10 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     visuals.weak_text_color = Some(palette.secondary);
     visuals.hyperlink_color = palette.link;
     visuals.selection.bg_fill = palette.accent.gamma_multiply(0.35);
-    visuals.selection.stroke = Stroke::new(FOCUS_STROKE_WIDTH, palette.accent);
+    // Zero wide: egui edges a focused framed text field in this stroke,
+    // inside the field, while `ui::focus_ring` already rings it outside.
+    // Its colour still marks selected text and selected buttons' labels.
+    visuals.selection.stroke = Stroke::new(0.0, palette.accent);
     visuals.window_stroke = Stroke::new(1.0, palette.outline);
     visuals.window_corner_radius = CornerRadius::same(RADIUS + 2);
     visuals.menu_corner_radius = CornerRadius::same(RADIUS);
@@ -1502,12 +1510,35 @@ pub struct FocusOutline {
     pub clip: egui::Rect,
     pub frame: u64,
     pub fill: Color32,
+    /// Ring inside `rect` rather than outside: a full-width list row, whose
+    /// neighbours touch it (see [`focus_outline_inset`]).
+    pub inset: bool,
 }
 
 /// Paints the keyboard-focus ring, as `ui::focus_ring` draws it around the
 /// focused control. A bubble being replied to borrows the same look while
 /// focus stays in the composer.
+///
+/// The ring is [`FOCUS_STROKE_WIDTH`] wide and [`FOCUS_RING_OFFSET`] outside
+/// `rect`, its corners `radius` plus that gap, so it follows the control's
+/// own corners at an even distance.
 pub fn paint_focus_ring(painter: &egui::Painter, rect: egui::Rect, radius: f32, color: Color32) {
+    painter.rect_stroke(
+        rect.expand(FOCUS_RING_OFFSET),
+        radius + FOCUS_RING_OFFSET,
+        egui::Stroke::new(FOCUS_STROKE_WIDTH, color),
+        egui::StrokeKind::Outside,
+    );
+}
+
+/// The focus ring of a full-width list row: inside `rect`, as wide as the
+/// outside ring, where an outside ring would lie over the rows around it.
+pub fn paint_inset_focus_ring(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: f32,
+    color: Color32,
+) {
     painter.rect_stroke(
         rect,
         radius,
@@ -1516,8 +1547,60 @@ pub fn paint_focus_ring(painter: &egui::Painter, rect: egui::Rect, radius: f32, 
     );
 }
 
+/// The clip for a focus ring around `rect`, drawn under `clip`: widened by
+/// [`FOCUS_RING_REACH`] on each side where `rect` lies within `clip`, so
+/// the ring of a control in full view is never cut by its scroll area,
+/// bar or row, while a side scrolled out of view stays cut at the edge.
+pub fn focus_ring_clip(clip: egui::Rect, rect: egui::Rect) -> egui::Rect {
+    const SLACK: f32 = 0.5;
+    let mut out = clip;
+    if rect.left() >= clip.left() - SLACK {
+        out.min.x = out.min.x.min(rect.left() - FOCUS_RING_REACH);
+    }
+    if rect.top() >= clip.top() - SLACK {
+        out.min.y = out.min.y.min(rect.top() - FOCUS_RING_REACH);
+    }
+    if rect.right() <= clip.right() + SLACK {
+        out.max.x = out.max.x.max(rect.right() + FOCUS_RING_REACH);
+    }
+    if rect.bottom() <= clip.bottom() + SLACK {
+        out.max.y = out.max.y.max(rect.bottom() + FOCUS_RING_REACH);
+    }
+    out
+}
+
 pub fn focus_outline(ui: &egui::Ui, id: egui::Id, rect: egui::Rect, radius: f32) {
     focus_outline_on_fill(ui, id, rect, radius, Color32::TRANSPARENT);
+}
+
+/// [`focus_outline`] for a full-width list row: the ring goes inside
+/// `rect`, the row's card, drawn on `fill`, the card's colour.
+pub fn focus_outline_inset(
+    ui: &egui::Ui,
+    id: egui::Id,
+    rect: egui::Rect,
+    radius: f32,
+    fill: Color32,
+) {
+    register_focus_outline(ui, id, rect, radius, fill, true);
+}
+
+/// Marks `id`'s focus this frame as given by the app rather than the user:
+/// `ui::focus_ring` draws no ring around it (a text field the app focused
+/// keeps its neutral edge until the user acts on it).
+pub fn no_focus_ring(ui: &egui::Ui, id: egui::Id) {
+    let frame = ui.ctx().cumulative_frame_nr();
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(no_focus_ring_id(id), frame));
+}
+
+/// Whether [`no_focus_ring`] marked `id` this frame.
+pub fn has_no_focus_ring(ctx: &egui::Context, id: egui::Id) -> bool {
+    ctx.data(|data| data.get_temp::<u64>(no_focus_ring_id(id))) == Some(ctx.cumulative_frame_nr())
+}
+
+fn no_focus_ring_id(id: egui::Id) -> egui::Id {
+    id.with("no-focus-ring")
 }
 
 fn focus_outline_on_fill(
@@ -1527,12 +1610,24 @@ fn focus_outline_on_fill(
     radius: f32,
     fill: Color32,
 ) {
+    register_focus_outline(ui, id, rect, radius, fill, false);
+}
+
+fn register_focus_outline(
+    ui: &egui::Ui,
+    id: egui::Id,
+    rect: egui::Rect,
+    radius: f32,
+    fill: Color32,
+    inset: bool,
+) {
     let outline = FocusOutline {
         rect,
         radius,
         clip: ui.clip_rect(),
         frame: ui.ctx().cumulative_frame_nr(),
         fill,
+        inset,
     };
     ui.ctx()
         .data_mut(|data| data.insert_temp(id.with("focus-outline"), outline));

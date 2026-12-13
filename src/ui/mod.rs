@@ -180,6 +180,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     pending_picture_preview::show(app, ctx);
     drop_target(app, ctx);
     toasts(app, ctx);
+    #[cfg(feature = "demo")]
+    crate::demo::hold_shot_focus(app, ctx);
     focus_ring(app, ctx);
     announce(app, ctx);
     window_chrome(app, ui);
@@ -546,29 +548,55 @@ fn focus_ring(app: &App, ctx: &egui::Context) {
     if !keyboard && !ctx.text_edit_focused() {
         return;
     }
+    // A field the app focused keeps its neutral edge (`field_focus_ring`).
+    if custom.is_none() && theme::has_no_focus_ring(ctx, response.id) {
+        return;
+    }
     let rect = custom.map_or(response.rect, |outline| outline.rect);
     if !rect.is_positive() {
         return;
     }
     let ring = rect;
-    let radius = custom.map_or(f32::from(theme::RADIUS_SMALL), |outline| outline.radius);
+    // Unregistered controls are egui's own: buttons, framed text fields and
+    // menu items, all drawn with the widgets' corner radius.
+    let radius = custom.map_or_else(
+        || {
+            ctx.global_style()
+                .visuals
+                .widgets
+                .inactive
+                .corner_radius
+                .average()
+        },
+        |outline| outline.radius,
+    );
     let clip = custom.map_or(response.interact_rect, |outline| outline.clip);
-    // An inset accent border would disappear on a filled primary button.
-    let color = if custom.is_some_and(|outline| outline.fill == app.palette.accent) {
-        app.palette.on_accent
-    } else {
-        app.palette.accent
-    };
-    // Standard egui editors already paint the theme's one-point focus stroke.
-    // Frameless editors register their enclosing field above. Never double up.
-    if custom.is_some() || !ctx.text_edit_focused() {
-        // Paint in the control's own layer. A global Tooltip layer would put
-        // focus above dialogs, menus, and even toast notifications.
-        theme::paint_focus_ring(
+    let inset = custom.is_some_and(|outline| outline.inset);
+    // Paint in the control's own layer. A global Tooltip layer would put
+    // focus above dialogs, menus, and even toast notifications. Outside the
+    // control the ring lies on what the control sits on, in the accent; the
+    // clip widens just enough for it (`theme::focus_ring_clip`). A
+    // full-width row rings its card inside instead, readable on the card.
+    if inset {
+        let fill = custom.map_or(app.palette.panel, |outline| outline.fill);
+        let color = if fill == app.palette.accent {
+            app.palette.on_accent
+        } else {
+            theme::readable_on(fill, app.palette.accent, app.palette.text, 3.0)
+        };
+        theme::paint_inset_focus_ring(
             &ctx.layer_painter(response.layer_id).with_clip_rect(clip),
             ring,
             radius,
             color,
+        );
+    } else {
+        theme::paint_focus_ring(
+            &ctx.layer_painter(response.layer_id)
+                .with_clip_rect(theme::focus_ring_clip(clip, ring)),
+            ring,
+            radius,
+            app.palette.accent,
         );
     }
     ctx.data_mut(|data| data.insert_temp(focus_ring_id(), ring));

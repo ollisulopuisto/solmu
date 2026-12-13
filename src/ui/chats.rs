@@ -2341,7 +2341,7 @@ fn list_for_layout(app: &mut App, ui: &mut egui::Ui) {
                 // Store the row rect for interaction tests.
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(chat_row_id(&display.id), response.rect));
-                #[cfg(test)]
+                #[cfg(any(test, feature = "demo"))]
                 ui.ctx().data_mut(|data| {
                     data.insert_temp(chat_row_id(&display.id).with("widget"), response.id);
                 });
@@ -2401,6 +2401,12 @@ fn locked_entry(app: &mut App, ui: &mut egui::Ui) {
         vec2(ui.available_width(), theme::ROW_HEIGHT),
         Sense::click(),
     );
+    let card = if response.hovered() {
+        palette.surface_hover
+    } else {
+        palette.panel
+    };
+    widgets::row_focus(ui, response.id, rect, card);
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
@@ -2641,6 +2647,12 @@ fn hit_row(app: &mut App, ui: &mut egui::Ui, hit: &Message) {
         Sense::click(),
     );
     theme::reveal_focus(&response);
+    let card = if response.hovered() {
+        palette.surface_hover
+    } else {
+        palette.panel
+    };
+    widgets::row_focus(ui, response.id, rect, card);
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
@@ -2782,6 +2794,12 @@ pub(super) fn action_row(app: &App, ui: &mut egui::Ui, icon: Icon, label: &str) 
     );
     theme::reveal_focus(&response);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let card = if response.hovered() || response.has_focus() {
+        palette.surface_hover
+    } else {
+        palette.panel
+    };
+    widgets::row_focus(ui, response.id, rect, card);
     if ui.is_rect_visible(rect) {
         if response.hovered() || response.has_focus() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
@@ -2822,6 +2840,12 @@ fn person_row(
         Sense::click(),
     );
     theme::reveal_focus(&response);
+    let card = if response.hovered() {
+        palette.surface_hover
+    } else {
+        palette.panel
+    };
+    widgets::row_focus(ui, response.id, rect, card);
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
@@ -2930,6 +2954,14 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
             unread_announcement(&title, chat),
         )
     });
+    let card = if selected || batch_selected {
+        palette.surface_active
+    } else if response.hovered() {
+        palette.surface_hover
+    } else {
+        palette.panel
+    };
+    widgets::row_focus(ui, response.id, rect, card);
     if ui.is_rect_visible(rect) {
         if app.open_chat.as_ref() == Some(&chat.id) {
             let pass = ui.ctx().cumulative_pass_nr();

@@ -85,7 +85,6 @@ fn ringed(ctx: &egui::Context) -> Option<egui::Rect> {
 /// own widgets are drawn with.
 fn element_radius(ctx: &egui::Context, focused: egui::Id) -> f32 {
     ctx.data(|data| data.get_temp::<crate::theme::FocusOutline>(focused.with("focus-outline")))
-        .filter(|outline| outline.frame == ctx.cumulative_frame_nr())
         .map_or_else(
             || {
                 ctx.global_style()

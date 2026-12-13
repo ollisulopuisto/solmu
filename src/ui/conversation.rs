@@ -2646,6 +2646,8 @@ fn field_focus_ring(ui: &egui::Ui, id: egui::Id, key: egui::Id, rect: egui::Rect
     ctx.data_mut(|data| data.insert_temp(state, UserFocus { focused, user }));
     if user {
         theme::focus_outline(ui, id, rect, f32::from(COMPOSER_RADIUS));
+    } else if focused {
+        theme::no_focus_ring(ui, id);
     }
 }
 

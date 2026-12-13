@@ -1,3 +1,37 @@
+## 2026-12-13: Focus ring 2 pt, 2 pt outside the control (Selkeä S-24, PR #737)
+
+Branch `claude/selkea-focus-ring`. `theme::FOCUS_STROKE_WIDTH` 1 -> 2 and new
+`FOCUS_RING_OFFSET` (2) / `FOCUS_RING_REACH` (4). `theme::paint_focus_ring`
+strokes `rect.expand(2)` outside, corners radius + 2, so it follows the
+control's own corners; the replied-to bubble's borrowed ring follows. Still
+only after keyboard navigation (or a text field the user focused).
+Clipping: `ui::focus_ring` paints in the control's own layer (not a top
+layer, which would rise above dialogs and menus) with
+`theme::focus_ring_clip`: the registered clip widened by 4 pt on each side
+where the control lies inside it, so a ring in a scroll area, bar or the
+composer is never cut, and a side scrolled out of view stays cut. Fallback:
+full-width list rows drawn with `widgets::row_highlight` (chat list rows,
+locked/search-hit/action/person rows, the flat-group expander, chat search
+hits) register `widgets::row_focus`: an inset 2 pt ring on the row's card
+(`row_card`, `CARD_RADIUS`), coloured `readable_on(card, accent, text, 3.0)`
+because Messages light's accent is 2.4:1 on its selected row. Unregistered
+egui widgets (buttons, framed text fields, menu items) use the widgets'
+corner radius (6) instead of 4; egui's own 1 pt inside stroke on a focused
+framed text field is gone (`selection.stroke` is 0 wide; its colour still
+marks selected text), so those fields get the same outside ring. An
+app-focused frameless field marks itself with `theme::no_focus_ring` and
+keeps its neutral edge, as before. Rail plates register their card. New
+shot pages `focus-header`, `focus-search`, `focus-row` hold keyboard focus
+for captures (`demo::hold_shot_focus`). Tests first (3acfd92, map 51531d4):
+`demo::focus_ring_tests` (3, red on Ubuntu 151007508990, macOS
+151007509067) and `theme::tests::the_focus_ring_reaches_three_to_one_on_every_built_in_surface`
+(guard). Updated: `composer_edged`, `a_clicked_separate_send_field_is_edged_in_the_accent`,
+`the_replied_message_wears_the_focus_outline_while_the_composer_keeps_focus`,
+`assert_single_focus_border`. Not verified: menu items by test (same default
+path as buttons); the media download stroke in `conversation.rs` (now 2 pt
+inside) and the message menu outline keep their own drawing. No merge
+without owner yes.
+
 ## 2026-12-12: Accent-insensitive search ported from ZapFast
 
 Branch `muse/solmu-accent-search`, owner-approved. Upstream crmne/zapfast
