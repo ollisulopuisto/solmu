@@ -13197,10 +13197,6 @@ pub fn album_tile_id(chat: &str, message: &str) -> egui::Id {
     bubble_id(chat, message).with("album-tile")
 }
 
-/// The width of the link-coloured edge a focused card picture keeps while
-/// its download is offered: its own, finer than the focus ring.
-const MEDIA_FOCUS_STROKE_WIDTH: f32 = 1.0;
-
 /// A carousel uses a short image preview; opening it shows the full picture.
 fn carousel_picture(
     ui: &mut egui::Ui,
@@ -13303,7 +13299,7 @@ fn carousel_picture(
             ui.painter().rect_stroke(
                 rect.shrink(1.0),
                 6.0,
-                Stroke::new(MEDIA_FOCUS_STROKE_WIDTH, view.palette.link),
+                Stroke::new(theme::FOCUS_STROKE_WIDTH, view.palette.link),
                 egui::StrokeKind::Inside,
             );
         }

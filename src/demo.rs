@@ -30005,19 +30005,14 @@ mod tests {
                 if outline.fill == palette.accent {
                     palette.on_accent
                 } else {
-                    crate::theme::readable_on(
-                        outline.fill,
-                        palette.focus_ring(),
-                        palette.text,
-                        crate::theme::FOCUS_RING_CONTRAST,
-                    )
+                    crate::theme::readable_on(outline.fill, palette.accent, palette.text, 3.0)
                 },
                 0.0,
             ),
             None => (
                 element.expand(crate::theme::FOCUS_RING_OFFSET),
                 egui::StrokeKind::Outside,
-                palette.focus_ring(),
+                palette.accent,
                 crate::theme::FOCUS_RING_REACH,
             ),
         };

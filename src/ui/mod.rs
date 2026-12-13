@@ -571,27 +571,18 @@ fn focus_ring(app: &App, ctx: &egui::Context) {
         |outline| outline.radius,
     );
     let clip = custom.map_or(response.interact_rect, |outline| outline.clip);
-    // Unregistered controls in an open menu (a popup's layer is named by
-    // the popup) are its items, stacked edge to edge: an outside ring would lie over the items around them and
-    // past the menu's edge, so they ring inside, as full-width rows do.
-    let in_menu = custom.is_none()
-        && response.layer_id.order == egui::Order::Foreground
-        && egui::Popup::is_id_open(ctx, response.layer_id.id);
-    let inset = in_menu || custom.is_some_and(|outline| outline.inset);
-    let palette = app.palette;
-    let ring_colour = palette.focus_ring();
+    let inset = custom.is_some_and(|outline| outline.inset);
     // Paint in the control's own layer. A global Tooltip layer would put
     // focus above dialogs, menus, and even toast notifications. Outside the
-    // control the ring lies on what the control sits on (the colour keeps
-    // 3:1 on all of it, `Palette::focus_ring`); the clip widens just enough
-    // for it (`theme::focus_ring_clip`). Inside, it is readable on the
-    // card or menu it is drawn on.
+    // control the ring lies on what the control sits on, in the accent; the
+    // clip widens just enough for it (`theme::focus_ring_clip`). A
+    // full-width row rings its card inside instead, readable on the card.
     if inset {
-        let fill = custom.map_or(palette.overlay, |outline| outline.fill);
-        let color = if fill == palette.accent {
-            palette.on_accent
+        let fill = custom.map_or(app.palette.panel, |outline| outline.fill);
+        let color = if fill == app.palette.accent {
+            app.palette.on_accent
         } else {
-            theme::readable_on(fill, ring_colour, palette.text, theme::FOCUS_RING_CONTRAST)
+            theme::readable_on(fill, app.palette.accent, app.palette.text, 3.0)
         };
         theme::paint_inset_focus_ring(
             &ctx.layer_painter(response.layer_id).with_clip_rect(clip),
@@ -605,7 +596,7 @@ fn focus_ring(app: &App, ctx: &egui::Context) {
                 .with_clip_rect(theme::focus_ring_clip(clip, ring)),
             ring,
             radius,
-            ring_colour,
+            app.palette.accent,
         );
     }
     ctx.data_mut(|data| data.insert_temp(focus_ring_id(), ring));
