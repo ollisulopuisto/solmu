@@ -6,7 +6,8 @@
 //! width inside. Every bubble footer (time and ticks) lies inside the
 //! transcript's visible area, and every composer control inside the
 //! composer's field and the window, at every width down to the narrowest
-//! window, with or without a scroll bar. Synthetic content only.
+//! window, with or without a scroll bar, and with the chat list at its
+//! default width or dragged as wide as it goes. Synthetic content only.
 
 use super::tests::app;
 use super::*;
@@ -29,6 +30,9 @@ const FITTING: f32 = 6000.0;
 /// The skins: WhatsApp's dark and light, and Messages.
 const SKINS: [&str; 3] = ["photos", "photos,light", "photos,messages"];
 
+/// The chat list's width: the default, and as wide as a drag takes it.
+const LISTS: [Option<f32>; 2] = [None, Some(520.0)];
+
 /// The rows added after the photo sample, oldest first: single-message runs
 /// from alternating sides, each one with a tail and its own footer. Ours
 /// end in a large captionless picture, right above the composer.
@@ -39,10 +43,14 @@ const ROWS: [(&str, bool); 4] = [
     ("align-out-picture", true),
 ];
 
-/// The photo sample with `ROWS` after it, in `flags` (a skin).
-fn sample(flags: &str) -> App {
+/// The photo sample with `ROWS` after it, in `flags` (a skin), the chat
+/// list `list` wide when given.
+fn sample(flags: &str, list: Option<f32>) -> App {
     let mut app = app();
     apply_flags(&mut app, Some(flags));
+    if let Some(list) = list {
+        app.settings.sidebar_width = list;
+    }
     let chat = SAMPLES[0].id;
     let now = crate::util::now();
     let dir = app.dirs.media_cache_dir();
@@ -105,40 +113,39 @@ fn inside(outer: egui::Rect, inner: egui::Rect) -> bool {
 }
 
 /// Runs `check` in each skin, at each width, with and without a scroll
-/// bar, and fails with every problem it reports, in every layout at once.
+/// bar, beside each list width, and fails with every problem it reports,
+/// in every layout at once.
 fn each_layout(mut check: impl FnMut(&egui::Context, &mut Vec<String>)) {
     let chat: crate::model::ChatId = SAMPLES[0].id.into();
     let mut problems = Vec::new();
-    for flags in SKINS {
-        for width in WIDTHS {
-            for height in [SCROLLING, FITTING] {
-                let mut app = sample(flags);
-                let ctx = egui::Context::default();
-                app.attach(&ctx);
-                let size = egui::vec2(width, height);
-                settle(&mut app, &ctx, size);
-                let (offset, _) = ctx
-                    .data(|data| {
-                        data.get_temp::<(f32, f32)>(crate::ui::conversation::scroll_metrics_id(
-                            &chat,
-                        ))
-                    })
-                    .expect("the transcript was laid out");
-                assert_eq!(
-                    offset > 0.0,
-                    height == SCROLLING,
-                    "{flags} {size:?}: the transcript scrolls only in the short window \
-                     (offset {offset})"
-                );
-                let mut found = Vec::new();
-                check(&ctx, &mut found);
-                problems.extend(
-                    found
-                        .into_iter()
-                        .map(|problem| format!("{flags} {width}x{height}: {problem}")),
-                );
-            }
+    for (flags, list, width, height) in SKINS.into_iter().flat_map(|flags| {
+        LISTS.into_iter().flat_map(move |list| {
+            WIDTHS.into_iter().flat_map(move |width| {
+                [SCROLLING, FITTING].map(move |height| (flags, list, width, height))
+            })
+        })
+    }) {
+        let mut app = sample(flags, list);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        settle(&mut app, &ctx, egui::vec2(width, height));
+        let (offset, _) = ctx
+            .data(|data| {
+                data.get_temp::<(f32, f32)>(crate::ui::conversation::scroll_metrics_id(&chat))
+            })
+            .expect("the transcript was laid out");
+        let mut found = Vec::new();
+        if (offset > 0.0) != (height == SCROLLING) {
+            found.push(format!(
+                "the transcript scrolls only in the short window (offset {offset})"
+            ));
         }
+        check(&ctx, &mut found);
+        problems.extend(
+            found
+                .into_iter()
+                .map(|problem| format!("{flags} {width}x{height}, list {list:?}: {problem}")),
+        );
     }
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
