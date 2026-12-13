@@ -113,6 +113,8 @@ mod focus_trace;
 mod frame_perf;
 #[cfg(test)]
 mod proofread_tests;
+#[cfg(test)]
+mod user_copy_tests;
 
 use std::collections::HashMap;
 
