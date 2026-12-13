@@ -528,6 +528,64 @@ impl Palette {
     /// stands out from the bubbles and its raised edge and shadow show on a
     /// near-black chat. A light theme keeps the incoming bubble's colour,
     /// which its shadow already lifts off the tinted chat.
+    /// The keyboard focus ring's colour: the accent, nudged toward the text
+    /// until it keeps [`FOCUS_RING_CONTRAST`] against everything an outside
+    /// ring can lie on ([`Palette::focus_grounds`]). Only the Messages light
+    /// palette moves: its blue is 2.9:1 on its surface.
+    pub fn focus_ring(&self) -> Color32 {
+        let grounds = self.focus_grounds();
+        let mut step = 0.0_f32;
+        loop {
+            let candidate = blend(self.accent, self.text, step);
+            if step >= 1.0
+                || grounds
+                    .iter()
+                    .all(|ground| contrast(candidate, *ground) >= FOCUS_RING_CONTRAST)
+            {
+                return candidate;
+            }
+            step = (step + 0.05).min(1.0);
+        }
+    }
+
+    /// What an outside focus ring can lie on: panels, banners and headers,
+    /// the window, cards and fields, menus and toasts, the chat, the
+    /// composer, and the Messages theme's glass (its see-through chat,
+    /// pills and header veil, here over an opaque window).
+    pub fn focus_grounds(&self) -> Vec<Color32> {
+        let mut grounds = vec![
+            self.panel,
+            self.window,
+            self.surface,
+            self.overlay,
+            self.chat,
+            self.composer_fill(),
+        ];
+        if self.vibrant() {
+            let chat = over(self.vibrant_chat(self.chat), self.window);
+            grounds.push(chat);
+            grounds.push(over(self.glass(), chat));
+            grounds.push(over(self.vibrant_header(self.chat), chat));
+        }
+        grounds
+    }
+
+    /// The colour a [`highlight_card`](crate::ui::widgets::highlight_card)
+    /// of `color` shows over the chat list: `color` itself, or in the
+    /// Messages theme its see-through tint over the list (over an opaque
+    /// window; over the desktop it depends on what is behind).
+    pub fn card_shown(&self, color: Color32) -> Color32 {
+        if !self.vibrant() || (color != self.surface_active && color != self.surface_hover) {
+            return color;
+        }
+        let strength = if color == self.surface_active {
+            TINT_SELECTED
+        } else {
+            TINT_HOVER
+        };
+        over(self.tint(strength), self.panel)
+    }
+
     pub fn composer_fill(&self) -> Color32 {
         if self.dark {
             self.bubble_in.lerp_to_gamma(self.text, DARK_COMPOSER_LIFT)
@@ -720,6 +778,8 @@ pub const FOCUS_STROKE_WIDTH: f32 = 2.0;
 pub const FOCUS_RING_OFFSET: f32 = 2.0;
 /// How far past a control's edge its focus ring reaches.
 pub const FOCUS_RING_REACH: f32 = FOCUS_RING_OFFSET + FOCUS_STROKE_WIDTH;
+/// The contrast a focus ring keeps against what it lies on (WCAG 1.4.11).
+pub const FOCUS_RING_CONTRAST: f32 = 3.0;
 pub const ROW_HEIGHT: f32 = 68.0;
 pub const TOP_BAR_HEIGHT: f32 = 60.0;
 
@@ -1792,6 +1852,18 @@ pub fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
         mix(a.g(), b.g()),
         mix(a.b(), b.b()),
         mix(a.a(), b.a()),
+    )
+}
+
+/// `top`, which may be see-through (premultiplied, as [`Color32`] is),
+/// laid over the opaque `base`.
+pub fn over(top: Color32, base: Color32) -> Color32 {
+    let keep = 1.0 - f32::from(top.a()) / 255.0;
+    let mix = |t: u8, b: u8| (f32::from(t) + f32::from(b) * keep).round().min(255.0) as u8;
+    Color32::from_rgb(
+        mix(top.r(), base.r()),
+        mix(top.g(), base.g()),
+        mix(top.b(), base.b()),
     )
 }
 

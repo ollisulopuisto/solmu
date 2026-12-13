@@ -754,7 +754,7 @@ fn hit_row(
     } else {
         palette.panel
     };
-    super::widgets::row_focus(ui, response.id, rect, card);
+    super::widgets::row_focus(ui, &palette, response.id, rect, card);
     let stamp = if hit.timestamp > 0 {
         util::chat_stamp(app.locale, hit.timestamp)
     } else {

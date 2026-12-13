@@ -2406,7 +2406,7 @@ fn locked_entry(app: &mut App, ui: &mut egui::Ui) {
     } else {
         palette.panel
     };
-    widgets::row_focus(ui, response.id, rect, card);
+    widgets::row_focus(ui, &palette, response.id, rect, card);
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
@@ -2652,7 +2652,7 @@ fn hit_row(app: &mut App, ui: &mut egui::Ui, hit: &Message) {
     } else {
         palette.panel
     };
-    widgets::row_focus(ui, response.id, rect, card);
+    widgets::row_focus(ui, &palette, response.id, rect, card);
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
@@ -2799,7 +2799,7 @@ pub(super) fn action_row(app: &App, ui: &mut egui::Ui, icon: Icon, label: &str) 
     } else {
         palette.panel
     };
-    widgets::row_focus(ui, response.id, rect, card);
+    widgets::row_focus(ui, &palette, response.id, rect, card);
     if ui.is_rect_visible(rect) {
         if response.hovered() || response.has_focus() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
@@ -2845,7 +2845,7 @@ fn person_row(
     } else {
         palette.panel
     };
-    widgets::row_focus(ui, response.id, rect, card);
+    widgets::row_focus(ui, &palette, response.id, rect, card);
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
@@ -2961,7 +2961,7 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
     } else {
         palette.panel
     };
-    widgets::row_focus(ui, response.id, rect, card);
+    widgets::row_focus(ui, &palette, response.id, rect, card);
     if ui.is_rect_visible(rect) {
         if app.open_chat.as_ref() == Some(&chat.id) {
             let pass = ui.ctx().cumulative_pass_nr();

@@ -1024,6 +1024,7 @@ pub fn search_field_sized(
 pub fn switch(ui: &mut Ui, palette: &Palette, on: &mut bool) -> egui::Response {
     let size = vec2(40.0, 22.0);
     let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+    theme::focus_outline(ui, response.id, rect, rect.height() / 2.0);
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
@@ -1128,9 +1129,16 @@ pub const CARD_RADIUS: u8 = theme::RADIUS + 2;
 /// Registers the keyboard focus ring of a full-width list row drawn with
 /// [`row_highlight`]: inside the row's card, as the rows around it touch
 /// it and an outside ring would lie over them. `fill` is the card's colour
-/// this frame (the panel's when no card shows).
-pub fn row_focus(ui: &Ui, id: egui::Id, rect: Rect, fill: Color32) {
-    theme::focus_outline_inset(ui, id, row_card(rect), f32::from(CARD_RADIUS), fill);
+/// this frame (the panel's when no card shows), as passed to
+/// [`row_highlight`].
+pub fn row_focus(ui: &Ui, palette: &Palette, id: egui::Id, rect: Rect, fill: Color32) {
+    theme::focus_outline_inset(
+        ui,
+        id,
+        row_card(rect),
+        f32::from(CARD_RADIUS),
+        palette.card_shown(fill),
+    );
 }
 
 /// The card `row_highlight` paints, over `card` itself: the rail's lit and
