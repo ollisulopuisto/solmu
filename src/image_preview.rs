@@ -1,6 +1,9 @@
 //! State and routing for the in-app media viewer and sticker preview.
 
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use egui::{Event, Key, Modifiers, Vec2, vec2};
 
@@ -385,6 +388,279 @@ impl StickerPreview {
         saved
             .iter()
             .find(|path| path.file_stem().is_some_and(|stem| stem == hash))
+    }
+}
+
+/// The longest side, in pixels, of a picture made for an album strip tile:
+/// the strip's 56 pt square at twice the scale.
+pub const STRIP_PICTURE_PIXELS: u32 = 112;
+
+/// Strip pictures kept made. Each is a few kilobytes; the oldest go first.
+const STRIP_PICTURES_KEPT: usize = 256;
+
+/// An album item, as its strip picture is known by: the chat, the message
+/// and which of its pictures (`MediaItem::card`).
+type StripKey = (ChatId, String, Option<usize>);
+
+type MakePicture = dyn Fn(&Path) -> Result<Vec<u8>, String> + Send + Sync;
+
+/// Small pictures for the viewer's album strip, made from downloaded photos
+/// whose message came with no stored thumbnail, as no Beeper message does.
+///
+/// A picture is made on a worker thread, never on the interface thread: the
+/// strip asks for it each frame a tile is visible, gets `None` until it is
+/// ready, and draws the kind icon meanwhile. Only the small encoded picture
+/// is kept, never the photo's full-size pixels or texture, and once made it
+/// is not made again while the file stays the same.
+pub struct StripPictures {
+    shared: Arc<Mutex<Made>>,
+    jobs: OnceLock<SyncSender<StripJob>>,
+    make: Arc<MakePicture>,
+}
+
+#[derive(Default)]
+struct Made {
+    /// Made pictures and the file each was made from.
+    ready: HashMap<StripKey, (PathBuf, Arc<[u8]>)>,
+    /// `ready`'s keys, oldest first.
+    order: VecDeque<StripKey>,
+    /// Items asked for and not ready: queued, or the file could not be read.
+    /// Not asked again for the same file.
+    asked: HashMap<StripKey, PathBuf>,
+}
+
+struct StripJob {
+    key: StripKey,
+    path: PathBuf,
+    ctx: egui::Context,
+}
+
+impl Default for StripPictures {
+    fn default() -> Self {
+        Self::with_maker(Arc::new(strip_picture))
+    }
+}
+
+impl StripPictures {
+    fn with_maker(make: Arc<MakePicture>) -> Self {
+        Self {
+            shared: Arc::default(),
+            jobs: OnceLock::new(),
+            make,
+        }
+    }
+
+    /// The strip picture of a downloaded photo, if it is made. Otherwise asks
+    /// the worker for it, once per file, and returns `None`; the worker asks
+    /// for a repaint when it is done.
+    pub fn get(
+        &self,
+        ctx: &egui::Context,
+        chat: &str,
+        id: &str,
+        card: Option<usize>,
+        path: &Path,
+    ) -> Option<Arc<[u8]>> {
+        let key = (chat.to_owned(), id.to_owned(), card);
+        let mut made = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((from, picture)) = made.ready.get(&key) {
+            if from == path {
+                return Some(Arc::clone(picture));
+            }
+            // Downloaded again elsewhere: made again from the new file.
+            made.ready.remove(&key);
+            made.order.retain(|known| known != &key);
+        }
+        if made.asked.get(&key).is_some_and(|asked| asked == path) {
+            return None;
+        }
+        let job = StripJob {
+            key: key.clone(),
+            path: path.to_owned(),
+            ctx: ctx.clone(),
+        };
+        // A full queue is asked again on a later frame.
+        if self.jobs().try_send(job).is_ok() {
+            made.asked.insert(key, path.to_owned());
+        }
+        None
+    }
+
+    fn jobs(&self) -> &SyncSender<StripJob> {
+        self.jobs.get_or_init(|| {
+            let (tx, rx) = sync_channel::<StripJob>(64);
+            let shared = Arc::clone(&self.shared);
+            let make = Arc::clone(&self.make);
+            // Without the thread the queue fills and nothing is asked again,
+            // so the strip keeps its icons.
+            let _ = std::thread::Builder::new()
+                .name("viewer-strip-pictures".into())
+                .spawn(move || {
+                    while let Ok(job) = rx.recv() {
+                        let Ok(picture) = make(&job.path) else {
+                            continue;
+                        };
+                        let mut made = shared.lock().unwrap_or_else(|e| e.into_inner());
+                        if made.asked.get(&job.key) != Some(&job.path) {
+                            // Asked for another file since.
+                            continue;
+                        }
+                        made.asked.remove(&job.key);
+                        made.order.push_back(job.key.clone());
+                        made.ready.insert(job.key, (job.path, picture.into()));
+                        while made.ready.len() > STRIP_PICTURES_KEPT {
+                            let Some(oldest) = made.order.pop_front() else {
+                                break;
+                            };
+                            made.ready.remove(&oldest);
+                        }
+                        drop(made);
+                        job.ctx.request_repaint();
+                    }
+                });
+            tx
+        })
+    }
+}
+
+/// Decodes a photo and returns the square a strip tile shows, upright: its
+/// middle, as wide as its shorter side, shrunk to the tile, so a tall or
+/// wide photo fills the tile without being squeezed. Encoded small: JPEG, or
+/// PNG when the photo has transparency.
+pub fn strip_picture(path: &Path) -> Result<Vec<u8>, String> {
+    use image::ImageDecoder;
+    let mut decoder = image::ImageReader::open(path)
+        .map_err(|error| error.to_string())?
+        .with_guessed_format()
+        .map_err(|error| error.to_string())?
+        .into_decoder()
+        .map_err(|error| error.to_string())?;
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut photo =
+        image::DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
+    photo.apply_orientation(orientation);
+    let side = photo.width().min(photo.height());
+    let square = photo.crop_imm(
+        (photo.width() - side) / 2,
+        (photo.height() - side) / 2,
+        side,
+        side,
+    );
+    let small = square.thumbnail(STRIP_PICTURE_PIXELS, STRIP_PICTURE_PIXELS);
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    if small.color().has_alpha() {
+        small
+            .to_rgba8()
+            .write_to(&mut bytes, image::ImageFormat::Png)
+    } else {
+        small
+            .to_rgb8()
+            .write_to(&mut bytes, image::ImageFormat::Jpeg)
+    }
+    .map_err(|error| error.to_string())?;
+    Ok(bytes.into_inner())
+}
+
+#[cfg(test)]
+mod strip_picture_tests {
+    use super::*;
+
+    fn photo(directory: &Path, width: u32, height: u32) -> PathBuf {
+        let path = directory.join(format!("photo-{width}x{height}.png"));
+        image::RgbImage::from_fn(width, height, |x, y| {
+            image::Rgb([(x % 256) as u8, (y % 256) as u8, 90])
+        })
+        .save(&path)
+        .unwrap();
+        path
+    }
+
+    /// Waits for the worker, drawing nothing meanwhile.
+    fn ready(
+        pictures: &StripPictures,
+        ctx: &egui::Context,
+        id: &str,
+        path: &Path,
+    ) -> Option<Arc<[u8]>> {
+        for _ in 0..500 {
+            if let Some(picture) = pictures.get(ctx, "chat", id, None, path) {
+                return Some(picture);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        None
+    }
+
+    #[test]
+    fn a_strip_picture_is_the_middle_square_of_the_photo_at_tile_size() {
+        let directory = tempfile::tempdir().unwrap();
+        let wide = photo(directory.path(), 900, 450);
+        let picture = image::load_from_memory(&strip_picture(&wide).unwrap()).unwrap();
+        assert_eq!(
+            (picture.width(), picture.height()),
+            (STRIP_PICTURE_PIXELS, STRIP_PICTURE_PIXELS)
+        );
+        // The middle: the photo's red channel runs with x (mod 256), so the
+        // left edge of the square starts at x = 225, not 0.
+        let left = picture.to_rgb8().get_pixel(0, 56).0[0];
+        assert!(left > 150, "cropped from the middle, left edge red {left}");
+        assert!(strip_picture(&directory.path().join("missing.jpg")).is_err());
+    }
+
+    /// The interface thread only asks: the photo is decoded on the worker,
+    /// once per file, and the frame that asks gets `None` instead of
+    /// waiting for it.
+    #[test]
+    fn strip_pictures_are_made_off_the_interface_thread_once_per_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = photo(directory.path(), 300, 200);
+        let second = photo(directory.path(), 200, 300);
+        let interface = std::thread::current().id();
+        let made_on = Arc::new(Mutex::new(Vec::new()));
+        let pictures = StripPictures::with_maker({
+            let made_on = Arc::clone(&made_on);
+            Arc::new(move |path: &Path| {
+                made_on.lock().unwrap().push(std::thread::current().id());
+                strip_picture(path)
+            })
+        });
+        let ctx = egui::Context::default();
+        assert!(
+            pictures.get(&ctx, "chat", "m1", None, &first).is_none(),
+            "the asking frame does not wait for the picture"
+        );
+        assert!(ready(&pictures, &ctx, "m1", &first).is_some());
+        assert!(ready(&pictures, &ctx, "m1", &first).is_some());
+        assert_eq!(made_on.lock().unwrap().len(), 1, "made once");
+        // The same message downloaded again to another file is made again.
+        assert!(ready(&pictures, &ctx, "m1", &second).is_some());
+        let made_on = made_on.lock().unwrap();
+        assert_eq!(made_on.len(), 2);
+        assert!(
+            made_on.iter().all(|thread| *thread != interface),
+            "never decoded on the thread that draws"
+        );
+    }
+
+    /// A file that cannot be read is not decoded again on every frame.
+    #[test]
+    fn an_unreadable_photo_is_asked_for_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let broken = directory.path().join("broken.jpg");
+        std::fs::write(&broken, b"not a photo").unwrap();
+        let tries = Arc::new(Mutex::new(0));
+        let pictures = StripPictures::with_maker({
+            let tries = Arc::clone(&tries);
+            Arc::new(move |path: &Path| {
+                *tries.lock().unwrap() += 1;
+                strip_picture(path)
+            })
+        });
+        let ctx = egui::Context::default();
+        assert!(ready(&pictures, &ctx, "m1", &broken).is_none());
+        assert_eq!(*tries.lock().unwrap(), 1);
     }
 }
 
