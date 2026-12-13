@@ -2074,6 +2074,31 @@ mod tests {
         );
     }
 
+    /// The keyboard focus ring is drawn in the accent just outside the
+    /// focused control, so it lies on whatever the control sits on: a
+    /// panel, the window, the chat, a menu. WCAG 1.4.11 asks 3:1 of it
+    /// against each, in every built-in theme.
+    #[test]
+    fn the_focus_ring_reaches_three_to_one_on_every_built_in_surface() {
+        for (name, p) in [
+            ("dark", Palette::dark()),
+            ("light", Palette::light()),
+            ("messages", Palette::messages()),
+            ("messages light", Palette::messages_light()),
+        ] {
+            assert_readable(
+                name,
+                &[
+                    ("focus ring on panel", p.accent, p.panel),
+                    ("focus ring on window", p.accent, p.window),
+                    ("focus ring on chat", p.accent, p.chat),
+                    ("focus ring on menu", p.accent, p.overlay),
+                ],
+                3.0,
+            );
+        }
+    }
+
     /// Links in others' Messages bubbles reach WCAG AA, as does their
     /// secondary text.
     #[test]
