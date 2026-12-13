@@ -137,16 +137,27 @@ fn the_sign_in_screen_says_it_is_connecting_to_beeper() {
     assert_no_jargon(&drawn);
 }
 
+/// Raw transport failure, as the backend words it.
+const UNREACHABLE: &str = "Beeper chat refresh failed: transport failed before an HTTP response. Check the existing API endpoint and local network/TLS settings";
+
 #[test]
-fn the_sign_in_screen_offline_says_what_happens_to_messages() {
+fn the_sign_in_screen_offline_says_what_happens_and_why() {
     let (mut app, ctx) = login(Some(LinkStatus::Disconnected {
-        reason: "Beeper chat refresh failed: transport error".into(),
+        reason: UNREACHABLE.into(),
     }));
     let drawn = drawn(&mut app, &ctx);
+    // No messages to send here: the chats are what is waiting.
     assert!(
         drawn
             .iter()
-            .any(|text| text == "Offline. Messages can’t be sent until Solmu reconnects."),
+            .any(|text| text == "Offline. Your chats will load when Solmu reconnects."),
+        "{drawn:?}"
+    );
+    // A known cause is visible, not hover-only.
+    assert!(
+        drawn
+            .iter()
+            .any(|text| text == "Solmu can’t reach Beeper. Make sure Beeper is running."),
         "{drawn:?}"
     );
     assert!(
@@ -168,12 +179,130 @@ fn the_sign_in_screen_failure_says_what_to_do() {
             .any(|text| text == "Can’t connect to your Beeper account."),
         "{drawn:?}"
     );
+    // The address setting is the known cause, so the guidance names it
+    // and does not guess at another one.
     assert!(
-        drawn.iter().any(|text| text
-            == "Make sure Beeper is running, then restart Solmu or sign in again."),
+        drawn
+            .iter()
+            .any(|text| text == "The Beeper address in Settings isn’t valid."),
+        "{drawn:?}"
+    );
+    assert!(
+        !drawn.iter().any(|text| text.contains("Beeper is running")),
         "{drawn:?}"
     );
     assert_no_jargon(&drawn);
+}
+
+#[test]
+fn an_unknown_failure_guesses_no_cause_and_offers_its_details() {
+    let (mut app, ctx) = login(Some(LinkStatus::Failed(
+        "unexpected state 42 from the token bridge".into(),
+    )));
+    let drawn = drawn(&mut app, &ctx);
+    assert!(
+        drawn
+            .iter()
+            .any(|text| text == "Can’t connect to your Beeper account."),
+        "{drawn:?}"
+    );
+    for guess in ["running", "restart", "Settings"] {
+        assert!(
+            !drawn.iter().any(|text| text.contains(guess)),
+            "no guessed cause ({guess}): {drawn:?}"
+        );
+    }
+    assert!(drawn.iter().any(|text| text == "Details"), "{drawn:?}");
+    assert!(
+        !drawn.iter().any(|text| text.contains("state 42")),
+        "{drawn:?}"
+    );
+    assert_no_jargon(&drawn);
+}
+
+#[test]
+fn a_rejected_sign_in_says_to_sign_in_again() {
+    let (mut app, ctx) = login(Some(LinkStatus::Disconnected {
+        reason: "Beeper accounts unavailable: Beeper API GET returned 401 Unauthorized".into(),
+    }));
+    let drawn = drawn(&mut app, &ctx);
+    assert!(
+        drawn
+            .iter()
+            .any(|text| text == "Beeper didn’t accept the saved sign-in. Sign in again."),
+        "{drawn:?}"
+    );
+    assert_no_jargon(&drawn);
+}
+
+/// The accessibility tree's node for the visible control `label`.
+fn node(app: &mut App, ctx: &egui::Context, label: &str) -> Option<egui::accesskit::NodeId> {
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1180.0, 780.0),
+            )),
+            ..Default::default()
+        },
+        |ui| {
+            let ctx = ui.ctx().clone();
+            app.background_frame(&ctx);
+            app.frame_ui(ui);
+        },
+    );
+    output.textures_delta.clear();
+    output
+        .platform_output
+        .accesskit_update?
+        .nodes
+        .into_iter()
+        .find(|(_, node)| node.label() == Some(label))
+        .map(|(id, _)| id)
+}
+
+/// Opens the Details control as a keyboard or screen reader user does:
+/// focus it through the accessibility tree, then press Enter. No hover.
+fn open_details(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+    ctx.enable_accesskit();
+    let target = node(app, ctx, "Details").expect("a Details control in the tree");
+    frame(
+        app,
+        ctx,
+        vec![egui::Event::AccessKitActionRequest(
+            egui::accesskit::ActionRequest {
+                action: egui::accesskit::Action::Focus,
+                target_node: target,
+                target_tree: egui::accesskit::TreeId::ROOT,
+                data: None,
+            },
+        )],
+    );
+    frame(
+        app,
+        ctx,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    frame(app, ctx, Vec::new());
+    drawn(app, ctx)
+}
+
+#[test]
+fn the_sign_in_failure_details_open_without_hover() {
+    let (mut app, ctx) = login(Some(LinkStatus::Failed(
+        "unexpected state 42 from the token bridge".into(),
+    )));
+    let drawn = open_details(&mut app, &ctx);
+    assert!(
+        drawn.iter().any(|text| text.contains("state 42")),
+        "{drawn:?}"
+    );
 }
 
 /// The demo with chats and `link`, and the banner's texts.
@@ -206,32 +335,13 @@ fn the_offline_banner_leads_with_what_happens_to_messages() {
 }
 
 #[test]
-fn the_offline_banner_keeps_the_reason_in_its_tooltip() {
+fn the_offline_banner_details_open_without_hover() {
     let (mut app, ctx) = banner(LinkStatus::Disconnected {
         reason: "stream ended".into(),
     });
-    let banner = frame(&mut app, &ctx, Vec::new())
-        .into_iter()
-        .find(|(text, _)| text.starts_with("Offline"))
-        .map(|(_, rect)| rect)
-        .expect("the offline banner is painted");
-    ctx.all_styles_mut(|style| {
-        style.interaction.tooltip_delay = 0.0;
-        style.interaction.show_tooltips_only_when_still = false;
-        style.animation_time = 0.0;
-    });
-    frame(
-        &mut app,
-        &ctx,
-        vec![egui::Event::PointerMoved(banner.center())],
-    );
-    // The first pass creates the tooltip area; the next lays it out.
-    frame(&mut app, &ctx, Vec::new());
-    let drawn = drawn(&mut app, &ctx);
+    let drawn = open_details(&mut app, &ctx);
     assert!(
-        drawn
-            .iter()
-            .any(|text| text.contains("stream ended") && !text.starts_with("Offline")),
+        drawn.iter().any(|text| text.contains("stream ended")),
         "{drawn:?}"
     );
 }
@@ -242,9 +352,22 @@ fn the_failed_banner_says_what_to_do_without_jargon() {
         "Beeper endpoint must use HTTPS, except loopback HTTP".into(),
     ));
     let drawn = drawn(&mut app, &ctx);
-    let line =
-        "Can’t connect to your Beeper account. Make sure Beeper is running, then restart Solmu.";
-    assert!(drawn.iter().any(|text| text == line), "{drawn:?}");
+    assert!(
+        drawn
+            .iter()
+            .any(|text| text == "Can’t connect to your Beeper account."),
+        "{drawn:?}"
+    );
+    assert!(
+        drawn
+            .iter()
+            .any(|text| text == "The Beeper address in Settings isn’t valid."),
+        "{drawn:?}"
+    );
+    assert!(
+        !drawn.iter().any(|text| text.contains("Beeper is running")),
+        "no guessed cause: {drawn:?}"
+    );
     assert!(
         !drawn.iter().any(|text| text.contains("HTTPS")),
         "the technical failure stays out of the banner: {drawn:?}"
@@ -277,7 +400,7 @@ fn delete_review(limit: i64, old: bool) -> Vec<String> {
     render(&mut app, &ctx);
     drawn(&mut app, &ctx)
         .into_iter()
-        .filter(|text| text.to_lowercase().contains("delete"))
+        .filter(|text| text.to_lowercase().contains("delet"))
         .collect()
 }
 
@@ -308,6 +431,27 @@ fn the_delete_limit_reads_in_human_units() {
             45,
             "You can delete a message for everyone only within 45 seconds of sending it.",
         ),
+        // Not whole units: never rounded into a promise that is false.
+        (
+            36 * 3_600,
+            "You can delete a message for everyone only within 1 day and 12 hours of sending it.",
+        ),
+        (
+            119 * 60,
+            "You can delete a message for everyone only within 1 hour and 59 minutes of sending it.",
+        ),
+        (
+            61,
+            "You can delete a message for everyone only within 1 minute and 1 second of sending it.",
+        ),
+        (
+            1,
+            "You can delete a message for everyone only within 1 second of sending it.",
+        ),
+        // The backend refuses every delete for everyone at 0 or below
+        // (`MutationCapabilities::delete_refusal`).
+        (0, "This chat doesn’t allow deleting for everyone."),
+        (-1, "This chat doesn’t allow deleting for everyone."),
     ] {
         let drawn = delete_review(limit, false);
         assert!(
@@ -391,4 +535,37 @@ fn signed_out_is_not_shown_as_a_network_problem() {
         "Offline. Messages can’t be sent until Solmu reconnects.",
     );
     assert!(icons.contains(&crate::theme::Icon::WifiOff), "{icons:?}");
+}
+
+#[test]
+fn an_unknown_refusal_never_shows_its_raw_reason() {
+    let raw = "The bridge refused the token for this action";
+    let text = crate::ui::batch_actions::refusal_text(crate::i18n::Locale::English, raw);
+    assert!(
+        !text.contains("bridge") && !text.contains("token"),
+        "{text:?}"
+    );
+    assert!(jargon(&text).is_empty(), "{text:?}");
+    for known in [
+        "Archive support not confirmed by this chat's bridge",
+        "Message age could not be verified",
+    ] {
+        let text = crate::ui::batch_actions::refusal_text(crate::i18n::Locale::English, known);
+        assert!(jargon(&text).is_empty(), "{known:?} reads {text:?}");
+    }
+}
+
+#[test]
+fn whatsapp_copy_points_at_retry_and_hides_the_raw_failure() {
+    let en = crate::i18n::Locale::English;
+    let offline = LinkStatus::Disconnected {
+        reason: "stream ended".into(),
+    }
+    .connection_copy(en, false);
+    assert_eq!(
+        offline,
+        "Offline. Messages can’t be sent until Solmu reconnects. Retry to reconnect now."
+    );
+    let failed = LinkStatus::Failed("token store bridge error".into()).connection_copy(en, false);
+    assert_eq!(failed, "Can’t connect to WhatsApp.");
 }
