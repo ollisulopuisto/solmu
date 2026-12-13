@@ -9763,37 +9763,61 @@ fn quote_chip(
         data.insert_temp(bubble_id(&view.chat.id, &message.id).with("quote"), rect);
     });
     let original = quoted.and_then(|_| super::reply_threads::original(ui.ctx(), message));
-    let hint = if let Some(original) = original {
+    // The tooltip's name, and for a loaded original the hint under it. The
+    // reply line already shows who is quoted, so the name does not repeat it.
+    let (label, hint) = if let Some(original) = original {
         use super::reply_threads::Original;
-        crate::i18n::gettext(
+        let label = crate::i18n::gettext(
             view.locale,
             match original {
                 Original::Unloaded | Original::Loading => "Load original message",
                 Original::Unavailable => "Original message not available",
             },
-        )
-        .into_owned()
-    } else if let Some(quoted) = quoted {
-        let sender = quoted_sender_name(view, quoted, &crate::i18n::gettext(view.locale, "You"));
-        crate::i18n::gettext(
-            view.locale,
-            if cfg!(target_os = "macos") {
-                "Open thread replying to {sender} (Cmd-click to jump to the original message)"
-            } else {
-                "Open thread replying to {sender} (Ctrl-click to jump to the original message)"
-            },
-        )
-        .replace("{sender}", &sender)
+        );
+        (label.into_owned(), None)
     } else {
-        crate::i18n::gettext(view.locale, "Open thread").into_owned()
+        let label = crate::i18n::gettext(view.locale, "Open thread").into_owned();
+        let hint = quoted.map(|_| {
+            super::keys::label(&crate::i18n::gettext(
+                view.locale,
+                "Ctrl+click jumps to the original message",
+            ))
+        });
+        (label, hint)
+    };
+    // The accessible name keeps who is quoted and the jump, which the
+    // visible tooltip leaves to the reply line and its hint.
+    let spoken = match quoted {
+        Some(quoted) if original.is_none() => {
+            let sender =
+                quoted_sender_name(view, quoted, &crate::i18n::gettext(view.locale, "You"));
+            crate::i18n::gettext(
+                view.locale,
+                if cfg!(target_os = "macos") {
+                    "Open thread replying to {sender} (Cmd-click to jump to the original message)"
+                } else {
+                    "Open thread replying to {sender} (Ctrl-click to jump to the original message)"
+                },
+            )
+            .replace("{sender}", &sender)
+        }
+        _ => label.clone(),
     };
     let response = super::reply_tail::interact(
         ui,
         rect,
         bubble_id(&message.chat, &message.id).with("chain-open-thread"),
     )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .on_hover_text(hint.as_str());
+    .on_hover_cursor(egui::CursorIcon::PointingHand);
+    chain_tooltip(
+        ui,
+        &response,
+        body,
+        message.from_me,
+        &label,
+        hint.as_deref(),
+        palette.secondary,
+    );
     let paint_pass = ui.ctx().cumulative_pass_nr();
     let focused = response.has_focus();
     #[cfg(feature = "demo")]
@@ -9839,7 +9863,7 @@ fn quote_chip(
     theme::reveal_focus(&response);
     theme::focus_outline(ui, response.id, rect, 6.0);
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), hint.as_str())
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), spoken.as_str())
     });
     let modified_keyboard_jump = response.has_focus()
         && ui.input_mut(|i| {
@@ -9893,6 +9917,94 @@ fn quote_chip(
             }
         }
     }
+}
+
+/// The chain icon's tooltip: its name, and a dimmer hint line under it.
+/// It shows when egui would show a hover tooltip, after the same delay. It
+/// is placed once every row is laid out (`reply_threads::finish`), so the
+/// rows below the reply count too; outside a conversation that runs it, it
+/// is placed right away.
+fn chain_tooltip(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    body: Rect,
+    own: bool,
+    label: &str,
+    hint: Option<&str>,
+    dim: Color32,
+) {
+    if !(response.enabled() && egui::Tooltip::should_show_tooltip(response, false)) {
+        return;
+    }
+    let tip = super::reply_threads::ChainTip {
+        widget: response.id,
+        layer: response.layer_id,
+        chain: response.rect,
+        body,
+        own,
+        viewport: ui.clip_rect(),
+        label: label.to_owned(),
+        hint: hint.map(str::to_owned),
+        dim,
+    };
+    if let Some(tip) = super::reply_threads::defer_chain_tip(ui.ctx(), tip) {
+        show_chain_tooltip(ui, tip, super::reply_threads::bubble_rects(ui.ctx()));
+    }
+}
+
+/// Shows a chain icon's tooltip beside the icon, away from the reply and
+/// clear of `bubbles`, inside the conversation (see
+/// [`super::reply_tail::tooltip_rect`]).
+pub(super) fn show_chain_tooltip(
+    ui: &egui::Ui,
+    tip: super::reply_threads::ChainTip,
+    mut bubbles: Vec<Rect>,
+) {
+    let ctx = ui.ctx();
+    let style = ctx.global_style();
+    // Measured from its lines every time: the size egui gave it last time
+    // belongs to whatever text it had then.
+    let line = |text: &str, style_of: egui::TextStyle| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), style_of.resolve(&style), tip.dim)
+            .size()
+    };
+    let name = line(&tip.label, egui::TextStyle::Body);
+    let lines = tip.hint.as_deref().map_or(name, |hint| {
+        let hint = line(hint, egui::TextStyle::Small);
+        vec2(
+            name.x.max(hint.x),
+            name.y + style.spacing.item_spacing.y + hint.y,
+        )
+    });
+    let size = lines + egui::Frame::popup(&style).total_margin().sum();
+    bubbles.push(tip.body);
+    let at =
+        super::reply_tail::tooltip_rect(tip.chain, tip.body, tip.own, size, tip.viewport, &bubbles);
+    let mut tooltip = egui::Tooltip::always_open(
+        ctx.clone(),
+        tip.layer,
+        tip.widget,
+        egui::PopupAnchor::Position(at.min),
+    );
+    tooltip.popup = tooltip
+        .popup
+        .align(egui::RectAlign::BOTTOM_START)
+        .align_alternatives(&[])
+        .gap(0.0);
+    // Laid out at the measured width, unwrapped: an open tooltip's area
+    // would otherwise keep the width of its previous text and wrap new text
+    // into more lines than it was placed for.
+    tooltip.show(|ui| {
+        ui.set_min_width(lines.x);
+        ui.add(egui::Label::new(tip.label.as_str()).extend());
+        if let Some(hint) = &tip.hint {
+            ui.add(
+                egui::Label::new(egui::RichText::new(hint.as_str()).small().color(tip.dim))
+                    .extend(),
+            );
+        }
+    });
 }
 
 /// Diameter of the tinted disc behind a call entry's glyph.

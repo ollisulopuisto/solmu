@@ -25931,12 +25931,19 @@ mod tests {
         ctx: &egui::Context,
         events: Vec<egui::Event>,
     ) -> (Vec<egui::epaint::ClippedShape>, Vec<(String, egui::Pos2)>) {
+        frame_labels_sized(app, ctx, egui::vec2(1180.0, 780.0), events)
+    }
+
+    /// [`frame_labels`] in a window of `size`.
+    fn frame_labels_sized(
+        app: &mut App,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        events: Vec<egui::Event>,
+    ) -> (Vec<egui::epaint::ClippedShape>, Vec<(String, egui::Pos2)>) {
         let mut output = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1180.0, 780.0),
-                )),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events,
                 ..Default::default()
             },
@@ -27194,6 +27201,441 @@ mod tests {
         assert!(!labels.iter().any(|label| label == "Load original message"));
         click_at(&mut t.app, &t.ctx, chain.center());
         assert!(t.loads().is_empty(), "nothing more can be loaded");
+    }
+
+    /// What hovering a reply's chain icon shows: the tooltip's rect, its
+    /// text lines with their colours, every bubble in view and the
+    /// conversation's viewport.
+    struct ChainTooltip {
+        reply: String,
+        tooltip: Option<egui::Rect>,
+        lines: Vec<(String, egui::Color32)>,
+        bubbles: Vec<(String, egui::Rect)>,
+        viewport: egui::Rect,
+    }
+
+    impl ChainTooltip {
+        /// The tooltip shows, covers no bubble and stays in the conversation.
+        fn assert_clear(&self, what: &str) -> egui::Rect {
+            let what = format!("reply {}, {what}", self.reply);
+            let tooltip = self
+                .tooltip
+                .unwrap_or_else(|| panic!("hovering the chain icon shows a tooltip ({what})"));
+            for (id, bubble) in &self.bubbles {
+                assert!(
+                    !tooltip.intersects(*bubble),
+                    "the tooltip {tooltip:?} covers bubble {id} {bubble:?} ({what})"
+                );
+            }
+            assert!(
+                self.viewport.contains_rect(tooltip),
+                "the tooltip {tooltip:?} stays in the conversation {:?} ({what})",
+                self.viewport
+            );
+            tooltip
+        }
+
+        fn texts(&self) -> Vec<&str> {
+            self.lines.iter().map(|(text, _)| text.as_str()).collect()
+        }
+    }
+
+    /// The demo's reply sample in a window of `size`, settled.
+    fn quotes_app(dark: bool, size: egui::Vec2) -> (App, egui::Context) {
+        let mut app = app();
+        apply_flags(&mut app, Some("quotes"));
+        app.settings.theme = if dark {
+            crate::settings::ThemeChoice::Dark
+        } else {
+            crate::settings::ThemeChoice::Light
+        };
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        for _ in 0..8 {
+            frame_labels_sized(&mut app, &ctx, size, Vec::new());
+        }
+        (app, ctx)
+    }
+
+    fn messages_viewport(app: &App) -> egui::Rect {
+        app.scroll_route
+            .placed(crate::app::ScrollPane::Messages)
+            .expect("the messages pane is drawn")
+    }
+
+    /// The replies whose original is loaded, own or incoming, in order.
+    fn loaded_replies(app: &App, own: bool) -> Vec<String> {
+        let chat = app.open_chat.clone().unwrap();
+        let loaded: std::collections::HashSet<&str> = app.conversations[&chat]
+            .messages
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect();
+        app.conversations[&chat]
+            .messages
+            .iter()
+            .filter(|row| row.from_me == own)
+            .filter(|row| {
+                row.quoted
+                    .as_ref()
+                    .is_some_and(|q| q.chat.is_none() && loaded.contains(q.id.as_str()))
+            })
+            .map(|row| row.id.clone())
+            .collect()
+    }
+
+    /// Runs `frames` frames in a window of `size`, the first moving the
+    /// pointer to `hover` when given, then reads the chain tooltip of
+    /// `reply`. The app keeps its own tooltip delay; frames advance the input
+    /// clock by 1/60 s each, so 40 of them outlast it.
+    fn read_chain_tooltip(
+        app: &mut App,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        reply: &str,
+        hover: Option<egui::Pos2>,
+        frames: usize,
+    ) -> ChainTooltip {
+        fn texts(shape: &egui::Shape, out: &mut Vec<(egui::Pos2, String, egui::Color32)>) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    let color = text
+                        .galley
+                        .job
+                        .sections
+                        .first()
+                        .map(|section| section.format.color)
+                        .filter(|color| *color != egui::Color32::PLACEHOLDER)
+                        .unwrap_or(text.fallback_color);
+                    let color = text.override_text_color.unwrap_or(color);
+                    out.push((
+                        text.pos + text.galley.rect.center().to_vec2(),
+                        text.galley.text().to_owned(),
+                        color,
+                    ));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let chat = app.open_chat.clone().unwrap();
+        let mut shapes = Vec::new();
+        for i in 0..frames {
+            let events = match hover {
+                Some(at) if i == 0 => vec![egui::Event::PointerMoved(at)],
+                _ => Vec::new(),
+            };
+            shapes = frame_labels_sized(app, ctx, size, events).0;
+        }
+        let widget = crate::ui::conversation::bubble_id(&chat, reply).with("chain-open-thread");
+        let tooltip = ctx.memory(|m| m.area_rect(egui::Tooltip::tooltip_id(widget, 0)));
+        let mut painted = Vec::new();
+        for clipped in &shapes {
+            texts(&clipped.shape, &mut painted);
+        }
+        let lines = tooltip
+            .map(|tooltip| {
+                painted
+                    .into_iter()
+                    .filter(|(at, _, _)| tooltip.contains(*at))
+                    .map(|(_, text, color)| (text, color))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let viewport = messages_viewport(app);
+        let bubbles = app.conversations[&chat]
+            .messages
+            .iter()
+            .filter_map(|row| Some((row.id.clone(), rect_of(ctx, &chat, &row.id, "rect")?)))
+            .filter(|(_, rect)| rect.intersects(viewport))
+            .collect();
+        ChainTooltip {
+            reply: reply.to_owned(),
+            tooltip,
+            lines,
+            bubbles,
+            viewport,
+        }
+    }
+
+    const CHAIN_WINDOW: egui::Vec2 = egui::vec2(1180.0, 780.0);
+
+    /// Hovers the chain icon of the first reply with a loaded original, own
+    /// or incoming, that sits in the middle of the window, and reads its
+    /// tooltip once it shows.
+    fn hover_chain_tooltip(own: bool, dark: bool) -> ChainTooltip {
+        hover_chain_tooltip_in(own, dark, CHAIN_WINDOW)
+    }
+
+    fn hover_chain_tooltip_in(own: bool, dark: bool, size: egui::Vec2) -> ChainTooltip {
+        let _clock = connector_clock();
+        let (mut app, ctx) = quotes_app(dark, size);
+        let chat = app.open_chat.clone().unwrap();
+        let viewport = messages_viewport(&app);
+        let reply = loaded_replies(&app, own)
+            .into_iter()
+            .find(|id| {
+                rect_of(&ctx, &chat, id, "quote").is_some_and(|chain| {
+                    chain.top() > viewport.top() + 120.0
+                        && chain.bottom() < viewport.bottom() - 120.0
+                })
+            })
+            .unwrap_or_else(|| panic!("an {} reply in view", if own { "own" } else { "incoming" }));
+        let chain = rect_of(&ctx, &chat, &reply, "quote").unwrap();
+        read_chain_tooltip(&mut app, &ctx, size, &reply, Some(chain.center()), 40)
+    }
+
+    /// The chain icon's tooltip opens away from the bubbles: on an own reply
+    /// by the right edge and on an incoming one, in both themes, it covers no
+    /// bubble and stays inside the conversation.
+    #[test]
+    fn the_chain_icon_tooltip_covers_no_bubble() {
+        for own in [true, false] {
+            for dark in [true, false] {
+                hover_chain_tooltip(own, dark).assert_clear(&format!(
+                    "{}, {} theme",
+                    if own { "own" } else { "incoming" },
+                    if dark { "dark" } else { "light" }
+                ));
+            }
+        }
+    }
+
+    /// A reply right at the top of the conversation has no room above its
+    /// chain icon: the tooltip still covers no bubble, the rows below the
+    /// reply included, and stays in the conversation.
+    #[test]
+    fn the_chain_icon_tooltip_at_the_top_of_the_conversation_covers_no_bubble() {
+        let _clock = connector_clock();
+        for own in [true, false] {
+            // Short enough for the last replies to reach the top.
+            let size = egui::vec2(1180.0, 480.0);
+            let (mut app, ctx) = quotes_app(true, size);
+            let chat = app.open_chat.clone().unwrap();
+            let viewport = messages_viewport(&app);
+            // Away from any bubble, so the wheel scrolls the list.
+            let wheel_at = egui::pos2(viewport.center().x, viewport.top() + 10.0);
+            let wheel = |app: &mut App, delta: f32| {
+                frame_labels_sized(
+                    app,
+                    &ctx,
+                    size,
+                    vec![
+                        egui::Event::PointerMoved(wheel_at),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            phase: egui::TouchPhase::Move,
+                            delta: egui::vec2(0.0, delta),
+                            modifiers: Default::default(),
+                        },
+                    ],
+                );
+                for _ in 0..30 {
+                    frame_labels_sized(app, &ctx, size, Vec::new());
+                }
+            };
+            // The transcript's first such reply, scrolled up from the start
+            // of the transcript until its chain icon is at the top.
+            let reply = loaded_replies(&app, own)
+                .into_iter()
+                .next()
+                .expect("a reply with its original");
+            let drawn = |app: &App| {
+                let pass = ctx.cumulative_pass_nr() - 1;
+                ctx.data(|d| {
+                    let id = crate::ui::conversation::bubble_id(&chat, &reply);
+                    (d.get_temp::<u64>(id.with("quote-pass")) == Some(pass))
+                        .then(|| d.get_temp::<egui::Rect>(id.with("quote")))
+                        .flatten()
+                })
+                .filter(|chain| messages_viewport(app).contains_rect(*chain))
+            };
+            wheel(&mut app, 20000.0);
+            for _ in 0..40 {
+                if drawn(&app).is_some() {
+                    break;
+                }
+                wheel(&mut app, -200.0);
+            }
+            // The wheel's glide carries the list on further than the wheel
+            // turned it, so this closes in by halves.
+            for _ in 0..16 {
+                let chain = rect_of(&ctx, &chat, &reply, "quote").unwrap();
+                let off = chain.top() - messages_viewport(&app).top() - 2.0;
+                if off.abs() < 2.0 {
+                    break;
+                }
+                wheel(&mut app, -off / 2.0);
+            }
+            let chain = rect_of(&ctx, &chat, &reply, "quote").unwrap();
+            let top = messages_viewport(&app).top();
+            assert!(
+                (chain.top() - top).abs() < 6.0,
+                "the chain icon {chain:?} of {reply} is at the top {top} of the conversation"
+            );
+            read_chain_tooltip(&mut app, &ctx, size, &reply, Some(chain.center()), 40)
+                .assert_clear(&format!(
+                    "{} reply at the top of the conversation",
+                    if own { "own" } else { "incoming" }
+                ));
+        }
+    }
+
+    /// In a narrow window the tooltip still finds room off the bubbles.
+    #[test]
+    fn the_chain_icon_tooltip_in_a_narrow_window_covers_no_bubble() {
+        for own in [true, false] {
+            hover_chain_tooltip_in(own, true, egui::vec2(560.0, 900.0)).assert_clear(&format!(
+                "{} reply, narrow window",
+                if own { "own" } else { "incoming" }
+            ));
+        }
+    }
+
+    /// The tooltip names the action, then a dimmer hint line with the
+    /// platform's modifier for the jump to the original.
+    #[test]
+    fn the_chain_icon_tooltip_names_the_action_then_the_jump() {
+        for own in [true, false] {
+            let seen = hover_chain_tooltip(own, true);
+            assert_eq!(
+                seen.texts(),
+                [
+                    "Open thread".to_owned(),
+                    crate::ui::keys::label("Ctrl+click jumps to the original message"),
+                ],
+                "reply {}",
+                seen.reply
+            );
+            let (name, hint) = (seen.lines[0].1, seen.lines[1].1);
+            assert_ne!(name, hint, "the hint line is dimmer than the name");
+            assert!(
+                hint.a() < name.a()
+                    || egui::Rgba::from(hint).intensity() < egui::Rgba::from(name).intensity(),
+                "the hint line {hint:?} is dimmer than the name {name:?}"
+            );
+        }
+    }
+
+    /// The icon's accessible name keeps who is quoted and the jump, which
+    /// the visible tooltip leaves to the reply line.
+    #[test]
+    fn the_chain_icon_is_named_for_the_quoted_sender_and_the_jump() {
+        let (mut app, ctx) = quotes_app(true, CHAIN_WINDOW);
+        let chat = app.open_chat.clone().unwrap();
+        let labels = frame_labels(&mut app, &ctx, Vec::new()).1;
+        let mut checked = 0;
+        for own in [true, false] {
+            for reply in loaded_replies(&app, own) {
+                let Some(chain) = rect_of(&ctx, &chat, &reply, "quote") else {
+                    continue;
+                };
+                let named: Vec<&str> = labels
+                    .iter()
+                    .filter(|(_, at)| chain.contains(*at))
+                    .map(|(label, _)| label.as_str())
+                    .collect();
+                if named.is_empty() {
+                    continue;
+                }
+                checked += 1;
+                assert!(
+                    named.iter().any(|label| {
+                        label.starts_with("Open thread replying to ")
+                            && !label.starts_with("Open thread replying to (")
+                            && label.ends_with("click to jump to the original message)")
+                    }),
+                    "the chain icon of {reply} names the quoted sender and the jump: {named:?}"
+                );
+            }
+        }
+        assert!(checked >= 2, "own and incoming chain icons were named");
+    }
+
+    /// The tooltip of an original that is not loaded, or not available,
+    /// keeps its single line and opens off the bubbles too.
+    #[test]
+    fn the_load_and_unavailable_tooltips_cover_no_bubble() {
+        let mut t = Unloaded::new();
+        let chain = t.chain();
+        let reply = t.reply.clone();
+        let seen = read_chain_tooltip(
+            &mut t.app,
+            &t.ctx,
+            CHAIN_WINDOW,
+            &reply,
+            Some(chain.center()),
+            40,
+        );
+        seen.assert_clear("load original");
+        assert_eq!(seen.texts(), ["Load original message"]);
+        let conversation = t.app.conversations.get_mut(&t.chat).unwrap();
+        conversation.loading_older = false;
+        conversation.complete = true;
+        let seen = read_chain_tooltip(&mut t.app, &t.ctx, CHAIN_WINDOW, &reply, None, 6);
+        seen.assert_clear("original not available");
+        assert_eq!(seen.texts(), ["Original message not available"]);
+    }
+
+    /// When the tooltip's text changes under the pointer, its first frame
+    /// already sits where it settles: it is placed at its new size, not at
+    /// the size the old text had.
+    #[test]
+    fn the_chain_icon_tooltip_is_placed_at_its_new_size_when_its_text_changes() {
+        let mut checked = 0;
+        for own in [true, false] {
+            let ids: Vec<String> = {
+                let (app, _ctx) = quotes_app(true, CHAIN_WINDOW);
+                let chat = app.open_chat.clone().unwrap();
+                app.conversations[&chat]
+                    .messages
+                    .iter()
+                    .filter(|row| row.from_me == own)
+                    .filter(|row| row.quoted.as_ref().is_some_and(|q| q.chat.is_none()))
+                    .map(|row| row.id.clone())
+                    .collect()
+            };
+            let Some(mut t) = ids.iter().find_map(|id| Unloaded::with_reply(id)) else {
+                continue;
+            };
+            checked += 1;
+            let chain = t.chain();
+            let reply = t.reply.clone();
+            let before = read_chain_tooltip(
+                &mut t.app,
+                &t.ctx,
+                CHAIN_WINDOW,
+                &reply,
+                Some(chain.center()),
+                40,
+            );
+            assert_eq!(before.texts(), ["Load original message"]);
+            let conversation = t.app.conversations.get_mut(&t.chat).unwrap();
+            conversation.loading_older = false;
+            conversation.complete = true;
+            let first = read_chain_tooltip(&mut t.app, &t.ctx, CHAIN_WINDOW, &reply, None, 1);
+            let first_chain = t.chain();
+            let settled = read_chain_tooltip(&mut t.app, &t.ctx, CHAIN_WINDOW, &reply, None, 8);
+            assert_eq!(settled.texts(), ["Original message not available"]);
+            // The list can still move a little once the transcript is
+            // complete, so each frame is read against its own chain icon.
+            let settled_chain = t.chain();
+            let (first, settled) = (first.tooltip.unwrap(), settled.tooltip.unwrap());
+            let (at_first, at_settled) =
+                (first.min - first_chain.min, settled.min - settled_chain.min);
+            assert!(
+                (at_first - at_settled).length() < 0.5
+                    && (first.size() - settled.size()).length() < 0.5,
+                "the first frame {first:?} (beside {first_chain:?}) sits where the tooltip \
+                 settles {settled:?} (beside {settled_chain:?}) ({} reply {reply})",
+                if own { "own" } else { "incoming" }
+            );
+        }
+        assert!(
+            checked > 0,
+            "a reply whose original is not loaded was found"
+        );
     }
 
     #[test]
