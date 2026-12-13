@@ -1,3 +1,32 @@
+## 2026-12-13: Sign-in, connection and delete-limit copy in plain words (PR #738)
+
+Branch `claude/selkea-user-copy`, Selkeä S-49, S-34 and S-22. Sign-in
+screen (`ui/login.rs`): the "One client for your Beeper accounts." slogan
+is gone (`login::card` takes an optional line; the lock screen keeps
+its own), the button reads "Sign in with Beeper", signed out reads
+"You’re signed out of Beeper." without the spinner and "Reconnecting"
+(nothing reconnects a signed-out account), offline and failed say what
+happens and what to do, the endpoint/token lines are gone.
+`LinkStatus::connection_copy` now takes the locale and goes through
+gettext ("Connecting to Beeper…", "Loading your chats…", "Offline.
+Messages can’t be sent until Solmu reconnects.", "Can’t connect to your
+Beeper account."); the technical reason or failure moved to a hover
+tooltip (`LinkStatus::detail`, `login::with_detail`) on the sign-in card
+and the banner (`ui/mod.rs`, no more `format!`). Offline sends are
+refused and kept in the composer (`Refusal::Offline`), so the copy does
+not promise they send later. Delete for everyone (`ui/dialogs.rs`):
+`delete_window_line` states the limit in the largest whole unit (days,
+hours, minutes, seconds, rounded down) with ngettext; a non-positive
+limit shows nothing. `batch_actions::refusal_text` shows the delete
+refusals without "bridge" (the model's reason keys are unchanged).
+Tests first (2bc4afa, scene map c1c900c): `demo::user_copy_tests`
+(9 tests: login signed out/connecting/offline/failed, offline banner
+and its tooltip, failed banner, delete limit units, too-old message;
+jargon check by whole word); `backend::tests` updated. Not changed,
+listed in the PR: the sign-in dialog (`beeper_signin.rs`), backend
+failure texts, About, merged-chat and message-info strings. No merge
+without owner yes.
+
 ## 2026-12-12: Accent-insensitive search ported from ZapFast
 
 Branch `muse/solmu-accent-search`, owner-approved. Upstream crmne/zapfast

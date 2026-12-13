@@ -1637,14 +1637,10 @@ fn confirm_delete_messages(
                 });
             }
         }
-        if let Some(age) = caps.delete_max_age.filter(|_| for_everyone) {
-            ui.label(
-                crate::i18n::gettext(
-                    app.locale,
-                    "Bridge delete-for-everyone age limit: {age} seconds",
-                )
-                .replace("{age}", &age.to_string()),
-            );
+        if let Some(limit) = caps.delete_max_age.filter(|_| for_everyone)
+            && let Some(line) = delete_window_line(app.locale, limit)
+        {
+            ui.label(line);
         }
         let failures: Vec<_> = ids
             .iter()
@@ -3340,4 +3336,64 @@ mod scheduling_layout_tests {
             );
         }
     }
+}
+
+/// How long after sending a message can still be deleted for everyone,
+/// from the network's limit in seconds, in the largest whole unit that
+/// fits (rounded down, so it never promises more time than there is).
+/// `None` for a limit that allows no time at all.
+pub(crate) fn delete_window_line(locale: crate::i18n::Locale, limit: i64) -> Option<String> {
+    use crate::i18n::ngettext;
+    const MINUTE: i64 = 60;
+    const HOUR: i64 = 60 * MINUTE;
+    const DAY: i64 = 24 * HOUR;
+    if limit <= 0 {
+        return None;
+    }
+    // One literal pair per unit, so each reaches the catalogs.
+    let (count, text) = if limit >= DAY {
+        let n = limit / DAY;
+        (
+            n,
+            ngettext(
+                locale,
+                "You can delete a message for everyone only within {} day of sending it.",
+                "You can delete a message for everyone only within {} days of sending it.",
+                u32::try_from(n).unwrap_or(u32::MAX),
+            ),
+        )
+    } else if limit >= HOUR {
+        let n = limit / HOUR;
+        (
+            n,
+            ngettext(
+                locale,
+                "You can delete a message for everyone only within {} hour of sending it.",
+                "You can delete a message for everyone only within {} hours of sending it.",
+                n as u32,
+            ),
+        )
+    } else if limit >= MINUTE {
+        let n = limit / MINUTE;
+        (
+            n,
+            ngettext(
+                locale,
+                "You can delete a message for everyone only within {} minute of sending it.",
+                "You can delete a message for everyone only within {} minutes of sending it.",
+                n as u32,
+            ),
+        )
+    } else {
+        (
+            limit,
+            ngettext(
+                locale,
+                "You can delete a message for everyone only within {} second of sending it.",
+                "You can delete a message for everyone only within {} seconds of sending it.",
+                limit as u32,
+            ),
+        )
+    };
+    Some(text.replace("{}", &count.to_string()))
 }

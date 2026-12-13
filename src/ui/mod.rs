@@ -674,19 +674,14 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
         LinkStatus::Connected => return,
         LinkStatus::Starting | LinkStatus::Connecting => (
             Icon::Refresh,
-            if beeper {
-                app.link.connection_copy(true)
-            } else {
-                crate::i18n::gettext(app.locale, "Connecting to WhatsApp…").into_owned()
-            },
+            app.link.connection_copy(app.locale, beeper),
             palette.secondary,
             false,
             None,
         ),
-        LinkStatus::Disconnected { reason } => (
+        LinkStatus::Disconnected { .. } => (
             Icon::WifiOff,
-            crate::i18n::gettext(app.locale, "Offline ({reason}). Reconnecting…")
-                .replace("{reason}", reason),
+            app.link.connection_copy(app.locale, beeper),
             palette.warning,
             !beeper,
             None,
@@ -694,7 +689,11 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
         LinkStatus::Failed(message) => (
             Icon::CircleAlert,
             if beeper {
-                format!("{message}. Check the existing API setup, then relaunch Solmu.")
+                crate::i18n::gettext(
+                    app.locale,
+                    "Can’t connect to your Beeper account. Make sure Beeper is running, then restart Solmu.",
+                )
+                .into_owned()
             } else {
                 message.clone()
             },
@@ -729,7 +728,11 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
                 // Progress/connection events wake the window. A long history
                 // sync must not redraw every message just to spin this icon.
                 theme::icon(ui, icon, 15.0, color);
-                theme::text(ui, text, theme::medium(13.0), palette.text);
+                // The technical reason, if any, is there on hover.
+                login::with_detail(
+                    theme::text(ui, text, theme::medium(13.0), palette.text),
+                    &app.link,
+                );
                 if retry || download.is_some() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(room.right);

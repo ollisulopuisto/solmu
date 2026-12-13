@@ -344,13 +344,11 @@ pub fn refusal_text(locale: Locale, reason: &str) -> String {
         )
         .into_owned(),
         "Delete for me is not confirmed by this bridge" => {
-            gettext(locale, "Delete for me is not confirmed by this bridge").into_owned()
+            gettext(locale, "Delete for me isn’t available in this chat.").into_owned()
         }
-        "Delete for everyone is not confirmed by this bridge" => gettext(
-            locale,
-            "Delete for everyone is not confirmed by this bridge",
-        )
-        .into_owned(),
+        "Delete for everyone is not confirmed by this bridge" => {
+            gettext(locale, "Delete for everyone isn’t available in this chat.").into_owned()
+        }
         "Only your own messages can be deleted for everyone here" => gettext(
             locale,
             "Only your own messages can be deleted for everyone here",
@@ -360,7 +358,7 @@ pub fn refusal_text(locale: Locale, reason: &str) -> String {
             gettext(locale, "Message age could not be verified").into_owned()
         }
         "The bridge's delete age limit has passed" => {
-            gettext(locale, "The bridge's delete age limit has passed").into_owned()
+            gettext(locale, "This message is too old to delete for everyone.").into_owned()
         }
         _ => reason.to_owned(),
     }

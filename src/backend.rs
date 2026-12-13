@@ -54,29 +54,58 @@ impl LinkStatus {
         matches!(self, Self::Connected)
     }
 
-    /// Connection wording shared by the initial card and the offline banner.
-    pub fn connection_copy(&self, beeper: bool) -> String {
+    /// Connection wording shared by the sign-in card and the banner: what
+    /// the state means for the user's messages, never how Solmu reaches
+    /// Beeper. A technical reason or failure stays out of it; callers show
+    /// that secondarily (`detail`).
+    pub fn connection_copy(&self, locale: crate::i18n::Locale, beeper: bool) -> String {
+        use crate::i18n::gettext;
+        // One literal per branch, so each reaches the catalogs.
         match self {
-            Self::Starting | Self::Connecting => if beeper {
-                "Connecting to Beeper API..."
-            } else {
-                "Connecting to WhatsApp…"
+            Self::Starting | Self::Connecting => {
+                if beeper {
+                    gettext(locale, "Connecting to Beeper…")
+                } else {
+                    gettext(locale, "Connecting to WhatsApp…")
+                }
             }
-            .into(),
-            Self::Connected => if beeper {
-                "Beeper API connected. Loading chats..."
-            } else {
-                "Linked. Waiting for your chats…"
+            Self::Connected => {
+                if beeper {
+                    gettext(locale, "Loading your chats…")
+                } else {
+                    gettext(locale, "Linked. Waiting for your chats…")
+                }
             }
-            .into(),
-            Self::Disconnected { reason } => format!("Offline ({reason}). Reconnecting..."),
-            Self::Failed(message) => message.clone(),
-            _ => if beeper {
-                "Beeper API is not connected"
-            } else {
-                "Not linked to a phone"
+            Self::Disconnected { .. } => gettext(
+                locale,
+                "Offline. Messages can’t be sent until Solmu reconnects.",
+            ),
+            Self::Failed(message) => {
+                if beeper {
+                    gettext(locale, "Can’t connect to your Beeper account.")
+                } else {
+                    return message.clone();
+                }
             }
-            .into(),
+            Self::LoggedOut => {
+                if beeper {
+                    gettext(locale, "You’re signed out of Beeper.")
+                } else {
+                    gettext(locale, "Not linked to a phone")
+                }
+            }
+        }
+        .into_owned()
+    }
+
+    /// The technical reason behind an offline or failed state, for a
+    /// tooltip under the plain copy. `None` for the other states.
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Disconnected { reason: text } | Self::Failed(text) => {
+                Some(text.as_str()).filter(|text| !text.trim().is_empty())
+            }
+            _ => None,
         }
     }
 }
@@ -84,29 +113,40 @@ impl LinkStatus {
 #[cfg(test)]
 mod tests {
     use super::LinkStatus;
+    use crate::i18n::Locale;
 
     #[test]
     fn connection_copy_matches_backend_and_does_not_claim_linked_when_offline() {
+        let en = Locale::English;
         assert_eq!(
-            LinkStatus::Connecting.connection_copy(true),
-            "Connecting to Beeper API..."
+            LinkStatus::Connecting.connection_copy(en, true),
+            "Connecting to Beeper…"
         );
-        assert!(
-            LinkStatus::Connected
-                .connection_copy(true)
-                .contains("Beeper API connected")
+        assert_eq!(
+            LinkStatus::Connected.connection_copy(en, true),
+            "Loading your chats…"
         );
         let disconnected = LinkStatus::Disconnected {
             reason: "Connection refused".into(),
         };
-        let text = disconnected.connection_copy(true);
-        assert!(text.contains("Offline"));
-        assert!(text.contains("Connection refused"));
-        assert!(!text.contains("Linked"));
+        let text = disconnected.connection_copy(en, true);
         assert_eq!(
-            LinkStatus::Connecting.connection_copy(false),
+            text,
+            "Offline. Messages can’t be sent until Solmu reconnects."
+        );
+        assert!(!text.contains("Linked"));
+        assert_eq!(disconnected.detail(), Some("Connection refused"));
+        assert_eq!(
+            LinkStatus::Connecting.connection_copy(en, false),
             "Connecting to WhatsApp…"
         );
+        let failed = LinkStatus::Failed("BEEPER_ACCESS_TOKEN is empty".into());
+        assert_eq!(
+            failed.connection_copy(en, true),
+            "Can’t connect to your Beeper account."
+        );
+        assert_eq!(failed.detail(), Some("BEEPER_ACCESS_TOKEN is empty"));
+        assert_eq!(LinkStatus::Connected.detail(), None);
     }
 }
 
