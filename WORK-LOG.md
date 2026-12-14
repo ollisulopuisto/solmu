@@ -23,8 +23,8 @@ drawn after every row) and also keep off the grid. Tooltip text now wraps
 at egui's tooltip width (a reaction with many names), measured the same
 way it is laid out. Copy unchanged. Tests first
 (`src/demo/tooltips_off_bubbles_tests.rs`). Not verified: macOS by eye;
-linked timeline reaction chips (same code path); first-use hints are not
-hover tooltips and were not touched.
+linked timeline reaction chips (same code path); first-use hints were
+not audited or touched.
 
 ## 2026-12-13: Composer lines up with the message column, nothing cut off (PR #742)
 
