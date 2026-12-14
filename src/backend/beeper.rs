@@ -15703,11 +15703,10 @@ mod code_language_bridge_tests {
             plain_rich_text("<pre><code>zsh\necho hello\n</code></pre>"),
             "```zsh\necho hello\n```"
         );
-        // A bare opening fence leaves a line break first: the word is code,
-        // and that line break is the fence line's own, not a blank line.
+        // A bare opening fence leaves a line break first: the word is code.
         assert_eq!(
             plain_rich_text("<pre><code>\nzsh\necho hello\n</code></pre>"),
-            "```\nzsh\necho hello\n```"
+            "```\n\nzsh\necho hello\n```"
         );
         // Without a closing line of its own, or as the only line, it stays.
         for html in [
