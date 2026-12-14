@@ -135,6 +135,8 @@ pub fn rail_content_height() -> f32 {
 #[cfg(test)]
 mod chat_names_tests;
 #[cfg(test)]
+mod composer_align_tests;
+#[cfg(test)]
 mod failed_send_tests;
 #[cfg(test)]
 mod focus_ring_tests;
@@ -30098,8 +30100,9 @@ mod tests {
         (app, ctx, geometry)
     }
 
-    /// The rounded field keeps one 16 pt margin from the window on the left,
-    /// the right and the bottom, in a wide and a narrow window, empty, with a
+    /// The rounded field keeps one margin from the window on the left, the
+    /// right and the bottom, the transcript's side margin (so it lines up
+    /// with the bubbles' tails), in a wide and a narrow window, empty, with a
     /// draft and while a sent message is edited. An empty composer used to
     /// lay its row out eight points wider than the window, so the field
     /// touched the window's right edge.
@@ -30112,7 +30115,10 @@ mod tests {
                 ComposerState::Draft,
                 ComposerState::Editing,
             ] {
-                let (_, _, g) = composer_geometry(state, width);
+                let (app, _, g) = composer_geometry(state, width);
+                let margin = f32::from(crate::ui::conversation::transcript_side(
+                    &app.conversation_palette(),
+                ));
                 assert!(
                     g.panel.right() <= g.window.right() + 0.5,
                     "{state:?} at {width}: the composer {:?} runs past the window {:?}",
@@ -30123,9 +30129,9 @@ mod tests {
                 let right = g.window.right() - g.pill.right();
                 let bottom = g.window.bottom() - g.pill.bottom();
                 assert!(
-                    (left - 16.0).abs() <= 0.5
-                        && (right - 16.0).abs() <= 0.5
-                        && (bottom - 16.0).abs() <= 0.5,
+                    (left - margin).abs() <= 0.5
+                        && (right - margin).abs() <= 0.5
+                        && (bottom - margin).abs() <= 0.5,
                     "{state:?} at {width}: the field is {left} from the left, {right} from \
                      the right and {bottom} from the bottom"
                 );
