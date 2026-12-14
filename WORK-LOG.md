@@ -1,3 +1,31 @@
+## 2026-12-14: Transcript tooltips open off the bubbles (PR #748)
+
+Selkeä, branch `claude/tooltips-off-bubbles`. After #741 placed the chain
+icon's tooltip, the other hover tooltips in the transcript still opened
+where egui puts one, under the widget. Audit in demo content (1180x780):
+the hover grid's Star button's tooltip lay over the next bubble's text
+(`hover-actions`), its Reply button's touched that bubble's edge and its
+React button's was clear; a reaction chip's tooltip ("Dorothy Vaughan")
+lay over the next bubble's text (`reaction-clearance`, the incoming row's
+second chip; the own row's chips were clear); an own source's stub
+tooltip ("Open thread · known loaded replies only") was pushed left by the
+window edge over its bubble's bottom edge and footer time
+(`regular-tail-incoming`; an incoming source's was clear). All three now
+use #741's placement: `reply_tail::tooltip_rect`'s picking is split out
+as `clear_spot` (first spot inside the viewport clear of every bubble and
+of the widget, else the least covered), and `reply_tail::tooltip_beside`
+gives other widgets their spots: under the widget where egui puts it (and
+shifted), above it, beside it, beside its bubble on the open side, above
+and under the bubble. `reply_threads::ChainTip` is now `Tip` with a
+`TipPlace` (`Chain` or `Beside`); stub and chip tooltips are deferred to
+`finish` like the chain icon's, the grid's are placed at once (the grid is
+drawn after every row) and also keep off the grid. Tooltip text now wraps
+at egui's tooltip width (a reaction with many names), measured the same
+way it is laid out. Copy unchanged. Tests first
+(`src/demo/tooltips_off_bubbles_tests.rs`). Not verified: macOS by eye;
+linked timeline reaction chips (same code path); first-use hints were
+not audited or touched.
+
 ## 2026-12-14: A reply's thread line stays inside the transcript (PR #747)
 
 Selkeä, branch `claude/chain-line-into-header`. With a reply at the very

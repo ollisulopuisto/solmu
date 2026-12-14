@@ -35,28 +35,43 @@ struct Frame {
     stubs: Vec<DeferredStub>,
     /// Replies whose quoted original is not among the loaded messages.
     originals: HashMap<Key, Original>,
-    /// A chain icon's tooltip, placed by `finish` once every row is laid
-    /// out.
-    chain_tip: Option<ChainTip>,
+    /// A tooltip in the transcript (a chain icon's, a source stub's, a
+    /// reaction chip's), placed by `finish` once every row is laid out.
+    tip: Option<Tip>,
     /// The transcript the rows are drawn in (their clip rect). `finish`
     /// runs in the pane around it, header included, so it keeps its lines
     /// inside this.
     viewport: Option<egui::Rect>,
 }
 
-/// A chain icon's tooltip waiting for its place.
+/// A transcript tooltip waiting for its place.
 #[derive(Clone, Debug)]
-pub struct ChainTip {
+pub struct Tip {
     pub widget: egui::Id,
     pub layer: egui::LayerId,
-    pub chain: egui::Rect,
-    pub body: egui::Rect,
-    pub own: bool,
+    /// The widget the tooltip belongs to.
+    pub anchor: egui::Rect,
+    pub place: TipPlace,
     pub viewport: egui::Rect,
     pub label: String,
     pub hint: Option<String>,
     pub dim: egui::Color32,
 }
+/// How a tooltip is placed off the bubbles.
+#[derive(Clone, Copy, Debug)]
+pub enum TipPlace {
+    /// A reply's chain icon, over the reply's `body`
+    /// ([`super::reply_tail::tooltip_rect`]).
+    Chain { body: egui::Rect, own: bool },
+    /// Any other widget, kept off `keep_off` (the widget or its panel) and
+    /// beside `body`, its bubble and whether it is the user's own
+    /// ([`super::reply_tail::tooltip_beside`]).
+    Beside {
+        keep_off: egui::Rect,
+        body: Option<(egui::Rect, bool)>,
+    },
+}
+
 /// Where a reply's original stands when it has no loaded parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Original {
@@ -95,7 +110,7 @@ impl Default for Frame {
             included: HashSet::new(),
             stubs: Vec::new(),
             originals: HashMap::new(),
-            chain_tip: None,
+            tip: None,
             viewport: None,
         }
     }
@@ -839,12 +854,12 @@ pub fn row(
         }
     }
 }
-/// Keeps a chain icon's tooltip for `finish` to place once every row is
-/// laid out. Hands it back when no conversation frame will run `finish`.
-pub fn defer_chain_tip(ctx: &egui::Context, tip: ChainTip) -> Option<ChainTip> {
+/// Keeps a transcript tooltip for `finish` to place once every row is laid
+/// out. Hands it back when no conversation frame will run `finish`.
+pub fn defer_tip(ctx: &egui::Context, tip: Tip) -> Option<Tip> {
     match frame(ctx) {
         Some(shared) if !active(ctx) => {
-            shared.lock().unwrap_or_else(|e| e.into_inner()).chain_tip = Some(tip);
+            shared.lock().unwrap_or_else(|e| e.into_inner()).tip = Some(tip);
             None
         }
         _ => Some(tip),
@@ -947,12 +962,12 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
     };
     let tip = {
         let mut f = shared.lock().unwrap_or_else(|e| e.into_inner());
-        f.chain_tip
+        f.tip
             .take()
             .map(|tip| (tip, f.rects.values().copied().collect::<Vec<_>>()))
     };
     if let Some((tip, rects)) = tip {
-        super::conversation::show_chain_tooltip(ui, tip, rects);
+        super::conversation::show_tooltip(ui, tip, rects);
     }
     let f = shared.lock().unwrap_or_else(|e| e.into_inner());
     // The lines stay in the transcript: `ui` is the whole pane, and a line
