@@ -38,6 +38,10 @@ struct Frame {
     /// A tooltip in the transcript (a chain icon's, a source stub's, a
     /// reaction chip's), placed by `finish` once every row is laid out.
     tip: Option<Tip>,
+    /// The transcript the rows are drawn in (their clip rect). `finish`
+    /// runs in the pane around it, header included, so it keeps its lines
+    /// inside this.
+    viewport: Option<egui::Rect>,
 }
 
 /// A transcript tooltip waiting for its place.
@@ -107,6 +111,7 @@ impl Default for Frame {
             stubs: Vec::new(),
             originals: HashMap::new(),
             tip: None,
+            viewport: None,
         }
     }
 }
@@ -794,6 +799,10 @@ pub fn row(
         })
         .unwrap_or(response.rect);
     f.rects.insert(key.clone(), body);
+    f.viewport = Some(
+        f.viewport
+            .map_or(ui.clip_rect(), |seen| seen.union(ui.clip_rect())),
+    );
     if m.from_me {
         f.own.insert(key.clone());
     }
@@ -961,6 +970,13 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         super::conversation::show_tooltip(ui, tip, rects);
     }
     let f = shared.lock().unwrap_or_else(|e| e.into_inner());
+    // The lines stay in the transcript: `ui` is the whole pane, and a line
+    // to a parent scrolled up under the header would otherwise be drawn
+    // over the header.
+    let clip = f
+        .viewport
+        .map_or(ui.clip_rect(), |rows| rows.intersect(ui.clip_rect()));
+    let painter = ui.painter().with_clip_rect(clip);
     // A reply's hover draws its own line up to its parent. A source's hover
     // (on its stub, or on a message that only has replies) draws a line to
     // every loaded reply. Over a body, both.
@@ -993,7 +1009,7 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         let (Some(a), Some(b)) = (f.rects.get(parent), f.rects.get(child)) else {
             continue;
         };
-        if !a.intersects(ui.clip_rect()) || !b.intersects(ui.clip_rect()) {
+        if !a.intersects(clip) || !b.intersects(clip) {
             continue;
         }
         let rect = box2;
@@ -1027,20 +1043,13 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
                 },
                 end,
                 &obstacles,
-                rect(&ui.clip_rect()),
+                rect(&clip),
             )
         });
         let mut start = rect(a);
         start.r += super::reply_tail::PARENT_ICON_REACH;
         let Some(points) = gutter.flatten().or_else(|| {
-            crate::reply_router::route_to_tip(
-                start,
-                false,
-                rect(b),
-                end,
-                &obstacles,
-                rect(&ui.clip_rect()),
-            )
+            crate::reply_router::route_to_tip(start, false, rect(b), end, &obstacles, rect(&clip))
         }) else {
             continue;
         };
@@ -1066,23 +1075,21 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
                 .min(b.distance(corner) / 2.0);
             let before = corner + (a - corner).normalized() * radius;
             let after = corner + (b - corner).normalized() * radius;
-            ui.painter().line_segment([previous, before], stroke);
-            ui.painter()
-                .add(egui::epaint::CubicBezierShape::from_points_stroke(
-                    [
-                        before,
-                        before + (corner - before) * 0.66,
-                        after + (corner - after) * 0.66,
-                        after,
-                    ],
-                    false,
-                    egui::Color32::TRANSPARENT,
-                    stroke,
-                ));
+            painter.line_segment([previous, before], stroke);
+            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                [
+                    before,
+                    before + (corner - before) * 0.66,
+                    after + (corner - after) * 0.66,
+                    after,
+                ],
+                false,
+                egui::Color32::TRANSPARENT,
+                stroke,
+            ));
             previous = after;
         }
-        ui.painter()
-            .line_segment([previous, *points.last().unwrap()], stroke);
+        painter.line_segment([previous, *points.last().unwrap()], stroke);
         // The parent end carries the same chain icon as the reply end.
         let ink = ui
             .ctx()
@@ -1092,7 +1099,7 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
                 )
             })
             .unwrap_or(color);
-        super::reply_tail::paint_parent_icon(ui.painter(), *a, ink, color);
+        super::reply_tail::paint_parent_icon(&painter, *a, ink, color);
         // The reply end: the chain icon and the solid piece down to the
         // bubble. Over the icon itself the bubble has painted them already.
         if !(f.hover.as_ref() == Some(child) && !f.hover_source && !f.hover_body) {
@@ -1102,9 +1109,9 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
                 )
             });
             for line in lines.into_iter().flatten() {
-                ui.painter().line_segment(line, stroke);
+                painter.line_segment(line, stroke);
             }
-            super::reply_tail::paint_chain_in(ui.painter(), *chain, ink);
+            super::reply_tail::paint_chain_in(&painter, *chain, ink);
         }
     }
     // A reply hovered while its parent is not loaded or not in view: the
@@ -1113,32 +1120,29 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         && (f.parents.contains_key(hover) || f.originals.contains_key(hover))
         && !drawn.1.contains(&hover)
         && let Some(chain) = f.chains.get(hover)
+        && chain.top() - clip.top() > 12.0
+        && chain.bottom() < clip.bottom()
     {
-        let clip = ui.clip_rect();
-        if chain.top() - clip.top() > 12.0 && chain.bottom() < clip.bottom() {
-            let color = ui
-                .ctx()
-                .data(|data| {
-                    data.get_temp::<egui::Color32>(
-                        super::conversation::bubble_id(&hover.chat, &hover.id)
-                            .with("connector-color"),
-                    )
-                })
-                .unwrap_or(color);
-            // Up the free gutter, never across another bubble.
-            let obstacles: Vec<_> = f
-                .rects
-                .iter()
-                .filter(|(key, _)| *key != hover)
-                .map(|(_, r)| box2(r))
-                .collect();
-            if let Some(path) =
-                crate::reply_router::route_to_edge(box2(chain), &obstacles, box2(&clip))
-            {
-                let path: Vec<_> = path.iter().map(|p| egui::pos2(p.x, p.y)).collect();
-                fade_path(ui.painter(), &path, color);
-                drawn.1.push(hover);
-            }
+        let color = ui
+            .ctx()
+            .data(|data| {
+                data.get_temp::<egui::Color32>(
+                    super::conversation::bubble_id(&hover.chat, &hover.id).with("connector-color"),
+                )
+            })
+            .unwrap_or(color);
+        // Up the free gutter, never across another bubble.
+        let obstacles: Vec<_> = f
+            .rects
+            .iter()
+            .filter(|(key, _)| *key != hover)
+            .map(|(_, r)| box2(r))
+            .collect();
+        if let Some(path) = crate::reply_router::route_to_edge(box2(chain), &obstacles, box2(&clip))
+        {
+            let path: Vec<_> = path.iter().map(|p| egui::pos2(p.x, p.y)).collect();
+            fade_path(&painter, &path, color);
+            drawn.1.push(hover);
         }
     }
     // The resting stubs: every one except the ends of a line just drawn.
@@ -1151,7 +1155,7 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         if hidden {
             continue;
         }
-        let painter = ui.painter().with_clip_rect(stub.clip);
+        let painter = painter.with_clip_rect(stub.clip);
         if stub.reply {
             super::reply_tail::paint_resting_stub(&painter, stub.body, stub.own, stub.ink);
         } else {
