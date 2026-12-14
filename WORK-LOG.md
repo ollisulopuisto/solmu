@@ -1,3 +1,27 @@
+## 2026-12-14: A reply's thread line stays inside the transcript (PR #747)
+
+Selkeä, branch `claude/chain-line-into-header`. With a reply at the very
+top of the open conversation, hovering its chain icon (or its bubble) drew
+the line towards its original up out of the transcript and into the chat
+header, between the info button and the "…" button. Cause:
+`reply_threads::finish` runs in the conversation pane's `ui`, header
+included, not in the scroll area's; it took `ui.clip_rect()` as the edge of
+the view and painted with `ui.painter()`. A parent scrolled up under the
+header still "intersected" that clip, and the fade-up line to an original
+out of view ran to the pane's top. Now each `reply_threads::row` records
+its clip rect (the transcript) in the frame, and `finish` routes, tests
+and paints every line, the parent-end chain icon and the reply-end pieces
+inside it (`viewport`). Resting stubs were already clipped per row.
+Tests first (`src/demo/chain_line_clip_tests.rs`, own and incoming reply
+scrolled to the top of a 1180x480 window, hover on the chain icon and on
+the bubble; no 1.8 pt line piece or chain link may show above the
+transcript). `an_unloaded_original_fades_the_line_out_at_the_viewport_edge`
+measured the edge as the topmost clip of any shape (the window top), which
+encoded the bug; it now expects the transcript's top. A few `demo::tests`
+helpers are `pub(super)` for the new module. Not verified: macOS by eye;
+the linked (merged) timeline, which calls the same `finish`, is covered
+only by the shared code path.
+
 ## 2026-12-13: Incognito chip on the chat header's status line (Selkeä S-21, PR #736)
 
 Branch `claude/selkea-incognito-chip`. First version put a chip for the

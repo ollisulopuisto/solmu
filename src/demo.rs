@@ -26252,13 +26252,11 @@ mod tests {
             };
             shapes = frame_labels(&mut t.app, &t.ctx, events).0;
         }
-        // (y, alpha, top of the clip) of the ends of the line's pieces at or
-        // above the chain icon: the line climbs the free gutter, which is
-        // straight up only when nothing is in the way.
-        let clip_top = shapes
-            .iter()
-            .map(|clipped| clipped.clip_rect.top())
-            .fold(f32::INFINITY, f32::min);
+        // (y, alpha, top of the transcript) of the ends of the line's pieces
+        // at or above the chain icon: the line climbs the free gutter, which
+        // is straight up only when nothing is in the way. The edge is the
+        // transcript's, not the pane's: the header above it stays clear.
+        let clip_top = messages_viewport(&t.app).top();
         let mut ends = Vec::new();
         for (points, alpha) in connector_pieces(&shapes) {
             if rest.iter().any(|old| old.0 == points)
@@ -26277,7 +26275,7 @@ mod tests {
         let top = ends.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
         let bottom = ends.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
         assert!(
-            top.0 <= top.2 + 1.5,
+            (top.0 - top.2).abs() <= 1.5,
             "the line runs up to the viewport edge: ends at {} of {}",
             top.0,
             top.2
