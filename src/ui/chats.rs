@@ -22,13 +22,30 @@ fn chat_row_text_top(rect: Rect) -> f32 {
     rect.center().y - 20.0
 }
 
+/// How narrow and how wide a drag can make the chat list.
+pub(super) const LIST_MIN_WIDTH: f32 = 260.0;
+pub(super) const LIST_MAX_WIDTH: f32 = 520.0;
+
+/// The chat list's width beside the rail, with `room` for the list and
+/// the open chat together: the width the user dragged it to, narrowed as
+/// far as its minimum so the chat keeps `super::CHAT_MIN_WIDTH`. The saved
+/// width is the user's, so it comes back when the window widens again.
+pub(super) fn list_width(app: &App, room: f32) -> f32 {
+    let wanted = app
+        .settings
+        .sidebar_width
+        .clamp(LIST_MIN_WIDTH, LIST_MAX_WIDTH);
+    wanted.min((room - super::CHAT_MIN_WIDTH).max(LIST_MIN_WIDTH))
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     search_keyboard(app, ui);
     let palette = app.palette;
+    let shown = list_width(app, ui.available_width());
     let panel = egui::Panel::left("chats")
         // The explicit strip below owns resizing. Keep content minimums
         // from widening the panel during a leftward pointer drag.
-        .exact_size(app.settings.sidebar_width.clamp(260.0, 520.0))
+        .exact_size(shown)
         .show_separator_line(false)
         .frame(
             Frame::new()
@@ -46,8 +63,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             response.response.rect.right(),
         )
     });
+    // Only a width the panel did not take as asked is saved; a list the
+    // window narrowed keeps the user's width for when it widens.
     let width = response.response.rect.width();
-    if (width - app.settings.sidebar_width).abs() > 1.0 {
+    if (width - shown).abs() > 1.0 {
         app.settings.sidebar_width = width;
         app.actions.push(Action::SettingsChanged);
     }
@@ -95,7 +114,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let existing = ui.ctx().data(|data| data.get_temp::<(f32, f32)>(grab_id));
         let grab = existing.unwrap_or((pos.x, rect.width()));
         ui.ctx().data_mut(|data| data.insert_temp(grab_id, grab));
-        let dragged = (grab.1 + pos.x - grab.0).clamp(260.0, 520.0);
+        let dragged = (grab.1 + pos.x - grab.0).clamp(LIST_MIN_WIDTH, LIST_MAX_WIDTH);
         if (dragged - app.settings.sidebar_width).abs() > 1.0 {
             app.settings.sidebar_width = dragged;
             app.actions.push(Action::SettingsChanged);
