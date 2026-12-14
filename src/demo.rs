@@ -133,6 +133,8 @@ pub fn rail_content_height() -> f32 {
 }
 
 #[cfg(test)]
+mod chain_line_clip_tests;
+#[cfg(test)]
 mod chat_names_tests;
 #[cfg(test)]
 mod failed_send_tests;
@@ -25490,7 +25492,7 @@ mod tests {
     /// frame to settle (the first message moves 135, 95, 49, then 92 px), and
     /// positions read after three frames no longer match where the stubs are
     /// painted. Fixed at midday every run lays out the same rows.
-    fn connector_clock() -> crate::util::fixed_clock::Guard {
+    pub(super) fn connector_clock() -> crate::util::fixed_clock::Guard {
         crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
             now: 1_796_565_600,
             zone: jiff::tz::TimeZone::UTC,
@@ -25935,7 +25937,7 @@ mod tests {
     }
 
     /// [`frame_labels`] in a window of `size`.
-    fn frame_labels_sized(
+    pub(super) fn frame_labels_sized(
         app: &mut App,
         ctx: &egui::Context,
         size: egui::Vec2,
@@ -26360,7 +26362,12 @@ mod tests {
         out
     }
 
-    fn rect_of(ctx: &egui::Context, chat: &str, id: &str, key: &str) -> Option<egui::Rect> {
+    pub(super) fn rect_of(
+        ctx: &egui::Context,
+        chat: &str,
+        id: &str,
+        key: &str,
+    ) -> Option<egui::Rect> {
         ctx.data(|d| {
             d.get_temp::<egui::Rect>(crate::ui::conversation::bubble_id(chat, id).with(key))
         })
@@ -27241,7 +27248,7 @@ mod tests {
     }
 
     /// The demo's reply sample in a window of `size`, settled.
-    fn quotes_app(dark: bool, size: egui::Vec2) -> (App, egui::Context) {
+    pub(super) fn quotes_app(dark: bool, size: egui::Vec2) -> (App, egui::Context) {
         let mut app = app();
         apply_flags(&mut app, Some("quotes"));
         app.settings.theme = if dark {
@@ -27258,14 +27265,14 @@ mod tests {
         (app, ctx)
     }
 
-    fn messages_viewport(app: &App) -> egui::Rect {
+    pub(super) fn messages_viewport(app: &App) -> egui::Rect {
         app.scroll_route
             .placed(crate::app::ScrollPane::Messages)
             .expect("the messages pane is drawn")
     }
 
     /// The replies whose original is loaded, own or incoming, in order.
-    fn loaded_replies(app: &App, own: bool) -> Vec<String> {
+    pub(super) fn loaded_replies(app: &App, own: bool) -> Vec<String> {
         let chat = app.open_chat.clone().unwrap();
         let loaded: std::collections::HashSet<&str> = app.conversations[&chat]
             .messages
