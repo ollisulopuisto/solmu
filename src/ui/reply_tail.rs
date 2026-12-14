@@ -109,6 +109,102 @@ fn paint_chain(painter: &Painter, centre: egui::Pos2, ink: Color32) {
     }
 }
 
+/// Room between the chain icon and its tooltip, and between the tooltip and
+/// any bubble or the conversation's edge.
+const TOOLTIP_GAP: f32 = 4.0;
+
+/// Where the chain icon's tooltip of `size` goes: next to the icon on the
+/// side away from the reply's text, inside `viewport` and clear of every
+/// bubble in `bubbles` (the reply's own included) and of the icon itself.
+/// egui would put it below and right of the pointer, over the reply.
+///
+/// Tried in order: in the slot above the reply, reaching over it (left of
+/// an own reply's icon, right of an incoming one's), then the other way,
+/// then above the icon; for a reply at the top of the conversation, where
+/// that slot is out of view, beside the reply on its open side (left of an
+/// own bubble, right of an incoming one), then under it. Each is pushed
+/// back inside the viewport. When none is clear, the one that covers the
+/// least bubble wins.
+pub fn tooltip_rect(
+    chain: Rect,
+    body: Rect,
+    own: bool,
+    size: egui::Vec2,
+    viewport: Rect,
+    bubbles: &[Rect],
+) -> Rect {
+    let gap = TOOLTIP_GAP;
+    // Horizontal spans: ending at the icon's inner side, starting at its
+    // outer side, and lined up with the icon over or under it.
+    let left_of = chain.left() - gap - size.x;
+    let right_of = chain.right() + gap;
+    let (first, second) = if own {
+        (left_of, right_of)
+    } else {
+        (right_of, left_of)
+    };
+    let (over_inner, over_outer) = if own {
+        (chain.right() - size.x, chain.left())
+    } else {
+        (chain.left(), chain.right() - size.x)
+    };
+    // Beside the reply, in the open space next to it.
+    let open_side = if own {
+        body.left() - gap - size.x
+    } else {
+        body.right() + gap
+    };
+    // Vertical spans beside the icon: level with its bottom (the reply's top
+    // edge lies just below), then with its middle; above it: over its top.
+    let beside = [chain.bottom() - size.y, chain.center().y - size.y / 2.0];
+    let above = chain.top() - gap - size.y;
+    let mut candidates = Vec::new();
+    for x in [first, second] {
+        for y in beside {
+            candidates.push(pos2(x, y));
+        }
+    }
+    for x in [over_inner, over_outer] {
+        candidates.push(pos2(x, above));
+    }
+    for y in [body.top(), chain.top()] {
+        candidates.push(pos2(open_side, y));
+    }
+    for x in [over_inner, over_outer] {
+        candidates.push(pos2(x, body.bottom() + gap));
+    }
+    let inside = viewport.shrink(gap);
+    let fit = |at: egui::Pos2| {
+        let max = (inside.max - size).max(inside.min);
+        Rect::from_min_size(at.clamp(inside.min, max), size)
+    };
+    // How much bubble (and icon) a place covers, with the gap around it.
+    let clear = |rect: &Rect| -> f32 {
+        let room = rect.expand(gap);
+        let icon = rect.shrink(0.5);
+        bubbles
+            .iter()
+            .filter(|bubble| room.intersects(**bubble))
+            .map(|bubble| room.intersect(*bubble).area().max(1.0))
+            .chain(
+                icon.intersects(chain)
+                    .then(|| icon.intersect(chain).area().max(1.0)),
+            )
+            .sum()
+    };
+    let candidates: Vec<Rect> = candidates.into_iter().map(fit).collect();
+    candidates
+        .iter()
+        .find(|rect| clear(rect) == 0.0)
+        .or_else(|| {
+            candidates
+                .iter()
+                .min_by(|a, b| clear(a).total_cmp(&clear(b)))
+        })
+        .copied()
+        .unwrap_or_else(|| fit(pos2(over_inner, above)))
+}
+
 /// Stable exact-source identity keeps keyboard focus and click dispatch on
 /// the reply even when another reply is inserted before it.
 pub fn interact(ui: &mut egui::Ui, rect: Rect, id: egui::Id) -> egui::Response {

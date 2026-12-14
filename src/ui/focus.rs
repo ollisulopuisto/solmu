@@ -24,6 +24,9 @@ pub enum Stop {
     Transcript(u64, u8),
     /// Per-message local display restoration.
     Unhide(u64),
+    /// The Incognito chip on the chat header's status line, while the
+    /// account sends neither read receipts nor typing.
+    Incognito,
     /// The chat header's Search, then the search pane's controls in reading
     /// order. The arrows walk its results from the field.
     ChatSearch,

@@ -679,6 +679,18 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                 ui.add_space(room.left);
                 let picture = app.avatar(&chat.id);
                 let (subtitle, color) = subtitle(app, chat);
+                // The Incognito chip follows the status on the second line.
+                let chip_label = incognito(app, &chat.id).then(|| {
+                    ui.painter().layout_no_wrap(
+                        crate::i18n::gettext(app.locale, "Incognito").into_owned(),
+                        theme::medium(if palette.vibrant() { 11.0 } else { 11.5 }),
+                        Color32::PLACEHOLDER,
+                    )
+                });
+                let mut chip_rect = Rect::NOTHING;
+                // Whether the chip took the whole status line.
+                let mut status_hidden = false;
+                let two_lines = !subtitle.is_empty() || chip_label.is_some();
                 // Info, More and Search, and Back in a narrow window, each on
                 // its own glass with room around it on a vibrant window.
                 let buttons = if narrow { 4.0 } else { 3.0 }
@@ -730,18 +742,16 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                 ui.vertical(|ui| {
                                     let width = ui.available_width().max(30.0);
                                     ui.set_max_width(width);
-                                    // On glass the lines centre on the avatar: the
-                                    // column starts at the row's top otherwise.
-                                    if palette.vibrant() {
-                                        let column = if subtitle.is_empty() {
-                                            40.0
-                                        } else {
-                                            NAME_GLASS_LINES
-                                        };
-                                        let top = avatar.center().y - column / 2.0;
-                                        ui.add_space((top - ui.cursor().top()).max(0.0));
-                                    }
-                                    if subtitle.is_empty() {
+                                    // The lines centre on the avatar, not on the
+                                    // row's top: on glass they sit a little closer.
+                                    let column = if two_lines && palette.vibrant() {
+                                        NAME_GLASS_LINES
+                                    } else {
+                                        40.0
+                                    };
+                                    let top = avatar.center().y - column / 2.0;
+                                    ui.add_space((top - ui.cursor().top()).max(0.0));
+                                    if !two_lines {
                                         // Center the name on the avatar.
                                         ui.allocate_ui_with_layout(
                                             vec2(width, 40.0),
@@ -789,21 +799,23 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                                 ui.with_layout(
                                                     Layout::bottom_up(Align::Min),
                                                     |ui| {
-                                                        text = text.union(
-                                                            widgets::rich_text(
-                                                                ui,
-                                                                &subtitle,
-                                                                theme::regular(
-                                                                    if palette.vibrant() {
-                                                                        11.5
-                                                                    } else {
-                                                                        12.5
-                                                                    },
-                                                                ),
-                                                                color,
-                                                            )
-                                                            .rect,
+                                                        // One line: the status is cut
+                                                        // short before the chip, never
+                                                        // wrapped or pushed under it.
+                                                        let line = status_line(
+                                                            ui,
+                                                            &subtitle,
+                                                            theme::regular(if palette.vibrant() {
+                                                                11.5
+                                                            } else {
+                                                                12.5
+                                                            }),
+                                                            color,
+                                                            chip_label.as_ref(),
                                                         );
+                                                        text = text.union(line.status);
+                                                        chip_rect = line.chip;
+                                                        status_hidden = line.hidden;
                                                     },
                                                 );
                                             },
@@ -818,7 +830,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     // A lone name gets Apple's roomier padding.
                     let padding = vec2(
                         NAME_GLASS_PADDING.x,
-                        if subtitle.is_empty() {
+                        if !two_lines {
                             NAME_GLASS_SINGLE
                         } else {
                             NAME_GLASS_PADDING.y
@@ -836,12 +848,29 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                 let block = ui
                     .interact(block.rect, ui.id().with("chat-header-info"), Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
+                // A status the chip left no room for is still read out and
+                // shown on hover.
+                let block = if status_hidden {
+                    let name = format!("{title}, {subtitle}");
+                    block.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name)
+                    });
+                    block.on_hover_text(&subtitle)
+                } else {
+                    block
+                };
                 if block.clicked() {
                     app.actions.push(Action::OpenInfo(chat.id.clone()));
                 }
+                // Registered after the info block, so it takes its own clicks.
+                if let Some(label) = chip_label
+                    && chip_rect.is_positive()
+                {
+                    incognito_chip(app, ui, &palette, chip_rect, label, &chat.id);
+                }
                 // The favourite star sits beside the name.
                 if !chat.is_channel() {
-                    let y = if subtitle.is_empty() {
+                    let y = if !two_lines {
                         text.center().y
                     } else {
                         text.top() + 10.0
@@ -948,6 +977,162 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
         })
         .response
         .rect
+}
+
+/// Room on each side of the Incognito chip's label.
+const CHIP_PAD: f32 = 8.0;
+/// Between the status and the Incognito chip.
+const CHIP_GAP: f32 = 6.0;
+/// How much of the warning colour tints the Incognito chip.
+const CHIP_TINT: f32 = 0.16;
+
+/// The account that sends read receipts and typing for `chat`: the one
+/// whose chats hold it, else the active one.
+fn sending_account(app: &App, chat: &str) -> usize {
+    app.accounts
+        .iter()
+        .position(|account| account.chats.iter().any(|known| known.id == chat))
+        .unwrap_or(app.active)
+}
+
+/// Whether the account that sends for `chat` sends neither read receipts
+/// nor typing. The account's own settings decide; the window-wide copies
+/// only seed new accounts.
+pub(crate) fn incognito(app: &App, chat: &str) -> bool {
+    let settings = &app.accounts[sending_account(app, chat)].settings;
+    !settings.send_read_receipts && !settings.send_typing
+}
+
+/// Where [`status_line`] put the status and the Incognito chip.
+pub(crate) struct StatusLine {
+    /// The status as drawn, or [`Rect::NOTHING`] when it was left out.
+    pub(crate) status: Rect,
+    /// Room for the chip, or [`Rect::NOTHING`] without one.
+    pub(crate) chip: Rect,
+    /// The chip left no room for even the status's first word.
+    pub(crate) hidden: bool,
+}
+
+/// A header's status line, with room for the Incognito `chip` after it.
+/// The status is cut short before the chip; when not even its first word
+/// and an ellipsis fit, it is left out and the chip starts the line, with
+/// no gap. The caller keeps the status in the header's accessible text.
+pub(crate) fn status_line(
+    ui: &mut egui::Ui,
+    status: &str,
+    font: egui::FontId,
+    color: Color32,
+    chip: Option<&std::sync::Arc<egui::Galley>>,
+) -> StatusLine {
+    let measure = |text: &str| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), color)
+            .size()
+    };
+    let chip_width = chip.map_or(0.0, |chip| chip.size().x + 2.0 * CHIP_PAD);
+    let room = if chip.is_some() {
+        ui.available_width() - chip_width - CHIP_GAP
+    } else {
+        ui.available_width()
+    };
+    let first_word = status.split_whitespace().next().unwrap_or_default();
+    let shortest = if first_word.len() < status.trim().len() {
+        format!("{first_word}…")
+    } else {
+        first_word.to_owned()
+    };
+    let hidden = chip.is_some() && (first_word.is_empty() || measure(&shortest).x > room);
+    let line_height = measure(if status.is_empty() { "…" } else { status }).y;
+    let mut line = StatusLine {
+        status: Rect::NOTHING,
+        chip: Rect::NOTHING,
+        hidden: hidden && !status.is_empty(),
+    };
+    // Exactly one text line tall, so the status sits where a lone label
+    // would, with or without the chip: a plain row would be the taller
+    // interact height, with the line centred in it.
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), line_height),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = CHIP_GAP;
+            if !hidden {
+                line.status = ui
+                    .scope(|ui| {
+                        ui.set_max_width(room.max(1.0));
+                        widgets::rich_text(ui, status, font.clone(), color)
+                    })
+                    .inner
+                    .rect;
+            }
+            if chip.is_some() {
+                line.chip = ui
+                    .allocate_exact_size(vec2(chip_width, line_height), Sense::hover())
+                    .0;
+            }
+        },
+    );
+    line
+}
+
+/// The Incognito chip on the header's status line: the mode's name in the
+/// warning colour on its own opaque tint. A click or Enter turns read
+/// receipts and typing back on for the account.
+pub(crate) fn incognito_chip(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    rect: Rect,
+    label: std::sync::Arc<egui::Galley>,
+    chat: &str,
+) {
+    let response = ui
+        .interact(rect, ui.id().with("chat-header-incognito"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let name = crate::i18n::gettext(
+        app.locale,
+        "Incognito: others don't see when you read their messages or when you're typing. Turn both back on.",
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+    let response = response.tab_stop(Stop::Incognito).on_hover_text(crate::i18n::gettext(
+        app.locale,
+        "Others don't see when you read their messages or when you're typing. Click to turn both back on.",
+    ));
+    theme::reveal_focus(&response);
+    // Opaque, so the label's contrast is the same over a plain header and
+    // over a vibrant window's glass.
+    let fill = palette
+        .panel
+        .blend(palette.warning.gamma_multiply(CHIP_TINT));
+    let text = theme::readable_on(fill, palette.warning, palette.text, 4.5);
+    let radius = rect.height() / 2.0;
+    if ui.is_rect_visible(rect) {
+        ui.painter().rect_filled(rect, radius, fill);
+        if response.hovered() {
+            ui.painter().rect_stroke(
+                rect,
+                radius,
+                egui::Stroke::new(1.0, text),
+                egui::StrokeKind::Inside,
+            );
+        }
+        ui.painter()
+            .galley(rect.center() - label.size() / 2.0, label, text);
+    }
+    theme::focus_outline(ui, response.id, rect, radius);
+    if response.clicked() {
+        // Enter removed the focused chip: typing shows again, so the
+        // keyboard goes to the composer.
+        if response.has_focus() {
+            app.focus_composer = true;
+        }
+        let index = sending_account(app, chat);
+        let account = &mut app.accounts[index];
+        account.settings.send_read_receipts = true;
+        account.settings.send_typing = true;
+        account.mark_settings_dirty();
+        app.actions.push(Action::SettingsChanged);
+    }
 }
 
 /// The width `view_group` takes in a row whose items sit 2 points apart:
@@ -9593,37 +9778,61 @@ fn quote_chip(
         data.insert_temp(bubble_id(&view.chat.id, &message.id).with("quote"), rect);
     });
     let original = quoted.and_then(|_| super::reply_threads::original(ui.ctx(), message));
-    let hint = if let Some(original) = original {
+    // The tooltip's name, and for a loaded original the hint under it. The
+    // reply line already shows who is quoted, so the name does not repeat it.
+    let (label, hint) = if let Some(original) = original {
         use super::reply_threads::Original;
-        crate::i18n::gettext(
+        let label = crate::i18n::gettext(
             view.locale,
             match original {
                 Original::Unloaded | Original::Loading => "Load original message",
                 Original::Unavailable => "Original message not available",
             },
-        )
-        .into_owned()
-    } else if let Some(quoted) = quoted {
-        let sender = quoted_sender_name(view, quoted, &crate::i18n::gettext(view.locale, "You"));
-        crate::i18n::gettext(
-            view.locale,
-            if cfg!(target_os = "macos") {
-                "Open thread replying to {sender} (Cmd-click to jump to the original message)"
-            } else {
-                "Open thread replying to {sender} (Ctrl-click to jump to the original message)"
-            },
-        )
-        .replace("{sender}", &sender)
+        );
+        (label.into_owned(), None)
     } else {
-        crate::i18n::gettext(view.locale, "Open thread").into_owned()
+        let label = crate::i18n::gettext(view.locale, "Open thread").into_owned();
+        let hint = quoted.map(|_| {
+            super::keys::label(&crate::i18n::gettext(
+                view.locale,
+                "Ctrl+click jumps to the original message",
+            ))
+        });
+        (label, hint)
+    };
+    // The accessible name keeps who is quoted and the jump, which the
+    // visible tooltip leaves to the reply line and its hint.
+    let spoken = match quoted {
+        Some(quoted) if original.is_none() => {
+            let sender =
+                quoted_sender_name(view, quoted, &crate::i18n::gettext(view.locale, "You"));
+            crate::i18n::gettext(
+                view.locale,
+                if cfg!(target_os = "macos") {
+                    "Open thread replying to {sender} (Cmd-click to jump to the original message)"
+                } else {
+                    "Open thread replying to {sender} (Ctrl-click to jump to the original message)"
+                },
+            )
+            .replace("{sender}", &sender)
+        }
+        _ => label.clone(),
     };
     let response = super::reply_tail::interact(
         ui,
         rect,
         bubble_id(&message.chat, &message.id).with("chain-open-thread"),
     )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .on_hover_text(hint.as_str());
+    .on_hover_cursor(egui::CursorIcon::PointingHand);
+    chain_tooltip(
+        ui,
+        &response,
+        body,
+        message.from_me,
+        &label,
+        hint.as_deref(),
+        palette.secondary,
+    );
     let paint_pass = ui.ctx().cumulative_pass_nr();
     let focused = response.has_focus();
     #[cfg(feature = "demo")]
@@ -9669,7 +9878,7 @@ fn quote_chip(
     theme::reveal_focus(&response);
     theme::focus_outline(ui, response.id, rect, 6.0);
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), hint.as_str())
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), spoken.as_str())
     });
     let modified_keyboard_jump = response.has_focus()
         && ui.input_mut(|i| {
@@ -9723,6 +9932,94 @@ fn quote_chip(
             }
         }
     }
+}
+
+/// The chain icon's tooltip: its name, and a dimmer hint line under it.
+/// It shows when egui would show a hover tooltip, after the same delay. It
+/// is placed once every row is laid out (`reply_threads::finish`), so the
+/// rows below the reply count too; outside a conversation that runs it, it
+/// is placed right away.
+fn chain_tooltip(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    body: Rect,
+    own: bool,
+    label: &str,
+    hint: Option<&str>,
+    dim: Color32,
+) {
+    if !(response.enabled() && egui::Tooltip::should_show_tooltip(response, false)) {
+        return;
+    }
+    let tip = super::reply_threads::ChainTip {
+        widget: response.id,
+        layer: response.layer_id,
+        chain: response.rect,
+        body,
+        own,
+        viewport: ui.clip_rect(),
+        label: label.to_owned(),
+        hint: hint.map(str::to_owned),
+        dim,
+    };
+    if let Some(tip) = super::reply_threads::defer_chain_tip(ui.ctx(), tip) {
+        show_chain_tooltip(ui, tip, super::reply_threads::bubble_rects(ui.ctx()));
+    }
+}
+
+/// Shows a chain icon's tooltip beside the icon, away from the reply and
+/// clear of `bubbles`, inside the conversation (see
+/// [`super::reply_tail::tooltip_rect`]).
+pub(super) fn show_chain_tooltip(
+    ui: &egui::Ui,
+    tip: super::reply_threads::ChainTip,
+    mut bubbles: Vec<Rect>,
+) {
+    let ctx = ui.ctx();
+    let style = ctx.global_style();
+    // Measured from its lines every time: the size egui gave it last time
+    // belongs to whatever text it had then.
+    let line = |text: &str, style_of: egui::TextStyle| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), style_of.resolve(&style), tip.dim)
+            .size()
+    };
+    let name = line(&tip.label, egui::TextStyle::Body);
+    let lines = tip.hint.as_deref().map_or(name, |hint| {
+        let hint = line(hint, egui::TextStyle::Small);
+        vec2(
+            name.x.max(hint.x),
+            name.y + style.spacing.item_spacing.y + hint.y,
+        )
+    });
+    let size = lines + egui::Frame::popup(&style).total_margin().sum();
+    bubbles.push(tip.body);
+    let at =
+        super::reply_tail::tooltip_rect(tip.chain, tip.body, tip.own, size, tip.viewport, &bubbles);
+    let mut tooltip = egui::Tooltip::always_open(
+        ctx.clone(),
+        tip.layer,
+        tip.widget,
+        egui::PopupAnchor::Position(at.min),
+    );
+    tooltip.popup = tooltip
+        .popup
+        .align(egui::RectAlign::BOTTOM_START)
+        .align_alternatives(&[])
+        .gap(0.0);
+    // Laid out at the measured width, unwrapped: an open tooltip's area
+    // would otherwise keep the width of its previous text and wrap new text
+    // into more lines than it was placed for.
+    tooltip.show(|ui| {
+        ui.set_min_width(lines.x);
+        ui.add(egui::Label::new(tip.label.as_str()).extend());
+        if let Some(hint) = &tip.hint {
+            ui.add(
+                egui::Label::new(egui::RichText::new(hint.as_str()).small().color(tip.dim))
+                    .extend(),
+            );
+        }
+    });
 }
 
 /// Diameter of the tinted disc behind a call entry's glyph.

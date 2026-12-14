@@ -4102,13 +4102,39 @@ struct ChatCursors {
 
 /// Search/quote jumps must not silently fall through the Beeper command match.
 /// Most history pages one search jump walks before it stops and asks for a
-/// second click. A page is a few dozen messages, so a message months back in
+/// second click, which continues from the stop ([`JumpStop`]). A page is a few dozen messages, so a message months back in
 /// a busy chat lies well past the first 50 pages.
 const SEARCH_JUMP_MAX_PAGES: usize = 400;
 /// Pages gathered before one `Messages` event reaches the UI. Each event makes
 /// the UI merge into the whole loaded chat, so a deep jump sends a few large
 /// batches instead of one event per page.
 const SEARCH_JUMP_FLUSH_PAGES: usize = 25;
+
+/// Where a search jump stopped at [`SEARCH_JUMP_MAX_PAGES`]. Opening the
+/// result again reloads the chat's newest page, which resets its
+/// older-history cursor; the next jump puts this cursor back, but only when
+/// the app's oldest loaded message is one of `page`: then the app still
+/// holds every page down to the stop. A trimmed or replaced transcript
+/// starts again from the newest page instead, so no page is skipped.
+struct JumpStop {
+    /// The cursor of the page before the last one walked.
+    cursor: String,
+    /// The ids of the last walked page's messages, as the app keys them.
+    page: HashSet<String>,
+}
+
+impl JumpStop {
+    /// Puts the stopped jump's cursor back for a jump sent while the app's
+    /// oldest loaded message was `oldest`.
+    fn resume(self, cursors: &mut HashMap<ChatId, ChatCursors>, chat: &str, oldest: &str) {
+        if self.page.contains(oldest)
+            && let Some(state) = cursors.get_mut(chat)
+        {
+            state.oldest = Some(self.cursor);
+            state.has_more_older = true;
+        }
+    }
+}
 
 fn flush_jump_pages(emit: &dyn Fn(Event), chat: &str, pending: &mut Vec<Message>, complete: bool) {
     if pending.is_empty() {
@@ -4125,38 +4151,39 @@ fn flush_jump_pages(emit: &dyn Fn(Event), chat: &str, pending: &mut Vec<Message>
 }
 
 /// Walk the actual older-history cursors, retaining good pages on failure.
+/// Returns where the walk stopped when the page limit, not Beeper, ended it.
 fn load_until_message(
     api: &Api,
     cursors: &mut HashMap<ChatId, ChatCursors>,
     chat: &str,
     target: &str,
     emit: &dyn Fn(Event),
-) {
+) -> Option<JumpStop> {
     let mut seen = HashSet::new();
     let mut pending: Vec<Message> = Vec::new();
     let mut complete = false;
     let exhausted = "Search result not reached: Beeper reported no older messages. The result may no longer be available in this chat's returned history.";
     // Only exhausting the loop budget means the local safety cap was reached.
-    // Preserve a more specific terminal cause on every other exit path.
-    let mut stop_error = format!(
-        "Search result not reached: Solmu stopped at its {SEARCH_JUMP_MAX_PAGES}-page safety limit."
-    );
+    // Every other exit path sets its more specific terminal cause here.
+    let mut stop_error: Option<String> = None;
+    // The message ids of the last page walked, for a later resume.
+    let mut last_page = HashSet::new();
     // The jump target may be one part of a split multi-attachment message;
     // history pages carry the bridge id every part shares.
     let target_wire = crate::model::attachment_part(target).0;
     for page_no in 0..SEARCH_JUMP_MAX_PAGES {
         let state = cursors.get(chat);
         if state.is_some_and(|state| !state.has_more_older) {
-            stop_error = exhausted.into();
+            stop_error = Some(exhausted.into());
             break;
         }
         let cursor = state.and_then(|state| state.oldest.clone());
         let Some(cursor) = cursor else {
-            stop_error = "Cannot reach the search result: older-history cursor unavailable. Retry after history recovers.".into();
+            stop_error = Some("Cannot reach the search result: older-history cursor unavailable. Retry after history recovers.".into());
             break;
         };
         if !seen.insert(cursor.clone()) {
-            stop_error = "Search result not reached: an older-history cursor repeated. Retry after history recovers.".into();
+            stop_error = Some("Search result not reached: an older-history cursor repeated. Retry after history recovers.".into());
             break;
         }
         match api.list_messages(chat, Some(&cursor), Some("before")) {
@@ -4181,12 +4208,14 @@ fn load_until_message(
                     }
                     state.has_more_older = page.has_more;
                 }
-                pending.extend(
-                    page.items
-                        .iter()
-                        .filter(|m| !m.is_hidden && !m.is_deleted)
-                        .flat_map(|m| api.map_messages(m, chat)),
-                );
+                let mapped: Vec<Message> = page
+                    .items
+                    .iter()
+                    .filter(|m| !m.is_hidden && !m.is_deleted)
+                    .flat_map(|m| api.map_messages(m, chat))
+                    .collect();
+                last_page = mapped.iter().map(|m| m.id.clone()).collect();
+                pending.extend(mapped);
                 complete = !page.has_more;
                 if found
                     || error.is_some()
@@ -4205,14 +4234,14 @@ fn load_until_message(
                         more: page.has_more,
                         silent: false,
                     });
-                    return;
+                    return None;
                 }
                 if let Some(error) = error {
-                    stop_error = error;
+                    stop_error = Some(error);
                     break;
                 }
                 if !page.has_more {
-                    stop_error = exhausted.into();
+                    stop_error = Some(exhausted.into());
                     break;
                 }
                 emit(Event::BeeperHistoryState {
@@ -4221,12 +4250,18 @@ fn load_until_message(
                 });
             }
             Err(error) => {
-                stop_error = format!("Search result history unavailable: {error}");
+                stop_error = Some(format!("Search result history unavailable: {error}"));
                 break;
             }
         }
     }
     flush_jump_pages(emit, chat, &mut pending, complete);
+    let capped = stop_error.is_none();
+    let stop_error = stop_error.unwrap_or_else(|| {
+        format!(
+            "Search result not reached: Solmu stopped at its {SEARCH_JUMP_MAX_PAGES}-page safety limit."
+        )
+    });
     emit(Event::BeeperHistoryState {
         chat: chat.into(),
         error: Some(stop_error),
@@ -4236,6 +4271,15 @@ fn load_until_message(
         more: cursors.get(chat).is_none_or(|state| state.has_more_older),
         silent: false,
     });
+    // Only the local limit can be continued: Beeper's own failures and
+    // cycles say to retry after history recovers.
+    let state = cursors
+        .get(chat)
+        .filter(|state| capped && state.has_more_older)?;
+    Some(JumpStop {
+        cursor: state.oldest.clone()?,
+        page: last_page,
+    })
 }
 
 fn history_cursor(
@@ -10232,7 +10276,7 @@ mod tests {
                 );
                 assert!(
                     !errors[0].contains("again to continue"),
-                    "the current open-chat path restarts, not resumes: {errors:?}"
+                    "opening it again continues only while the chat keeps its pages: {errors:?}"
                 );
             }
             let delivered: usize = events
@@ -12495,8 +12539,9 @@ mod tests {
 
         /// A stand-in Beeper Desktop that answers each connection on its own
         /// thread, like the real one, and holds the requests `held` picks:
-        /// until `release`, until `barrier` held requests are waiting at
-        /// once, or for 8 s (inside the client's timeout), whichever is first.
+        /// until `release`, until `barrier` held requests have been waiting
+        /// at once, or for 8 s (inside the client's timeout), whichever is
+        /// first.
         struct SlowBeeper {
             url: String,
             requests: Arc<Mutex<Vec<(String, String)>>>,
@@ -12609,15 +12654,16 @@ mod tests {
                                 let count = now.fetch_add(1, Ordering::SeqCst) + 1;
                                 most.fetch_max(count, Ordering::SeqCst);
                                 let start = Instant::now();
+                                // Once `barrier` requests have waited at once
+                                // the barrier stays open: `most` never falls,
+                                // so a request that is slow to look still
+                                // leaves after the others have gone.
                                 while !released.load(Ordering::Relaxed)
-                                    && now.load(Ordering::SeqCst) < barrier
+                                    && most.load(Ordering::SeqCst) < barrier
                                     && start.elapsed() < Duration::from_secs(8)
                                 {
                                     std::thread::sleep(Duration::from_millis(5));
                                 }
-                                // Let the other held requests see the barrier
-                                // before this one leaves it.
-                                std::thread::sleep(Duration::from_millis(20));
                                 now.fetch_sub(1, Ordering::SeqCst);
                             }
                             let (base, query) = path.split_once('?').unwrap_or((&path, ""));

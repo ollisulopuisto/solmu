@@ -149,6 +149,15 @@ impl ScrollRoute {
             .push((pane, rect));
     }
 
+    /// Where `pane` was drawn in the last frame.
+    #[cfg(test)]
+    pub fn placed(&self, pane: ScrollPane) -> Option<egui::Rect> {
+        self.placed
+            .iter()
+            .find(|(placed, _)| *placed == pane)
+            .map(|(_, rect)| *rect)
+    }
+
     /// The vertical scrolling taken for `pane` from over another place this
     /// frame, for the pane to apply with `Ui::scroll_with_delta`.
     pub fn take(&mut self, pane: ScrollPane) -> f32 {

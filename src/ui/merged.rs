@@ -559,18 +559,61 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 let actions_width = if has_error { 224.0 } else { 192.0 }
                     + super::conversation::view_group_width(&palette);
                 let identity_width = (ui.available_width() - actions_width).max(30.0);
+                // The Incognito chip follows the line, for the account that
+                // sends receipts and typing from the chat in focus. Linked
+                // chats all live in one account, so they share its settings.
+                let focus = state
+                    .destination
+                    .as_ref()
+                    .map_or(chat.id.as_str(), |member| member.chat.as_str());
+                let chip_label = super::conversation::incognito(app, focus).then(|| {
+                    ui.painter().layout_no_wrap(
+                        crate::i18n::gettext(app.locale, "Incognito").into_owned(),
+                        crate::theme::medium(if palette.vibrant() { 11.0 } else { 11.5 }),
+                        egui::Color32::PLACEHOLDER,
+                    )
+                });
+                let mut chip_rect = egui::Rect::NOTHING;
                 ui.allocate_ui_with_layout(
                     egui::vec2(identity_width, 40.0),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(&person.name).strong()).truncate(),
-                        )
-                        .on_hover_text(&person.name);
-                        ui.add(egui::Label::new(&tail).truncate())
-                            .on_hover_text(&tail);
+                        let name = ui
+                            .add(
+                                egui::Label::new(egui::RichText::new(&person.name).strong())
+                                    .truncate(),
+                            )
+                            .on_hover_text(&person.name);
+                        if chip_label.is_none() {
+                            ui.add(egui::Label::new(&tail).truncate())
+                                .on_hover_text(&tail);
+                            return;
+                        }
+                        let font = egui::TextStyle::Body.resolve(ui.style());
+                        let color = ui.visuals().text_color();
+                        let line = super::conversation::status_line(
+                            ui,
+                            &tail,
+                            font,
+                            color,
+                            chip_label.as_ref(),
+                        );
+                        chip_rect = line.chip;
+                        // A line the chip left no room for is still read
+                        // out with the name.
+                        if line.hidden {
+                            let label = format!("{}, {tail}", person.name);
+                            name.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label)
+                            });
+                        }
                     },
                 );
+                if let Some(label) = chip_label
+                    && chip_rect.is_positive()
+                {
+                    super::conversation::incognito_chip(app, ui, &palette, chip_rect, label, focus);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     // The view group, Info and More, as a plain chat's
