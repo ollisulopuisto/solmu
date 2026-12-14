@@ -4480,6 +4480,53 @@ mod fence_language_regression {
         assert_eq!(code_blocks("```zsh\n```\n```bash\nnext\n```"), ["next"]);
         assert_eq!(code_blocks("```zsh\nnot closed"), ["not closed"]);
     }
+
+    /// The WhatsApp bridge turns a sender's fence into
+    /// `<pre><code>` holding exactly the text between the backticks, so a
+    /// `zsh` typed on the opening fence line arrives as the code's first
+    /// line. The panel's Copy must not paste it into a terminal.
+    #[test]
+    fn a_bridged_fence_language_stays_out_of_the_copied_code() {
+        let text = crate::backend::beeper::plain_rich_text(
+            "<p>Run this:</p><pre><code>zsh\necho hello\nls -la\n</code></pre>",
+        );
+        assert_eq!(
+            code_block_details(&text),
+            [CodeBlock {
+                text: "echo hello\nls -la".to_owned(),
+                language: Some("zsh".to_owned()),
+            }]
+        );
+        assert!(plain(&text, &[]).contains("echo hello\nls -la"));
+        assert!(!plain(&text, &[]).contains("zsh"));
+    }
+
+    /// Only the opening fence line marks a language. A word on the first
+    /// line after a bare fence, or a block with no fence-style closing line,
+    /// is code and is copied as such.
+    #[test]
+    fn a_bridged_first_word_without_a_fence_label_stays_code() {
+        for (html, code) in [
+            // The sender typed "```\nzsh\necho hello\n```".
+            (
+                "<pre><code>\nzsh\necho hello\n</code></pre>",
+                "zsh\necho hello",
+            ),
+            // Another network's code block whose first line is a command.
+            ("<pre><code>ls\npwd</code></pre>", "ls\npwd"),
+            ("<pre>zsh\necho hello\n</pre>", "zsh\necho hello"),
+            // One line only: nothing would be left to copy.
+            ("<pre><code>zsh\n</code></pre>", "zsh"),
+            // Not a language token.
+            ("<pre><code>echo hi\npwd\n</code></pre>", "echo hi\npwd"),
+        ] {
+            let text = crate::backend::beeper::plain_rich_text(html);
+            let blocks = code_block_details(&text);
+            assert_eq!(blocks.len(), 1, "{html:?}");
+            assert_eq!(blocks[0].text.trim_start_matches('\n'), code, "{html:?}");
+            assert_eq!(blocks[0].language, None, "{html:?}");
+        }
+    }
 }
 
 #[cfg(test)]
