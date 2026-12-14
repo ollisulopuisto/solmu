@@ -2925,6 +2925,10 @@ pub(crate) fn plain_rich_text(raw: &str) -> String {
     // Fenced content buffers so a content line that would collide with
     // the fence gets the backslash escape the renderer resolves.
     let mut pre_content = String::new();
+    // Whether the open block came from `<pre><code>` with no explicit
+    // language: the WhatsApp bridge's shape, which keeps the text between
+    // the sender's backticks, opening fence line included.
+    let mut pre_bare_code = false;
     // Set when a style marker just closed: a zero-width space before a
     // following alphanumeric keeps the marker a closer at the renderer's
     // word-boundary rules without a visible character. The hint fires
@@ -3011,17 +3015,45 @@ pub(crate) fn plain_rich_text(raw: &str) -> String {
                         && !closing
                         && in_pre
                         && pre_content.is_empty()
-                        && let Some(language) = html_code_language(tag)
                         && out.ends_with("```\n")
                     {
-                        out.pop();
-                        out.push_str(&language);
-                        out.push('\n');
+                        match html_code_language(tag) {
+                            Some(language) => {
+                                out.pop();
+                                out.push_str(&language);
+                                out.push('\n');
+                            }
+                            None => pre_bare_code = true,
+                        }
                     }
                     if name == "pre" {
                         if closing {
                             if in_pre {
                                 in_pre = false;
+                                // "```zsh\n...\n```" arrives as
+                                // "zsh\n...\n": a lone language token right
+                                // after the opening backticks, with the
+                                // closing fence on a line of its own. The
+                                // token goes back onto the fence line, so
+                                // it labels the block instead of being code.
+                                // A bare fence's content starts with a
+                                // line break, so its first word stays code.
+                                if std::mem::take(&mut pre_bare_code)
+                                    && pre_content.ends_with('\n')
+                                    && out.ends_with("```\n")
+                                    && let Some((first, code)) = pre_content.split_once('\n')
+                                    && crate::literal_hints::opens_fence(&format!("```{first}"))
+                                    && first
+                                        .chars()
+                                        .next()
+                                        .is_some_and(|c| c.is_ascii_alphabetic())
+                                    && !code.trim().is_empty()
+                                {
+                                    out.pop();
+                                    out.push_str(first);
+                                    out.push('\n');
+                                    pre_content = code.to_owned();
+                                }
                                 // Escape a content line that would collide
                                 // with the fence: the backslash goes right
                                 // before the backticks, so the renderer
@@ -3051,6 +3083,7 @@ pub(crate) fn plain_rich_text(raw: &str) -> String {
                         } else if !in_pre {
                             in_pre = true;
                             pre_content.clear();
+                            pre_bare_code = false;
                             // Styles emitted on this line close before the
                             // fence line; they re-emit lazily after it.
                             for marker in emitted.iter().rev() {
@@ -15664,6 +15697,25 @@ mod code_language_bridge_tests {
         }
         let mapped = plain_rich_text("<pre>zsh\necho hello</pre>");
         assert_eq!(mapped, "```\nzsh\necho hello\n```");
+        // The WhatsApp bridge keeps the text between the sender's backticks:
+        // "```zsh" on the opening line arrives as the first content line.
+        assert_eq!(
+            plain_rich_text("<pre><code>zsh\necho hello\n</code></pre>"),
+            "```zsh\necho hello\n```"
+        );
+        // A bare opening fence leaves a line break first: the word is code.
+        assert_eq!(
+            plain_rich_text("<pre><code>\nzsh\necho hello\n</code></pre>"),
+            "```\n\nzsh\necho hello\n```"
+        );
+        // Without a closing line of its own, or as the only line, it stays.
+        for html in [
+            "<pre><code>zsh\necho hello</code></pre>",
+            "<pre><code>zsh\n</code></pre>",
+            "<pre><code>echo hi\npwd\n</code></pre>",
+        ] {
+            assert!(plain_rich_text(html).starts_with("```\n"), "{html:?}");
+        }
         assert!(html_code_language(r#"code class="language-zsh`bad""#).is_none());
     }
 }
