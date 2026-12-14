@@ -1,3 +1,30 @@
+## 2026-12-14: A bridged code block's language stays out of the copied code (PR #749)
+
+Selkeä, branch `claude/code-copy-no-language`. Owner report: clicking a
+received code block to copy it pasted the language name (`zsh`) as the
+first line. Cause: the WhatsApp bridge sends a fenced block as
+`<pre><code>` holding exactly the text between the sender's backticks, so
+"```zsh" on the opening line arrives as `<pre><code>zsh\n...\n</code></pre>`.
+`plain_rich_text` (`src/backend/beeper.rs`) wrote a bare fence and kept
+`zsh` as the first code line; `code_block_details` (#448) only strips a
+language on the fence line itself. Now a `<pre><code>` without an explicit
+language whose content starts with a lone language token (the
+`opens_fence` charset, starting with a letter), has code after it and ends
+with a line break (closing fence on its own line) puts the token back on
+the fence line: the panel shows it as the label and Copy code copies only
+the code. A bare fence (content starts with a line break), a block without
+its own closing line, a one-line block, `<pre>` without `<code>` and a
+first line that is not a token stay code. Tests first:
+`markup::fence_language_regression::a_bridged_fence_language_stays_out_of_the_copied_code`
+(HTML to copied block, red on CI on its own assertion) and
+`a_bridged_first_word_without_a_fence_label_stays_code`, plus mapper cases
+in `backend::beeper::code_language_bridge_tests`. Not verified: a live
+Beeper payload (the shape comes from the bridge's source, `<pre><code>%s`
+of the text between the backticks); other networks whose `<pre><code>`
+starts with a one-word line and ends with a line break would show that
+line as the label. Not changed: a bare WhatsApp fence still copies a
+leading empty line (`<pre><code>\n...`).
+
 ## 2026-12-14: A reply's thread line stays inside the transcript (PR #747)
 
 Selkeä, branch `claude/chain-line-into-header`. With a reply at the very
