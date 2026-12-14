@@ -6669,7 +6669,28 @@ fn paint_hover_grid(ctx: &egui::Context, snapshot: &HoverSnapshot, actions: &mut
                     },
                     snapshot.palette,
                 );
-                if r.on_hover_text(label).clicked() && enabled {
+                // Off the bubbles and off the grid, not under the button
+                // where egui would put it, over the next rows' text.
+                if enabled_tooltip(&r) {
+                    show_tooltip(
+                        bar,
+                        super::reply_threads::Tip {
+                            widget: r.id,
+                            layer: r.layer_id,
+                            anchor: rect,
+                            place: super::reply_threads::TipPlace::Beside {
+                                keep_off: g.bounds(),
+                                body: None,
+                            },
+                            viewport: bounds,
+                            label: label.clone().into_owned(),
+                            hint: None,
+                            dim: snapshot.palette.secondary,
+                        },
+                        super::reply_threads::bubble_rects(ctx),
+                    );
+                }
+                if r.clicked() && enabled {
                     let cell = match index {
                         0 => 7,
                         1 => 8,
@@ -7263,7 +7284,7 @@ fn bubble(
                     reaction_ui.spacing_mut().item_spacing =
                         vec2(GIVEN_REACTION_GAP, GIVEN_REACTION_GAP);
                     for member in members.iter().filter(|row| !row.reactions.is_empty()) {
-                        reactions(&mut reaction_ui, view, member, actions);
+                        reactions(&mut reaction_ui, view, member, Some(body.rect), actions);
                     }
                     // A received message's footer joins the reaction row when
                     // the row leaves it room left of the first chip (#527):
@@ -9686,8 +9707,18 @@ fn source_reply_chip(ui: &mut egui::Ui, view: &View<'_>, message: &Message, body
     let label = crate::i18n::gettext(view.locale, "Open thread · known loaded replies only");
     let stub_rect = super::reply_tail::source_stub_target(body);
     let stub = super::reply_tail::interact(ui, stub_rect, id.with("source-stub-open-thread"))
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(label.as_ref());
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    tooltip(
+        ui,
+        &stub,
+        super::reply_threads::TipPlace::Beside {
+            keep_off: stub_rect,
+            body: Some((body, message.from_me)),
+        },
+        &label,
+        None,
+        view.palette.secondary,
+    );
     stub.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_ref())
     });
@@ -9809,11 +9840,13 @@ fn quote_chip(
         bubble_id(&message.chat, &message.id).with("chain-open-thread"),
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand);
-    chain_tooltip(
+    tooltip(
         ui,
         &response,
-        body,
-        message.from_me,
+        super::reply_threads::TipPlace::Chain {
+            body,
+            own: message.from_me,
+        },
         &label,
         hint.as_deref(),
         palette.secondary,
@@ -9919,54 +9952,55 @@ fn quote_chip(
     }
 }
 
-/// The chain icon's tooltip: its name, and a dimmer hint line under it.
-/// It shows when egui would show a hover tooltip, after the same delay. It
-/// is placed once every row is laid out (`reply_threads::finish`), so the
-/// rows below the reply count too; outside a conversation that runs it, it
-/// is placed right away.
-fn chain_tooltip(
+/// A transcript widget's tooltip, off the bubbles: its name, and an
+/// optional dimmer hint line under it. It shows when egui would show a
+/// hover tooltip, after the same delay. It is placed once every row is laid
+/// out (`reply_threads::finish`), so the rows below the widget count too;
+/// outside a conversation that runs it, it is placed right away.
+fn tooltip(
     ui: &egui::Ui,
     response: &egui::Response,
-    body: Rect,
-    own: bool,
+    place: super::reply_threads::TipPlace,
     label: &str,
     hint: Option<&str>,
     dim: Color32,
 ) {
-    if !(response.enabled() && egui::Tooltip::should_show_tooltip(response, false)) {
+    if !enabled_tooltip(response) {
         return;
     }
-    let tip = super::reply_threads::ChainTip {
+    let tip = super::reply_threads::Tip {
         widget: response.id,
         layer: response.layer_id,
-        chain: response.rect,
-        body,
-        own,
+        anchor: response.rect,
+        place,
         viewport: ui.clip_rect(),
         label: label.to_owned(),
         hint: hint.map(str::to_owned),
         dim,
     };
-    if let Some(tip) = super::reply_threads::defer_chain_tip(ui.ctx(), tip) {
-        show_chain_tooltip(ui, tip, super::reply_threads::bubble_rects(ui.ctx()));
+    if let Some(tip) = super::reply_threads::defer_tip(ui.ctx(), tip) {
+        show_tooltip(ui, tip, super::reply_threads::bubble_rects(ui.ctx()));
     }
 }
 
-/// Shows a chain icon's tooltip beside the icon, away from the reply and
-/// clear of `bubbles`, inside the conversation (see
-/// [`super::reply_tail::tooltip_rect`]).
-pub(super) fn show_chain_tooltip(
-    ui: &egui::Ui,
-    tip: super::reply_threads::ChainTip,
-    mut bubbles: Vec<Rect>,
-) {
+/// Whether egui would show `response`'s hover tooltip now.
+fn enabled_tooltip(response: &egui::Response) -> bool {
+    response.enabled() && egui::Tooltip::should_show_tooltip(response, false)
+}
+
+/// Shows a transcript tooltip next to its widget, clear of `bubbles`,
+/// inside the conversation (see [`super::reply_tail::tooltip_rect`] for a
+/// chain icon and [`super::reply_tail::tooltip_beside`] for the rest).
+pub(super) fn show_tooltip(ui: &egui::Ui, tip: super::reply_threads::Tip, mut bubbles: Vec<Rect>) {
     let ctx = ui.ctx();
     let style = ctx.global_style();
     // Measured from its lines every time: the size egui gave it last time
-    // belongs to whatever text it had then.
+    // belongs to whatever text it had then. A long one (many names on a
+    // reaction) wraps at egui's tooltip width.
+    let wrap = style.spacing.tooltip_width;
     let line = |text: &str, style_of: egui::TextStyle| {
         ui.painter()
-            .layout_no_wrap(text.to_owned(), style_of.resolve(&style), tip.dim)
+            .layout(text.to_owned(), style_of.resolve(&style), tip.dim, wrap)
             .size()
     };
     let name = line(&tip.label, egui::TextStyle::Body);
@@ -9978,9 +10012,23 @@ pub(super) fn show_chain_tooltip(
         )
     });
     let size = lines + egui::Frame::popup(&style).total_margin().sum();
-    bubbles.push(tip.body);
-    let at =
-        super::reply_tail::tooltip_rect(tip.chain, tip.body, tip.own, size, tip.viewport, &bubbles);
+    let at = match tip.place {
+        super::reply_threads::TipPlace::Chain { body, own } => {
+            bubbles.push(body);
+            super::reply_tail::tooltip_rect(tip.anchor, body, own, size, tip.viewport, &bubbles)
+        }
+        super::reply_threads::TipPlace::Beside { keep_off, body } => {
+            bubbles.extend(body.map(|(body, _)| body));
+            super::reply_tail::tooltip_beside(
+                tip.anchor,
+                keep_off,
+                body,
+                size,
+                tip.viewport,
+                &bubbles,
+            )
+        }
+    };
     let mut tooltip = egui::Tooltip::always_open(
         ctx.clone(),
         tip.layer,
@@ -9992,16 +10040,17 @@ pub(super) fn show_chain_tooltip(
         .align(egui::RectAlign::BOTTOM_START)
         .align_alternatives(&[])
         .gap(0.0);
-    // Laid out at the measured width, unwrapped: an open tooltip's area
-    // would otherwise keep the width of its previous text and wrap new text
-    // into more lines than it was placed for.
+    // Laid out at the measured width: an open tooltip's area would
+    // otherwise keep the width of its previous text and wrap new text into
+    // more lines than it was placed for. Wrapping between that width and
+    // the tooltip width breaks the lines where the measure did.
     tooltip.show(|ui| {
         ui.set_min_width(lines.x);
-        ui.add(egui::Label::new(tip.label.as_str()).extend());
+        ui.set_max_width(wrap.max(lines.x));
+        ui.add(egui::Label::new(tip.label.as_str()).wrap());
         if let Some(hint) = &tip.hint {
             ui.add(
-                egui::Label::new(egui::RichText::new(hint.as_str()).small().color(tip.dim))
-                    .extend(),
+                egui::Label::new(egui::RichText::new(hint.as_str()).small().color(tip.dim)).wrap(),
             );
         }
     });
@@ -10869,7 +10918,14 @@ fn reaction_row_width(ui: &egui::Ui, view: &View<'_>, message: &Message) -> f32 
         .unwrap_or(0.0)
 }
 
-fn reactions(ui: &mut egui::Ui, view: &View<'_>, message: &Message, actions: &mut Vec<Action>) {
+/// `body` is the bubble the chips ride on, which their tooltips keep off.
+fn reactions(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    body: Option<Rect>,
+    actions: &mut Vec<Action>,
+) {
     let palette = view.palette;
     let mut counts: Vec<(String, u32, bool, Vec<String>)> = Vec::new();
     for reaction in &message.reactions {
@@ -10931,9 +10987,18 @@ fn reactions(ui: &mut egui::Ui, view: &View<'_>, message: &Message, actions: &mu
             );
             line.paint(ui, rect.center() - line.size() / 2.0, on_bubble.text);
         }
-        let response = response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(names.join(", "));
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        tooltip(
+            ui,
+            &response,
+            super::reply_threads::TipPlace::Beside {
+                keep_off: rect,
+                body: body.map(|body| (body, message.from_me)),
+            },
+            &names.join(", "),
+            None,
+            palette.secondary,
+        );
         if response.clicked() {
             // Clicking our reaction removes it; clicking another adds it.
             actions.push(Action::React {
@@ -21593,7 +21658,7 @@ mod tests {
                     },
                     |ui| {
                         let expected = reaction_row_width(ui, view, &message);
-                        ui.horizontal(|ui| reactions(ui, view, &message, &mut Vec::new()));
+                        ui.horizontal(|ui| reactions(ui, view, &message, None, &mut Vec::new()));
                         let rects: Vec<_> = message
                             .reactions
                             .iter()
@@ -21809,7 +21874,7 @@ mod tests {
                 },
             ];
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                ui.horizontal_wrapped(|ui| reactions(ui, view, &message, &mut Vec::new()));
+                ui.horizontal_wrapped(|ui| reactions(ui, view, &message, None, &mut Vec::new()));
             });
             let fills = output
                 .shapes
@@ -21866,7 +21931,9 @@ mod tests {
             for ours in [true, false] {
                 message.reactions[0].from_me = ours;
                 let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                    ui.horizontal_wrapped(|ui| reactions(ui, view, &message, &mut Vec::new()));
+                    ui.horizontal_wrapped(|ui| {
+                        reactions(ui, view, &message, None, &mut Vec::new())
+                    });
                     sizes.push(
                         ui.ctx()
                             .data(|d| {
@@ -21923,7 +21990,9 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    ui.horizontal_wrapped(|ui| reactions(ui, view, &message, &mut Vec::new()));
+                    ui.horizontal_wrapped(|ui| {
+                        reactions(ui, view, &message, None, &mut Vec::new())
+                    });
                     for reaction in &message.reactions {
                         rects.push(
                             ui.ctx()

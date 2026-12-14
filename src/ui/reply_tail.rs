@@ -109,8 +109,8 @@ fn paint_chain(painter: &Painter, centre: egui::Pos2, ink: Color32) {
     }
 }
 
-/// Room between the chain icon and its tooltip, and between the tooltip and
-/// any bubble or the conversation's edge.
+/// Room between the chain icon (or another widget) and its tooltip, and
+/// between the tooltip and any bubble or the conversation's edge.
 const TOOLTIP_GAP: f32 = 4.0;
 
 /// Where the chain icon's tooltip of `size` goes: next to the icon on the
@@ -173,26 +173,41 @@ pub fn tooltip_rect(
     for x in [over_inner, over_outer] {
         candidates.push(pos2(x, body.bottom() + gap));
     }
+    clear_spot(&candidates, size, viewport, bubbles, chain)
+}
+
+/// The first of `candidates` (a tooltip's top-left corners, in order of
+/// preference), each pushed back inside `viewport`, whose tooltip of `size`
+/// keeps clear of every bubble in `bubbles` and of `keep_off` (the widget
+/// it belongs to). When none is clear, the one that covers the least wins.
+pub fn clear_spot(
+    candidates: &[egui::Pos2],
+    size: egui::Vec2,
+    viewport: Rect,
+    bubbles: &[Rect],
+    keep_off: Rect,
+) -> Rect {
+    let gap = TOOLTIP_GAP;
     let inside = viewport.shrink(gap);
     let fit = |at: egui::Pos2| {
         let max = (inside.max - size).max(inside.min);
         Rect::from_min_size(at.clamp(inside.min, max), size)
     };
-    // How much bubble (and icon) a place covers, with the gap around it.
+    // How much bubble (and widget) a place covers, with the gap around it.
     let clear = |rect: &Rect| -> f32 {
         let room = rect.expand(gap);
-        let icon = rect.shrink(0.5);
+        let own = rect.shrink(0.5);
         bubbles
             .iter()
             .filter(|bubble| room.intersects(**bubble))
             .map(|bubble| room.intersect(*bubble).area().max(1.0))
             .chain(
-                icon.intersects(chain)
-                    .then(|| icon.intersect(chain).area().max(1.0)),
+                own.intersects(keep_off)
+                    .then(|| own.intersect(keep_off).area().max(1.0)),
             )
             .sum()
     };
-    let candidates: Vec<Rect> = candidates.into_iter().map(fit).collect();
+    let candidates: Vec<Rect> = candidates.iter().copied().map(fit).collect();
     candidates
         .iter()
         .find(|rect| clear(rect) == 0.0)
@@ -202,7 +217,60 @@ pub fn tooltip_rect(
                 .min_by(|a, b| clear(a).total_cmp(&clear(b)))
         })
         .copied()
-        .unwrap_or_else(|| fit(pos2(over_inner, above)))
+        .unwrap_or_else(|| fit(keep_off.left_bottom()))
+}
+
+/// Where the tooltip of `size` for a widget at `anchor` goes, other than
+/// the chain icon's: off every bubble in `bubbles` and off `keep_off` (the
+/// widget, or the panel it sits in), inside `viewport`. `body` is the
+/// bubble the widget belongs to and whether it is the user's own.
+///
+/// Tried in order: where egui puts a tooltip, under the widget, then
+/// shifted to end at its right edge, then under the panel's either end;
+/// the same above; beside it, right then left; beside its bubble on the
+/// open side (right of an incoming bubble, left of an own one), level
+/// with the widget, the bubble's top or its bottom; above and under the
+/// bubble. See [`clear_spot`].
+pub fn tooltip_beside(
+    anchor: Rect,
+    keep_off: Rect,
+    body: Option<(Rect, bool)>,
+    size: egui::Vec2,
+    viewport: Rect,
+    bubbles: &[Rect],
+) -> Rect {
+    let gap = TOOLTIP_GAP;
+    let xs = [
+        anchor.left(),
+        anchor.right() - size.x,
+        keep_off.left(),
+        keep_off.right() - size.x,
+    ];
+    let mut candidates = Vec::new();
+    for y in [keep_off.bottom() + gap, keep_off.top() - gap - size.y] {
+        for x in xs {
+            candidates.push(pos2(x, y));
+        }
+    }
+    let level = anchor.center().y - size.y / 2.0;
+    candidates.push(pos2(keep_off.right() + gap, level));
+    candidates.push(pos2(keep_off.left() - gap - size.x, level));
+    if let Some((body, own)) = body {
+        let open_side = if own {
+            body.left() - gap - size.x
+        } else {
+            body.right() + gap
+        };
+        for y in [level, body.top(), body.bottom() - size.y] {
+            candidates.push(pos2(open_side, y));
+        }
+        for y in [body.top() - gap - size.y, body.bottom() + gap] {
+            for x in [anchor.left(), anchor.right() - size.x] {
+                candidates.push(pos2(x, y));
+            }
+        }
+    }
+    clear_spot(&candidates, size, viewport, bubbles, keep_off)
 }
 
 /// Stable exact-source identity keeps keyboard focus and click dispatch on
