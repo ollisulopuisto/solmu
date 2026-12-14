@@ -24,10 +24,127 @@ stand-in history with the result on page 600): reopen continues from `c400`
 without refetching a page; a trimmed transcript restarts from `c0` and a
 further open continues; another chat's jump neither takes nor drops the
 stop; a new connection restarts and then continues. Red on 38f39ca (tests gated to the native all-features suite, since a red portable adapter job skips the native legs; the first push a8d824c failed only that job, 151283183073): Ubuntu 151285224022, macOS 151285224006.
-Green: GREEN_LINE
+Green: quality and both test legs on the fix (job ids in PR #746).
 Not verified: a real Beeper Desktop history walk; after switching chats a
 single chat is trimmed, so the resume applies there only to a retry in the
 open chat or a linked person's member.
+
+## 2026-12-13: Incognito chip on the chat header's status line (Selkeä S-21, PR #736)
+
+Branch `claude/selkea-incognito-chip`. First version put a chip for the
+Beeper `incognito` setting after the chat list's search field; the owner
+moved it. Now: while the open chat's account sends neither read receipts
+nor typing (`AccountSettings.send_read_receipts` and `send_typing` both
+off; `conversation::incognito`), the chat header's second line shows the
+status, then an "Incognito" chip. The account's own settings decide: the
+window-wide `Settings.send_read_receipts`/`send_typing` are only the
+legacy defaults `AccountSettings::from_legacy` copies into a new account,
+and nothing reads them at runtime, so there is no global case to restore.
+The chat list's search row is main's again (`ui/chats.rs` unchanged).
+
+Chip (`conversation::incognito_chip`): `medium(11.5)` label (11 on
+vibrant), its own opaque fill (`panel` blended with 16% `warning`), label
+`warning` moved toward `text` only as far as 4.5:1 on it
+(`theme::readable_on`); same fill in every state, hover adds a 1 pt
+outline, focus the usual ring. The status line is one row: the status is
+elided before the chip (`widgets::rich_text` with the remaining width),
+the chip is as tall as the status line, so the header and status keep
+their height and place. Registered after the header's info block so it
+takes its own clicks. Tooltip "Others don't see when you read their
+messages or when you're typing. Click to turn both back on."; accessible
+name (button) "Incognito: others don't see … Turn both back on." Click or
+Enter sets both account settings on, marks the account's settings dirty
+and queues `Action::SettingsChanged`; after Enter focus goes to the
+composer. New `Stop::Incognito` before `Stop::ChatSearch`. Demo flag
+`incognito` turns both off for the sample account.
+
+Tests (`demo::incognito_chip_tests`, red 0f8df37/8ca29ed): chip after
+"online" with both off; none for either on, no chat open, window-wide
+defaults alone, or in the search row (search field spans the list again);
+tooltip; click and Tab+Enter restore both, queue SettingsChanged, focus on
+the composer; label ≥ 4.5:1 at rest, hovered and focused in the 4
+built-in themes and the 8 bundled palettes (lowest 4.51:1, Catppuccin
+Latte); a long "last seen" status at 400 pt and 1180 pt is elided before
+the chip, the chip clears Search and Back, the header and status line
+keep height and place.
+
+Round 4 (red d5fb612): no lone ellipsis. `conversation::status_line`
+keeps the status whole, or cut short as long as its first word and "…"
+fit; otherwise it leaves the status out and the chip starts the line with
+no gap. The status then stays in the header block's accessible name
+("{name}, {status}") and its tooltip. Tests: at 400 pt "online" and a long
+"last seen …" give way to the chip; at 480 pt "last seen …" is shortened
+before it. The linked-person header (`ui/merged.rs`) shows the chip after
+"N linked chats" by the same rule, for the account that sends from the
+chat in focus (`state.destination`, else the representative chat;
+`conversation::sending_account`); click restores both. Mixed settings
+across linked chats cannot occur: linked chats are Beeper accounts inside
+one Solmu account, which holds the receipts and typing settings. Tests:
+merged header with the chip, and without it while either is on.
+
+Round 5 (owner: "align the line vertically better"; red 40851f7):
+`status_line` laid the second line out in a `ui.horizontal`, which is at
+least `interact_size.y` (28 pt) tall with the text centred in it, so the
+status or chip rose 6.5 pt in the chat header and the merged header grew
+by 5.5 pt. It is now exactly one text line tall. Main's plain (not glass)
+header also sat 2 pt above the avatar's centre, for a lone name too: its
+column started at the row's top. Both now centre on the avatar. Tests:
+name + second line centred within 1 pt of the avatar and buttons, second
+line at the same height with status, chip or both (dark and Messages, 1180
+and 400 pt), a lone name centred, the linked header's lines unmoved.
+
+Not verified: a long translation of "Incognito" itself
+is not elided; macOS native and drawn title bars by eye; screen reader
+output. Local test runs used a private target dir (shared-target
+fingerprints collide across worktrees). No merge without owner yes.
+
+## 2026-12-13: The chain icon's tooltip opens beside the icon, off the bubbles (PR #741)
+
+Selkeä, branch `claude/thread-link-tooltip`. Hovering a reply's chain icon
+showed "Open thread replying to {sender} (Cmd-click to jump to the original
+message)" where egui puts a tooltip, below and right of the pointer: over
+the reply's text (on an own reply by the right edge it covered the bubble).
+Now `conversation::chain_tooltip` shows it with `egui::Tooltip::always_open`
+at a place from `reply_tail::tooltip_rect`: beside the icon in the slot above
+the reply (left of an own reply's icon, right of an incoming one's), else the
+other side, else above the icon, each pushed inside the conversation's
+viewport (the rows' clip rect) and kept 4 pt off every bubble laid out so far
+this pass (`reply_threads::bubble_rects`, plus the reply itself); when none
+is clear, the least covered wins. Same delay and show rules as before
+(`Tooltip::should_show_tooltip`); the global tooltip delay is unchanged.
+Copy: "Open thread", then a dimmer Small line in the palette's secondary
+colour, gettext "Ctrl+click jumps to the original message" through
+`keys::label` (macOS "⌘ click jumps to the original message"). The sender
+name is gone (the reply line shows who is quoted). "Load original message"
+and "Original message not available" are unchanged and use the same
+placement. (Round 1 below restores the full accessible name.) Tests
+first (ef8f6eb, red on Ubuntu on their own assertions):
+`demo::tests::the_chain_icon_tooltip_covers_no_bubble` (own and incoming,
+dark and light) and `the_chain_icon_tooltip_names_the_action_then_the_jump`;
+`ScrollRoute::placed` is a test-only accessor. Not changed, same egui default placement and
+possibly the same problem: the source stub's tooltip at the line's other
+end ("Open thread · known loaded replies only"), the hover action pill's
+buttons and the reaction chips' name tooltips. Not verified: macOS.
+
+Review round 1 (Muse, comment 7676229149). The tooltip is now placed by
+`reply_threads::finish`, after every row is laid out (`defer_chain_tip`;
+placed at once where no conversation frame runs `finish`), so rows below
+the reply count. New places after the slot and above the icon: beside the
+reply on its open side, then under it, for a reply at the top of the
+conversation. The size is measured from the lines every time, and the
+labels are laid out unwrapped at that width (an open tooltip's area kept
+its previous text's width and wrapped "Original message not available"
+into two lines). The accessible name is back to the gettext "Open thread
+replying to {sender} (Cmd/Ctrl-click to jump to the original message)";
+the visible tooltip stays two lines without the sender, and the
+unloaded-original test expects that name again. Tests first (1399477, merged
+with main as da89827): reply at the very top of the conversation (window
+1180x480, scrolled there by the wheel), narrow window (560x900),
+Load/Unavailable tooltips, first frame after a text change placed as it
+settles, accessible name. The text-change test compares each frame's
+tooltip against its own chain icon in the fix commit: the list moves 12 pt
+a frame after the transcript completes, which the red commit's absolute
+comparison also caught.
 
 ## 2026-12-13: Test scripts written without a descriptor in the test process (test only)
 
