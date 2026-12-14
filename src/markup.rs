@@ -4523,9 +4523,56 @@ mod fence_language_regression {
             let text = crate::backend::beeper::plain_rich_text(html);
             let blocks = code_block_details(&text);
             assert_eq!(blocks.len(), 1, "{html:?}");
-            assert_eq!(blocks[0].text.trim_start_matches('\n'), code, "{html:?}");
+            assert_eq!(blocks[0].text, code, "{html:?}");
             assert_eq!(blocks[0].language, None, "{html:?}");
         }
+    }
+
+    /// The bridge keeps the text between the sender's backticks, so
+    /// "```\necho hello\n```" arrives as `<pre><code>\necho hello\n</code>`:
+    /// the first line break belongs to the opening fence line and the last
+    /// one to the closing line. Neither is a blank line of the code, so
+    /// Copy code starts and ends with the code itself.
+    #[test]
+    fn a_bridged_bare_fence_copies_without_a_blank_first_or_last_line() {
+        for (html, code) in [
+            ("<pre><code>\necho hello\n</code></pre>", "echo hello"),
+            (
+                "<p>Run this:</p><pre><code>\necho hello\nls -la\n</code></pre>",
+                "echo hello\nls -la",
+            ),
+            // The sender typed "```\n  indented\n```": indentation stays.
+            ("<pre><code>\n  indented\n</code></pre>", "  indented"),
+            // A blank line inside the code stays.
+            (
+                "<pre><code>\necho a\n\necho b\n</code></pre>",
+                "echo a\n\necho b",
+            ),
+            // A blank line the sender typed after the fence line stays.
+            ("<pre><code>\n\necho hello\n</code></pre>", "\necho hello"),
+        ] {
+            let text = crate::backend::beeper::plain_rich_text(html);
+            let blocks = code_block_details(&text);
+            assert_eq!(blocks.len(), 1, "{html:?} -> {text:?}");
+            assert_eq!(blocks[0].text, code, "{html:?} -> {text:?}");
+            assert_eq!(blocks[0].language, None, "{html:?}");
+        }
+        // The panel paints no blank row above the code either: the line
+        // after the fence line is the code's first line.
+        assert_eq!(
+            crate::backend::beeper::plain_rich_text("<pre><code>\necho hello\n</code></pre>"),
+            "```\necho hello\n```"
+        );
+    }
+
+    /// A fenced message typed in Solmu keeps the blank lines its sender put
+    /// right after the opening fence: only the bridge's line break goes.
+    #[test]
+    fn a_typed_fence_keeps_its_leading_blank_line() {
+        assert_eq!(code_blocks("```\n\necho hello\n```"), ["\necho hello"]);
+        // HTML that is not the bridge's `<pre><code>` shape is unchanged.
+        let text = crate::backend::beeper::plain_rich_text("<pre>\n\necho hello\n</pre>");
+        assert_eq!(code_blocks(&text), ["\n\necho hello"]);
     }
 }
 

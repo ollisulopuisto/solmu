@@ -3038,7 +3038,8 @@ pub(crate) fn plain_rich_text(raw: &str) -> String {
                                 // it labels the block instead of being code.
                                 // A bare fence's content starts with a
                                 // line break, so its first word stays code.
-                                if std::mem::take(&mut pre_bare_code)
+                                let bare_code = std::mem::take(&mut pre_bare_code);
+                                if bare_code
                                     && pre_content.ends_with('\n')
                                     && out.ends_with("```\n")
                                     && let Some((first, code)) = pre_content.split_once('\n')
@@ -3053,6 +3054,15 @@ pub(crate) fn plain_rich_text(raw: &str) -> String {
                                     out.push_str(first);
                                     out.push('\n');
                                     pre_content = code.to_owned();
+                                } else if bare_code && pre_content.starts_with('\n') {
+                                    // "```\necho hello\n```" arrives as
+                                    // "\necho hello\n": that first line break
+                                    // ended the sender's fence line, which the
+                                    // fence above already stands for. Only
+                                    // that one goes; a blank line the sender
+                                    // typed after it stays. The closing line's
+                                    // break is trimmed below with the rest.
+                                    pre_content.remove(0);
                                 }
                                 // Escape a content line that would collide
                                 // with the fence: the backslash goes right
@@ -15703,10 +15713,11 @@ mod code_language_bridge_tests {
             plain_rich_text("<pre><code>zsh\necho hello\n</code></pre>"),
             "```zsh\necho hello\n```"
         );
-        // A bare opening fence leaves a line break first: the word is code.
+        // A bare opening fence leaves a line break first: the word is code,
+        // and that line break is the fence line's own, not a blank line.
         assert_eq!(
             plain_rich_text("<pre><code>\nzsh\necho hello\n</code></pre>"),
-            "```\n\nzsh\necho hello\n```"
+            "```\nzsh\necho hello\n```"
         );
         // Without a closing line of its own, or as the only line, it stays.
         for html in [
