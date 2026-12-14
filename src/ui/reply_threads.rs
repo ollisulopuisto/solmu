@@ -915,6 +915,10 @@ pub fn open_for_message(ctx: &egui::Context, message: &Message) {
 /// Length over which a line to an unseen parent fades out at the edge.
 const FADE: f32 = 120.0;
 
+/// Room kept around the two ends of a line routed past the edge of the
+/// view: more than the router's clearance, so its first and last turns fit.
+const ROUTE_MARGIN: f32 = 16.0;
+
 /// A line along `points` that is solid at first and fades to nothing over
 /// its last stretch (at most `FADE` long, and never more than the second
 /// half of a short line).
@@ -1013,15 +1017,28 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
             continue;
         }
         let rect = box2;
-        let obstacles: Vec<_> = f
-            .rects
-            .iter()
-            .filter(|(key, _)| *key != parent && *key != child)
-            .map(|(_, r)| rect(r))
-            .collect();
         let Some(chain) = f.chains.get(child) else {
             continue;
         };
+        // Both ends are in view, but either may be partly under the header
+        // or the composer: the line is routed between the whole bubbles, in
+        // the transcript's width and as tall as both ends need, and only
+        // the part in view is painted. Routed in the view alone, a bubble
+        // reaching past its edge had no route, so the pair kept its stubs
+        // in one scroll position and had its line in the next.
+        let route_area = egui::Rect::from_x_y_ranges(
+            clip.x_range(),
+            (clip.top().min(a.top()).min(chain.top()) - ROUTE_MARGIN)
+                ..=(clip.bottom().max(a.bottom()).max(b.bottom()) + ROUTE_MARGIN),
+        );
+        let obstacles: Vec<_> = f
+            .rects
+            .iter()
+            .filter(|(key, r)| {
+                *key != parent && *key != child && r.intersects(route_area.expand(ROUTE_MARGIN))
+            })
+            .map(|(_, r)| rect(r))
+            .collect();
         // The line starts beyond the parent-end icon, right of the parent.
         // It ends on the top of the reply's chain icon, which hangs over the
         // reply's resting stub: the line comes down the stub's column
@@ -1043,13 +1060,20 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
                 },
                 end,
                 &obstacles,
-                rect(&clip),
+                rect(&route_area),
             )
         });
         let mut start = rect(a);
         start.r += super::reply_tail::PARENT_ICON_REACH;
         let Some(points) = gutter.flatten().or_else(|| {
-            crate::reply_router::route_to_tip(start, false, rect(b), end, &obstacles, rect(&clip))
+            crate::reply_router::route_to_tip(
+                start,
+                false,
+                rect(b),
+                end,
+                &obstacles,
+                rect(&route_area),
+            )
         }) else {
             continue;
         };

@@ -1,3 +1,37 @@
+## 2026-12-14: A reply and its original in view are joined wherever the list is scrolled (PR #751)
+
+Selkeä, branch `claude/thread-stub-consistency`. Owner report: "the stub
+isn't being drawn consistently with connecting lines" (one-to-one chat,
+replies both ways; scrolling changed which relations showed a line and
+which only stubs). The rule (unchanged): resting stubs always; a line only
+while a message is hovered (its body, stub or chain icon, #556/#709), to
+its parent and to its loaded replies, when both ends are at least partly
+in view; a reply whose parent is out of view or not loaded gets the line
+up to the edge that fades out instead. Cause of the inconsistency:
+`reply_threads::finish` routed every line in the transcript's viewport,
+and `reply_router::route_to_tip` returns no route when either bubble (or
+the line's start, 22 pt below the original's top) reaches past it. So an
+original partly under the header, or a reply partly under the composer,
+left the pair with stubs, and a hovered reply drew the fading line up to
+the edge beside an original that was on screen (the owner's long line
+down the gutter with an L at its foot). Own originals (`route_down_gutter`,
+which only checks its own points) were not affected. Fix: the line is
+routed in the transcript's width and as tall as both bubbles and the
+chain icon need (`ROUTE_MARGIN` around them), among the bubbles in that
+area, and painted clipped to the transcript as before. The tooltip part of
+the report: on main the chain tooltip over an incoming reply that starts
+right under its icon covers no bubble (27 placements, three window sizes,
+icon 4, 60 and 160 pt below the top); the owner's tooltip text ("Open
+thread replying to You (Cmd-click ...)") is the pre-#741 one, so that
+build predates #741. Tests first: new demo page `reply-threads` and
+`src/demo/thread_line_scroll_tests.rs` (`a_pair_in_view_is_joined_wherever_the_list_is_scrolled`,
+red on 10 of 34 cases in af02562: jobs 151670275783 (test, ubuntu-latest)
+and 151670275757 (test, macos-latest), only that test, on its assertion;
+quality 151670275927 green; `the_chain_tooltip_over_an_incoming_reply_covers_no_bubble`,
+green on main as a guard). Not verified: macOS by eye; the linked
+timeline (same `finish`); a route that leaves the view and comes back is
+possible when it is the cheapest, only the part in view shows.
+
 ## 2026-12-14: A bridged code block's language stays out of the copied code (PR #749)
 
 Selkeä, branch `claude/code-copy-no-language`. Owner report: clicking a
