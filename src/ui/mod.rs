@@ -221,7 +221,7 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
         .data_mut(|data| data.insert_temp(rail::width_id(), rail_width));
     let mut list_width = chats::compact_width(ui.ctx());
     if full_list {
-        list_width = rail_width + app.settings.sidebar_width;
+        list_width = rail_width + chats::list_width(app, ui.available_width() - rail_width);
     }
     let crowded = app.info_visible()
         && ui.available_width() - list_width < pane::INFO_MIN + pane::INFO_CONVERSATION_MIN;
@@ -368,6 +368,14 @@ fn slide_shield(ctx: &egui::Context, narrow: bool, sliding: bool) {
 /// Below this window width the chat list and the open chat take turns at the
 /// whole window: the narrowest list beside a readable conversation.
 pub(crate) const NARROW_WIDTH: f32 = 620.0;
+
+/// The narrowest open chat beside the chat list: what the narrowest window
+/// that keeps the list leaves it beside the rail and the list at its
+/// default width. A list dragged wider gives way, down to its own minimum,
+/// before the chat gets narrower, so the composer's controls and the
+/// bubbles' footers always fit.
+pub(crate) const CHAT_MIN_WIDTH: f32 =
+    NARROW_WIDTH - rail::COMPACT - crate::settings::DEFAULT_SIDEBAR_WIDTH;
 
 /// Whether the window is too narrow to show the chat list beside a chat.
 pub(crate) fn narrow(ctx: &egui::Context) -> bool {

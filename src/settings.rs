@@ -501,6 +501,7 @@ pub struct Settings {
     pub flat_groups: crate::flat_groups::Groups,
     /// Local-only, short-lived recipient groups for separate sends.
     pub ghost_groups: crate::ghost_groups::Ghosts,
+    /// Width of the chat list beside the rail, as last dragged.
     pub sidebar_width: f32,
     /// Width of the search pane beside the open chat.
     pub search_pane_width: f32,
@@ -718,7 +719,7 @@ impl Default for Settings {
             beeper: BeeperPreferences::default(),
             flat_groups: Default::default(),
             ghost_groups: Default::default(),
-            sidebar_width: 300.0,
+            sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             search_pane_width: 380.0,
             info_pane_width: 380.0,
             enter_sends: true,
@@ -779,6 +780,9 @@ impl Default for Settings {
 /// 1. The wallpaper colours that were the defaults (Beige, and Black in dark
 ///    mode) become [`WallpaperColor::Theme`], the new default.
 pub const SETTINGS_VERSION: u32 = 2;
+
+/// The chat list's width until the user drags its edge.
+pub const DEFAULT_SIDEBAR_WIDTH: f32 = 300.0;
 
 /// Optional build-time GIPHY key from `SOLMU_GIPHY_KEY`.
 /// The pre-rename names remain accepted for existing build setups.

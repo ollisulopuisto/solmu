@@ -39,6 +39,18 @@ const WHATSAPP_WIDTH_SHARE: f32 = 0.72;
 const MESSAGES_SIDE_MARGIN: i8 = 18;
 /// The transcript's side margin in WhatsApp's style.
 const WHATSAPP_SIDE_MARGIN: i8 = 18;
+
+/// The transcript's side margin in this skin: from the chat's edge to a
+/// bubble tail's tip, the message column's outermost edge. The composer
+/// keeps it on three sides, so its field lines up with the column: its
+/// right edge with an outgoing tail's tip, its left with an incoming one's.
+pub(crate) fn transcript_side(palette: &Palette) -> i8 {
+    if palette.bubbles == theme::BubbleStyle::Messages {
+        MESSAGES_SIDE_MARGIN
+    } else {
+        WHATSAPP_SIDE_MARGIN
+    }
+}
 /// Content padding, shared across skins.
 const MESSAGES_BUBBLE_MARGIN: Margin = Margin {
     left: 10,
@@ -1760,7 +1772,8 @@ fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id
 
 /// Draws the composer and queues sends with the originating account and selected mentions.
 pub(crate) fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
-    composer_with_capabilities(app, ui, chat, true, None);
+    let margin = transcript_side(&app.conversation_palette());
+    composer_with_capabilities(app, ui, chat, true, None, margin);
 }
 
 /// Extra controls at the composer's right end, before Send: the linked
@@ -1771,12 +1784,16 @@ pub(crate) struct ComposerExtras<'a> {
     pub render: &'a mut dyn FnMut(&mut App, &mut egui::Ui),
 }
 
+/// `margin` is the room between the composer's field and the chat's left,
+/// right and bottom edges: the transcript's side margin in a conversation,
+/// so the field lines up with the bubbles above it.
 pub(crate) fn composer_with_capabilities(
     app: &mut App,
     ui: &mut egui::Ui,
     chat: &Chat,
     attachments: bool,
     mut send_extras: Option<ComposerExtras>,
+    margin: i8,
 ) {
     run_more_pending(app, ui.ctx());
     // The linked view writes to a member chat, but its text, Drafts button
@@ -1791,10 +1808,10 @@ pub(crate) fn composer_with_capabilities(
             Frame::new()
                 .fill(Color32::TRANSPARENT)
                 .inner_margin(Margin {
-                    left: COMPOSER_MARGIN,
-                    right: COMPOSER_MARGIN,
+                    left: margin,
+                    right: margin,
                     top: 0,
-                    bottom: COMPOSER_MARGIN,
+                    bottom: margin,
                 }),
         )
         .show(ui, |ui| {
@@ -2687,8 +2704,10 @@ fn send_options_shown_id() -> egui::Id {
     egui::Id::new("composer-send-options-shown")
 }
 
-/// Space between the composer's rounded field and the window at the left,
-/// the right and the bottom. Its top meets the message list.
+/// Space between the linked timeline's composer field and the window at
+/// the left, the right and the bottom; a conversation's composer keeps the
+/// transcript's side margin instead (`transcript_side`). Its top meets the
+/// message list.
 pub(crate) const COMPOSER_MARGIN: i8 = 16;
 /// Corner radius of the composer's rounded field: the message bubbles', so
 /// the field reads as one of them rather than a pill.
@@ -4669,11 +4688,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             if filler > 0.0 {
                 ui.add_space(filler);
             }
-            let side = if palette.bubbles == theme::BubbleStyle::Messages {
-                MESSAGES_SIDE_MARGIN
-            } else {
-                WHATSAPP_SIDE_MARGIN
-            };
+            let side = transcript_side(&palette);
             let measured = Frame::new()
                 .inner_margin(Margin::symmetric(side, 10))
                 .show(ui, |ui| {
