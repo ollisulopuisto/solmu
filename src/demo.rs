@@ -151,6 +151,8 @@ mod incognito_chip_tests;
 #[cfg(test)]
 mod proofread_tests;
 #[cfg(test)]
+mod tooltips_off_bubbles_tests;
+#[cfg(test)]
 mod user_copy_tests;
 
 use std::collections::HashMap;
