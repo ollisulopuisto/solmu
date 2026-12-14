@@ -105,6 +105,8 @@ group being named, and `new-group-creating` it on its way; `group-info`,
 editable info; `meta-ai` a Meta AI reply with code and a table;
 `run-reply-other` and `run-reply-own` three of your messages in a run with
 a reply to the middle one, from the other person or from you;
+`reply-threads` a one-to-one chat taking turns with replies both ways, some
+to the message just above and some to one several rows up;
 `bubble-joints` where the bubbles of a run meet: an incoming and an own run
 of differing widths, each with a reaction chip part way through.
 `quote-paragraph` an intro and a long quoted paragraph from bridge HTML with

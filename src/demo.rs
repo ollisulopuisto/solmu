@@ -151,6 +151,8 @@ mod incognito_chip_tests;
 #[cfg(test)]
 mod proofread_tests;
 #[cfg(test)]
+mod thread_line_scroll_tests;
+#[cfg(test)]
 mod tooltips_off_bubbles_tests;
 #[cfg(test)]
 mod user_copy_tests;
@@ -1481,6 +1483,96 @@ fn run_reply_sample(app: &mut App, own_reply: bool) {
     chat.last_activity = now;
     app.chats.insert(0, chat);
     app.conversations.entry(id.into()).or_default().messages = rows;
+    app.open_chat = Some(id.into());
+}
+
+/// A one-to-one chat taking turns, with replies both ways
+/// (`reply-threads`): theirs to yours and yours to theirs, some to a
+/// message just above and some to one several rows up, one of them a tall
+/// bubble. Scrolled part way, so a reply and its original can be cut by the
+/// header or the composer while both are in view.
+fn reply_threads_sample(app: &mut App) {
+    let id = "15550100001@s.whatsapp.net";
+    let now = sample_now() - 60;
+    // (id, own, text, the message it replies to)
+    let rows: [(&str, bool, &str, Option<&str>); 12] = [
+        (
+            "thread-1",
+            false,
+            "Which trail are we doing on Saturday?",
+            None,
+        ),
+        ("thread-2", true, "The north loop, it is shorter", None),
+        (
+            "thread-3",
+            false,
+            "Here is the route with the elevation profile. The first hour is a \
+             steady climb through the forest, then it levels out along the \
+             ridge, and the last stretch comes down past the lake where we \
+             could stop for lunch",
+            Some("thread-2"),
+        ),
+        (
+            "thread-4",
+            true,
+            "Looks good. Lunch at the lake it is",
+            Some("thread-3"),
+        ),
+        ("thread-5", false, "Should I bring the small stove?", None),
+        (
+            "thread-6",
+            true,
+            "Saturday works for me too",
+            Some("thread-1"),
+        ),
+        ("thread-7", false, "And who is driving?", None),
+        (
+            "thread-8",
+            true,
+            "Yes please, and the pot",
+            Some("thread-5"),
+        ),
+        (
+            "thread-9",
+            false,
+            "Great, I will pack it tonight",
+            Some("thread-8"),
+        ),
+        (
+            "thread-10",
+            true,
+            "I can drive, pick-up at eight",
+            Some("thread-7"),
+        ),
+        ("thread-11", false, "Perfect", Some("thread-10")),
+        ("thread-12", true, "See you then", None),
+    ];
+    let mut messages: Vec<Message> = Vec::new();
+    for (i, (row_id, own, text, quotes)) in rows.into_iter().enumerate() {
+        let mut row = message(
+            id,
+            row_id,
+            own,
+            now - 600 + 40 * i as i64,
+            Content::text(text),
+        );
+        if let Some(quoted) = quotes.and_then(|q| messages.iter().find(|m| m.id == q)) {
+            row.quoted = Some(Quoted {
+                labelled: None,
+                chat: None,
+                id: quoted.id.clone(),
+                sender: quoted.sender.clone(),
+                sender_name: None,
+                summary: quoted.summary(),
+                mentions: Vec::new(),
+            });
+        }
+        messages.push(row);
+    }
+    let mut chat = Chat::new(id.into(), "Noor Haddad".into());
+    chat.last_activity = now;
+    app.chats.insert(0, chat);
+    app.conversations.entry(id.into()).or_default().messages = messages;
     app.open_chat = Some(id.into());
 }
 
@@ -4090,6 +4182,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "meta-ai" => meta_ai_sample(app),
             "run-reply-other" => run_reply_sample(app, false),
             "run-reply-own" => run_reply_sample(app, true),
+            "reply-threads" => reply_threads_sample(app),
             "bubble-joints" => bubble_joints_sample(app),
             "locked" => {
                 app.chats[0].locked = true;
@@ -11893,6 +11986,8 @@ mod tests {
             "meta-ai",
             "run-reply-other",
             "run-reply-own",
+            "reply-threads",
+            "reply-threads,light",
             "bubble-joints",
             "bubble-joints,light",
             "quote-paragraph",
