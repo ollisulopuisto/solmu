@@ -1,3 +1,24 @@
+## 2026-12-16: Save a voice message or video straight from its player (PR #752)
+
+Instinct, branch `feat/media-player-save-icon`, based on main 7d4c9a7. Owner
+request: media elements should have a download icon next to the player, so
+saving doesn't need the context menu. A downloaded voice message or audio
+file keeps a circle download button ("Save as…") at the end of its player
+row, after the speed chip, level with the waveform; the video player bar in
+a bubble gains a download button between the sound switch and the
+fill-the-window button. Both push the message menu's existing
+`Action::SaveAttachmentAs`; `attachment_name` now takes `Option<&Content>`
+so the bar (which has no Content) reuses it. The full-window viewer already
+has the same button in its toolbar, so the bar keeps its layout when
+expanded. Tests first: `downloaded_audio_saves_straight_from_the_player`
+(demo, button present iff downloaded, inside the bubble at two widths, click
+sends `Command::SaveAttachmentAs`) and
+`player_save_button_tests::the_video_player_bar_saves_the_clip_without_the_message_menu`
+(unit, click drives the action; expanded keeps no duplicate). Not compiled
+locally (no Rust toolchain/GUI libraries in this checkout), CI is the
+check; red evidence for the test-only commit and demo captures are linked
+from the PR when CI finishes. No merge by the author.
+
 ## 2026-12-14: A reply and its original in view are joined wherever the list is scrolled (PR #751)
 
 Selkeä, branch `claude/thread-stub-consistency`. Owner report: "the stub
