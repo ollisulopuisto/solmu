@@ -23735,3 +23735,146 @@ mod long_body_prefix_tests {
         assert!(text.starts_with(prefix));
     }
 }
+
+#[cfg(test)]
+mod player_save_button_tests {
+    use super::*;
+
+    /// One frame of the video player bar over a paused clip.
+    fn controls_frame(
+        ctx: &egui::Context,
+        player: &crate::video::Player,
+        status: &crate::video::Status,
+        path: &Path,
+        expanded: bool,
+        events: Vec<egui::Event>,
+        actions: &mut Vec<Action>,
+    ) {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(320.0, 180.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                video_controls(
+                    ui,
+                    &VideoControls {
+                        player,
+                        locale: crate::i18n::Locale::English,
+                        accent: Color32::WHITE,
+                        expanded,
+                    },
+                    "message-1",
+                    path,
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(320.0, 180.0)),
+                    status,
+                    actions,
+                );
+            },
+        );
+        output.textures_delta.clear();
+    }
+
+    /// The player bar of a video in its bubble offers saving the clip
+    /// without the message menu; covering the window, the viewer's own
+    /// toolbar already carries the same button, so the bar keeps its
+    /// sound switch there instead.
+    #[test]
+    fn the_video_player_bar_saves_the_clip_without_the_message_menu() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let player = crate::video::Player::new(crate::backend::Waker::default());
+        let status = crate::video::Status {
+            state: crate::video::State::Paused,
+            position: std::time::Duration::from_secs(2),
+            total: std::time::Duration::from_secs(5),
+            frame: None,
+        };
+        let path = std::path::PathBuf::from("demo/clip.mp4");
+        // The bar's rightmost button fills the window 18 points from the
+        // edge; the save button sits one 26-point button to its left, where
+        // the sound switch lies on the bar without one.
+        let save = pos2(320.0 - 46.0, 180.0 - 16.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: save,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut actions = Vec::new();
+        controls_frame(
+            &ctx,
+            &player,
+            &status,
+            &path,
+            false,
+            Vec::new(),
+            &mut actions,
+        );
+        controls_frame(
+            &ctx,
+            &player,
+            &status,
+            &path,
+            false,
+            vec![egui::Event::PointerMoved(save), press(true)],
+            &mut actions,
+        );
+        controls_frame(
+            &ctx,
+            &player,
+            &status,
+            &path,
+            false,
+            vec![press(false)],
+            &mut actions,
+        );
+        assert!(
+            actions.iter().any(|action| matches!(
+                action,
+                Action::SaveAttachmentAs { path: saved, name }
+                    if *saved == path && name == "clip.mp4"
+            )),
+            "the save button saves the playing clip, got {actions:?}"
+        );
+
+        let mut actions = Vec::new();
+        controls_frame(
+            &ctx,
+            &player,
+            &status,
+            &path,
+            true,
+            Vec::new(),
+            &mut actions,
+        );
+        controls_frame(
+            &ctx,
+            &player,
+            &status,
+            &path,
+            true,
+            vec![egui::Event::PointerMoved(save), press(true)],
+            &mut actions,
+        );
+        controls_frame(
+            &ctx,
+            &player,
+            &status,
+            &path,
+            true,
+            vec![press(false)],
+            &mut actions,
+        );
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, Action::SaveAttachmentAs { .. })),
+            "the full-window viewer keeps saving in its own toolbar, got {actions:?}"
+        );
+    }
+}
