@@ -770,15 +770,16 @@ fn forward(app: &mut App, ui: &mut egui::Ui, messages: &[String]) {
     let _ = list;
 }
 
-/// Remains available after the results view closes, including while sending.
+/// The way back to a forward's results from the chat list: while it is on
+/// its way, and afterwards only when messages were not sent or have an
+/// unknown outcome that the results view has not shown yet.
 pub fn forward_status(app: &mut App, ui: &mut egui::Ui) {
-    if app.forward_items.is_empty() {
-        return;
-    }
-    let label = if app.composed_forward_running() {
+    let label = if app.forward_in_flight() {
         crate::i18n::gettext(app.locale, "Forwarding in progress")
-    } else {
+    } else if app.forward_needs_attention() && !app.forward_results_seen {
         crate::i18n::gettext(app.locale, "Forwarding results")
+    } else {
+        return;
     };
     ui.label(label);
     if ui
@@ -793,6 +794,9 @@ fn forward_results(app: &mut App, ui: &mut egui::Ui) {
     use crate::i18n::gettext;
     let locale = app.locale;
     let running = app.composed_forward_running();
+    if !app.forward_in_flight() {
+        app.forward_results_seen = true;
+    }
     ui.label(gettext(locale,"You may close this view. Results stay available. Accepted is not confirmed; unknown outcomes are never retried."));
     egui::ScrollArea::vertical().id_salt("forward-results").max_height((ui.available_height()-70.0).max(40.0)).show(ui,|ui|{
         for group in crate::forward_results::recipients(&app.forward_items) {
