@@ -1915,7 +1915,8 @@ pub enum Refusal {
     /// original protobuf is missing, unreadable, or deleted. Sending anyway
     /// would deliver the reply without its quote.
     QuoteUnavailable,
-    /// View-once sends must be one photo, not a document or batch.
+    /// This view-once send cannot go: WhatsApp takes one photo, not a
+    /// document or batch; a Beeper chat takes none.
     UnsupportedViewOnce,
 }
 

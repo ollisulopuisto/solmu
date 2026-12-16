@@ -5719,16 +5719,19 @@ pub fn run_timed(
                         });
                         continue;
                     }
+                    // The app words the refusal; the files come back still
+                    // view-once, as its own refusal leaves them.
                     if view_once {
-                        emit(Event::BeeperFilesUncertain {
+                        emit(Event::SendRefused {
                             chat,
-                            paths,
-                            documents,
-                            caption,
                             quoting,
-                            message:
-                                "Not sent: view-once is not available in this chat; files kept"
-                                    .into(),
+                            unsent: crate::backend::Unsent::Files {
+                                paths,
+                                documents,
+                                view_once,
+                                caption,
+                            },
+                            reason: crate::backend::Refusal::UnsupportedViewOnce,
                         });
                         continue;
                     }
@@ -14560,8 +14563,6 @@ mod tests {
     /// caption come back still marked view-once, and the reason is a
     /// refusal the app words (and translates) for the user, not English
     /// text made here.
-    // Gated so its red comes from the native legs; the fix removes the gate.
-    #[cfg(feature = "demo")]
     #[test]
     fn view_once_files_are_refused_for_the_app_to_word() {
         let (events, sends) = send_files_through_stub(

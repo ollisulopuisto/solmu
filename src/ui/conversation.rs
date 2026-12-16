@@ -8732,8 +8732,9 @@ fn bubble_frame(
                 });
             let size = fit_picture(width as f32, height as f32, cap, 240.0);
             ui.image((texture.id(), size));
+            // The caption names the people it mentions, not their numbers.
             if let Some(caption) = &pending.unwrap().job.caption {
-                ui.label(caption);
+                ui.label(markup::plain(caption, &mentions_of(view, message)));
             }
             None
         } else if let Some(messages) = album {
@@ -15789,6 +15790,11 @@ fn video(
                 }
             }
             _ => {
+                // The player bar carries saving once the clip plays; until
+                // then the bubble does, at the bar's end.
+                if !gif && let Some(path) = &media.path {
+                    video_save_button(ui, view, message, path, rect, actions);
+                }
                 let mut label = Vec::new();
                 if gif {
                     label.push("GIF".to_owned());
@@ -15851,6 +15857,39 @@ fn video(
     size.x
 }
 
+/// Saves a downloaded video that has not played yet without the message
+/// menu: a round button at the bottom corner of the bubble, where the
+/// player bar keeps its own once the clip plays.
+fn video_save_button(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    path: &Path,
+    rect: Rect,
+    actions: &mut Vec<Action>,
+) {
+    let save = Rect::from_center_size(
+        pos2(rect.right() - 8.0 - 13.0, rect.bottom() - 8.0 - 13.0),
+        Vec2::splat(26.0),
+    );
+    ui.painter()
+        .circle_filled(save.center(), 13.0, Color32::from_black_alpha(140));
+    theme::paint_icon(ui, Icon::Download, save, 16.0, Color32::WHITE);
+    let id = bubble_id(&view.chat.id, &message.id).with("save");
+    ui.ctx().data_mut(|data| data.insert_temp(id, save));
+    if ui
+        .interact(save, id.with("hit"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(crate::i18n::gettext(view.locale, "Save as…").as_ref())
+        .clicked()
+    {
+        actions.push(Action::SaveAttachmentAs {
+            path: path.to_owned(),
+            name: attachment_name(Some(&message.content), path),
+        });
+    }
+}
+
 /// What a click on a video does: a downloaded video plays or pauses, a GIF
 /// that cannot play here opens in the system viewer, and a video still on
 /// WhatsApp's servers downloads and then plays. The full-window viewer is a
@@ -15886,6 +15925,10 @@ fn video_clicked(
         }
     }
 }
+
+/// The narrowest seek bar the video controls make room for: the time and
+/// the speed chip step back below it.
+const SEEK_MIN_WIDTH: f32 = 40.0;
 
 /// What the video controls need besides the video: the bubble and the view
 /// covering the window share them.
@@ -16026,13 +16069,15 @@ pub(crate) fn video_controls(
     {
         actions.push(Action::ToggleVideoSound);
     }
+    let layout = |text: String| {
+        ui.painter().layout_no_wrap(
+            text,
+            theme::tabular(fastframe_fonts::Weight::Medium, 11.5),
+            Color32::WHITE,
+        )
+    };
     // The playback speed, cycled by a click as the voice message chip is.
-    let speed_label = crate::audio::speed_label(controls.player.speed());
-    let speed_galley = ui.painter().layout_no_wrap(
-        speed_label,
-        theme::tabular(fastframe_fonts::Weight::Medium, 11.5),
-        Color32::WHITE,
-    );
+    let speed_galley = layout(crate::audio::speed_label(controls.player.speed()));
     let speed = Rect::from_center_size(
         pos2(
             sound.left() - 4.0 - (speed_galley.size().x + 10.0) / 2.0,
@@ -16040,36 +16085,65 @@ pub(crate) fn video_controls(
         ),
         vec2(speed_galley.size().x + 10.0, 18.0),
     );
-    ui.painter()
-        .rect_filled(speed, 9.0, Color32::from_white_alpha(40));
-    ui.painter().galley(
-        speed.center() - speed_galley.size() / 2.0,
-        speed_galley,
-        Color32::WHITE,
-    );
-    if ui
-        .interact(speed, id.with("speed"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-    {
-        actions.push(Action::CycleVideoSpeed);
-    }
-    let time = format!(
-        "{} / {}",
-        crate::util::duration(status.position.as_secs() as u32),
+    let position = crate::util::duration(status.position.as_secs() as u32);
+    let mut time = Some(layout(format!(
+        "{position} / {}",
         crate::util::duration(status.total.as_secs() as u32)
-    );
-    let galley = ui.painter().layout_no_wrap(
-        time,
-        theme::tabular(fastframe_fonts::Weight::Medium, 11.5),
-        Color32::WHITE,
-    );
-    let text = pos2(toggle.right() + 4.0, bar.center().y - galley.size().y / 2.0);
-    let track = Rect::from_min_max(
-        pos2(text.x + galley.size().x + 10.0, bar.center().y - 8.0),
-        pos2(speed.left() - 6.0, bar.center().y + 8.0),
-    );
-    ui.painter().galley(text, galley, Color32::WHITE);
+    )));
+    let mut shows_speed = true;
+    let text_x = toggle.right() + 4.0;
+    let track_for = |time: &Option<std::sync::Arc<egui::Galley>>, shows_speed: bool| {
+        Rect::from_min_max(
+            pos2(
+                time.as_ref()
+                    .map_or(text_x + 2.0, |galley| text_x + galley.size().x + 10.0),
+                bar.center().y - 8.0,
+            ),
+            pos2(
+                if shows_speed {
+                    speed.left()
+                } else {
+                    sound.left()
+                } - 6.0,
+                bar.center().y + 8.0,
+            ),
+        )
+    };
+    // A narrow clip, such as one filmed upright, keeps a seek bar to aim
+    // at: the time gives up its total length first, then the speed chip
+    // while it reads the normal speed, then the time itself.
+    if track_for(&time, shows_speed).width() < SEEK_MIN_WIDTH {
+        time = Some(layout(position));
+    }
+    if track_for(&time, shows_speed).width() < SEEK_MIN_WIDTH
+        && (controls.player.speed() - 1.0).abs() < f32::EPSILON
+    {
+        shows_speed = false;
+    }
+    if track_for(&time, shows_speed).width() < SEEK_MIN_WIDTH {
+        time = None;
+    }
+    let track = track_for(&time, shows_speed);
+    if shows_speed {
+        ui.painter()
+            .rect_filled(speed, 9.0, Color32::from_white_alpha(40));
+        ui.painter().galley(
+            speed.center() - speed_galley.size() / 2.0,
+            speed_galley,
+            Color32::WHITE,
+        );
+        if ui
+            .interact(speed, id.with("speed"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            actions.push(Action::CycleVideoSpeed);
+        }
+    }
+    if let Some(galley) = time {
+        let text = pos2(text_x, bar.center().y - galley.size().y / 2.0);
+        ui.painter().galley(text, galley, Color32::WHITE);
+    }
     if track.width() < 12.0 {
         return;
     }

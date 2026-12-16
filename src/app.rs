@@ -8678,6 +8678,10 @@ impl App {
         unsent: Unsent,
         reason: Refusal,
     ) {
+        // A Beeper chat has no view-once at all, not only for batches.
+        let beeper = self
+            .chat(&chat)
+            .is_some_and(|chat| chat.backend_account.is_some() || chat.backend_origin.is_some());
         if !self.restore_unsent(chat, quoting, unsent) {
             return;
         }
@@ -8692,6 +8696,10 @@ impl App {
             Refusal::QuoteUnavailable => crate::i18n::gettext(
                 self.locale,
                 "Not sent: the message you’re replying to isn’t available on this computer. Cancel the reply to send without a quote.",
+            ),
+            Refusal::UnsupportedViewOnce if beeper => crate::i18n::gettext(
+                self.locale,
+                "Not sent: view-once is not available in this chat.",
             ),
             Refusal::UnsupportedViewOnce => crate::i18n::gettext(
                 self.locale,
@@ -10420,6 +10428,9 @@ impl App {
                 )
             }
         };
+        // The placeholder names the people the caption mentions, as the
+        // sent message will.
+        let shown_mentions = mention_refs(&mentions);
         let job = Job {
             temporary,
             local: local.clone(),
@@ -10444,7 +10455,7 @@ impl App {
             quoted: None,
             reactions: Vec::new(),
             edited: false,
-            mentions: Vec::new(),
+            mentions: shown_mentions,
             forwarded: false,
             thumbnail: None,
             refused: false,
