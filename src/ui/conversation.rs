@@ -23817,12 +23817,33 @@ mod player_save_button_tests {
         events: Vec<egui::Event>,
         actions: &mut Vec<Action>,
     ) {
+        sized_controls_frame(
+            ctx,
+            player,
+            status,
+            path,
+            vec2(320.0, 180.0),
+            expanded,
+            events,
+            actions,
+        );
+    }
+
+    /// One frame of the video player bar over a clip shown at `size`.
+    #[allow(clippy::too_many_arguments)]
+    fn sized_controls_frame(
+        ctx: &egui::Context,
+        player: &crate::video::Player,
+        status: &crate::video::Status,
+        path: &Path,
+        size: Vec2,
+        expanded: bool,
+        events: Vec<egui::Event>,
+        actions: &mut Vec<Action>,
+    ) {
         let mut output = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    vec2(320.0, 180.0),
-                )),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events,
                 ..Default::default()
             },
@@ -23837,13 +23858,82 @@ mod player_save_button_tests {
                     },
                     "message-1",
                     path,
-                    egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(320.0, 180.0)),
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, size),
                     status,
                     actions,
                 );
             },
         );
         output.textures_delta.clear();
+    }
+
+    /// How many points along the player bar of a clip shown at `size`
+    /// seek when clicked.
+    fn seekable_width(size: Vec2) -> usize {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let player = crate::video::Player::new(crate::backend::Waker::default());
+        let status = crate::video::Status {
+            state: crate::video::State::Paused,
+            position: std::time::Duration::from_secs(12),
+            total: std::time::Duration::from_secs(45),
+            frame: None,
+        };
+        let path = std::path::PathBuf::from("demo/clip.mp4");
+        let mut seekable = 0;
+        for x in 0..size.x as usize {
+            let at = pos2(x as f32 + 0.5, size.y - 16.0);
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let mut actions = Vec::new();
+            for events in [
+                vec![egui::Event::PointerMoved(at), press(true)],
+                vec![press(false)],
+                vec![egui::Event::PointerGone],
+            ] {
+                sized_controls_frame(
+                    &ctx,
+                    &player,
+                    &status,
+                    &path,
+                    size,
+                    false,
+                    events,
+                    &mut actions,
+                );
+            }
+            if actions
+                .iter()
+                .any(|action| matches!(action, Action::SeekVideo { .. }))
+            {
+                seekable += 1;
+            }
+        }
+        seekable
+    }
+
+    /// A video filmed upright on a phone (9:16) keeps a seek bar wide enough
+    /// to aim at beside the save button, as a widescreen one does. The sizes
+    /// are the bubble's own for each frame at the widest bubble.
+    #[test]
+    fn an_upright_video_keeps_a_usable_seek_bar() {
+        let limit = PICTURE_WIDTH;
+        let tallest = PICTURE_HEIGHT.min(limit * 1.3);
+        for (label, width, height) in [
+            ("portrait 9:16", 720.0, 1280.0),
+            ("landscape 16:9", 1280.0, 720.0),
+        ] {
+            let size = fit_picture(width, height, limit, tallest);
+            let seekable = seekable_width(size);
+            assert!(
+                seekable >= 40,
+                "{label} at {size:?}: only {seekable} points of the bar seek"
+            );
+        }
     }
 
     /// The player bar of a video in its bubble offers saving the clip
