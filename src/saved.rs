@@ -199,10 +199,6 @@ mod tests {
         assert!(!remove(&mut list, &member("c1"), "m1"));
     }
 
-    #[cfg_attr(
-        not(feature = "demo"),
-        ignore = "red-first: native legs only until the fix"
-    )]
     #[test]
     fn the_query_matches_text_sender_and_chat() {
         let list = [entry("c1", &msg("m1", "c1"), "Lunch päivää?")];

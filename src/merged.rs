@@ -153,7 +153,7 @@ pub fn search_matches(body: &str, query: &str, network: &str, sender: &str) -> b
     // 1. Return immediately when `query.trim()` is empty without folding.
     // 2. A query that folds to ASCII against ASCII candidates matches with
     //    zero allocations; non-ASCII candidates are folded first (they can
-    //    fold onto ASCII: ä to a, ß to ss, ı to i), and a query that stays
+    //    fold onto ASCII: é to e, ß to ss, ı to i), and a query that stays
     //    non-ASCII takes the folding path for both sides.
     // 3. Short-circuit across `[body, network, sender]` sequentially to avoid
     //    redundant checks and allocations once a match is found.
@@ -813,10 +813,6 @@ mod catch_up_tests {
         assert_eq!(catch_up.plan(&paging), (vec![], false));
     }
 
-    #[cfg_attr(
-        not(feature = "demo"),
-        ignore = "red-first: native legs only until the fix"
-    )]
     #[test]
     fn loaded_search_ignores_accents_case_and_folding_letters_but_not_finnish_ones() {
         assert!(search_matches("Päivää, öljyä Åbossa", "PÄIVÄÄ", "", ""));

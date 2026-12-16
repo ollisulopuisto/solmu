@@ -324,7 +324,8 @@ const SEARCHED_TEXT: &str = "search_key(replace(replace(replace(replace(
 , '*' || char(8291), '*'), '_' || char(8291), '_'), '~' || char(8291), '~'), '`' || char(8291), '`'))";
 
 /// The SQL function that folds text as [`crate::util::search_key`] does, so
-/// "paivaa" finds "Päivää" in the archive as it does in the chat list.
+/// "creme" finds "Crème" and "PÄIVÄÄ" finds "päivää" in the archive as in
+/// the chat list.
 const SEARCH_KEY: &str = "search_key";
 
 /// Lets the archive's SQL call [`SEARCH_KEY`].

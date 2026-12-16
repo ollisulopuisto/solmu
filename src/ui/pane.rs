@@ -875,8 +875,9 @@ fn snippet(line: &str, query: &str) -> (String, Option<Range<usize>>) {
 /// `util::search_key` does, as a byte range of `text`. Folding can change a
 /// letter's length, so `text` is folded once, letter by letter, remembering
 /// where each folded byte came from: ß compares as ss, so "WEISS" finds
-/// "Weiß", and "paivaa" finds "Päivää". Accents written as separate marks
-/// stay inside the range.
+/// "Weiß", and "creme" finds "Crème". Each letter is folded with the
+/// separate marks after it, so a decomposed ä stays ä, and the marks stay
+/// inside the range.
 fn find_ignoring_case(text: &str, needle: &str) -> Option<Range<usize>> {
     // Trimmed after folding too: a query that starts with a lone accent folds
     // to one that starts with a space, which would start the match on it.
@@ -888,11 +889,20 @@ fn find_ignoring_case(text: &str, needle: &str) -> Option<Range<usize>> {
     let mut folded = String::with_capacity(text.len());
     // For each byte of `folded`, where its letter starts in `text`.
     let mut origin = Vec::with_capacity(text.len());
-    for (at, letter) in text.char_indices() {
-        if letter.is_ascii() {
+    let mut letters = text.char_indices().peekable();
+    while let Some((at, letter)) = letters.next() {
+        let mut end = at + letter.len_utf8();
+        while let Some(&(mark_at, mark)) = letters.peek() {
+            if !crate::util::is_accent_mark(mark) {
+                break;
+            }
+            letters.next();
+            end = mark_at + mark.len_utf8();
+        }
+        if letter.is_ascii() && end == at + 1 {
             folded.push(letter.to_ascii_lowercase());
         } else {
-            folded.push_str(&crate::util::search_key(letter.encode_utf8(&mut [0; 4])));
+            folded.push_str(&crate::util::search_key(&text[at..end]));
         }
         origin.resize(folded.len(), at);
     }
