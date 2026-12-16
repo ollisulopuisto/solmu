@@ -139,6 +139,8 @@ mod chat_names_tests;
 #[cfg(test)]
 mod composer_align_tests;
 #[cfg(test)]
+mod composer_tips_tests;
+#[cfg(test)]
 mod failed_send_tests;
 #[cfg(test)]
 mod focus_ring_tests;
@@ -5391,6 +5393,40 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "reply-group" => {
                 app.open_chat = Some(SAMPLES[1].id.to_owned());
                 app.reply_to = Some("group-reply".into());
+                app.focus_composer = true;
+            }
+            // A reply in the group to a message too long for the reply
+            // line, whose hover shows it whole (`--demo-hover` on the line).
+            "reply-long" => {
+                let chat = SAMPLES[1].id;
+                app.open_chat = Some(chat.to_owned());
+                let history = app.conversations.get_mut(chat).unwrap();
+                let from = history
+                    .message("group-reply")
+                    .map(|row| (row.sender.clone(), row.sender_name.clone()))
+                    .unwrap_or_default();
+                let after = history
+                    .messages
+                    .iter()
+                    .map(|row| row.timestamp)
+                    .max()
+                    .unwrap_or_else(crate::util::now);
+                let mut row = message(
+                    chat,
+                    "reply-long",
+                    false,
+                    after + 30,
+                    Content::text(
+                        "Synthetic plan for Saturday: we meet at the north gate at ten, \
+                         walk the river path to the old mill, stop for lunch at the \
+                         bakery by the bridge, and take the four o'clock train back. \
+                         Bring a raincoat and something warm for the evening.",
+                    ),
+                );
+                row.sender = from.0;
+                row.sender_name = from.1;
+                history.messages.push(row);
+                app.reply_to = Some("reply-long".into());
                 app.focus_composer = true;
             }
             // Editing the user's own message in the group.
