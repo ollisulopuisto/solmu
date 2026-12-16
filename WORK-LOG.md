@@ -1,3 +1,25 @@
+## 2026-12-16: Code panel copy: review fixes for #730 (PR #755)
+
+Branch `claude/code-copy-click-fixes` from main 1d196eb. Copied text is
+unchanged (#749, #750). In `ui::conversation::code_panel_copy` the click's
+waiting copy (double-click delay) now carries the frame that last saw its
+block: any new press, a drag start, or the block not being on screen
+(scrolled away, chat switched, a skipped frame) drops it, so it can no
+longer copy the whole block mid-drag or fire later over the clipboard. A
+copy still fires if the pointer leaves a visible panel within the delay.
+`markup::code_hint_rect` gives the "Click to copy" spot; the pointer on it
+counts as on the panel (`code_panel_at`), so the hint stays while hovered
+and a click there copies. `paint_code_hint` keeps the hint and "Copied"
+inside the panel width: too narrow a panel shortens the text with an
+ellipsis, and painting is clipped to the band. The `code-copy-preview` demo
+page adds a one-line own block. Tests first (97c6022, red on main):
+`demo::code_copy_tests` drag after a click, press after a click, block
+leaves the screen, block scrolled out of view, hint hovered and clicked;
+`markup::monospace_tests::the_copy_hint_stays_inside_a_narrow_panel`.
+Not verified: the narrow-panel clamp in a capture (an English hint fits the
+100 pt minimum panel; it shows with longer translations or very narrow
+bubbles), and real-pointer behaviour outside the headless tests.
+
 ## 2026-12-16: Save a voice message or video straight from its player (PR #752)
 
 Instinct, branch `feat/media-player-save-icon`, based on main 7d4c9a7. Owner
@@ -4440,6 +4462,11 @@ Not verified: the escaped `\|` keeps its backslash on screen (Markdown would hid
 ## 2026-12-14 A bridged bare fence copies without a blank first line (#750)
 Follow-up to #749, owner-approved. The WhatsApp bridge turns a sender's fenced block into `<pre><code>%s</code></pre>` with `%s` exactly the text between the backticks, so "```\necho hello\n```" arrives as `<pre><code>\necho hello\n</code></pre>`. `plain_rich_text` (`src/backend/beeper.rs`) kept the first line break as a content line, giving "```\n\necho hello\n```": Copy code and click to copy (`markup::code_block_details`) started with an empty line, and the bubble painted a blank row above the code panel (one line taller; the panel itself was unchanged). Now, for the bridge's shape only (`<pre><code>` without a language, the flag #749 added), when #749's language move does not apply and the content starts with a line break, that one break is dropped. A blank line the sender typed after the fence line stays (only one break goes), blank lines inside the code stay, `<pre>` without `<code>` and a fence typed in Solmu are untouched. The symmetric break before the closing fence already left no trailing empty line: the existing `trim_end_matches('\n')` drops it, and the new tests assert the exact copied text. The language case ("```zsh\n\necho") is left alone: there the break after the token is the fence line's, and the next one is a real blank line.
 Tests first (`markup::fence_language_regression`): `a_bridged_bare_fence_copies_without_a_blank_first_or_last_line`, guard `a_typed_fence_keeps_its_leading_blank_line`; #749's `a_bridged_first_word_without_a_fence_label_stays_code` now compares exactly instead of trimming leading breaks. #749's backend test expectation for `<pre><code>\nzsh...` changed to "```\nzsh\necho hello\n```" in the fix commit, not the test-only one: the portable adapter job runs the backend tests (not markup's), and a red portable job skips the native legs. Screenshots (not committed; a local, uncommitted change of the `discord-paragraphs` demo source to a bridged code block, 2x, dark and light) show the bubble one row shorter. Not verified: a real bridged message from a phone; macOS by eye.
+
+## 2026-12-16 Composer tooltips open above the composer (#753)
+
+Owner's report "tooltip is obstructing composer": hovering the reply line opened its tooltip ("Replying to {name}: {message}", the whole quote) with egui's default placement, under the line and over the text field, four lines tall for a long quote. The composer's buttons did the same: egui flipped their tooltips above them, onto the field. Now `conversation::composer_tooltip` places every composer control's tooltip (reply and edit line, the line's cancel cross, Attach, Emoji, More, Send options, the microphone, Send, Drafts, View once, the schedule mark, the unsent voice message's discard cross) through the transcript's shared placement (#741/#748: `TipPlace::Beside`, `reply_tail::tooltip_beside` / `clear_spot`, `show_tooltip`): kept off the whole composer (its rect from the last frame, kept under `composer-last-rect` since `composer_rect_id` is cleared as a frame starts), inside the area above it, off the bubbles where it can be, wrapped at egui's tooltip width. When every spot above covers the newest bubble, the least covered wins. `theme::icon_button_named` / `circle_button_named` keep the accessible name and leave the hover text to the caller. `reply_threads::begin` now keeps a tooltip deferred earlier in the same pass: the composer runs before `messages`, whose second `begin` dropped it. The draft shelf's rows (an overlay above the composer) keep egui's tooltips; the Send options menu itself was not changed.
+Tests first (`src/demo/composer_tips_tests.rs`, new demo page `reply-long`): the reply line's (long and short quote, dark and light) and the edit line's tooltips open above the line, off the field and the buttons, inside the transcript, at most the tooltip width; a sweep over the button row and the cross asserts every tooltip opens above the composer. Screenshots (2x, dark and light, pointer on the reply line) in the lead's scratchpad. Not verified: macOS by eye, the merged-person view, a narrow window, the in-thread composer.
 
 ## 2026-12-16 Search keeps Finnish ä, ö and å as letters (#754)
 Owner: "as a Finn, I want a search that recognizes ö ä å but that doesn't discriminate between, let's say, è and é". This reverses #734's claim that Finnish ä/ö/å fold to a/o "with or without accents": `util::search_key` and `util::search_needle` now keep ä, ö and å (Ä, Ö, Å lowercased) as letters of their own. "pää" no longer finds "paa", "säätö" no longer finds "saato", "Åbo" no longer finds "abo"; "PÄIVÄÄ" still finds "päivää". Every other accent still folds (è/é/ê/ë to e, ü to u, ñ to n, ç to c), and the ß/ı/İ/ς rules are unchanged. After NFD, an a or o whose following marks include U+0308 (or an a with U+030A) becomes ä/ö/å, so decomposed input in the text or the query matches the precomposed letter; a diaeresis or ring on any other letter still folds away. A lone accent still matches nothing. New `util::is_accent_mark`; `ui::pane::find_ignoring_case` folds each letter together with its following marks, so a decomposed ä highlights as one letter. `harness/src/util.rs` (portable adapter copy) carries the same code. The rule applies to every language: in German settings search "tone" no longer finds "Töne" (test changed to "TÖNE").

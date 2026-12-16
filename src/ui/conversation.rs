@@ -2459,7 +2459,8 @@ pub(crate) fn composer_with_capabilities(
                         last_line(ui, line, |ui| draft_button(app, ui, &draft_key));
                     }
                     if attachments {
-                    let tools = last_line(ui, line, |ui| theme::icon_button(
+                    let attach = crate::i18n::gettext(app.locale, "Attach");
+                    let tools = last_line(ui, line, |ui| theme::icon_button_named(
                         ui,
                         Icon::Paperclip,
                         TOOL_ICON,
@@ -2469,12 +2470,14 @@ pub(crate) fn composer_with_capabilities(
                             palette.secondary
                         },
                         palette.text,
-                        &crate::i18n::gettext(app.locale, "Attach"),
+                        &attach,
                     ))
                     .tab_stop(Stop::Attach);
+                    composer_tooltip(ui, &tools, &attach, palette.secondary);
                     composer_tools_menu(app, chat, &tools);
                     }
-                    let smile = last_line(ui, line, |ui| theme::icon_button(
+                    let emoji = if attachments { "Emoji, GIFs, and stickers" } else { "Emoji (text only)" };
+                    let smile = last_line(ui, line, |ui| theme::icon_button_named(
                         ui,
                         Icon::Smile,
                         TOOL_ICON,
@@ -2484,8 +2487,9 @@ pub(crate) fn composer_with_capabilities(
                             palette.secondary
                         },
                         palette.text,
-                        if attachments { "Emoji, GIFs, and stickers" } else { "Emoji (text only)" },
+                        emoji,
                     )).tab_stop(Stop::Emoji);
+                    composer_tooltip(ui, &smile, emoji, palette.secondary);
                     app.picker_anchor = Some(smile.rect);
                     if smile.clicked() {
                         if app.composer_tools_open {
@@ -2506,15 +2510,17 @@ pub(crate) fn composer_with_capabilities(
                     + more_width;
                 ui.add_space((ui.available_width() - right_width).max(0.0));
                 if more_visible {
-                    let more = last_line(ui, line, |ui| theme::icon_button(
+                    let label = crate::i18n::gettext(app.locale, "More actions");
+                    let more = last_line(ui, line, |ui| theme::icon_button_named(
                         ui,
                         Icon::Ellipsis,
                         TOOL_ICON,
                         palette.secondary,
                         palette.text,
-                        &crate::i18n::gettext(app.locale, "More actions"),
+                        &label,
                     ))
                     .tab_stop(Stop::More);
+                    composer_tooltip(ui, &more, &label, palette.secondary);
                     composer_more_menu(app, chat, &more);
                 }
                 if let Some(extras) = send_extras.as_mut() {
@@ -2584,7 +2590,7 @@ pub(crate) fn composer_with_capabilities(
                     if !ready && app.editing.is_none() && attachments {
                         // An empty composer changes the send button to record:
                         // an icon like the row's others, in the same hit area.
-                        let record = theme::icon_button(
+                        let record = theme::icon_button_named(
                             ui,
                             Icon::Mic,
                             TOOL_ICON,
@@ -2592,6 +2598,7 @@ pub(crate) fn composer_with_capabilities(
                             palette.text,
                             "Record a voice message",
                         );
+                        composer_tooltip(ui, &record, "Record a voice message", palette.secondary);
                         theme::focus_outline(ui, record.id, record.rect, record.rect.width() / 2.0);
                         if record.tab_stop(Stop::Send).clicked() {
                             app.actions.push(Action::StartRecording);
@@ -2607,7 +2614,11 @@ pub(crate) fn composer_with_capabilities(
                             .add_enabled_ui(ready, |ui| {
                                 if app.editing.is_some() {
                                     ui.add_sized(vec2(button_width, line - 2.0 * SEND_BUTTON_GAP), egui::Button::new(egui::RichText::new(crate::i18n::gettext(app.locale, "Save edit")).color(if ready { palette.on_accent } else { palette.dim })).fill(fill))
-                                } else { theme::circle_button(ui, icon_kind, button_width, fill, hover, icon, "Send (right-click or hold: send later)") }
+                                } else {
+                                    let send = theme::circle_button_named(ui, icon_kind, button_width, fill, hover, icon, "Send (right-click or hold: send later)");
+                                    composer_tooltip(ui, &send, "Send (right-click or hold: send later)", palette.secondary);
+                                    send
+                                }
                                     .tab_stop(Stop::Send)
                             })
                             .inner;
@@ -2697,6 +2708,9 @@ pub(crate) fn composer_with_capabilities(
     // Toasts sit above the composer so they never cover its buttons.
     ui.ctx()
         .data_mut(|data| data.insert_temp(super::composer_rect_id(), shown.response.rect));
+    // Kept to the next frame, whose controls' tooltips open above it.
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(composer_last_id(), shown.response.rect));
     draft_shelf_overlay(app, ui, &draft_key, shown.response.rect);
 }
 
@@ -3102,7 +3116,7 @@ fn unsent_voice_strip(app: &mut App, ui: &mut egui::Ui, samples: usize) {
             theme::icon(ui, Icon::Mic, 16.0, palette.danger);
             theme::text(ui, &label, theme::semibold(12.5), palette.danger);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let button = theme::icon_button(
+                let button = theme::icon_button_named(
                     ui,
                     Icon::X,
                     16.0,
@@ -3110,6 +3124,7 @@ fn unsent_voice_strip(app: &mut App, ui: &mut egui::Ui, samples: usize) {
                     palette.text,
                     discard.as_ref(),
                 );
+                composer_tooltip(ui, &button, &discard, palette.secondary);
                 #[cfg(test)]
                 ui.ctx().data_mut(|data| {
                     data.insert_temp(egui::Id::new("unsent-voice-discard"), button.rect)
@@ -3289,14 +3304,20 @@ fn draft_button(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                     format!("{} ({count})", crate::i18n::gettext(app.locale, "Drafts")),
                 )
             });
-            response.on_hover_text(crate::i18n::gettext(
-                app.locale,
-                if unseen {
-                    "Latest deleted text. Open Drafts; pin to keep it."
-                } else {
-                    "Drafts"
-                },
-            ))
+            composer_tooltip(
+                ui,
+                &response,
+                &crate::i18n::gettext(
+                    app.locale,
+                    if unseen {
+                        "Latest deleted text. Open Drafts; pin to keep it."
+                    } else {
+                        "Drafts"
+                    },
+                ),
+                palette.secondary,
+            );
+            response
         })
         .inner;
     ui.ctx()
@@ -3741,7 +3762,7 @@ fn top_line(app: &mut App, ui: &mut egui::Ui, chat: &Chat, top: &TopLine, line: 
             &label,
         )
     });
-    let response = response.on_hover_text(&label);
+    composer_tooltip(ui, &response, &label, palette.secondary);
     if let Some(id) = jump {
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         if response.clicked() {
@@ -3792,7 +3813,7 @@ fn top_line(app: &mut App, ui: &mut egui::Ui, chat: &Chat, top: &TopLine, line: 
         );
     }
     let cancel = ui.put(cross, |ui: &mut egui::Ui| {
-        theme::icon_button(
+        theme::icon_button_named(
             ui,
             Icon::X,
             REPLY_ICON,
@@ -3801,6 +3822,7 @@ fn top_line(app: &mut App, ui: &mut egui::Ui, chat: &Chat, top: &TopLine, line: 
             &cancel_tip,
         )
     });
+    composer_tooltip(ui, &cancel, &cancel_tip, palette.secondary);
     // The edit's cross keeps the strip's place in the composer's tab order.
     let cancel = if matches!(top, TopLine::Edit { .. }) {
         cancel.tab_stop(Stop::Composer)
@@ -9998,6 +10020,57 @@ fn tooltip(
     }
 }
 
+/// The tooltip of a composer control (the reply or edit line, its cross,
+/// the buttons): above the composer, over the bottom of the transcript and
+/// off its bubbles where there is room, never over the text field or the
+/// buttons the user is about to use. egui's own tooltip opened under the
+/// reply line or over a button, on the field (owner's report, 2026-12-16).
+pub(super) fn composer_tooltip(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    label: &str,
+    dim: Color32,
+) {
+    if !enabled_tooltip(response) {
+        return;
+    }
+    let ctx = ui.ctx();
+    let clip = ui.clip_rect();
+    // Everything from the widget down, and the whole composer as it was
+    // last laid out: attachments above the field stay clear too.
+    let below = Rect::from_x_y_ranges(clip.x_range(), response.rect.top()..=clip.bottom());
+    let composer = ctx
+        .data(|data| data.get_temp::<Rect>(composer_last_id()))
+        .map_or(below, |composer| composer.union(below));
+    let viewport = Rect::from_x_y_ranges(
+        composer.x_range(),
+        ctx.content_rect().top()..=composer.top(),
+    );
+    let tip = super::reply_threads::Tip {
+        widget: response.id,
+        layer: response.layer_id,
+        anchor: response.rect,
+        place: super::reply_threads::TipPlace::Beside {
+            keep_off: composer,
+            body: None,
+        },
+        viewport,
+        label: label.to_owned(),
+        hint: None,
+        dim,
+    };
+    // Placed once the transcript's bubbles are laid out, as theirs are.
+    if let Some(tip) = super::reply_threads::defer_tip(ctx, tip) {
+        show_tooltip(ui, tip, super::reply_threads::bubble_rects(ctx));
+    }
+}
+
+/// Where the composer was laid out last, for its controls' tooltips:
+/// unlike [`super::composer_rect_id`], it is not cleared as a frame starts.
+fn composer_last_id() -> egui::Id {
+    egui::Id::new("composer-last-rect")
+}
+
 /// Whether egui would show `response`'s hover tooltip now.
 fn enabled_tooltip(response: &egui::Response) -> bool {
     response.enabled() && egui::Tooltip::should_show_tooltip(response, false)
@@ -14208,21 +14281,36 @@ fn rich_body(
 /// How long a code panel shows "Copied" after copying its block.
 const COPIED_FEEDBACK: Duration = Duration::from_millis(1200);
 
+/// The code panel at `pointer`: on the panel itself or on its `hint`
+/// ("Click to copy") in the band above it, which belongs to the panel.
+fn code_panel_at(
+    ui: &egui::Ui,
+    panels: &[(usize, Rect)],
+    hint: &str,
+    pointer: egui::Pos2,
+) -> Option<(usize, Rect)> {
+    panels.iter().copied().find(|&(_, panel)| {
+        panel.contains(pointer) || markup::code_hint_rect(ui, panel, hint).contains(pointer)
+    })
+}
+
 /// The code panel under the pointer, if any, with its fill lifted by a
-/// second layer of the panel's own tint. Paint it before the text so the
+/// second layer of the panel's own tint. The pointer on the panel's `hint`
+/// counts, so the hint stays while hovered. Paint it before the text so the
 /// lift never tints the glyphs. A drag in progress gets no
 /// lift: it is selecting text, not aiming at the panel.
 fn code_panel_hover(
     ui: &egui::Ui,
     response: &egui::Response,
     panels: &[(usize, Rect)],
+    hint: &str,
     fill: Color32,
 ) -> Option<usize> {
     if !response.contains_pointer() || response.dragged() {
         return None;
     }
     let pointer = ui.ctx().pointer_hover_pos()?;
-    let &(index, panel) = panels.iter().find(|(_, panel)| panel.contains(pointer))?;
+    let (index, panel) = code_panel_at(ui, panels, hint, pointer)?;
     ui.painter().rect_filled(panel, 4.0, fill);
     Some(index)
 }
@@ -14241,7 +14329,11 @@ fn code_panel_hover(
 ///   clears when egui's label selection is gone or has moved to another
 ///   widget. A click while marked only clears the selection, as before.
 /// - A plain click waits out the double-click delay before copying, so
-///   the first half of a double click never copies the block.
+///   the first half of a double click never copies the block. Any new
+///   press or drag in that wait drops the copy (a drag selects part of the
+///   code), and so does the block leaving the screen: a copy never fires
+///   later, over whatever the clipboard holds by then.
+/// - A click on the "Click to copy" hint copies like one on the panel.
 /// - Clicks with modifiers and clicks in message-selection mode keep their
 ///   own meaning.
 ///
@@ -14268,6 +14360,7 @@ fn code_panel_copy(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let blocks = markup::code_block_details(text);
+    let hint_label = crate::i18n::gettext(view.locale, "Click to copy");
     let selection_id = id.with("code-copy-selection");
     let pending_id = id.with("code-copy-pending");
     let owns_selection = ui
@@ -14288,23 +14381,34 @@ fn code_panel_copy(
     let delay = ui
         .ctx()
         .options(|options| options.input_options.max_double_click_delay);
-    let mut pending: Option<(usize, f64)> = ui.ctx().data(|data| data.get_temp(pending_id));
-    if selects {
+    // The waiting copy: block index, click time and the frame that last
+    // saw its block on screen.
+    let frame = ui.ctx().cumulative_frame_nr();
+    let mut pending: Option<(usize, f64, u64)> = ui.ctx().data(|data| data.get_temp(pending_id));
+    let pressed = ui.input(|input| input.pointer.any_pressed());
+    if selects || pressed || response.drag_started() {
         pending = None;
-    } else if response.clicked() {
+    }
+    pending = pending.filter(|&(index, _, seen)| {
+        // Shown in the previous frame and still on screen now.
+        seen + 1 >= frame
+            && panels
+                .iter()
+                .any(|&(shown, panel)| shown == index && ui.is_rect_visible(panel))
+    });
+    if response.clicked() && !selects {
         if selected {
             // This click only collapsed the selection.
             selected = false;
         } else if !view.selecting && ui.input(|input| input.modifiers.is_none()) {
-            let pointer = response.interact_pointer_pos();
-            pending = panels
-                .iter()
-                .find(|(_, panel)| pointer.is_some_and(|pointer| panel.contains(pointer)))
-                .map(|(index, _)| (*index, now));
+            pending = response
+                .interact_pointer_pos()
+                .and_then(|pointer| code_panel_at(ui, panels, hint_label.as_ref(), pointer))
+                .map(|(index, _)| (index, now, frame));
         }
     }
     let mut copy = None;
-    if let Some((index, at)) = pending {
+    if let Some((index, at, _)) = pending {
         if now - at >= delay {
             copy = Some(index);
             pending = None;
@@ -14360,7 +14464,7 @@ fn code_panel_copy(
             Some(markup::paint_code_hint(
                 ui,
                 panel,
-                crate::i18n::gettext(view.locale, "Click to copy").as_ref(),
+                hint_label.as_ref(),
                 palette.secondary,
                 None,
             ))
@@ -14381,10 +14485,10 @@ fn code_panel_copy(
     ui.ctx().data_mut(|data| {
         data.insert_temp(selection_id, selected);
         match pending {
-            Some(pending) => {
-                data.insert_temp(pending_id, pending);
+            Some((index, at, _)) => {
+                data.insert_temp(pending_id, (index, at, frame));
             }
-            None => data.remove::<(usize, f64)>(pending_id),
+            None => data.remove::<(usize, f64, u64)>(pending_id),
         }
     });
 }
@@ -14619,7 +14723,13 @@ fn rich_body_full(
         let hovered_panel = if view.selecting {
             None
         } else {
-            code_panel_hover(ui, &response, &code_panels, panel_fill)
+            code_panel_hover(
+                ui,
+                &response,
+                &code_panels,
+                crate::i18n::gettext(view.locale, "Click to copy").as_ref(),
+                panel_fill,
+            )
         };
         markup::paint_selectable_height(
             ui,
@@ -23668,9 +23778,9 @@ fn schedule_button(app: &App, ui: &mut egui::Ui, recurring: bool, count: usize) 
             palette.accent,
         );
     }
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    composer_tooltip(ui, &response, label, palette.secondary);
     response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(label)
 }
 
 /// A photo's view-once choice stays beside its caption and Send, with the
@@ -23712,12 +23822,17 @@ fn view_once_button(app: &App, ui: &mut egui::Ui) -> egui::Response {
         };
         theme::paint_icon(ui, Icon::ViewOnce, rect, TOOL_ICON, color);
     }
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(crate::i18n::gettext(
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    composer_tooltip(
+        ui,
+        &response,
+        &crate::i18n::gettext(
             app.locale,
             "The recipient can open this photo only once, on their phone.",
-        ))
+        ),
+        palette.secondary,
+    );
+    response
 }
 
 #[cfg(test)]
