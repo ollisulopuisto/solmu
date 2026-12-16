@@ -4078,6 +4078,60 @@ mod monospace_tests {
         output.textures_delta.clear();
     }
 
+    /// A one-line block in a narrow bubble gives a panel narrower than
+    /// "Click to copy": the hint and the copied feedback stay inside the
+    /// panel's width instead of spilling past its leading edge.
+    #[test]
+    fn the_copy_hint_stays_inside_a_narrow_panel() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut panels = Vec::new();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let style = Style {
+                size: 16.0,
+                color: Color32::WHITE,
+                secondary: Color32::GRAY,
+                link: Color32::LIGHT_BLUE,
+                mention: Color32::WHITE,
+            };
+            let laid = layout_balanced(ui, "```\nls\n```", &[], &style, 70.0, false);
+            let body = Rect::from_min_size(egui::pos2(100.0, 0.0), laid.galley.size());
+            let (_, panel) = code_panel_rects(body, body.min, &laid, None)[0];
+            let wide = ui.painter().layout_no_wrap(
+                "Click to copy".into(),
+                FontId::proportional(12.0),
+                Color32::GRAY,
+            );
+            assert!(
+                panel.width() < wide.size().x + 2.0 * CODE_LABEL_INSET,
+                "the test needs a panel narrower than the hint: {panel:?}"
+            );
+            for (label, check) in [("Click to copy", None), ("Copied", Some(Color32::GREEN))] {
+                let hint = paint_code_hint(ui, panel, label, Color32::GRAY, check);
+                assert!(
+                    hint.left() >= panel.left() - 0.01 && hint.right() <= panel.right() + 0.01,
+                    "{label}: {hint:?} spills out of {panel:?}"
+                );
+            }
+            panels.push(panel);
+        });
+        let panel = panels[0];
+        for clipped in &output.shapes {
+            let painted = clipped
+                .shape
+                .visual_bounding_rect()
+                .intersect(clipped.clip_rect);
+            if !painted.is_positive() {
+                continue;
+            }
+            assert!(
+                painted.left() >= panel.left() - 0.5 && painted.right() <= panel.right() + 0.5,
+                "a hint shape {painted:?} is painted outside {panel:?}"
+            );
+        }
+        output.textures_delta.clear();
+    }
+
     /// A collapse clip can cut a code block mid-panel: the clamped
     /// panel's bottom sits at the clip, so a hint hanging below the panel
     /// would land outside the visible body. The label band sits above the
