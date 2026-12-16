@@ -5529,7 +5529,15 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 let chat = SAMPLES[0].id;
                 let row = message(chat, "code-copy-preview", false, crate::util::now(),
                     Content::Text { text: "A code block to copy:\n```python\nprint('Hello from Solmu')\nfor item in messages:\n    print(item.text)\n```".into(), preview: None });
-                app.conversations.entry(chat.into()).or_default().messages = vec![row];
+                // A one-line block alone in a bubble: the narrowest panel.
+                let short = message(
+                    chat,
+                    "code-copy-preview-short",
+                    true,
+                    crate::util::now(),
+                    Content::text("```\nls\n```"),
+                );
+                app.conversations.entry(chat.into()).or_default().messages = vec![row, short];
                 app.open_chat = Some(chat.into());
                 app.scroll_to_bottom = true;
             }
@@ -37296,6 +37304,182 @@ mod code_copy_tests {
             let (copied, _) = run(&mut app, &ctx, vec![focus, vec![], keyed], away);
             assert_eq!(copied, vec![BLOCK.to_owned()], "{key:?} copies the block");
         }
+    }
+
+    /// A click starts the double-click wait; a press that follows within it
+    /// to drag across part of the code is a selection, so the waiting copy
+    /// is dropped instead of putting the whole block on the clipboard
+    /// mid-drag.
+    #[test]
+    fn a_drag_started_right_after_a_click_selects_and_does_not_copy_the_block() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let output = frame(&mut app, &ctx, vec![]);
+        let rows = code_rows(&output, &ROWS);
+        let from = rows[0].left_center() + egui::vec2(2.0, 0.0);
+        let to = rows[0].center();
+        let mut batches = click(rows[1].center());
+        batches.push(vec![egui::Event::PointerMoved(from)]);
+        batches.push(vec![press(from, true)]);
+        // A slow drag that outlasts the double-click delay.
+        for step in 1..=30 {
+            batches.push(vec![egui::Event::PointerMoved(
+                from.lerp(to, step as f32 / 30.0),
+            )]);
+        }
+        batches.push(vec![press(to, false)]);
+        let (copied, feedback) = run(&mut app, &ctx, batches, to);
+        assert!(
+            copied.is_empty(),
+            "a drag right after a click copies nothing: {copied:?}"
+        );
+        assert!(!feedback, "the drag shows no Copied");
+        let (copied, _) = run(&mut app, &ctx, vec![vec![egui::Event::Copy]], to);
+        let [selection] = copied.as_slice() else {
+            panic!("the drag left one selection to copy: {copied:?}");
+        };
+        assert!(
+            !selection.is_empty() && BLOCK.contains(selection.as_str()) && selection != BLOCK,
+            "the drag selected part of the code: {selection:?}"
+        );
+    }
+
+    /// A press held still after a click is not part of a plain click
+    /// either: the waiting copy is dropped.
+    #[test]
+    fn a_press_right_after_a_click_drops_the_waiting_copy() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let output = frame(&mut app, &ctx, vec![]);
+        let rows = code_rows(&output, &ROWS);
+        let at = rows[1].center();
+        let mut batches = click(at);
+        batches.push(vec![press(at, true)]);
+        batches.extend((0..30).map(|_| vec![egui::Event::PointerMoved(at)]));
+        let (copied, feedback) = run(&mut app, &ctx, batches, at);
+        assert!(
+            copied.is_empty(),
+            "a press during the wait copies nothing: {copied:?}"
+        );
+        assert!(!feedback);
+    }
+
+    fn open_chat(app: &mut App, ctx: &egui::Context, chat: &str, at: egui::Pos2) -> Vec<String> {
+        app.open_chat = Some(chat.into());
+        let (copied, _) = run(app, ctx, vec![], at);
+        copied
+    }
+
+    /// A click whose block leaves the screen during the double-click wait
+    /// (here the chat is switched) never copies later, when the block is
+    /// back, over whatever the clipboard holds by then.
+    #[test]
+    fn a_waiting_copy_is_dropped_when_its_block_leaves_the_screen() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let output = frame(&mut app, &ctx, vec![]);
+        let rows = code_rows(&output, &ROWS);
+        let at = rows[1].center();
+        let mut copied = Vec::new();
+        for events in click(at) {
+            let output = frame(&mut app, &ctx, events);
+            for command in &output.platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    copied.push(text.clone());
+                }
+            }
+        }
+        copied.extend(open_chat(&mut app, &ctx, SAMPLES[1].id, at));
+        copied.extend(open_chat(&mut app, &ctx, SAMPLES[0].id, at));
+        assert!(
+            copied.is_empty(),
+            "a click on a block that left the screen copies nothing: {copied:?}"
+        );
+    }
+
+    /// The same when the conversation scrolls the block out of view during
+    /// the wait and back later.
+    #[test]
+    fn a_waiting_copy_is_dropped_when_its_block_scrolls_out_of_view() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let chat = SAMPLES[0].id;
+        let filler: Vec<_> = (0..40)
+            .map(|index| {
+                message(
+                    chat,
+                    &format!("code-copy-filler-{index}"),
+                    index % 2 == 0,
+                    crate::util::now(),
+                    Content::text(format!("Filler line {index}")),
+                )
+            })
+            .collect();
+        let messages = &mut app.conversations.get_mut(chat).unwrap().messages;
+        let code = messages.iter().position(|row| row.id == CODE).unwrap();
+        // Above the block, so the newest rows, the block among them, stay
+        // in view and a scroll up takes the block away.
+        for (offset, row) in filler.into_iter().enumerate() {
+            messages.insert(code + offset, row);
+        }
+        for _ in 0..12 {
+            frame(&mut app, &ctx, vec![egui::Event::PointerGone]);
+        }
+        let output = frame(&mut app, &ctx, vec![]);
+        let rows = code_rows(&output, &ROWS);
+        let at = rows[1].center();
+        let wheel = |delta: f32| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            phase: egui::TouchPhase::Move,
+            delta: egui::vec2(0.0, delta),
+            modifiers: Default::default(),
+        };
+        let mut batches = click(at);
+        batches.push(vec![egui::Event::PointerMoved(at), wheel(4000.0)]);
+        let (mut copied, _) = run(&mut app, &ctx, batches, at);
+        let output = frame(&mut app, &ctx, vec![]);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE);
+        assert!(
+            !text_rows(&output)
+                .iter()
+                .any(|(text, rect)| text == ROWS[0] && rect.intersects(screen)),
+            "the test scrolled the block out of view"
+        );
+        let (back, _) = run(
+            &mut app,
+            &ctx,
+            vec![vec![egui::Event::PointerMoved(at), wheel(-4000.0)]],
+            at,
+        );
+        copied.extend(back);
+        assert!(
+            copied.is_empty(),
+            "a click on a block scrolled out of view copies nothing: {copied:?}"
+        );
+    }
+
+    /// "Click to copy" sits above the panel. Moving onto it keeps it shown,
+    /// and a click on it copies the block like a click on the panel.
+    #[test]
+    fn the_hint_stays_while_hovered_and_a_click_on_it_copies_the_block() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let output = frame(&mut app, &ctx, vec![]);
+        let rows = code_rows(&output, &ROWS);
+        let on_panel = rows[0].center();
+        frame(&mut app, &ctx, vec![egui::Event::PointerMoved(on_panel)]);
+        let output = frame(&mut app, &ctx, vec![egui::Event::PointerMoved(on_panel)]);
+        let hint = label_rect(&output, "Click to copy").expect("hovering shows the hint");
+        let at = hint.center();
+        frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+        let output = frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+        assert!(
+            label_rect(&output, "Click to copy").is_some(),
+            "the hint stays while the pointer is on it"
+        );
+        assert_eq!(
+            output.platform_output.cursor_icon,
+            egui::CursorIcon::PointingHand,
+            "the hint is part of the click target"
+        );
+        let (copied, feedback) = run(&mut app, &ctx, click(at), at);
+        assert_eq!(copied, vec![BLOCK.to_owned()], "a click on the hint copies");
+        assert!(feedback, "the click shows Copied");
     }
 }
 
