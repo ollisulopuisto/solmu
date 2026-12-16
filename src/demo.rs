@@ -3260,8 +3260,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "chat-names" => named_chat_sample(app),
             "chat-names-search" => {
                 named_chat_sample(app);
-                // An other name, typed without its capital and its dots.
-                app.search = "hairiotila".into();
+                // An other name, typed without its capital.
+                app.search = "häiriötila".into();
             }
             "discord-paragraphs" => {
                 app.typing.clear();

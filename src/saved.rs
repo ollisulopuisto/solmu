@@ -204,10 +204,11 @@ mod tests {
         let list = [entry("c1", &msg("m1", "c1"), "Lunch päivää?")];
         assert!(list[0].matches_query("lunch"));
         assert!(list[0].matches_query("lünch"));
-        assert!(list[0].matches_query("paivaa"));
+        assert!(!list[0].matches_query("paivaa"));
         assert!(list[0].matches_query("PÄIVÄÄ"));
         assert!(list[0].matches_query("ADA"));
-        assert!(list[0].matches_query("äda"));
+        assert!(list[0].matches_query("ádà"));
+        assert!(!list[0].matches_query("äda"));
         assert!(list[0].matches_query("chat c1"));
         assert!(list[0].matches_query("  "));
         assert!(!list[0].matches_query("dinner"));

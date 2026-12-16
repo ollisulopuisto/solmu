@@ -33198,8 +33198,11 @@ mod tests {
         );
         app.chats.push(group_chat(3));
         let chat = app.chat("123@g.us").expect("the chat is loaded");
-        assert_eq!(app.mention_candidates(chat, "paiva").len(), 1);
+        assert_eq!(app.mention_candidates(chat, "PÄIVÄ").len(), 1);
+        assert_eq!(app.mention_candidates(chat, "pa\u{308}iva\u{308}").len(), 1);
         assert_eq!(app.mention_candidates(chat, "ÖLJY").len(), 1);
+        assert!(app.mention_candidates(chat, "paiva").is_empty());
+        assert!(app.mention_candidates(chat, "oljy").is_empty());
         assert!(app.mention_candidates(chat, "satama").is_empty());
     }
 

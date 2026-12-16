@@ -235,8 +235,10 @@ mod tests {
         assert!(everyone_query_matches("@to", "todos"));
         assert!(!everyone_query_matches("tom", "todos"));
         assert!(!everyone_query_matches("todosa", "todos"));
-        assert!(everyone_query_matches("pai", "päivä"));
-        assert!(everyone_query_matches("PÄI", "paiva"));
+        assert!(everyone_query_matches("PÄI", "päivä"));
+        assert!(!everyone_query_matches("pai", "päivä"));
+        assert!(!everyone_query_matches("PÄI", "paiva"));
+        assert!(everyone_query_matches("tôd", "todos"));
         assert!(everyone_query_matches("strass", "straße"));
         assert!(everyone_query_matches("所", "所有人"));
         assert!(!everyone_query_matches("人", "所有人"));

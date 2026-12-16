@@ -814,13 +814,29 @@ mod catch_up_tests {
     }
 
     #[test]
-    fn loaded_search_ignores_accents_case_and_folding_letters() {
-        assert!(search_matches("Päivää, öljyä Åbossa", "paivaa", "", ""));
-        assert!(search_matches("Paivaa", "PÄIVÄÄ", "", ""));
+    fn loaded_search_ignores_accents_case_and_folding_letters_but_not_finnish_ones() {
+        assert!(search_matches("Päivää, öljyä Åbossa", "PÄIVÄÄ", "", ""));
+        assert!(search_matches("Päivää, öljyä Åbossa", "ÅBO", "", ""));
+        assert!(search_matches(
+            "Pa\u{308}iva\u{308}a\u{308}",
+            "päivää",
+            "",
+            ""
+        ));
+        assert!(search_matches("Päivää", "PA\u{308}IVA\u{308}", "", ""));
+        // Finnish ä, ö and å are their own letters.
+        assert!(!search_matches("Päivää, öljyä Åbossa", "paivaa", "", ""));
+        assert!(!search_matches("Päivää, öljyä Åbossa", "oljy", "", ""));
+        assert!(!search_matches("Päivää, öljyä Åbossa", "abo", "", ""));
+        assert!(!search_matches("Paivaa", "PÄIVÄÄ", "", ""));
+        // Other accents fold.
+        assert!(search_matches("Crème brûlée", "CREME BRULEE", "", ""));
+        assert!(search_matches("Crème", "créme", "", ""));
         assert!(search_matches("Die Straße", "STRASSE", "", ""));
         assert!(search_matches("STRASSE", "straße", "", ""));
         assert!(search_matches("Aydın", "aydin", "", ""));
-        assert!(search_matches("hello", "paiva", "", "Päivä"));
+        assert!(search_matches("hello", "PÄIVÄ", "", "Päivä"));
+        assert!(!search_matches("hello", "paiva", "", "Päivä"));
         assert!(!search_matches("hello", "päivä", "", ""));
         assert!(!search_matches("hello", "\u{301}", "", ""));
     }

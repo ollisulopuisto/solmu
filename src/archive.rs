@@ -3547,7 +3547,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn search_ignores_accents_in_either_direction() {
+    fn search_ignores_accents_but_keeps_finnish_letters() {
         let archive = Archive::in_memory().expect("opens");
         archive
             .ensure_chat("1@s.whatsapp.net", "Ada")
@@ -3557,6 +3557,9 @@ pub(crate) mod tests {
             ("m2", 20, "Paivaa ilman aksentteja"),
             ("m3", 30, "Die Straße ist lang"),
             ("m4", 40, "Aydın'a gittik"),
+            ("m5", 50, "Crème brûlée"),
+            ("m6", 60, "Sa\u{308}a\u{308}to\u{308} valmis"),
+            ("m7", 70, "saato ilman pisteitä"),
         ] {
             let mut row = message("1@s.whatsapp.net", id, at, false);
             row.content = Content::text(text);
@@ -3570,11 +3573,20 @@ pub(crate) mod tests {
                 .map(|hit| hit.id.clone())
                 .collect::<Vec<_>>()
         };
-        // A plain query finds the accented spelling, and the reverse.
-        assert_eq!(ids("paivaa"), vec!["m2", "m1"]);
-        assert_eq!(ids("PÄIVÄÄ"), vec!["m2", "m1"]);
-        assert_eq!(ids("oljya"), vec!["m1"]);
-        assert_eq!(ids("abossa"), vec!["m1"]);
+        // Finnish ä, ö and å are their own letters; only their case folds.
+        assert_eq!(ids("paivaa"), vec!["m2"]);
+        assert_eq!(ids("PÄIVÄÄ"), vec!["m1"]);
+        assert!(ids("oljya").is_empty());
+        assert_eq!(ids("ÖLJYÄ"), vec!["m1"]);
+        assert!(ids("abossa").is_empty());
+        assert_eq!(ids("åbossa"), vec!["m1"]);
+        // A decomposed ä in the text or the query is the same letter.
+        assert_eq!(ids("säätö"), vec!["m6"]);
+        assert_eq!(ids("SA\u{308}A\u{308}TO\u{308}"), vec!["m6"]);
+        assert_eq!(ids("saato"), vec!["m7"]);
+        // Every other accent folds, in either direction.
+        assert_eq!(ids("creme brulee"), vec!["m5"]);
+        assert_eq!(ids("CRÉME"), vec!["m5"]);
         assert_eq!(ids("strasse"), vec!["m3"]);
         assert_eq!(ids("straße"), vec!["m3"]);
         assert_eq!(ids("aydin"), vec!["m4"]);

@@ -1764,20 +1764,78 @@ mod tests {
         assert_eq!(super::search_key("São Paulo"), "sao paulo");
         assert_eq!(super::search_key("München"), "munchen");
         assert_eq!(super::search_key("Crème Brûlée"), "creme brulee");
-        // Finnish ä, ö and å fold to a, o and a, in either direction: the
-        // query and the text go through the same key.
-        assert_eq!(super::search_key("Päivää"), "paivaa");
-        assert_eq!(super::search_key("PAIVAA"), "paivaa");
-        assert_eq!(super::search_key("ÖLJY"), "oljy");
-        assert_eq!(super::search_key("Åbo"), "abo");
+        assert_eq!(super::search_key("Ñandú Façade"), "nandu facade");
         assert_eq!(super::search_key("Straße"), "strasse");
         assert_eq!(super::search_key("STRASSE"), "strasse");
         assert_eq!(super::search_key("Aydın"), "aydin");
         assert_eq!(super::search_key("AYDIN"), "aydin");
         assert_eq!(super::search_key("İstanbul"), "istanbul");
-        assert_eq!(super::search_needle("  Päivää "), "paivaa");
+        assert_eq!(super::search_needle("  Crème "), "creme");
         assert_eq!(super::search_needle("\u{301}"), "\u{301}");
+        assert_eq!(super::search_needle("\u{308}"), "\u{308}");
         assert_eq!(super::search_needle("  "), "");
+    }
+
+    /// Finnish ä, ö and å are letters of their own, not a, o and a with an
+    /// accent: "pää" (head) is not "paa", "säätö" is not "saato". Only their
+    /// case folds.
+    #[test]
+    fn search_key_keeps_finnish_a_o_and_ring_a_as_letters() {
+        use super::{search_key, search_needle};
+        assert_eq!(search_key("Päivää"), "päivää");
+        assert_eq!(search_key("PÄIVÄÄ"), "päivää");
+        assert_eq!(search_key("ÖLJY"), "öljy");
+        assert_eq!(search_key("Åbo"), "åbo");
+        assert_eq!(search_key("PAIVAA"), "paivaa");
+        assert_ne!(search_key("pää"), search_key("PAA"));
+        assert_ne!(search_key("säätö"), search_key("saato"));
+        assert_ne!(search_key("Åbo"), search_key("abo"));
+        assert_eq!(search_needle("  PÄIVÄÄ "), "päivää");
+        assert!(!search_key("paa").contains(&search_needle("pää")));
+        assert!(search_key("Pää kipeä").contains(&search_needle("PÄÄ")));
+    }
+
+    /// A decomposed ä (a followed by a combining diaeresis), as some
+    /// keyboards type and some senders store it, is the same letter as the
+    /// precomposed one, in the text and in the query.
+    #[test]
+    fn search_key_treats_decomposed_finnish_letters_as_precomposed() {
+        use super::{search_key, search_needle};
+        assert_eq!(search_key("pa\u{308}a\u{308}"), "pää");
+        assert_eq!(search_key("PA\u{308}A\u{308}"), "pää");
+        assert_eq!(search_key("O\u{308}LJY"), "öljy");
+        assert_eq!(search_key("A\u{30a}bo"), "åbo");
+        assert_eq!(
+            search_key("sa\u{308}a\u{308}to\u{308}"),
+            search_key("säätö")
+        );
+        assert_eq!(search_needle("sa\u{308}a\u{308}to\u{308}"), "säätö");
+        assert!(!search_key("saato").contains(&search_needle("sa\u{308}a\u{308}to\u{308}")));
+        // A diaeresis or ring on any other letter still folds away.
+        assert_eq!(search_key("e\u{308}u\u{308}"), "eu");
+        assert_eq!(search_key("Mu\u{308}nchen"), "munchen");
+        assert_eq!(search_key("Cre\u{300}me"), "creme");
+    }
+
+    /// Every accent other than Finnish ä, ö and å folds away, so è, é, ê
+    /// and ë all match e, precomposed or not.
+    #[test]
+    fn search_key_folds_every_other_accent() {
+        use super::search_key;
+        for e in [
+            "e", "è", "é", "ê", "ë", "E", "È", "É", "e\u{301}", "e\u{300}",
+        ] {
+            assert_eq!(search_key(e), "e", "{e:?}");
+        }
+        assert_eq!(search_key("Crème"), search_key("CRÉME"));
+        assert_eq!(search_key("Brûlée"), "brulee");
+        assert_eq!(search_key("Über"), "uber");
+        assert_eq!(search_key("Señor"), "senor");
+        assert_eq!(search_key("Garçon"), "garcon");
+        assert_eq!(search_key("Ångström"), "ångström");
+        // Letters that are not a or o with these marks keep folding.
+        assert_eq!(search_key("Ëë Ïï Üü Ÿÿ"), "ee ii uu yy");
+        assert_eq!(search_key("Ůů"), "uu");
     }
 
     #[test]

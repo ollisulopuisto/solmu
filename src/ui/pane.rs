@@ -972,9 +972,25 @@ mod tests {
         // "İ" lowercases to two characters; the range still covers the
         // original letter.
         assert_eq!(find_ignoring_case("İstanbul", "i\u{307}s"), Some(0..3));
-        assert_eq!(find_ignoring_case("Päivää", "paivaa"), Some(0..9));
-        assert_eq!(find_ignoring_case("Paivaa", "PÄIVÄÄ"), Some(0..6));
-        assert_eq!(find_ignoring_case("Öljy Åbossa", "oljy abo"), Some(0..10));
+        assert_eq!(find_ignoring_case("Päivää", "PÄIVÄÄ"), Some(0..9));
+        assert_eq!(find_ignoring_case("Öljy Åbossa", "ÖLJY åbo"), Some(0..10));
+        // Finnish ä, ö and å are their own letters.
+        assert_eq!(find_ignoring_case("Päivää", "paivaa"), None);
+        assert_eq!(find_ignoring_case("Paivaa", "PÄIVÄÄ"), None);
+        assert_eq!(find_ignoring_case("Öljy Åbossa", "oljy abo"), None);
+        // A decomposed ä is the same letter, and its mark stays in the range.
+        assert_eq!(
+            find_ignoring_case("Pa\u{308}iva\u{308}", "päivä"),
+            Some(0..9)
+        );
+        assert_eq!(find_ignoring_case("Pa\u{308}iva\u{308}", "paiva"), None);
+        assert_eq!(
+            find_ignoring_case("Päivä", "pa\u{308}iva\u{308}"),
+            Some(0..7)
+        );
+        // Other accents fold, precomposed or not.
+        assert_eq!(find_ignoring_case("Crème", "CRÉME"), Some(0..6));
+        assert_eq!(find_ignoring_case("Cre\u{300}me", "creme"), Some(0..7));
         assert_eq!(find_ignoring_case("Weiß", "WEISS"), Some(0..5));
         assert_eq!(find_ignoring_case("WEISS", "weiß"), Some(0..5));
         assert_eq!(find_ignoring_case("Aydın", "AYDIN"), Some(0..6));
