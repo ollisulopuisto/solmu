@@ -144,8 +144,9 @@ fn a_server_rename_changes_the_real_name_and_keeps_the_own_name() {
 }
 
 /// The chat list search, the quick switcher and the pickers find the chat
-/// by an other name, its own name and its real name, folding case and
-/// diacritics like every search. The row keeps its displayed name.
+/// by an other name, its own name and its real name, folding case like
+/// every search. Finnish ä and ö are letters of their own: "HAIRIOTILA" is
+/// another word and finds nothing. The row keeps its displayed name.
 #[test]
 fn search_finds_the_chat_by_every_name_folding_case_and_diacritics() {
     let (mut app, _events, _folder) = app();
@@ -157,7 +158,8 @@ fn search_finds_the_chat_by_every_name_folding_case_and_diacritics() {
         ["Häiriötilanne", "turvatila"]
     );
     for query in [
-        "HAIRIOTILA",
+        "HÄIRIÖTILA",
+        "ha\u{308}irio\u{308}",
         "häiriö",
         "Turvatila",
         "VIKIS",
@@ -175,11 +177,11 @@ fn search_finds_the_chat_by_every_name_folding_case_and_diacritics() {
             "the switcher finds {query:?} and titles the row with the own name"
         );
     }
-    assert!(
-        !listed(&mut app, "satama"),
-        "an unrelated word finds nothing"
-    );
-    assert!(!app.chat_name_matches(&chat(&app), "satama"));
+    for query in ["satama", "HAIRIOTILA", "hairio"] {
+        assert!(!listed(&mut app, query), "{query:?} finds nothing");
+        assert!(!app.chat_name_matches(&chat(&app), query), "{query:?}");
+        assert!(switcher_title(&app, query).is_none(), "{query:?}");
+    }
 }
 
 /// Removing an other name stops it matching; the others still match.
@@ -201,7 +203,7 @@ fn a_removed_other_name_stops_matching() {
     assert!(!listed(&mut app, "turvatila"), "the removed name is gone");
     assert!(!app.chat_name_matches(&chat(&app), "turvatila"));
     assert!(switcher_title(&app, "turvatila").is_none());
-    assert!(listed(&mut app, "hairiotilanne"), "the other name stays");
+    assert!(listed(&mut app, "häiriötilanne"), "the other name stays");
 }
 
 /// An other name is kept once, however it is cased or accented, and blank

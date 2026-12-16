@@ -3354,9 +3354,11 @@ mod tests {
         );
         assert_eq!(rows("github"), ["Check for updates"]);
         assert!(rows("proxy").is_empty(), "an empty section is left out");
-        // German folds its umlauts, so "tone" finds "Töne".
+        // Ö is a letter of its own, as in Finnish: "TÖNE" finds "Töne" and
+        // "tone" does not.
         let german = |query| titles(window(Locale::German), &Filter::new(query));
-        assert_eq!(german("tone"), ["Töne für Gruppennachrichten abspielen"]);
+        assert_eq!(german("TÖNE"), ["Töne für Gruppennachrichten abspielen"]);
+        assert!(german("tone").is_empty());
     }
 
     #[test]

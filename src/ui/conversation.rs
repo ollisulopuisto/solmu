@@ -2459,7 +2459,8 @@ pub(crate) fn composer_with_capabilities(
                         last_line(ui, line, |ui| draft_button(app, ui, &draft_key));
                     }
                     if attachments {
-                    let tools = last_line(ui, line, |ui| theme::icon_button(
+                    let attach = crate::i18n::gettext(app.locale, "Attach");
+                    let tools = last_line(ui, line, |ui| theme::icon_button_named(
                         ui,
                         Icon::Paperclip,
                         TOOL_ICON,
@@ -2469,12 +2470,14 @@ pub(crate) fn composer_with_capabilities(
                             palette.secondary
                         },
                         palette.text,
-                        &crate::i18n::gettext(app.locale, "Attach"),
+                        &attach,
                     ))
                     .tab_stop(Stop::Attach);
+                    composer_tooltip(ui, &tools, &attach, palette.secondary);
                     composer_tools_menu(app, chat, &tools);
                     }
-                    let smile = last_line(ui, line, |ui| theme::icon_button(
+                    let emoji = if attachments { "Emoji, GIFs, and stickers" } else { "Emoji (text only)" };
+                    let smile = last_line(ui, line, |ui| theme::icon_button_named(
                         ui,
                         Icon::Smile,
                         TOOL_ICON,
@@ -2484,8 +2487,9 @@ pub(crate) fn composer_with_capabilities(
                             palette.secondary
                         },
                         palette.text,
-                        if attachments { "Emoji, GIFs, and stickers" } else { "Emoji (text only)" },
+                        emoji,
                     )).tab_stop(Stop::Emoji);
+                    composer_tooltip(ui, &smile, emoji, palette.secondary);
                     app.picker_anchor = Some(smile.rect);
                     if smile.clicked() {
                         if app.composer_tools_open {
@@ -2506,15 +2510,17 @@ pub(crate) fn composer_with_capabilities(
                     + more_width;
                 ui.add_space((ui.available_width() - right_width).max(0.0));
                 if more_visible {
-                    let more = last_line(ui, line, |ui| theme::icon_button(
+                    let label = crate::i18n::gettext(app.locale, "More actions");
+                    let more = last_line(ui, line, |ui| theme::icon_button_named(
                         ui,
                         Icon::Ellipsis,
                         TOOL_ICON,
                         palette.secondary,
                         palette.text,
-                        &crate::i18n::gettext(app.locale, "More actions"),
+                        &label,
                     ))
                     .tab_stop(Stop::More);
+                    composer_tooltip(ui, &more, &label, palette.secondary);
                     composer_more_menu(app, chat, &more);
                 }
                 if let Some(extras) = send_extras.as_mut() {
@@ -2584,7 +2590,7 @@ pub(crate) fn composer_with_capabilities(
                     if !ready && app.editing.is_none() && attachments {
                         // An empty composer changes the send button to record:
                         // an icon like the row's others, in the same hit area.
-                        let record = theme::icon_button(
+                        let record = theme::icon_button_named(
                             ui,
                             Icon::Mic,
                             TOOL_ICON,
@@ -2592,6 +2598,7 @@ pub(crate) fn composer_with_capabilities(
                             palette.text,
                             "Record a voice message",
                         );
+                        composer_tooltip(ui, &record, "Record a voice message", palette.secondary);
                         theme::focus_outline(ui, record.id, record.rect, record.rect.width() / 2.0);
                         if record.tab_stop(Stop::Send).clicked() {
                             app.actions.push(Action::StartRecording);
@@ -2607,7 +2614,11 @@ pub(crate) fn composer_with_capabilities(
                             .add_enabled_ui(ready, |ui| {
                                 if app.editing.is_some() {
                                     ui.add_sized(vec2(button_width, line - 2.0 * SEND_BUTTON_GAP), egui::Button::new(egui::RichText::new(crate::i18n::gettext(app.locale, "Save edit")).color(if ready { palette.on_accent } else { palette.dim })).fill(fill))
-                                } else { theme::circle_button(ui, icon_kind, button_width, fill, hover, icon, "Send (right-click or hold: send later)") }
+                                } else {
+                                    let send = theme::circle_button_named(ui, icon_kind, button_width, fill, hover, icon, "Send (right-click or hold: send later)");
+                                    composer_tooltip(ui, &send, "Send (right-click or hold: send later)", palette.secondary);
+                                    send
+                                }
                                     .tab_stop(Stop::Send)
                             })
                             .inner;
@@ -2697,6 +2708,9 @@ pub(crate) fn composer_with_capabilities(
     // Toasts sit above the composer so they never cover its buttons.
     ui.ctx()
         .data_mut(|data| data.insert_temp(super::composer_rect_id(), shown.response.rect));
+    // Kept to the next frame, whose controls' tooltips open above it.
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(composer_last_id(), shown.response.rect));
     draft_shelf_overlay(app, ui, &draft_key, shown.response.rect);
 }
 
@@ -3102,7 +3116,7 @@ fn unsent_voice_strip(app: &mut App, ui: &mut egui::Ui, samples: usize) {
             theme::icon(ui, Icon::Mic, 16.0, palette.danger);
             theme::text(ui, &label, theme::semibold(12.5), palette.danger);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let button = theme::icon_button(
+                let button = theme::icon_button_named(
                     ui,
                     Icon::X,
                     16.0,
@@ -3110,6 +3124,7 @@ fn unsent_voice_strip(app: &mut App, ui: &mut egui::Ui, samples: usize) {
                     palette.text,
                     discard.as_ref(),
                 );
+                composer_tooltip(ui, &button, &discard, palette.secondary);
                 #[cfg(test)]
                 ui.ctx().data_mut(|data| {
                     data.insert_temp(egui::Id::new("unsent-voice-discard"), button.rect)
@@ -3289,14 +3304,20 @@ fn draft_button(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                     format!("{} ({count})", crate::i18n::gettext(app.locale, "Drafts")),
                 )
             });
-            response.on_hover_text(crate::i18n::gettext(
-                app.locale,
-                if unseen {
-                    "Latest deleted text. Open Drafts; pin to keep it."
-                } else {
-                    "Drafts"
-                },
-            ))
+            composer_tooltip(
+                ui,
+                &response,
+                &crate::i18n::gettext(
+                    app.locale,
+                    if unseen {
+                        "Latest deleted text. Open Drafts; pin to keep it."
+                    } else {
+                        "Drafts"
+                    },
+                ),
+                palette.secondary,
+            );
+            response
         })
         .inner;
     ui.ctx()
@@ -3741,7 +3762,7 @@ fn top_line(app: &mut App, ui: &mut egui::Ui, chat: &Chat, top: &TopLine, line: 
             &label,
         )
     });
-    let response = response.on_hover_text(&label);
+    composer_tooltip(ui, &response, &label, palette.secondary);
     if let Some(id) = jump {
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         if response.clicked() {
@@ -3792,7 +3813,7 @@ fn top_line(app: &mut App, ui: &mut egui::Ui, chat: &Chat, top: &TopLine, line: 
         );
     }
     let cancel = ui.put(cross, |ui: &mut egui::Ui| {
-        theme::icon_button(
+        theme::icon_button_named(
             ui,
             Icon::X,
             REPLY_ICON,
@@ -3801,6 +3822,7 @@ fn top_line(app: &mut App, ui: &mut egui::Ui, chat: &Chat, top: &TopLine, line: 
             &cancel_tip,
         )
     });
+    composer_tooltip(ui, &cancel, &cancel_tip, palette.secondary);
     // The edit's cross keeps the strip's place in the composer's tab order.
     let cancel = if matches!(top, TopLine::Edit { .. }) {
         cancel.tab_stop(Stop::Composer)
@@ -8710,8 +8732,9 @@ fn bubble_frame(
                 });
             let size = fit_picture(width as f32, height as f32, cap, 240.0);
             ui.image((texture.id(), size));
+            // The caption names the people it mentions, not their numbers.
             if let Some(caption) = &pending.unwrap().job.caption {
-                ui.label(caption);
+                ui.label(markup::plain(caption, &mentions_of(view, message)));
             }
             None
         } else if let Some(messages) = album {
@@ -9996,6 +10019,57 @@ fn tooltip(
     if let Some(tip) = super::reply_threads::defer_tip(ui.ctx(), tip) {
         show_tooltip(ui, tip, super::reply_threads::bubble_rects(ui.ctx()));
     }
+}
+
+/// The tooltip of a composer control (the reply or edit line, its cross,
+/// the buttons): above the composer, over the bottom of the transcript and
+/// off its bubbles where there is room, never over the text field or the
+/// buttons the user is about to use. egui's own tooltip opened under the
+/// reply line or over a button, on the field (owner's report, 2026-12-16).
+pub(super) fn composer_tooltip(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    label: &str,
+    dim: Color32,
+) {
+    if !enabled_tooltip(response) {
+        return;
+    }
+    let ctx = ui.ctx();
+    let clip = ui.clip_rect();
+    // Everything from the widget down, and the whole composer as it was
+    // last laid out: attachments above the field stay clear too.
+    let below = Rect::from_x_y_ranges(clip.x_range(), response.rect.top()..=clip.bottom());
+    let composer = ctx
+        .data(|data| data.get_temp::<Rect>(composer_last_id()))
+        .map_or(below, |composer| composer.union(below));
+    let viewport = Rect::from_x_y_ranges(
+        composer.x_range(),
+        ctx.content_rect().top()..=composer.top(),
+    );
+    let tip = super::reply_threads::Tip {
+        widget: response.id,
+        layer: response.layer_id,
+        anchor: response.rect,
+        place: super::reply_threads::TipPlace::Beside {
+            keep_off: composer,
+            body: None,
+        },
+        viewport,
+        label: label.to_owned(),
+        hint: None,
+        dim,
+    };
+    // Placed once the transcript's bubbles are laid out, as theirs are.
+    if let Some(tip) = super::reply_threads::defer_tip(ctx, tip) {
+        show_tooltip(ui, tip, super::reply_threads::bubble_rects(ctx));
+    }
+}
+
+/// Where the composer was laid out last, for its controls' tooltips:
+/// unlike [`super::composer_rect_id`], it is not cleared as a frame starts.
+fn composer_last_id() -> egui::Id {
+    egui::Id::new("composer-last-rect")
 }
 
 /// Whether egui would show `response`'s hover tooltip now.
@@ -14208,21 +14282,36 @@ fn rich_body(
 /// How long a code panel shows "Copied" after copying its block.
 const COPIED_FEEDBACK: Duration = Duration::from_millis(1200);
 
+/// The code panel at `pointer`: on the panel itself or on its `hint`
+/// ("Click to copy") in the band above it, which belongs to the panel.
+fn code_panel_at(
+    ui: &egui::Ui,
+    panels: &[(usize, Rect)],
+    hint: &str,
+    pointer: egui::Pos2,
+) -> Option<(usize, Rect)> {
+    panels.iter().copied().find(|&(_, panel)| {
+        panel.contains(pointer) || markup::code_hint_rect(ui, panel, hint).contains(pointer)
+    })
+}
+
 /// The code panel under the pointer, if any, with its fill lifted by a
-/// second layer of the panel's own tint. Paint it before the text so the
+/// second layer of the panel's own tint. The pointer on the panel's `hint`
+/// counts, so the hint stays while hovered. Paint it before the text so the
 /// lift never tints the glyphs. A drag in progress gets no
 /// lift: it is selecting text, not aiming at the panel.
 fn code_panel_hover(
     ui: &egui::Ui,
     response: &egui::Response,
     panels: &[(usize, Rect)],
+    hint: &str,
     fill: Color32,
 ) -> Option<usize> {
     if !response.contains_pointer() || response.dragged() {
         return None;
     }
     let pointer = ui.ctx().pointer_hover_pos()?;
-    let &(index, panel) = panels.iter().find(|(_, panel)| panel.contains(pointer))?;
+    let (index, panel) = code_panel_at(ui, panels, hint, pointer)?;
     ui.painter().rect_filled(panel, 4.0, fill);
     Some(index)
 }
@@ -14241,7 +14330,11 @@ fn code_panel_hover(
 ///   clears when egui's label selection is gone or has moved to another
 ///   widget. A click while marked only clears the selection, as before.
 /// - A plain click waits out the double-click delay before copying, so
-///   the first half of a double click never copies the block.
+///   the first half of a double click never copies the block. Any new
+///   press or drag in that wait drops the copy (a drag selects part of the
+///   code), and so does the block leaving the screen: a copy never fires
+///   later, over whatever the clipboard holds by then.
+/// - A click on the "Click to copy" hint copies like one on the panel.
 /// - Clicks with modifiers and clicks in message-selection mode keep their
 ///   own meaning.
 ///
@@ -14268,6 +14361,7 @@ fn code_panel_copy(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let blocks = markup::code_block_details(text);
+    let hint_label = crate::i18n::gettext(view.locale, "Click to copy");
     let selection_id = id.with("code-copy-selection");
     let pending_id = id.with("code-copy-pending");
     let owns_selection = ui
@@ -14288,23 +14382,34 @@ fn code_panel_copy(
     let delay = ui
         .ctx()
         .options(|options| options.input_options.max_double_click_delay);
-    let mut pending: Option<(usize, f64)> = ui.ctx().data(|data| data.get_temp(pending_id));
-    if selects {
+    // The waiting copy: block index, click time and the frame that last
+    // saw its block on screen.
+    let frame = ui.ctx().cumulative_frame_nr();
+    let mut pending: Option<(usize, f64, u64)> = ui.ctx().data(|data| data.get_temp(pending_id));
+    let pressed = ui.input(|input| input.pointer.any_pressed());
+    if selects || pressed || response.drag_started() {
         pending = None;
-    } else if response.clicked() {
+    }
+    pending = pending.filter(|&(index, _, seen)| {
+        // Shown in the previous frame and still on screen now.
+        seen + 1 >= frame
+            && panels
+                .iter()
+                .any(|&(shown, panel)| shown == index && ui.is_rect_visible(panel))
+    });
+    if response.clicked() && !selects {
         if selected {
             // This click only collapsed the selection.
             selected = false;
         } else if !view.selecting && ui.input(|input| input.modifiers.is_none()) {
-            let pointer = response.interact_pointer_pos();
-            pending = panels
-                .iter()
-                .find(|(_, panel)| pointer.is_some_and(|pointer| panel.contains(pointer)))
-                .map(|(index, _)| (*index, now));
+            pending = response
+                .interact_pointer_pos()
+                .and_then(|pointer| code_panel_at(ui, panels, hint_label.as_ref(), pointer))
+                .map(|(index, _)| (index, now, frame));
         }
     }
     let mut copy = None;
-    if let Some((index, at)) = pending {
+    if let Some((index, at, _)) = pending {
         if now - at >= delay {
             copy = Some(index);
             pending = None;
@@ -14360,7 +14465,7 @@ fn code_panel_copy(
             Some(markup::paint_code_hint(
                 ui,
                 panel,
-                crate::i18n::gettext(view.locale, "Click to copy").as_ref(),
+                hint_label.as_ref(),
                 palette.secondary,
                 None,
             ))
@@ -14381,10 +14486,10 @@ fn code_panel_copy(
     ui.ctx().data_mut(|data| {
         data.insert_temp(selection_id, selected);
         match pending {
-            Some(pending) => {
-                data.insert_temp(pending_id, pending);
+            Some((index, at, _)) => {
+                data.insert_temp(pending_id, (index, at, frame));
             }
-            None => data.remove::<(usize, f64)>(pending_id),
+            None => data.remove::<(usize, f64, u64)>(pending_id),
         }
     });
 }
@@ -14619,7 +14724,13 @@ fn rich_body_full(
         let hovered_panel = if view.selecting {
             None
         } else {
-            code_panel_hover(ui, &response, &code_panels, panel_fill)
+            code_panel_hover(
+                ui,
+                &response,
+                &code_panels,
+                crate::i18n::gettext(view.locale, "Click to copy").as_ref(),
+                panel_fill,
+            )
         };
         markup::paint_selectable_height(
             ui,
@@ -15716,6 +15827,11 @@ fn video(
                 }
             }
             _ => {
+                // The player bar carries saving once the clip plays; until
+                // then the bubble does, at the bar's end.
+                if !gif && let Some(path) = &media.path {
+                    video_save_button(ui, view, message, path, rect, actions);
+                }
                 let mut label = Vec::new();
                 if gif {
                     label.push("GIF".to_owned());
@@ -15778,6 +15894,39 @@ fn video(
     size.x
 }
 
+/// Saves a downloaded video that has not played yet without the message
+/// menu: a round button at the bottom corner of the bubble, where the
+/// player bar keeps its own once the clip plays.
+fn video_save_button(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    path: &Path,
+    rect: Rect,
+    actions: &mut Vec<Action>,
+) {
+    let save = Rect::from_center_size(
+        pos2(rect.right() - 8.0 - 13.0, rect.bottom() - 8.0 - 13.0),
+        Vec2::splat(26.0),
+    );
+    ui.painter()
+        .circle_filled(save.center(), 13.0, Color32::from_black_alpha(140));
+    theme::paint_icon(ui, Icon::Download, save, 16.0, Color32::WHITE);
+    let id = bubble_id(&view.chat.id, &message.id).with("save");
+    ui.ctx().data_mut(|data| data.insert_temp(id, save));
+    if ui
+        .interact(save, id.with("hit"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(crate::i18n::gettext(view.locale, "Save as…").as_ref())
+        .clicked()
+    {
+        actions.push(Action::SaveAttachmentAs {
+            path: path.to_owned(),
+            name: attachment_name(Some(&message.content), path),
+        });
+    }
+}
+
 /// What a click on a video does: a downloaded video plays or pauses, a GIF
 /// that cannot play here opens in the system viewer, and a video still on
 /// WhatsApp's servers downloads and then plays. The full-window viewer is a
@@ -15813,6 +15962,10 @@ fn video_clicked(
         }
     }
 }
+
+/// The narrowest seek bar the video controls make room for: the time and
+/// the speed chip step back below it.
+const SEEK_MIN_WIDTH: f32 = 40.0;
 
 /// What the video controls need besides the video: the bubble and the view
 /// covering the window share them.
@@ -15953,13 +16106,15 @@ pub(crate) fn video_controls(
     {
         actions.push(Action::ToggleVideoSound);
     }
+    let layout = |text: String| {
+        ui.painter().layout_no_wrap(
+            text,
+            theme::tabular(fastframe_fonts::Weight::Medium, 11.5),
+            Color32::WHITE,
+        )
+    };
     // The playback speed, cycled by a click as the voice message chip is.
-    let speed_label = crate::audio::speed_label(controls.player.speed());
-    let speed_galley = ui.painter().layout_no_wrap(
-        speed_label,
-        theme::tabular(fastframe_fonts::Weight::Medium, 11.5),
-        Color32::WHITE,
-    );
+    let speed_galley = layout(crate::audio::speed_label(controls.player.speed()));
     let speed = Rect::from_center_size(
         pos2(
             sound.left() - 4.0 - (speed_galley.size().x + 10.0) / 2.0,
@@ -15967,36 +16122,65 @@ pub(crate) fn video_controls(
         ),
         vec2(speed_galley.size().x + 10.0, 18.0),
     );
-    ui.painter()
-        .rect_filled(speed, 9.0, Color32::from_white_alpha(40));
-    ui.painter().galley(
-        speed.center() - speed_galley.size() / 2.0,
-        speed_galley,
-        Color32::WHITE,
-    );
-    if ui
-        .interact(speed, id.with("speed"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-    {
-        actions.push(Action::CycleVideoSpeed);
-    }
-    let time = format!(
-        "{} / {}",
-        crate::util::duration(status.position.as_secs() as u32),
+    let position = crate::util::duration(status.position.as_secs() as u32);
+    let mut time = Some(layout(format!(
+        "{position} / {}",
         crate::util::duration(status.total.as_secs() as u32)
-    );
-    let galley = ui.painter().layout_no_wrap(
-        time,
-        theme::tabular(fastframe_fonts::Weight::Medium, 11.5),
-        Color32::WHITE,
-    );
-    let text = pos2(toggle.right() + 4.0, bar.center().y - galley.size().y / 2.0);
-    let track = Rect::from_min_max(
-        pos2(text.x + galley.size().x + 10.0, bar.center().y - 8.0),
-        pos2(speed.left() - 6.0, bar.center().y + 8.0),
-    );
-    ui.painter().galley(text, galley, Color32::WHITE);
+    )));
+    let mut shows_speed = true;
+    let text_x = toggle.right() + 4.0;
+    let track_for = |time: &Option<std::sync::Arc<egui::Galley>>, shows_speed: bool| {
+        Rect::from_min_max(
+            pos2(
+                time.as_ref()
+                    .map_or(text_x + 2.0, |galley| text_x + galley.size().x + 10.0),
+                bar.center().y - 8.0,
+            ),
+            pos2(
+                if shows_speed {
+                    speed.left()
+                } else {
+                    sound.left()
+                } - 6.0,
+                bar.center().y + 8.0,
+            ),
+        )
+    };
+    // A narrow clip, such as one filmed upright, keeps a seek bar to aim
+    // at: the time gives up its total length first, then the speed chip
+    // while it reads the normal speed, then the time itself.
+    if track_for(&time, shows_speed).width() < SEEK_MIN_WIDTH {
+        time = Some(layout(position));
+    }
+    if track_for(&time, shows_speed).width() < SEEK_MIN_WIDTH
+        && (controls.player.speed() - 1.0).abs() < f32::EPSILON
+    {
+        shows_speed = false;
+    }
+    if track_for(&time, shows_speed).width() < SEEK_MIN_WIDTH {
+        time = None;
+    }
+    let track = track_for(&time, shows_speed);
+    if shows_speed {
+        ui.painter()
+            .rect_filled(speed, 9.0, Color32::from_white_alpha(40));
+        ui.painter().galley(
+            speed.center() - speed_galley.size() / 2.0,
+            speed_galley,
+            Color32::WHITE,
+        );
+        if ui
+            .interact(speed, id.with("speed"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            actions.push(Action::CycleVideoSpeed);
+        }
+    }
+    if let Some(galley) = time {
+        let text = pos2(text_x, bar.center().y - galley.size().y / 2.0);
+        ui.painter().galley(text, galley, Color32::WHITE);
+    }
     if track.width() < 12.0 {
         return;
     }
@@ -23668,9 +23852,9 @@ fn schedule_button(app: &App, ui: &mut egui::Ui, recurring: bool, count: usize) 
             palette.accent,
         );
     }
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    composer_tooltip(ui, &response, label, palette.secondary);
     response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(label)
 }
 
 /// A photo's view-once choice stays beside its caption and Send, with the
@@ -23712,12 +23896,17 @@ fn view_once_button(app: &App, ui: &mut egui::Ui) -> egui::Response {
         };
         theme::paint_icon(ui, Icon::ViewOnce, rect, TOOL_ICON, color);
     }
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(crate::i18n::gettext(
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    composer_tooltip(
+        ui,
+        &response,
+        &crate::i18n::gettext(
             app.locale,
             "The recipient can open this photo only once, on their phone.",
-        ))
+        ),
+        palette.secondary,
+    );
+    response
 }
 
 #[cfg(test)]
@@ -23817,12 +24006,33 @@ mod player_save_button_tests {
         events: Vec<egui::Event>,
         actions: &mut Vec<Action>,
     ) {
+        sized_controls_frame(
+            ctx,
+            player,
+            status,
+            path,
+            vec2(320.0, 180.0),
+            expanded,
+            events,
+            actions,
+        );
+    }
+
+    /// One frame of the video player bar over a clip shown at `size`.
+    #[allow(clippy::too_many_arguments)]
+    fn sized_controls_frame(
+        ctx: &egui::Context,
+        player: &crate::video::Player,
+        status: &crate::video::Status,
+        path: &Path,
+        size: Vec2,
+        expanded: bool,
+        events: Vec<egui::Event>,
+        actions: &mut Vec<Action>,
+    ) {
         let mut output = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    vec2(320.0, 180.0),
-                )),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events,
                 ..Default::default()
             },
@@ -23837,13 +24047,84 @@ mod player_save_button_tests {
                     },
                     "message-1",
                     path,
-                    egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(320.0, 180.0)),
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, size),
                     status,
                     actions,
                 );
             },
         );
         output.textures_delta.clear();
+    }
+
+    /// How many points along the player bar of a clip shown at `size`
+    /// seek when clicked.
+    fn seekable_width(size: Vec2) -> usize {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let player = crate::video::Player::new(crate::backend::Waker::default());
+        let status = crate::video::Status {
+            state: crate::video::State::Paused,
+            position: std::time::Duration::from_secs(12),
+            total: std::time::Duration::from_secs(45),
+            frame: None,
+        };
+        let path = std::path::PathBuf::from("demo/clip.mp4");
+        let mut seekable = 0;
+        for x in 0..size.x as usize {
+            let at = pos2(x as f32 + 0.5, size.y - 16.0);
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let mut actions = Vec::new();
+            for events in [
+                vec![egui::Event::PointerMoved(at), press(true)],
+                vec![press(false)],
+                vec![egui::Event::PointerGone],
+            ] {
+                sized_controls_frame(
+                    &ctx,
+                    &player,
+                    &status,
+                    &path,
+                    size,
+                    false,
+                    events,
+                    &mut actions,
+                );
+            }
+            if actions
+                .iter()
+                .any(|action| matches!(action, Action::SeekVideo { .. }))
+            {
+                seekable += 1;
+            }
+        }
+        seekable
+    }
+
+    /// A video filmed upright on a phone (9:16) keeps a seek bar wide enough
+    /// to aim at beside the save button, as a widescreen one does. The sizes
+    /// are the video's own in the widest bubble and in the 248-point bubble
+    /// the demo gives it in a 1180-point window.
+    #[test]
+    fn an_upright_video_keeps_a_usable_seek_bar() {
+        for limit in [PICTURE_WIDTH, 248.0] {
+            let tallest = PICTURE_HEIGHT.min(limit * 1.3);
+            for (label, width, height) in [
+                ("portrait 9:16", 720.0, 1280.0),
+                ("landscape 16:9", 1280.0, 720.0),
+            ] {
+                let size = fit_picture(width, height, limit, tallest);
+                let seekable = seekable_width(size);
+                assert!(
+                    seekable >= 40,
+                    "{label} at {size:?}: only {seekable} points of the bar seek"
+                );
+            }
+        }
     }
 
     /// The player bar of a video in its bubble offers saving the clip

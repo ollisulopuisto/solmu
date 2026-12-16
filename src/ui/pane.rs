@@ -875,8 +875,9 @@ fn snippet(line: &str, query: &str) -> (String, Option<Range<usize>>) {
 /// `util::search_key` does, as a byte range of `text`. Folding can change a
 /// letter's length, so `text` is folded once, letter by letter, remembering
 /// where each folded byte came from: ß compares as ss, so "WEISS" finds
-/// "Weiß", and "paivaa" finds "Päivää". Accents written as separate marks
-/// stay inside the range.
+/// "Weiß", and "creme" finds "Crème". Each letter is folded with the
+/// separate marks after it, so a decomposed ä stays ä, and the marks stay
+/// inside the range.
 fn find_ignoring_case(text: &str, needle: &str) -> Option<Range<usize>> {
     // Trimmed after folding too: a query that starts with a lone accent folds
     // to one that starts with a space, which would start the match on it.
@@ -888,11 +889,20 @@ fn find_ignoring_case(text: &str, needle: &str) -> Option<Range<usize>> {
     let mut folded = String::with_capacity(text.len());
     // For each byte of `folded`, where its letter starts in `text`.
     let mut origin = Vec::with_capacity(text.len());
-    for (at, letter) in text.char_indices() {
-        if letter.is_ascii() {
+    let mut letters = text.char_indices().peekable();
+    while let Some((at, letter)) = letters.next() {
+        let mut end = at + letter.len_utf8();
+        while let Some(&(mark_at, mark)) = letters.peek() {
+            if !crate::util::is_accent_mark(mark) {
+                break;
+            }
+            letters.next();
+            end = mark_at + mark.len_utf8();
+        }
+        if letter.is_ascii() && end == at + 1 {
             folded.push(letter.to_ascii_lowercase());
         } else {
-            folded.push_str(&crate::util::search_key(letter.encode_utf8(&mut [0; 4])));
+            folded.push_str(&crate::util::search_key(&text[at..end]));
         }
         origin.resize(folded.len(), at);
     }
@@ -972,9 +982,25 @@ mod tests {
         // "İ" lowercases to two characters; the range still covers the
         // original letter.
         assert_eq!(find_ignoring_case("İstanbul", "i\u{307}s"), Some(0..3));
-        assert_eq!(find_ignoring_case("Päivää", "paivaa"), Some(0..9));
-        assert_eq!(find_ignoring_case("Paivaa", "PÄIVÄÄ"), Some(0..6));
-        assert_eq!(find_ignoring_case("Öljy Åbossa", "oljy abo"), Some(0..10));
+        assert_eq!(find_ignoring_case("Päivää", "PÄIVÄÄ"), Some(0..9));
+        assert_eq!(find_ignoring_case("Öljy Åbossa", "ÖLJY åbo"), Some(0..10));
+        // Finnish ä, ö and å are their own letters.
+        assert_eq!(find_ignoring_case("Päivää", "paivaa"), None);
+        assert_eq!(find_ignoring_case("Paivaa", "PÄIVÄÄ"), None);
+        assert_eq!(find_ignoring_case("Öljy Åbossa", "oljy abo"), None);
+        // A decomposed ä is the same letter, and its mark stays in the range.
+        assert_eq!(
+            find_ignoring_case("Pa\u{308}iva\u{308}", "päivä"),
+            Some(0..9)
+        );
+        assert_eq!(find_ignoring_case("Pa\u{308}iva\u{308}", "paiva"), None);
+        assert_eq!(
+            find_ignoring_case("Päivä", "pa\u{308}iva\u{308}"),
+            Some(0..7)
+        );
+        // Other accents fold, precomposed or not.
+        assert_eq!(find_ignoring_case("Crème", "CRÉME"), Some(0..6));
+        assert_eq!(find_ignoring_case("Cre\u{300}me", "creme"), Some(0..7));
         assert_eq!(find_ignoring_case("Weiß", "WEISS"), Some(0..5));
         assert_eq!(find_ignoring_case("WEISS", "weiß"), Some(0..5));
         assert_eq!(find_ignoring_case("Aydın", "AYDIN"), Some(0..6));

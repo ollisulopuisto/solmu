@@ -139,6 +139,8 @@ mod chat_names_tests;
 #[cfg(test)]
 mod composer_align_tests;
 #[cfg(test)]
+mod composer_tips_tests;
+#[cfg(test)]
 mod failed_send_tests;
 #[cfg(test)]
 mod focus_ring_tests;
@@ -3260,8 +3262,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "chat-names" => named_chat_sample(app),
             "chat-names-search" => {
                 named_chat_sample(app);
-                // An other name, typed without its capital and its dots.
-                app.search = "hairiotila".into();
+                // An other name, typed without its capital.
+                app.search = "häiriötila".into();
             }
             "discord-paragraphs" => {
                 app.typing.clear();
@@ -3952,6 +3954,20 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "video" => video_sample(app, None),
             "video-playing" => video_sample(app, Some("demo-video")),
+            // The same clip sent upright, as a phone films it: a 9:16 frame.
+            "video-portrait" | "video-portrait-playing" => {
+                video_sample(
+                    app,
+                    (part == "video-portrait-playing").then_some("demo-video"),
+                );
+                let rows = &mut app.conversations.get_mut(SAMPLES[0].id).unwrap().messages;
+                for row in rows.iter_mut().filter(|row| row.id == "demo-video") {
+                    if let Content::Video { media, .. } = &mut row.content {
+                        media.width = Some(360);
+                        media.height = Some(640);
+                    }
+                }
+            }
             "video-expanded" => {
                 video_sample(app, None);
                 app.actions.push(crate::model::Action::ExpandVideo {
@@ -5393,6 +5409,40 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.reply_to = Some("group-reply".into());
                 app.focus_composer = true;
             }
+            // A reply in the group to a message too long for the reply
+            // line, whose hover shows it whole (`--demo-hover` on the line).
+            "reply-long" => {
+                let chat = SAMPLES[1].id;
+                app.open_chat = Some(chat.to_owned());
+                let history = app.conversations.get_mut(chat).unwrap();
+                let from = history
+                    .message("group-reply")
+                    .map(|row| (row.sender.clone(), row.sender_name.clone()))
+                    .unwrap_or_default();
+                let after = history
+                    .messages
+                    .iter()
+                    .map(|row| row.timestamp)
+                    .max()
+                    .unwrap_or_else(crate::util::now);
+                let mut row = message(
+                    chat,
+                    "reply-long",
+                    false,
+                    after + 30,
+                    Content::text(
+                        "Synthetic plan for Saturday: we meet at the north gate at ten, \
+                         walk the river path to the old mill, stop for lunch at the \
+                         bakery by the bridge, and take the four o'clock train back. \
+                         Bring a raincoat and something warm for the evening.",
+                    ),
+                );
+                row.sender = from.0;
+                row.sender_name = from.1;
+                history.messages.push(row);
+                app.reply_to = Some("reply-long".into());
+                app.focus_composer = true;
+            }
             // Editing the user's own message in the group.
             "edit-group" => {
                 let chat = SAMPLES[1].id;
@@ -5479,7 +5529,15 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 let chat = SAMPLES[0].id;
                 let row = message(chat, "code-copy-preview", false, crate::util::now(),
                     Content::Text { text: "A code block to copy:\n```python\nprint('Hello from Solmu')\nfor item in messages:\n    print(item.text)\n```".into(), preview: None });
-                app.conversations.entry(chat.into()).or_default().messages = vec![row];
+                // A one-line block alone in a bubble: the narrowest panel.
+                let short = message(
+                    chat,
+                    "code-copy-preview-short",
+                    true,
+                    crate::util::now(),
+                    Content::text("```\nls\n```"),
+                );
+                app.conversations.entry(chat.into()).or_default().messages = vec![row, short];
                 app.open_chat = Some(chat.into());
                 app.scroll_to_bottom = true;
             }
@@ -12046,6 +12104,8 @@ mod tests {
             "motion-viewer",
             "video",
             "video-playing",
+            "video-portrait",
+            "video-portrait-playing",
             "video-expanded",
             "shared-contact",
             "note-playing",
@@ -33644,6 +33704,131 @@ mod bubble_detail_tests {
         }
     }
 
+    /// A downloaded video saves straight from its bubble before it has
+    /// ever played: the player bar is not there yet, so the bubble keeps its
+    /// own save button, and pressing it saves without starting the clip. A
+    /// video still to download has nothing to save.
+    #[test]
+    fn a_downloaded_video_saves_before_it_plays() {
+        for page in ["video", "video-portrait"] {
+            let mut app = app();
+            apply_flags(&mut app, Some(page));
+            let chat = SAMPLES[0].id.to_owned();
+            let clip = app.dirs.media_cache_dir().join("demo-video.mp4");
+            app.backend.record_demo_commands();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            frames(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+            let bubble = crate::ui::conversation::bubble_id(&chat, "demo-video");
+            let frame = rect(&ctx, bubble.with("rect")).expect("video bubble drawn");
+            let save = rect(&ctx, bubble.with("save"))
+                .unwrap_or_else(|| panic!("{page}: an unplayed downloaded video offers saving"));
+            assert!(frame.contains_rect(save), "{page}: {save:?} in {frame:?}");
+            let pos = save.center();
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            super::tests::frame_with(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerMoved(pos), press(true)],
+            );
+            super::tests::frame_with(&mut app, &ctx, vec![press(false)]);
+            super::tests::frame_with(&mut app, &ctx, Vec::new());
+            assert!(
+                app.backend
+                    .take_demo_commands()
+                    .iter()
+                    .any(|command| matches!(
+                        command,
+                        crate::backend::Command::SaveAttachmentAs { source, .. } if *source == clip
+                    )),
+                "{page}: the bubble's save button saves the clip"
+            );
+            assert!(
+                app.video.status("demo-video").is_none(),
+                "{page}: saving does not start the video"
+            );
+
+            let rows = &mut app.conversations.get_mut(&chat).unwrap().messages;
+            for row in rows.iter_mut().filter(|row| row.id == "demo-video") {
+                if let Content::Video { media, .. } = &mut row.content {
+                    media.path = None;
+                }
+            }
+            ctx.data_mut(|data| data.remove::<egui::Rect>(bubble.with("save")));
+            frames(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+            assert!(
+                rect(&ctx, bubble.with("save")).is_none(),
+                "{page}: a video still to download has nothing to save"
+            );
+        }
+    }
+
+    /// A picture waiting to send names the people its caption mentions, as
+    /// the sent message will: "@Ada Lovelace", not her number.
+    #[test]
+    fn a_pending_caption_names_the_person_it_mentions() {
+        let mut app = app();
+        let group = SAMPLES[1].id;
+        app.open_chat = Some(group.into());
+        let chat = app.chats.iter_mut().find(|chat| chat.id == group).unwrap();
+        chat.backend_origin = Some("https://synthetic.invalid".into());
+        chat.backend_account = Some("synthetic".into());
+        let member = crate::merged::Member::of(chat).unwrap();
+        let mentioned = SAMPLES[0].id;
+        let user = mentioned.split('@').next().unwrap();
+        let name = app.mention_name(mentioned);
+        assert_ne!(name, user, "the demo knows the mentioned person by name");
+        app.stage(crate::app::Pending::Picture {
+            width: 40,
+            height: 30,
+            rgba: std::sync::Arc::new([90, 120, 160, 255].repeat(40 * 30)),
+            texture: None,
+        });
+        let staged = app.pending.pop().unwrap();
+        app.dispatch_pending_media(
+            member,
+            staged,
+            Some(format!("@{user} the slides")),
+            vec![mentioned.to_owned()],
+            None,
+        );
+        app.scroll_to_bottom = true;
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let shapes = frames(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        let mut drawn = Vec::new();
+        for clipped in &shapes {
+            texts(&clipped.shape, &mut drawn);
+        }
+        let captions: Vec<_> = drawn
+            .iter()
+            .filter(|text| text.contains("the slides"))
+            .collect();
+        let named = format!("@{name} the slides");
+        assert!(
+            captions.iter().any(|text| text.starts_with(&named)),
+            "{named:?} not among {captions:?}"
+        );
+        assert!(
+            captions
+                .iter()
+                .all(|text| !text.contains(&format!("@{user}"))),
+            "the number is drawn: {captions:?}"
+        );
+    }
+
     /// A voice message or audio file with its clip on the computer saves
     /// straight from the player: a download button at the row's end, no
     /// message menu. Nothing to save, no button.
@@ -37119,6 +37304,182 @@ mod code_copy_tests {
             let (copied, _) = run(&mut app, &ctx, vec![focus, vec![], keyed], away);
             assert_eq!(copied, vec![BLOCK.to_owned()], "{key:?} copies the block");
         }
+    }
+
+    /// A click starts the double-click wait; a press that follows within it
+    /// to drag across part of the code is a selection, so the waiting copy
+    /// is dropped instead of putting the whole block on the clipboard
+    /// mid-drag.
+    #[test]
+    fn a_drag_started_right_after_a_click_selects_and_does_not_copy_the_block() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let output = frame(&mut app, &ctx, vec![]);
+        let rows = code_rows(&output, &ROWS);
+        let from = rows[0].left_center() + egui::vec2(2.0, 0.0);
+        let to = rows[0].center();
+        let mut batches = click(rows[1].center());
+        batches.push(vec![egui::Event::PointerMoved(from)]);
+        batches.push(vec![press(from, true)]);
+        // A slow drag that outlasts the double-click delay.
+        for step in 1..=30 {
+            batches.push(vec![egui::Event::PointerMoved(
+                from.lerp(to, step as f32 / 30.0),
+            )]);
+        }
+        batches.push(vec![press(to, false)]);
+        let (copied, feedback) = run(&mut app, &ctx, batches, to);
+        assert!(
+            copied.is_empty(),
+            "a drag right after a click copies nothing: {copied:?}"
+        );
+        assert!(!feedback, "the drag shows no Copied");
+        let (copied, _) = run(&mut app, &ctx, vec![vec![egui::Event::Copy]], to);
+        let [selection] = copied.as_slice() else {
+            panic!("the drag left one selection to copy: {copied:?}");
+        };
+        assert!(
+            !selection.is_empty() && BLOCK.contains(selection.as_str()) && selection != BLOCK,
+            "the drag selected part of the code: {selection:?}"
+        );
+    }
+
+    /// A press held still after a click is not part of a plain click
+    /// either: the waiting copy is dropped.
+    #[test]
+    fn a_press_right_after_a_click_drops_the_waiting_copy() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let output = frame(&mut app, &ctx, vec![]);
+        let rows = code_rows(&output, &ROWS);
+        let at = rows[1].center();
+        let mut batches = click(at);
+        batches.push(vec![press(at, true)]);
+        batches.extend((0..30).map(|_| vec![egui::Event::PointerMoved(at)]));
+        let (copied, feedback) = run(&mut app, &ctx, batches, at);
+        assert!(
+            copied.is_empty(),
+            "a press during the wait copies nothing: {copied:?}"
+        );
+        assert!(!feedback);
+    }
+
+    fn open_chat(app: &mut App, ctx: &egui::Context, chat: &str, at: egui::Pos2) -> Vec<String> {
+        app.open_chat = Some(chat.into());
+        let (copied, _) = run(app, ctx, vec![], at);
+        copied
+    }
+
+    /// A click whose block leaves the screen during the double-click wait
+    /// (here the chat is switched) never copies later, when the block is
+    /// back, over whatever the clipboard holds by then.
+    #[test]
+    fn a_waiting_copy_is_dropped_when_its_block_leaves_the_screen() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let output = frame(&mut app, &ctx, vec![]);
+        let rows = code_rows(&output, &ROWS);
+        let at = rows[1].center();
+        let mut copied = Vec::new();
+        for events in click(at) {
+            let output = frame(&mut app, &ctx, events);
+            for command in &output.platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    copied.push(text.clone());
+                }
+            }
+        }
+        copied.extend(open_chat(&mut app, &ctx, SAMPLES[1].id, at));
+        copied.extend(open_chat(&mut app, &ctx, SAMPLES[0].id, at));
+        assert!(
+            copied.is_empty(),
+            "a click on a block that left the screen copies nothing: {copied:?}"
+        );
+    }
+
+    /// The same when the conversation scrolls the block out of view during
+    /// the wait and back later.
+    #[test]
+    fn a_waiting_copy_is_dropped_when_its_block_scrolls_out_of_view() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let chat = SAMPLES[0].id;
+        let filler: Vec<_> = (0..40)
+            .map(|index| {
+                message(
+                    chat,
+                    &format!("code-copy-filler-{index}"),
+                    index % 2 == 0,
+                    crate::util::now(),
+                    Content::text(format!("Filler line {index}")),
+                )
+            })
+            .collect();
+        let messages = &mut app.conversations.get_mut(chat).unwrap().messages;
+        let code = messages.iter().position(|row| row.id == CODE).unwrap();
+        // Above the block, so the newest rows, the block among them, stay
+        // in view and a scroll up takes the block away.
+        for (offset, row) in filler.into_iter().enumerate() {
+            messages.insert(code + offset, row);
+        }
+        for _ in 0..12 {
+            frame(&mut app, &ctx, vec![egui::Event::PointerGone]);
+        }
+        let output = frame(&mut app, &ctx, vec![]);
+        let rows = code_rows(&output, &ROWS);
+        let at = rows[1].center();
+        let wheel = |delta: f32| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            phase: egui::TouchPhase::Move,
+            delta: egui::vec2(0.0, delta),
+            modifiers: Default::default(),
+        };
+        let mut batches = click(at);
+        batches.push(vec![egui::Event::PointerMoved(at), wheel(4000.0)]);
+        let (mut copied, _) = run(&mut app, &ctx, batches, at);
+        let output = frame(&mut app, &ctx, vec![]);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE);
+        assert!(
+            !text_rows(&output)
+                .iter()
+                .any(|(text, rect)| text == ROWS[0] && rect.intersects(screen)),
+            "the test scrolled the block out of view"
+        );
+        let (back, _) = run(
+            &mut app,
+            &ctx,
+            vec![vec![egui::Event::PointerMoved(at), wheel(-4000.0)]],
+            at,
+        );
+        copied.extend(back);
+        assert!(
+            copied.is_empty(),
+            "a click on a block scrolled out of view copies nothing: {copied:?}"
+        );
+    }
+
+    /// "Click to copy" sits above the panel. Moving onto it keeps it shown,
+    /// and a click on it copies the block like a click on the panel.
+    #[test]
+    fn the_hint_stays_while_hovered_and_a_click_on_it_copies_the_block() {
+        let (mut app, ctx) = open("quote-paragraph");
+        let output = frame(&mut app, &ctx, vec![]);
+        let rows = code_rows(&output, &ROWS);
+        let on_panel = rows[0].center();
+        frame(&mut app, &ctx, vec![egui::Event::PointerMoved(on_panel)]);
+        let output = frame(&mut app, &ctx, vec![egui::Event::PointerMoved(on_panel)]);
+        let hint = label_rect(&output, "Click to copy").expect("hovering shows the hint");
+        let at = hint.center();
+        frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+        let output = frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+        assert!(
+            label_rect(&output, "Click to copy").is_some(),
+            "the hint stays while the pointer is on it"
+        );
+        assert_eq!(
+            output.platform_output.cursor_icon,
+            egui::CursorIcon::PointingHand,
+            "the hint is part of the click target"
+        );
+        let (copied, feedback) = run(&mut app, &ctx, click(at), at);
+        assert_eq!(copied, vec![BLOCK.to_owned()], "a click on the hint copies");
+        assert!(feedback, "the click shows Copied");
     }
 }
 

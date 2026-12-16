@@ -38,6 +38,8 @@ struct Frame {
     /// A tooltip in the transcript (a chain icon's, a source stub's, a
     /// reaction chip's), placed by `finish` once every row is laid out.
     tip: Option<Tip>,
+    /// The pass (`Context::cumulative_pass_nr`) `begin` set this up in.
+    pass: u64,
     /// The transcript the rows are drawn in (their clip rect). `finish`
     /// runs in the pane around it, header included, so it keeps its lines
     /// inside this.
@@ -111,6 +113,7 @@ impl Default for Frame {
             stubs: Vec::new(),
             originals: HashMap::new(),
             tip: None,
+            pass: 0,
             viewport: None,
         }
     }
@@ -244,10 +247,19 @@ pub fn begin(app: &App, ui: &egui::Ui, ids: &[String]) {
         .as_ref()
         .map(|root| chain(root, &parents))
         .unwrap_or_default();
+    // The composer is drawn before the messages, which set up their frame
+    // again: a tooltip it deferred in this pass waits for their `finish`.
+    let pass = ui.ctx().cumulative_pass_nr();
+    let tip = frame(ui.ctx()).and_then(|shared| {
+        let mut f = shared.lock().unwrap_or_else(|e| e.into_inner());
+        if f.pass == pass { f.tip.take() } else { None }
+    });
     ui.ctx().data_mut(|d| {
         d.insert_temp(
             frame_id(),
             std::sync::Arc::new(std::sync::Mutex::new(Frame {
+                tip,
+                pass,
                 scope,
                 account: app.account().id.0.clone(),
                 ids: ids.to_vec(),

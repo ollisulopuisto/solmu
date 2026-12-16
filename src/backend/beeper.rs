@@ -5719,16 +5719,19 @@ pub fn run_timed(
                         });
                         continue;
                     }
+                    // The app words the refusal; the files come back still
+                    // view-once, as its own refusal leaves them.
                     if view_once {
-                        emit(Event::BeeperFilesUncertain {
+                        emit(Event::SendRefused {
                             chat,
-                            paths,
-                            documents,
-                            caption,
                             quoting,
-                            message:
-                                "Not sent: view-once is not available in this chat; files kept"
-                                    .into(),
+                            unsent: crate::backend::Unsent::Files {
+                                paths,
+                                documents,
+                                view_once,
+                                caption,
+                            },
+                            reason: crate::backend::Refusal::UnsupportedViewOnce,
                         });
                         continue;
                     }
@@ -14556,8 +14559,12 @@ mod tests {
         assert!(sends[1].get("mentions").is_none(), "{}", sends[1]);
     }
 
+    /// A view-once batch is refused as the app refuses one: the files and
+    /// caption come back still marked view-once, and the reason is a
+    /// refusal the app words (and translates) for the user, not English
+    /// text made here.
     #[test]
-    fn view_once_files_are_kept_with_a_plain_reason() {
+    fn view_once_files_are_refused_for_the_app_to_word() {
         let (events, sends) = send_files_through_stub(
             Command::SendFiles {
                 chat: "chat".into(),
@@ -14569,27 +14576,36 @@ mod tests {
                 quoting: None,
             },
             &|_, events| {
-                events
-                    .iter()
-                    .any(|e| matches!(e, Event::BeeperFilesUncertain { .. }))
+                events.iter().any(|e| {
+                    matches!(
+                        e,
+                        Event::SendRefused { .. } | Event::BeeperFilesUncertain { .. }
+                    )
+                })
             },
         );
         assert!(sends.is_empty(), "{sends:?}");
-        let message = events
-            .iter()
-            .find_map(|e| match e {
-                Event::BeeperFilesUncertain {
-                    message, caption, ..
-                } => {
-                    assert_eq!(caption.as_deref(), Some("caption"));
-                    Some(message.clone())
-                }
-                _ => None,
-            })
-            .expect("view-once files are kept");
-        assert_eq!(
-            message,
-            "Not sent: view-once is not available in this chat; files kept"
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                Event::SendRefused {
+                    reason: crate::backend::Refusal::UnsupportedViewOnce,
+                    unsent: crate::backend::Unsent::Files {
+                        paths,
+                        view_once: true,
+                        caption: Some(caption),
+                        ..
+                    },
+                    ..
+                } if caption == "caption" && paths == &vec![std::path::PathBuf::from("kept.jpg")]
+            )),
+            "view-once files come back as a refusal, got {events:?}"
+        );
+        let source = include_str!("beeper.rs");
+        let literal = ["view-once is not available", " in this chat"].concat();
+        assert!(
+            !source.contains(&literal),
+            "the backend words no user-facing view-once refusal itself"
         );
     }
 

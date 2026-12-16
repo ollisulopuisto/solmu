@@ -1376,6 +1376,24 @@ pub fn icon_button(
     hover: Color32,
     tooltip: &str,
 ) -> Response {
+    let response = icon_button_named(ui, icon, size, color, hover, tooltip);
+    if tooltip.is_empty() {
+        response
+    } else {
+        response.on_hover_text(tooltip)
+    }
+}
+
+/// [`icon_button`] named `tooltip` for screen readers, with no hover text:
+/// the caller places that itself, as the composer does above it.
+pub fn icon_button_named(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    size: f32,
+    color: Color32,
+    hover: Color32,
+    tooltip: &str,
+) -> Response {
     let edge = size + ICON_BUTTON_PAD;
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(edge), Sense::click());
     reveal_focus(&response);
@@ -1395,7 +1413,20 @@ pub fn icon_button(
         };
         paint_icon(ui, icon, rect, size * scale, tint);
     }
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Round filled icon button.
+pub fn circle_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    diameter: f32,
+    fill: Color32,
+    fill_hover: Color32,
+    icon_color: Color32,
+    tooltip: &str,
+) -> Response {
+    let response = circle_button_named(ui, icon, diameter, fill, fill_hover, icon_color, tooltip);
     if tooltip.is_empty() {
         response
     } else {
@@ -1403,8 +1434,9 @@ pub fn icon_button(
     }
 }
 
-/// Round filled icon button.
-pub fn circle_button(
+/// [`circle_button`] named `tooltip` for screen readers, with no hover
+/// text: the caller places that itself.
+pub fn circle_button_named(
     ui: &mut egui::Ui,
     icon: Icon,
     diameter: f32,
@@ -1431,12 +1463,7 @@ pub fn circle_button(
         #[cfg(test)]
         record_painted_icon(ui.ctx(), icon_rect);
     }
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if tooltip.is_empty() {
-        response
-    } else {
-        response.on_hover_text(tooltip)
-    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Draws the app's mark as it ships: the lit disc and the ink bubble of

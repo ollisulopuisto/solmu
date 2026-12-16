@@ -73,7 +73,12 @@ mod tests {
     fn the_same_name_in_another_case_or_accent_is_added_once() {
         let mut names = Vec::new();
         assert!(add(&mut names, "Häiriötilanne".into()));
-        assert!(!add(&mut names, "HAIRIOTILANNE".into()));
-        assert_eq!(names, ["Häiriötilanne"]);
+        assert!(!add(&mut names, "HÄIRIÖTILANNE".into()));
+        assert!(!add(&mut names, "Ha\u{308}irio\u{308}tilanne".into()));
+        assert!(add(&mut names, "Crème".into()));
+        assert!(!add(&mut names, "CRÉME".into()));
+        // Without its dots it is another word, so it is another name.
+        assert!(add(&mut names, "HAIRIOTILANNE".into()));
+        assert_eq!(names, ["Häiriötilanne", "Crème", "HAIRIOTILANNE"]);
     }
 }
