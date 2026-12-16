@@ -156,9 +156,13 @@ pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool, schedul
     let expanded = egui::Popup::is_id_open(ui.ctx(), popup_id());
     let palette = app.conversation_palette();
     // The caret keeps its size open or closed: it is Send's other half.
+    let label = crate::i18n::gettext(
+        app.locale,
+        "Send options: send now, send later, save as draft (Cmd/Ctrl+Shift+Enter)",
+    );
     let response = ui
         .add_enabled_ui(enabled, |ui| {
-            theme::icon_button(
+            theme::icon_button_named(
                 ui,
                 Icon::ChevronDown,
                 16.0,
@@ -168,15 +172,13 @@ pub fn button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, open: bool, schedul
                     palette.secondary
                 },
                 palette.text,
-                crate::i18n::gettext(
-                    app.locale,
-                    "Send options: send now, send later, save as draft (Cmd/Ctrl+Shift+Enter)",
-                )
-                .as_ref(),
+                &label,
             )
         })
         .inner
         .tab_stop(Stop::SendLater);
+    // Above the composer, off the field, as its other controls' are.
+    super::conversation::composer_tooltip(ui, &response, &label, palette.secondary);
     if response.clicked() && !expanded {
         self::open(ui.ctx(), app, chat);
     }
