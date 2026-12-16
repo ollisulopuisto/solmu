@@ -1,3 +1,46 @@
+## 2026-12-16: Review fixes for #727 (caption mentions) and #752 (save from the player) (PR #756)
+
+Selkeä, branch `claude/review-fixes-727-752`, based on main 1d196eb.
+- Pending caption mentions (#727): the placeholder row of a file or picture
+  waiting to send had `mentions: Vec::new()`, so its caption showed
+  "@<number>". `dispatch_pending_media` now sets `mention_refs(&mentions)`,
+  and the pasted-picture preview (which drew `job.caption` with a bare
+  `ui.label`) names mentions through `markup::plain`.
+- View-once refusal copy (#727): the Beeper worker no longer words "Not
+  sent: view-once is not available in this chat; files kept" itself. It
+  emits `SendRefused { Unsent::Files { view_once }, Refusal::UnsupportedViewOnce }`
+  and `App::send_refused` words it with gettext: "Not sent: view-once is not
+  available in this chat." in a Beeper chat (an existing msgid), the old
+  one-photo copy elsewhere. Files come back still view-once, as the app's
+  own refusal keeps them (before, the backend's path dropped view-once).
+- Failed upload and mentions (#727): not a loss in practice. Composer files
+  in a Beeper chat always go as `BeeperMedia` jobs (every Beeper chat has
+  `backend_origin`/`backend_account`, so `Member::of` is Some), and a failed
+  job is retried from `pending_media` with the same job, mentions included
+  (guard test). The upload worker's `BeeperFilesUncertain` path does drop
+  mentions, but the app never sends it a mentioned `SendFiles`/`SendImage`.
+- Upright video seek bar (#752): at 9:16 the track was 0 pt wide (234 and
+  181 pt wide videos), and in the 181-pt one the speed chip overlapped the
+  time. `video_controls` now keeps the track at least `SEEK_MIN_WIDTH`
+  (40 pt): the time drops its total first, then the speed chip steps back
+  while at 1x, then the time itself.
+- Unplayed video save (#752): a downloaded video that has not played had no
+  save button (the bar only shows with a player session). The bubble now
+  draws one at its bottom corner (`video_save_button`, 26-pt dark disc as
+  the duration chip, "Save as…") until the clip plays; a video still to
+  download has none.
+- CHANGELOG: blank line inside Unreleased removed; bullets updated.
+Tests first: `a_pending_caption_names_the_person_it_mentions`,
+`a_downloaded_video_saves_before_it_plays` (demo),
+`a_beeper_view_once_refusal_says_it_is_not_available_in_this_chat`,
+`view_once_files_are_refused_for_the_app_to_word` (gated to the demo
+feature in the red commits so portable stays green, gate removed in the
+fix), `an_upright_video_keeps_a_usable_seek_bar`; guard
+`retrying_a_failed_captioned_file_keeps_its_mentions`. New demo pages
+`video-portrait`, `video-portrait-playing`. Not verified: a real Beeper
+server; a pasted view-once picture is still refused by the older
+"not supported by the Beeper client" path (`refuse_unsupported_payload`).
+
 ## 2026-12-16: Code panel copy: review fixes for #730 (PR #755)
 
 Branch `claude/code-copy-click-fixes` from main 1d196eb. Copied text is
@@ -19,6 +62,7 @@ leaves the screen, block scrolled out of view, hint hovered and clicked;
 Not verified: the narrow-panel clamp in a capture (an English hint fits the
 100 pt minimum panel; it shows with longer translations or very narrow
 bubbles), and real-pointer behaviour outside the headless tests.
+
 
 ## 2026-12-16: Save a voice message or video straight from its player (PR #752)
 

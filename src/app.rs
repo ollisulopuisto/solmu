@@ -8678,6 +8678,10 @@ impl App {
         unsent: Unsent,
         reason: Refusal,
     ) {
+        // A Beeper chat has no view-once at all, not only for batches.
+        let beeper = self
+            .chat(&chat)
+            .is_some_and(|chat| chat.backend_account.is_some() || chat.backend_origin.is_some());
         if !self.restore_unsent(chat, quoting, unsent) {
             return;
         }
@@ -8692,6 +8696,10 @@ impl App {
             Refusal::QuoteUnavailable => crate::i18n::gettext(
                 self.locale,
                 "Not sent: the message you’re replying to isn’t available on this computer. Cancel the reply to send without a quote.",
+            ),
+            Refusal::UnsupportedViewOnce if beeper => crate::i18n::gettext(
+                self.locale,
+                "Not sent: view-once is not available in this chat.",
             ),
             Refusal::UnsupportedViewOnce => crate::i18n::gettext(
                 self.locale,
@@ -10420,6 +10428,9 @@ impl App {
                 )
             }
         };
+        // The placeholder names the people the caption mentions, as the
+        // sent message will.
+        let shown_mentions = mention_refs(&mentions);
         let job = Job {
             temporary,
             local: local.clone(),
@@ -10444,7 +10455,7 @@ impl App {
             quoted: None,
             reactions: Vec::new(),
             edited: false,
-            mentions: Vec::new(),
+            mentions: shown_mentions,
             forwarded: false,
             thumbnail: None,
             refused: false,
@@ -19040,6 +19051,88 @@ mod tests {
                 .any(|toast| toast.message == "Not sent: view-once is not available in this chat."),
             "the refusal says why from the user's side"
         );
+    }
+
+    /// The Beeper backend refuses view-once files the way the app does, and
+    /// the app words that refusal for this chat: view-once is not
+    /// available here at all, not "one photo at a time". The files and
+    /// caption come back, still view-once.
+    #[test]
+    fn a_beeper_view_once_refusal_says_it_is_not_available_in_this_chat() {
+        let mut app = app();
+        let (backend, _commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        let mut chat = Chat::new("target".into(), "Target".into());
+        chat.backend_origin = Some("local".into());
+        chat.backend_account = Some("whatsapp".into());
+        app.chats.push(chat);
+        app.open_chat = Some("target".into());
+        events
+            .send(Event::SendRefused {
+                chat: "target".into(),
+                quoting: None,
+                unsent: Unsent::Files {
+                    paths: vec!["kept.jpg".into()],
+                    documents: false,
+                    view_once: true,
+                    caption: Some("caption".into()),
+                },
+                reason: Refusal::UnsupportedViewOnce,
+            })
+            .unwrap();
+        app.handle_events();
+        assert_eq!(app.pending.len(), 1);
+        assert_eq!(app.composer, "caption");
+        assert!(
+            app.pending_view_once,
+            "a refusal never downgrades view-once"
+        );
+        let toasts: Vec<_> = app.toasts.iter().map(|toast| &toast.message).collect();
+        assert!(
+            toasts
+                .iter()
+                .any(|message| *message == "Not sent: view-once is not available in this chat."),
+            "{toasts:?}"
+        );
+    }
+
+    /// A failed captioned file is retried with the people its caption
+    /// mentions: the retry sends the same job, mentions and all.
+    #[test]
+    fn retrying_a_failed_captioned_file_keeps_its_mentions() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let member = "491702222222@s.whatsapp.net";
+        let mut chat = Chat::new("target".into(), "Target".into());
+        chat.backend_origin = Some("local".into());
+        chat.backend_account = Some("whatsapp".into());
+        chat.participants.push(member.into());
+        app.chats.push(chat);
+        app.open_chat = Some("target".into());
+        app.stage(Pending::Document(PathBuf::from("first.pdf")));
+        let account = app.account().id.clone();
+        app.send_pending(
+            account,
+            "target".into(),
+            "hi @Mira".into(),
+            vec![ComposerMention::new(member.into(), "Mira".into())],
+        );
+        while commands.try_recv().is_ok() {}
+        let local = app.pending_media.keys().next().unwrap().clone();
+        app.pending_media.get_mut(&local).unwrap().state =
+            crate::pending_media::State::NotSubmitted("upload".into());
+        let ctx = egui::Context::default();
+        app.apply(Action::RetryPendingMedia(local), &ctx);
+        let retried: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter_map(|c| match c {
+                Command::BeeperMedia(job) => Some(job),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(retried.len(), 1);
+        assert_eq!(retried[0].caption.as_deref(), Some("hi @491702222222"));
+        assert_eq!(retried[0].mentions, vec![member.to_string()]);
     }
 
     #[test]

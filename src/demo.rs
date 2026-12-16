@@ -3954,6 +3954,20 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "video" => video_sample(app, None),
             "video-playing" => video_sample(app, Some("demo-video")),
+            // The same clip sent upright, as a phone films it: a 9:16 frame.
+            "video-portrait" | "video-portrait-playing" => {
+                video_sample(
+                    app,
+                    (part == "video-portrait-playing").then_some("demo-video"),
+                );
+                let rows = &mut app.conversations.get_mut(SAMPLES[0].id).unwrap().messages;
+                for row in rows.iter_mut().filter(|row| row.id == "demo-video") {
+                    if let Content::Video { media, .. } = &mut row.content {
+                        media.width = Some(360);
+                        media.height = Some(640);
+                    }
+                }
+            }
             "video-expanded" => {
                 video_sample(app, None);
                 app.actions.push(crate::model::Action::ExpandVideo {
@@ -12090,6 +12104,8 @@ mod tests {
             "motion-viewer",
             "video",
             "video-playing",
+            "video-portrait",
+            "video-portrait-playing",
             "video-expanded",
             "shared-contact",
             "note-playing",
@@ -33686,6 +33702,131 @@ mod bubble_detail_tests {
                 }
             }
         }
+    }
+
+    /// A downloaded video saves straight from its bubble before it has
+    /// ever played: the player bar is not there yet, so the bubble keeps its
+    /// own save button, and pressing it saves without starting the clip. A
+    /// video still to download has nothing to save.
+    #[test]
+    fn a_downloaded_video_saves_before_it_plays() {
+        for page in ["video", "video-portrait"] {
+            let mut app = app();
+            apply_flags(&mut app, Some(page));
+            let chat = SAMPLES[0].id.to_owned();
+            let clip = app.dirs.media_cache_dir().join("demo-video.mp4");
+            app.backend.record_demo_commands();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            frames(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+            let bubble = crate::ui::conversation::bubble_id(&chat, "demo-video");
+            let frame = rect(&ctx, bubble.with("rect")).expect("video bubble drawn");
+            let save = rect(&ctx, bubble.with("save"))
+                .unwrap_or_else(|| panic!("{page}: an unplayed downloaded video offers saving"));
+            assert!(frame.contains_rect(save), "{page}: {save:?} in {frame:?}");
+            let pos = save.center();
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            super::tests::frame_with(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerMoved(pos), press(true)],
+            );
+            super::tests::frame_with(&mut app, &ctx, vec![press(false)]);
+            super::tests::frame_with(&mut app, &ctx, Vec::new());
+            assert!(
+                app.backend
+                    .take_demo_commands()
+                    .iter()
+                    .any(|command| matches!(
+                        command,
+                        crate::backend::Command::SaveAttachmentAs { source, .. } if *source == clip
+                    )),
+                "{page}: the bubble's save button saves the clip"
+            );
+            assert!(
+                app.video.status("demo-video").is_none(),
+                "{page}: saving does not start the video"
+            );
+
+            let rows = &mut app.conversations.get_mut(&chat).unwrap().messages;
+            for row in rows.iter_mut().filter(|row| row.id == "demo-video") {
+                if let Content::Video { media, .. } = &mut row.content {
+                    media.path = None;
+                }
+            }
+            ctx.data_mut(|data| data.remove::<egui::Rect>(bubble.with("save")));
+            frames(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+            assert!(
+                rect(&ctx, bubble.with("save")).is_none(),
+                "{page}: a video still to download has nothing to save"
+            );
+        }
+    }
+
+    /// A picture waiting to send names the people its caption mentions, as
+    /// the sent message will: "@Ada Lovelace", not her number.
+    #[test]
+    fn a_pending_caption_names_the_person_it_mentions() {
+        let mut app = app();
+        let group = SAMPLES[1].id;
+        app.open_chat = Some(group.into());
+        let chat = app.chats.iter_mut().find(|chat| chat.id == group).unwrap();
+        chat.backend_origin = Some("https://synthetic.invalid".into());
+        chat.backend_account = Some("synthetic".into());
+        let member = crate::merged::Member::of(chat).unwrap();
+        let mentioned = SAMPLES[0].id;
+        let user = mentioned.split('@').next().unwrap();
+        let name = app.mention_name(mentioned);
+        assert_ne!(name, user, "the demo knows the mentioned person by name");
+        app.stage(crate::app::Pending::Picture {
+            width: 40,
+            height: 30,
+            rgba: std::sync::Arc::new([90, 120, 160, 255].repeat(40 * 30)),
+            texture: None,
+        });
+        let staged = app.pending.pop().unwrap();
+        app.dispatch_pending_media(
+            member,
+            staged,
+            Some(format!("@{user} the slides")),
+            vec![mentioned.to_owned()],
+            None,
+        );
+        app.scroll_to_bottom = true;
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let shapes = frames(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        let mut drawn = Vec::new();
+        for clipped in &shapes {
+            texts(&clipped.shape, &mut drawn);
+        }
+        let captions: Vec<_> = drawn
+            .iter()
+            .filter(|text| text.contains("the slides"))
+            .collect();
+        let named = format!("@{name} the slides");
+        assert!(
+            captions.iter().any(|text| text.starts_with(&named)),
+            "{named:?} not among {captions:?}"
+        );
+        assert!(
+            captions
+                .iter()
+                .all(|text| !text.contains(&format!("@{user}"))),
+            "the number is drawn: {captions:?}"
+        );
     }
 
     /// A voice message or audio file with its clip on the computer saves
