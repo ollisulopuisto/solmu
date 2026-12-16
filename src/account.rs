@@ -42,6 +42,9 @@ pub struct Account {
     pub id: AccountId,
     pub forward_dialog_hidden: bool,
     pub forward_view_closed: bool,
+    /// The results view was drawn after the forward settled: the chat list
+    /// no longer offers it. A new forward or a retry clears it.
+    pub forward_results_seen: bool,
     pub forward_generation: u64,
     pub forward_items: Vec<crate::composed_forward::Item>,
     pub dirs: AccountDirs,
@@ -254,6 +257,7 @@ impl Account {
             id,
             forward_dialog_hidden: false,
             forward_view_closed: false,
+            forward_results_seen: false,
             forward_generation: 0,
             forward_items: Vec::new(),
             dirs,

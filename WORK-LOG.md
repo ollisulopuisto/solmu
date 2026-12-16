@@ -1,3 +1,30 @@
+## 2026-12-16: Forwarding results leave the chat list once nothing needs attention (PR #757)
+
+Selkeä, branch `claude/forward-status-clears`, based on main 1174b33.
+- Cause: `forward_status` (src/ui/dialogs.rs) showed "Forwarding results" /
+  "View forwarding results" whenever `forward_items` was non-empty, and those
+  are only cleared when the next Forward dialog opens, so the entry stayed
+  for the rest of the session after any forward.
+- Now: "Forwarding in progress" while any item is Waiting, Sending or
+  Accepted (`App::forward_in_flight`; Accepted ends Confirmed or Uncertain
+  within the worker's 60-s confirmation wait). After that the entry shows
+  only if an item is FailedBeforeSend or Uncertain
+  (`App::forward_needs_attention`) and the results view has not been drawn
+  since the forward settled (`Account::forward_results_seen`, set by
+  `forward_results`, cleared by a new forward, a dialog open and both
+  retries). All confirmed: nothing; no toast, as the WhatsApp forward path
+  has none either. `composed_forward_running` (retry gating) is unchanged.
+- Results stay in `forward_items` until the next Forward dialog opens, but
+  once the entry is gone the UI has no other way back into the view (it only
+  reopens on an account switch if it was open then).
+- Demo parts `forward-done` and `forward-failed`: the view closed before the
+  forward finished, all confirmed or with a not-sent and an unknown item.
+- Tests (demo feature): running/accepted keeps the entry, all confirmed
+  hides it, failures stay until seen then go, an unknown-only result stays,
+  a retry brings it back and its failure shows again, a failure watched to
+  the end in the open view leaves nothing.
+- Not verified: Windows/Nix; real Beeper forwards (synthetic items only).
+
 ## 2026-12-16: Review fixes for #727 (caption mentions) and #752 (save from the player) (PR #756)
 
 Selkeä, branch `claude/review-fixes-727-752`, based on main 1d196eb.

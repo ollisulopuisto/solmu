@@ -4140,6 +4140,33 @@ impl App {
         })
     }
 
+    /// A forward with messages still to send or still waiting for their chat
+    /// to confirm them. A submitted message ends confirmed or unknown within
+    /// a minute, so it counts as work in flight, unlike
+    /// [`Self::composed_forward_running`], which gates retries.
+    pub fn forward_in_flight(&self) -> bool {
+        self.forward_items.iter().any(|item| {
+            matches!(
+                item.state,
+                crate::composed_forward::State::Waiting
+                    | crate::composed_forward::State::Sending
+                    | crate::composed_forward::State::Accepted { .. }
+            )
+        })
+    }
+
+    /// Messages that were not sent or whose outcome is unknown: the user has
+    /// something to check or retry.
+    pub fn forward_needs_attention(&self) -> bool {
+        self.forward_items.iter().any(|item| {
+            matches!(
+                item.state,
+                crate::composed_forward::State::FailedBeforeSend(_)
+                    | crate::composed_forward::State::Uncertain(_)
+            )
+        })
+    }
+
     fn is_composed_forward(&self, message: &Message) -> bool {
         message.from_me
             && self
@@ -12589,6 +12616,7 @@ impl App {
                     &chat,
                 );
                 if !items.is_empty() {
+                    self.forward_results_seen = false;
                     self.backend.send(Command::BeeperForward {
                         generation: self.forward_generation,
                         prepared: true,
@@ -12616,6 +12644,7 @@ impl App {
                     return;
                 }
                 let items = crate::composed_forward::prepare_retry(&mut self.forward_items);
+                self.forward_results_seen = false;
                 self.backend.send(Command::BeeperForward {
                     generation: self.forward_generation,
                     prepared: true,
@@ -12679,6 +12708,7 @@ impl App {
                         Ok(items) => {
                             self.forward_generation = self.forward_generation.wrapping_add(1);
                             self.forward_items = items;
+                            self.forward_results_seen = false;
                             self.backend.send(Command::BeeperForward {
                                 generation: self.forward_generation,
                                 prepared: false,
@@ -14127,6 +14157,7 @@ impl App {
                     self.forward_reviewing = false;
                     self.forward_include_group = false;
                     self.forward_items.clear();
+                    self.forward_results_seen = false;
                     self.forward_generation = self.forward_generation.wrapping_add(1);
                     // Until the worker has read the messages' forwarding
                     // scores; it refuses a batch over the real limit anyway.
