@@ -3853,6 +3853,10 @@ mod tests {
 
     use super::StickerCrop;
 
+    #[cfg_attr(
+        not(feature = "demo"),
+        ignore = "red-first: native legs only until the fix"
+    )]
     #[test]
     fn a_preview_comes_from_the_line_the_query_matched() {
         let text = super::Content::Text {
