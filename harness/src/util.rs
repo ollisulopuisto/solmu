@@ -97,53 +97,86 @@ fn french_phone(digits: &str) -> Option<String> {
     Some(out)
 }
 
-/// Case- and accent-insensitive matching without changing displayed names.
-pub fn search_key(text: &str) -> String {
-    use icu_normalizer::DecomposingNormalizerBorrowed;
+/// Whether `letter` is a separate accent mark (a nonspacing mark), which
+/// [`search_key`] folds away or, after a or o, reads as part of ä, ö or å.
+pub fn is_accent_mark(letter: char) -> bool {
     use icu_properties::{CodePointMapDataBorrowed, props::GeneralCategory};
     use std::sync::OnceLock;
+
+    // Nonspacing marks begin at U+0300, so ASCII never needs the table.
+    // The table is cached instead of rebuilt on every call.
+    static CATEGORIES: OnceLock<CodePointMapDataBorrowed<'static, GeneralCategory>> =
+        OnceLock::new();
+    !letter.is_ascii()
+        && CATEGORIES
+            .get_or_init(CodePointMapDataBorrowed::<GeneralCategory>::new)
+            .get(letter)
+            == GeneralCategory::NonspacingMark
+}
+
+/// The Finnish letter a decomposed `letter` and `mark` spell: a or o with a
+/// diaeresis is ä or ö, a with a ring is å.
+fn finnish_letter(letter: char, mark: char) -> Option<char> {
+    match (letter, mark) {
+        ('a' | 'A', '\u{308}') => Some('ä'),
+        ('o' | 'O', '\u{308}') => Some('ö'),
+        ('a' | 'A', '\u{30a}') => Some('å'),
+        _ => None,
+    }
+}
+
+/// Case- and accent-insensitive matching without changing displayed names.
+/// Finnish ä, ö and å are letters of their own, not accented a and o: they
+/// keep their identity and fold only their case, so "pää" does not match
+/// "paa". Every other accent folds away: è, é, ê and ë all match e.
+pub fn search_key(text: &str) -> String {
+    use icu_normalizer::DecomposingNormalizerBorrowed;
 
     if text.is_ascii() {
         return text.to_ascii_lowercase();
     }
-    // Performance optimization:
-    // 1. In Unicode, GeneralCategory::NonspacingMark characters (accents/diacritics)
-    //    begin above ASCII (U+0300 Combining Diacritical Marks). Fast-path check
-    //    `c.is_ascii()` inside the iterator filter to avoid table lookups for ASCII
-    //    characters produced during NFD decomposition.
-    // 2. Cache the static `CodePointMapDataBorrowed` and `DecomposingNormalizerBorrowed`
-    //    via `OnceLock` instead of constructing owned ICU tables and structures
-    //    on every call.
-    static CATEGORIES: OnceLock<CodePointMapDataBorrowed<'static, GeneralCategory>> =
-        OnceLock::new();
-    let categories = CATEGORIES.get_or_init(CodePointMapDataBorrowed::<GeneralCategory>::new);
     const NORMALIZER: DecomposingNormalizerBorrowed<'static> =
         DecomposingNormalizerBorrowed::new_nfd();
 
     let mut key = String::with_capacity(text.len());
-    let filtered_chars = NORMALIZER
-        .normalize_iter(text.chars())
-        .filter(|c| c.is_ascii() || categories.get(*c) != GeneralCategory::NonspacingMark);
-    for letter in filtered_chars {
+    // Decomposed, every accent is a mark after its letter, whether the text
+    // held ä as one character or as a and a combining diaeresis.
+    let mut letters = NORMALIZER.normalize_iter(text.chars()).peekable();
+    while let Some(letter) = letters.next() {
+        if is_accent_mark(letter) {
+            // A mark with no letter before it.
+            continue;
+        }
+        // The marks on this letter: a diaeresis or ring on a or o makes a
+        // Finnish letter (canonical order can put another mark first, as on
+        // an a with a dot below), every other mark folds away.
+        let mut kept = None;
+        while let Some(&mark) = letters.peek() {
+            if !is_accent_mark(mark) {
+                break;
+            }
+            letters.next();
+            kept = kept.or_else(|| finnish_letter(letter, mark));
+        }
         // Letters decomposition leaves whole, folded as full case folding
         // does: ß becomes ss, so "Weiß" matches "WEISS" typed; the Turkish
         // dotless ı becomes i, as İ already does once its dot is stripped,
         // so "Aydın" matches "aydin" or "AYDIN" typed on any layout; and a
         // word-final ς becomes σ, so one sigma matches the other.
-        match letter {
+        match kept.unwrap_or(letter) {
             'ß' | 'ẞ' => key.push_str("ss"),
             'ı' | 'İ' => key.push('i'),
             'ς' | 'Σ' => key.push('σ'),
-            _ => key.extend(letter.to_lowercase()),
+            letter => key.extend(letter.to_lowercase()),
         }
     }
     key
 }
 
 /// A search query folded as [`search_key`] folds the text it searches, so a
-/// query typed with or without accents matches either spelling. A lone
-/// accent folds to nothing; kept as typed, it matches nothing rather than
-/// everything.
+/// query typed with or without accents matches either spelling, and ä, ö
+/// and å match only themselves. A lone accent folds to nothing; kept as
+/// typed, it matches nothing rather than everything.
 pub fn search_needle(query: &str) -> String {
     let query = query.trim();
     let key = search_key(query);

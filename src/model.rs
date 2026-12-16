@@ -3871,18 +3871,30 @@ mod tests {
         );
         assert_eq!(text.text_matching("nowhere"), None);
         assert_eq!(
-            super::Content::text("Oi\nPäivää, öljyä!")
-                .text_matching("paivaa")
+            super::Content::text("Oi\nCrème brûlée!")
+                .text_matching("creme")
                 .as_deref(),
-            Some("Päivää, öljyä!"),
+            Some("Crème brûlée!"),
             "accents do not matter either"
         );
         assert_eq!(
-            super::Content::text("Paivaa")
+            super::Content::text("Creme")
+                .text_matching("CRÉME")
+                .as_deref(),
+            Some("Creme"),
+            "in either direction"
+        );
+        assert_eq!(
+            super::Content::text("Oi\nPäivää, öljyä!")
                 .text_matching("PÄIVÄÄ")
                 .as_deref(),
-            Some("Paivaa"),
-            "in either direction"
+            Some("Päivää, öljyä!"),
+            "Finnish letters match their own case"
+        );
+        assert_eq!(
+            super::Content::text("Oi\nPäivää, öljyä!").text_matching("paivaa"),
+            None,
+            "but not a and o"
         );
         assert_eq!(
             super::Content::text("Die Straße in Aydın")

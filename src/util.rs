@@ -923,53 +923,86 @@ pub mod fixed_clock {
     }
 }
 
-/// Case- and accent-insensitive matching without changing displayed names.
-pub fn search_key(text: &str) -> String {
-    use icu_normalizer::DecomposingNormalizerBorrowed;
+/// Whether `letter` is a separate accent mark (a nonspacing mark), which
+/// [`search_key`] folds away or, after a or o, reads as part of ä, ö or å.
+pub fn is_accent_mark(letter: char) -> bool {
     use icu_properties::{CodePointMapDataBorrowed, props::GeneralCategory};
     use std::sync::OnceLock;
+
+    // Nonspacing marks begin at U+0300, so ASCII never needs the table.
+    // The table is cached instead of rebuilt on every call.
+    static CATEGORIES: OnceLock<CodePointMapDataBorrowed<'static, GeneralCategory>> =
+        OnceLock::new();
+    !letter.is_ascii()
+        && CATEGORIES
+            .get_or_init(CodePointMapDataBorrowed::<GeneralCategory>::new)
+            .get(letter)
+            == GeneralCategory::NonspacingMark
+}
+
+/// The Finnish letter a decomposed `letter` and `mark` spell: a or o with a
+/// diaeresis is ä or ö, a with a ring is å.
+fn finnish_letter(letter: char, mark: char) -> Option<char> {
+    match (letter, mark) {
+        ('a' | 'A', '\u{308}') => Some('ä'),
+        ('o' | 'O', '\u{308}') => Some('ö'),
+        ('a' | 'A', '\u{30a}') => Some('å'),
+        _ => None,
+    }
+}
+
+/// Case- and accent-insensitive matching without changing displayed names.
+/// Finnish ä, ö and å are letters of their own, not accented a and o: they
+/// keep their identity and fold only their case, so "pää" does not match
+/// "paa". Every other accent folds away: è, é, ê and ë all match e.
+pub fn search_key(text: &str) -> String {
+    use icu_normalizer::DecomposingNormalizerBorrowed;
 
     if text.is_ascii() {
         return text.to_ascii_lowercase();
     }
-    // Performance optimization:
-    // 1. In Unicode, GeneralCategory::NonspacingMark characters (accents/diacritics)
-    //    begin above ASCII (U+0300 Combining Diacritical Marks). Fast-path check
-    //    `c.is_ascii()` inside the iterator filter to avoid table lookups for ASCII
-    //    characters produced during NFD decomposition.
-    // 2. Cache the static `CodePointMapDataBorrowed` and `DecomposingNormalizerBorrowed`
-    //    via `OnceLock` instead of constructing owned ICU tables and structures
-    //    on every call.
-    static CATEGORIES: OnceLock<CodePointMapDataBorrowed<'static, GeneralCategory>> =
-        OnceLock::new();
-    let categories = CATEGORIES.get_or_init(CodePointMapDataBorrowed::<GeneralCategory>::new);
     const NORMALIZER: DecomposingNormalizerBorrowed<'static> =
         DecomposingNormalizerBorrowed::new_nfd();
 
     let mut key = String::with_capacity(text.len());
-    let filtered_chars = NORMALIZER
-        .normalize_iter(text.chars())
-        .filter(|c| c.is_ascii() || categories.get(*c) != GeneralCategory::NonspacingMark);
-    for letter in filtered_chars {
+    // Decomposed, every accent is a mark after its letter, whether the text
+    // held ä as one character or as a and a combining diaeresis.
+    let mut letters = NORMALIZER.normalize_iter(text.chars()).peekable();
+    while let Some(letter) = letters.next() {
+        if is_accent_mark(letter) {
+            // A mark with no letter before it.
+            continue;
+        }
+        // The marks on this letter: a diaeresis or ring on a or o makes a
+        // Finnish letter (canonical order can put another mark first, as on
+        // an a with a dot below), every other mark folds away.
+        let mut kept = None;
+        while let Some(&mark) = letters.peek() {
+            if !is_accent_mark(mark) {
+                break;
+            }
+            letters.next();
+            kept = kept.or_else(|| finnish_letter(letter, mark));
+        }
         // Letters decomposition leaves whole, folded as full case folding
         // does: ß becomes ss, so "Weiß" matches "WEISS" typed; the Turkish
         // dotless ı becomes i, as İ already does once its dot is stripped,
         // so "Aydın" matches "aydin" or "AYDIN" typed on any layout; and a
         // word-final ς becomes σ, so one sigma matches the other.
-        match letter {
+        match kept.unwrap_or(letter) {
             'ß' | 'ẞ' => key.push_str("ss"),
             'ı' | 'İ' => key.push('i'),
             'ς' | 'Σ' => key.push('σ'),
-            _ => key.extend(letter.to_lowercase()),
+            letter => key.extend(letter.to_lowercase()),
         }
     }
     key
 }
 
 /// A search query folded as [`search_key`] folds the text it searches, so a
-/// query typed with or without accents matches either spelling. A lone
-/// accent folds to nothing; kept as typed, it matches nothing rather than
-/// everything.
+/// query typed with or without accents matches either spelling, and ä, ö
+/// and å match only themselves. A lone accent folds to nothing; kept as
+/// typed, it matches nothing rather than everything.
 pub fn search_needle(query: &str) -> String {
     let query = query.trim();
     let key = search_key(query);
@@ -1764,20 +1797,78 @@ mod tests {
         assert_eq!(super::search_key("São Paulo"), "sao paulo");
         assert_eq!(super::search_key("München"), "munchen");
         assert_eq!(super::search_key("Crème Brûlée"), "creme brulee");
-        // Finnish ä, ö and å fold to a, o and a, in either direction: the
-        // query and the text go through the same key.
-        assert_eq!(super::search_key("Päivää"), "paivaa");
-        assert_eq!(super::search_key("PAIVAA"), "paivaa");
-        assert_eq!(super::search_key("ÖLJY"), "oljy");
-        assert_eq!(super::search_key("Åbo"), "abo");
+        assert_eq!(super::search_key("Ñandú Façade"), "nandu facade");
         assert_eq!(super::search_key("Straße"), "strasse");
         assert_eq!(super::search_key("STRASSE"), "strasse");
         assert_eq!(super::search_key("Aydın"), "aydin");
         assert_eq!(super::search_key("AYDIN"), "aydin");
         assert_eq!(super::search_key("İstanbul"), "istanbul");
-        assert_eq!(super::search_needle("  Päivää "), "paivaa");
+        assert_eq!(super::search_needle("  Crème "), "creme");
         assert_eq!(super::search_needle("\u{301}"), "\u{301}");
+        assert_eq!(super::search_needle("\u{308}"), "\u{308}");
         assert_eq!(super::search_needle("  "), "");
+    }
+
+    /// Finnish ä, ö and å are letters of their own, not a, o and a with an
+    /// accent: "pää" (head) is not "paa", "säätö" is not "saato". Only their
+    /// case folds.
+    #[test]
+    fn search_key_keeps_finnish_a_o_and_ring_a_as_letters() {
+        use super::{search_key, search_needle};
+        assert_eq!(search_key("Päivää"), "päivää");
+        assert_eq!(search_key("PÄIVÄÄ"), "päivää");
+        assert_eq!(search_key("ÖLJY"), "öljy");
+        assert_eq!(search_key("Åbo"), "åbo");
+        assert_eq!(search_key("PAIVAA"), "paivaa");
+        assert_ne!(search_key("pää"), search_key("PAA"));
+        assert_ne!(search_key("säätö"), search_key("saato"));
+        assert_ne!(search_key("Åbo"), search_key("abo"));
+        assert_eq!(search_needle("  PÄIVÄÄ "), "päivää");
+        assert!(!search_key("paa").contains(&search_needle("pää")));
+        assert!(search_key("Pää kipeä").contains(&search_needle("PÄÄ")));
+    }
+
+    /// A decomposed ä (a followed by a combining diaeresis), as some
+    /// keyboards type and some senders store it, is the same letter as the
+    /// precomposed one, in the text and in the query.
+    #[test]
+    fn search_key_treats_decomposed_finnish_letters_as_precomposed() {
+        use super::{search_key, search_needle};
+        assert_eq!(search_key("pa\u{308}a\u{308}"), "pää");
+        assert_eq!(search_key("PA\u{308}A\u{308}"), "pää");
+        assert_eq!(search_key("O\u{308}LJY"), "öljy");
+        assert_eq!(search_key("A\u{30a}bo"), "åbo");
+        assert_eq!(
+            search_key("sa\u{308}a\u{308}to\u{308}"),
+            search_key("säätö")
+        );
+        assert_eq!(search_needle("sa\u{308}a\u{308}to\u{308}"), "säätö");
+        assert!(!search_key("saato").contains(&search_needle("sa\u{308}a\u{308}to\u{308}")));
+        // A diaeresis or ring on any other letter still folds away.
+        assert_eq!(search_key("e\u{308}u\u{308}"), "eu");
+        assert_eq!(search_key("Mu\u{308}nchen"), "munchen");
+        assert_eq!(search_key("Cre\u{300}me"), "creme");
+    }
+
+    /// Every accent other than Finnish ä, ö and å folds away, so è, é, ê
+    /// and ë all match e, precomposed or not.
+    #[test]
+    fn search_key_folds_every_other_accent() {
+        use super::search_key;
+        for e in [
+            "e", "è", "é", "ê", "ë", "E", "È", "É", "e\u{301}", "e\u{300}",
+        ] {
+            assert_eq!(search_key(e), "e", "{e:?}");
+        }
+        assert_eq!(search_key("Crème"), search_key("CRÉME"));
+        assert_eq!(search_key("Brûlée"), "brulee");
+        assert_eq!(search_key("Über"), "uber");
+        assert_eq!(search_key("Señor"), "senor");
+        assert_eq!(search_key("Garçon"), "garcon");
+        assert_eq!(search_key("Ångström"), "ångström");
+        // Letters that are not a or o with these marks keep folding.
+        assert_eq!(search_key("Ëë Ïï Üü Ÿÿ"), "ee ii uu yy");
+        assert_eq!(search_key("Ůů"), "uu");
     }
 
     #[test]

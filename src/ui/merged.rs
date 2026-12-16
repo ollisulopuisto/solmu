@@ -2440,8 +2440,11 @@ mod tests {
 
     #[test]
     fn name_score_ignores_accents_in_either_direction() {
-        assert_eq!(name_score("paiva", "Päivä Öljy"), Some(1));
-        assert_eq!(name_score("PÄIVÄ", "Paiva Oljy"), Some(1));
+        assert_eq!(name_score("PÄIVÄ", "Päivä Öljy"), Some(1));
+        assert_eq!(name_score("paiva", "Päivä Öljy"), None);
+        assert_eq!(name_score("PÄIVÄ", "Paiva Oljy"), None);
+        assert_eq!(name_score("creme", "Crème Brûlée"), Some(1));
+        assert_eq!(name_score("CRÉME", "Crème Brûlée"), Some(1));
         assert_eq!(name_score("strasse", "Die Straße"), Some(2));
         assert_eq!(name_score("aydin", "Aydın"), Some(0));
         assert_eq!(name_score("satama", "Päivä"), None);
