@@ -5479,7 +5479,15 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 let chat = SAMPLES[0].id;
                 let row = message(chat, "code-copy-preview", false, crate::util::now(),
                     Content::Text { text: "A code block to copy:\n```python\nprint('Hello from Solmu')\nfor item in messages:\n    print(item.text)\n```".into(), preview: None });
-                app.conversations.entry(chat.into()).or_default().messages = vec![row];
+                // A one-line block alone in a bubble: the narrowest panel.
+                let short = message(
+                    chat,
+                    "code-copy-preview-short",
+                    true,
+                    crate::util::now(),
+                    Content::text("```\nls\n```"),
+                );
+                app.conversations.entry(chat.into()).or_default().messages = vec![row, short];
                 app.open_chat = Some(chat.into());
                 app.scroll_to_bottom = true;
             }

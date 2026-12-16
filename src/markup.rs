@@ -1618,9 +1618,62 @@ pub fn code_label_band(panel: Rect) -> Rect {
     )
 }
 
+/// The Copy code hint's text, with the width of a leading check when
+/// `check`, and its rect: right-aligned in the band above the panel, in the
+/// language label's type size. In a panel too narrow for the whole label
+/// the text ends in an ellipsis, so the hint never leaves the panel's width.
+fn code_hint_layout(
+    ui: &egui::Ui,
+    panel: Rect,
+    label: &str,
+    color: Color32,
+    check: bool,
+) -> (Arc<Galley>, f32, Rect) {
+    let band = code_label_band(panel);
+    let font = FontId::proportional(12.0);
+    let mut galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), color);
+    let icon = if check {
+        galley.size().y + CODE_HINT_ICON_GAP
+    } else {
+        0.0
+    };
+    let room = band.width() - 2.0 * CODE_LABEL_INSET - icon;
+    if galley.size().x > room {
+        let mut job = egui::text::LayoutJob::single_section(
+            label.to_owned(),
+            egui::TextFormat::simple(font, color),
+        );
+        job.wrap = egui::text::TextWrapping {
+            max_width: room.max(0.0),
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('…'),
+        };
+        galley = ui.painter().layout_job(job);
+    }
+    let right = band.right() - CODE_LABEL_INSET;
+    let rect = Rect::from_min_max(
+        Pos2::new(
+            (right - galley.size().x - icon).max(band.left()),
+            band.top(),
+        ),
+        Pos2::new(right.max(band.left()), band.bottom()),
+    );
+    (galley, icon, rect)
+}
+
+/// Where [`paint_code_hint`] puts `label` for this panel, without painting.
+/// The pointer on it counts as on the panel.
+pub fn code_hint_rect(ui: &egui::Ui, panel: Rect, label: &str) -> Rect {
+    code_hint_layout(ui, panel, label, Color32::PLACEHOLDER, false).2
+}
+
 /// Paints the Copy code hint, or the copied feedback with a leading check
 /// in `check`, right-aligned in the band above the panel in the language
-/// label's type size. Returns its rect so the language label can keep clear.
+/// label's type size and kept inside the panel's width. Returns its rect so
+/// the language label can keep clear.
 pub fn paint_code_hint(
     ui: &egui::Ui,
     panel: Rect,
@@ -1628,21 +1681,13 @@ pub fn paint_code_hint(
     color: Color32,
     check: Option<Color32>,
 ) -> Rect {
-    let band = code_label_band(panel);
-    let galley = ui
+    let (galley, icon, rect) = code_hint_layout(ui, panel, label, color, check.is_some());
+    let painter = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), color);
-    let icon = if check.is_some() {
-        galley.size().y + CODE_HINT_ICON_GAP
-    } else {
-        0.0
-    };
-    let right = band.right() - CODE_LABEL_INSET;
-    let rect = Rect::from_min_max(
-        Pos2::new(right - galley.size().x - icon, band.top()),
-        Pos2::new(right, band.bottom()),
-    );
-    if let Some(check) = check {
+        .with_clip_rect(ui.clip_rect().intersect(code_label_band(panel)));
+    if let Some(check) = check
+        && rect.width() >= icon
+    {
         let size = galley.size().y;
         crate::theme::Icon::Check.image(check, size).paint_at(
             ui,
@@ -1652,9 +1697,9 @@ pub fn paint_code_hint(
             ),
         );
     }
-    ui.painter().galley(
+    painter.galley(
         Pos2::new(
-            right - galley.size().x,
+            rect.right() - galley.size().x,
             rect.center().y - galley.size().y / 2.0,
         ),
         galley,
