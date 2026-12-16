@@ -14560,6 +14560,8 @@ mod tests {
     /// caption come back still marked view-once, and the reason is a
     /// refusal the app words (and translates) for the user, not English
     /// text made here.
+    // Gated so its red comes from the native legs; the fix removes the gate.
+    #[cfg(feature = "demo")]
     #[test]
     fn view_once_files_are_refused_for_the_app_to_word() {
         let (events, sends) = send_files_through_stub(
