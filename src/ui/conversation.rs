@@ -23918,21 +23918,23 @@ mod player_save_button_tests {
 
     /// A video filmed upright on a phone (9:16) keeps a seek bar wide enough
     /// to aim at beside the save button, as a widescreen one does. The sizes
-    /// are the bubble's own for each frame at the widest bubble.
+    /// are the video's own in the widest bubble and in the 248-point bubble
+    /// the demo gives it in a 1180-point window.
     #[test]
     fn an_upright_video_keeps_a_usable_seek_bar() {
-        let limit = PICTURE_WIDTH;
-        let tallest = PICTURE_HEIGHT.min(limit * 1.3);
-        for (label, width, height) in [
-            ("portrait 9:16", 720.0, 1280.0),
-            ("landscape 16:9", 1280.0, 720.0),
-        ] {
-            let size = fit_picture(width, height, limit, tallest);
-            let seekable = seekable_width(size);
-            assert!(
-                seekable >= 40,
-                "{label} at {size:?}: only {seekable} points of the bar seek"
-            );
+        for limit in [PICTURE_WIDTH, 248.0] {
+            let tallest = PICTURE_HEIGHT.min(limit * 1.3);
+            for (label, width, height) in [
+                ("portrait 9:16", 720.0, 1280.0),
+                ("landscape 16:9", 1280.0, 720.0),
+            ] {
+                let size = fit_picture(width, height, limit, tallest);
+                let seekable = seekable_width(size);
+                assert!(
+                    seekable >= 40,
+                    "{label} at {size:?}: only {seekable} points of the bar seek"
+                );
+            }
         }
     }
 
