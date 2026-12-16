@@ -33644,6 +33644,83 @@ mod bubble_detail_tests {
         }
     }
 
+    /// A voice message or audio file with its clip on the computer saves
+    /// straight from the player: a download button at the row's end, no
+    /// message menu. Nothing to save, no button.
+    #[test]
+    fn downloaded_audio_saves_straight_from_the_player() {
+        for from_me in [false, true] {
+            for downloaded in [false, true] {
+                let mut app = app();
+                apply_flags(&mut app, Some("audio-types"));
+                let chat = app.open_chat.clone().unwrap();
+                let audio_path = app
+                    .account()
+                    .dirs
+                    .media_cache_dir()
+                    .join("synthetic-audio.ogg");
+                for row in &mut app.conversations.get_mut(&chat).unwrap().messages {
+                    row.from_me = from_me;
+                    if downloaded && let Content::Audio { media, .. } = &mut row.content {
+                        media.path = Some(audio_path.clone());
+                    }
+                }
+                app.backend.record_demo_commands();
+                let ctx = egui::Context::default();
+                app.attach(&ctx);
+                for width in [1180.0, 560.0] {
+                    frames(&mut app, &ctx, egui::vec2(width, 780.0));
+                    for id in ["audio-original", "audio-file", "audio-forwarded"] {
+                        let bubble = crate::ui::conversation::bubble_id(&chat, id);
+                        let frame = rect(&ctx, bubble.with("rect")).expect("audio bubble drawn");
+                        let save = rect(&ctx, bubble.with("save"));
+                        assert_eq!(
+                            save.is_some(),
+                            downloaded,
+                            "{id} save button, from me: {from_me}, width {width}"
+                        );
+                        if let Some(save) = save {
+                            assert!(
+                                frame.contains_rect(save),
+                                "{id}: the save button fits in its bubble"
+                            );
+                        }
+                    }
+                }
+                if downloaded {
+                    let bubble = crate::ui::conversation::bubble_id(&chat, "audio-original");
+                    let pos = rect(&ctx, bubble.with("save"))
+                        .expect("save button drawn")
+                        .center();
+                    let press = |pressed| egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    };
+                    super::tests::frame_with(
+                        &mut app,
+                        &ctx,
+                        vec![egui::Event::PointerMoved(pos), press(true)],
+                    );
+                    super::tests::frame_with(&mut app, &ctx, vec![press(false)]);
+                    super::tests::frame_with(&mut app, &ctx, Vec::new());
+                    assert!(
+                        app.backend
+                            .take_demo_commands()
+                            .iter()
+                            .any(|command| matches!(
+                                command,
+                                crate::backend::Command::SaveAttachmentAs { source, .. }
+                                    if *source == audio_path
+                            )),
+                        "the player's save button saves the clip, from me: {from_me}"
+                    );
+                }
+            }
+        }
+    }
+
     /// "Forwarded" sits at the start of the bubble, just under its top, on
     /// incoming and own messages alike (#250).
     #[test]
