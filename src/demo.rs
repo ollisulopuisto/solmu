@@ -4934,7 +4934,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 }
                 app.scroll_to_bottom = true;
             }
-            "forward-progress" | "forward-results" | "forward-sending" => {
+            "forward-progress" | "forward-results" | "forward-sending" | "forward-done"
+            | "forward-failed" => {
                 apply_flags(app, Some("forward"));
                 let mut item = crate::composed_forward::Item {
                     origin: "https://synthetic.invalid".into(),
@@ -4958,7 +4959,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     chat.backend_origin = Some(item.origin.clone());
                     chat.backend_account = Some(item.destination_account.clone());
                 }
-                if part == "forward-results" {
+                if matches!(part, "forward-results" | "forward-failed") {
                     item.state = crate::composed_forward::State::Confirmed {
                         message_id: "final".into(),
                     };
@@ -4979,6 +4980,19 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 item.state =
                     crate::composed_forward::State::Uncertain("Send response timed out".into());
                 app.forward_items.push(item);
+                // The view closed before the forward finished: what the chat
+                // list shows afterwards. Every message arrived, or some did not.
+                if matches!(part, "forward-done" | "forward-failed") {
+                    if part == "forward-done" {
+                        for (index, item) in app.forward_items.iter_mut().enumerate() {
+                            item.state = crate::composed_forward::State::Confirmed {
+                                message_id: format!("final-{index}"),
+                            };
+                        }
+                    }
+                    app.dialog = None;
+                    app.forward_view_closed = true;
+                }
             }
             "forward" | "forward-selected" | "forward-review" | "forward-full" | "forward-once" => {
                 app.dialog = app.open_chat.clone().map(|chat| Dialog::Forward {
@@ -12905,6 +12919,182 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Whether the chat list's top offers the forwarding results, and with
+    /// which line above the button.
+    fn forward_entry(app: &mut App, ctx: &egui::Context) -> Option<&'static str> {
+        let labels = accessible_labels(app, ctx);
+        if !labels
+            .iter()
+            .any(|label| label == "View forwarding results")
+        {
+            return None;
+        }
+        ["Forwarding in progress", "Forwarding results"]
+            .into_iter()
+            .find(|line| labels.iter().any(|label| label == line))
+    }
+
+    fn set_forward_states(app: &mut App, state: crate::composed_forward::State) {
+        for item in &mut app.forward_items {
+            item.state = state.clone();
+        }
+    }
+
+    #[test]
+    /// A forward still on its way keeps its entry, also while the chats
+    /// confirm messages they have taken (Accepted ends confirmed or unknown
+    /// within a minute).
+    fn a_running_forward_keeps_its_entry_in_the_chat_list() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("forward-sending"));
+        app.apply(Action::CloseDialog, &ctx);
+        assert!(app.dialog.is_none());
+        assert_eq!(
+            forward_entry(&mut app, &ctx),
+            Some("Forwarding in progress")
+        );
+        set_forward_states(
+            &mut app,
+            crate::composed_forward::State::Accepted {
+                pending_id: "synthetic".into(),
+            },
+        );
+        assert_eq!(
+            forward_entry(&mut app, &ctx),
+            Some("Forwarding in progress"),
+            "submitted messages are still waiting for their chat"
+        );
+    }
+
+    #[test]
+    /// A forward whose every message arrived leaves nothing in the list.
+    fn a_forward_that_all_arrived_leaves_no_entry() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("forward-sending"));
+        app.apply(Action::CloseDialog, &ctx);
+        assert_eq!(
+            forward_entry(&mut app, &ctx),
+            Some("Forwarding in progress")
+        );
+        set_forward_states(
+            &mut app,
+            crate::composed_forward::State::Confirmed {
+                message_id: "final".into(),
+            },
+        );
+        assert_eq!(forward_entry(&mut app, &ctx), None);
+        let mut app = self::app();
+        apply_flags(&mut app, Some("forward-done"));
+        app.attach(&ctx);
+        assert_eq!(forward_entry(&mut app, &ctx), None, "forward-done page");
+    }
+
+    #[test]
+    /// Messages not sent or with an unknown outcome keep the entry until the
+    /// results have been seen; a retry brings it back while it runs and when
+    /// it fails again.
+    fn failed_forward_results_stay_until_seen() {
+        let mut app = app();
+        app.backend.record_demo_commands();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("forward-failed"));
+        assert!(app.dialog.is_none());
+        assert_eq!(forward_entry(&mut app, &ctx), Some("Forwarding results"));
+        // Still there on later frames while unseen.
+        assert_eq!(forward_entry(&mut app, &ctx), Some("Forwarding results"));
+
+        app.apply(Action::ShowForwardResults, &ctx);
+        render(&mut app, &ctx);
+        app.apply(Action::HideForwardResults, &ctx);
+        assert!(app.dialog.is_none());
+        assert_eq!(forward_entry(&mut app, &ctx), None, "results were seen");
+        assert!(
+            !app.forward_items.is_empty(),
+            "the results themselves are kept"
+        );
+
+        // Only an unknown outcome left: still needs a look.
+        let mut unknown = self::app();
+        unknown.attach(&ctx);
+        apply_flags(&mut unknown, Some("forward-failed"));
+        for item in &mut unknown.forward_items {
+            if matches!(
+                item.state,
+                crate::composed_forward::State::FailedBeforeSend(_)
+            ) {
+                item.state = crate::composed_forward::State::Confirmed {
+                    message_id: "final".into(),
+                };
+            }
+        }
+        assert_eq!(
+            forward_entry(&mut unknown, &ctx),
+            Some("Forwarding results")
+        );
+
+        // Retrying what was not sent runs again, then fails again.
+        let failed = app
+            .forward_items
+            .iter()
+            .find(|item| {
+                matches!(
+                    item.state,
+                    crate::composed_forward::State::FailedBeforeSend(_)
+                )
+            })
+            .cloned()
+            .unwrap();
+        app.apply(
+            Action::RetryForwardRecipient {
+                origin: failed.origin.clone(),
+                account: failed.destination_account.clone(),
+                chat: failed.destination.clone(),
+            },
+            &ctx,
+        );
+        assert_eq!(
+            forward_entry(&mut app, &ctx),
+            Some("Forwarding in progress")
+        );
+        for item in &mut app.forward_items {
+            if matches!(item.state, crate::composed_forward::State::Waiting) {
+                item.state = crate::composed_forward::State::FailedBeforeSend(
+                    "Attachment download failed".into(),
+                );
+            }
+        }
+        assert_eq!(
+            forward_entry(&mut app, &ctx),
+            Some("Forwarding results"),
+            "the retry's failure has not been seen"
+        );
+    }
+
+    #[test]
+    /// Results watched to the end in the open view need no entry afterwards.
+    fn failed_forward_watched_to_the_end_leaves_no_entry() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("forward-sending"));
+        render(&mut app, &ctx);
+        assert!(matches!(app.dialog, Some(Dialog::Forward { .. })));
+        app.forward_items[0].state = crate::composed_forward::State::Confirmed {
+            message_id: "final".into(),
+        };
+        app.forward_items[1].state =
+            crate::composed_forward::State::FailedBeforeSend("Attachment download failed".into());
+        render(&mut app, &ctx);
+        app.apply(Action::CloseDialog, &ctx);
+        assert!(app.dialog.is_none());
+        assert_eq!(forward_entry(&mut app, &ctx), None);
     }
 
     #[test]
