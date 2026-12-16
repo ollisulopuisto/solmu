@@ -14281,21 +14281,36 @@ fn rich_body(
 /// How long a code panel shows "Copied" after copying its block.
 const COPIED_FEEDBACK: Duration = Duration::from_millis(1200);
 
+/// The code panel at `pointer`: on the panel itself or on its `hint`
+/// ("Click to copy") in the band above it, which belongs to the panel.
+fn code_panel_at(
+    ui: &egui::Ui,
+    panels: &[(usize, Rect)],
+    hint: &str,
+    pointer: egui::Pos2,
+) -> Option<(usize, Rect)> {
+    panels.iter().copied().find(|&(_, panel)| {
+        panel.contains(pointer) || markup::code_hint_rect(ui, panel, hint).contains(pointer)
+    })
+}
+
 /// The code panel under the pointer, if any, with its fill lifted by a
-/// second layer of the panel's own tint. Paint it before the text so the
+/// second layer of the panel's own tint. The pointer on the panel's `hint`
+/// counts, so the hint stays while hovered. Paint it before the text so the
 /// lift never tints the glyphs. A drag in progress gets no
 /// lift: it is selecting text, not aiming at the panel.
 fn code_panel_hover(
     ui: &egui::Ui,
     response: &egui::Response,
     panels: &[(usize, Rect)],
+    hint: &str,
     fill: Color32,
 ) -> Option<usize> {
     if !response.contains_pointer() || response.dragged() {
         return None;
     }
     let pointer = ui.ctx().pointer_hover_pos()?;
-    let &(index, panel) = panels.iter().find(|(_, panel)| panel.contains(pointer))?;
+    let (index, panel) = code_panel_at(ui, panels, hint, pointer)?;
     ui.painter().rect_filled(panel, 4.0, fill);
     Some(index)
 }
@@ -14314,7 +14329,11 @@ fn code_panel_hover(
 ///   clears when egui's label selection is gone or has moved to another
 ///   widget. A click while marked only clears the selection, as before.
 /// - A plain click waits out the double-click delay before copying, so
-///   the first half of a double click never copies the block.
+///   the first half of a double click never copies the block. Any new
+///   press or drag in that wait drops the copy (a drag selects part of the
+///   code), and so does the block leaving the screen: a copy never fires
+///   later, over whatever the clipboard holds by then.
+/// - A click on the "Click to copy" hint copies like one on the panel.
 /// - Clicks with modifiers and clicks in message-selection mode keep their
 ///   own meaning.
 ///
@@ -14341,6 +14360,7 @@ fn code_panel_copy(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let blocks = markup::code_block_details(text);
+    let hint_label = crate::i18n::gettext(view.locale, "Click to copy");
     let selection_id = id.with("code-copy-selection");
     let pending_id = id.with("code-copy-pending");
     let owns_selection = ui
@@ -14361,23 +14381,34 @@ fn code_panel_copy(
     let delay = ui
         .ctx()
         .options(|options| options.input_options.max_double_click_delay);
-    let mut pending: Option<(usize, f64)> = ui.ctx().data(|data| data.get_temp(pending_id));
-    if selects {
+    // The waiting copy: block index, click time and the frame that last
+    // saw its block on screen.
+    let frame = ui.ctx().cumulative_frame_nr();
+    let mut pending: Option<(usize, f64, u64)> = ui.ctx().data(|data| data.get_temp(pending_id));
+    let pressed = ui.input(|input| input.pointer.any_pressed());
+    if selects || pressed || response.drag_started() {
         pending = None;
-    } else if response.clicked() {
+    }
+    pending = pending.filter(|&(index, _, seen)| {
+        // Shown in the previous frame and still on screen now.
+        seen + 1 >= frame
+            && panels
+                .iter()
+                .any(|&(shown, panel)| shown == index && ui.is_rect_visible(panel))
+    });
+    if response.clicked() && !selects {
         if selected {
             // This click only collapsed the selection.
             selected = false;
         } else if !view.selecting && ui.input(|input| input.modifiers.is_none()) {
-            let pointer = response.interact_pointer_pos();
-            pending = panels
-                .iter()
-                .find(|(_, panel)| pointer.is_some_and(|pointer| panel.contains(pointer)))
-                .map(|(index, _)| (*index, now));
+            pending = response
+                .interact_pointer_pos()
+                .and_then(|pointer| code_panel_at(ui, panels, hint_label.as_ref(), pointer))
+                .map(|(index, _)| (index, now, frame));
         }
     }
     let mut copy = None;
-    if let Some((index, at)) = pending {
+    if let Some((index, at, _)) = pending {
         if now - at >= delay {
             copy = Some(index);
             pending = None;
@@ -14433,7 +14464,7 @@ fn code_panel_copy(
             Some(markup::paint_code_hint(
                 ui,
                 panel,
-                crate::i18n::gettext(view.locale, "Click to copy").as_ref(),
+                hint_label.as_ref(),
                 palette.secondary,
                 None,
             ))
@@ -14454,10 +14485,10 @@ fn code_panel_copy(
     ui.ctx().data_mut(|data| {
         data.insert_temp(selection_id, selected);
         match pending {
-            Some(pending) => {
-                data.insert_temp(pending_id, pending);
+            Some((index, at, _)) => {
+                data.insert_temp(pending_id, (index, at, frame));
             }
-            None => data.remove::<(usize, f64)>(pending_id),
+            None => data.remove::<(usize, f64, u64)>(pending_id),
         }
     });
 }
@@ -14692,7 +14723,13 @@ fn rich_body_full(
         let hovered_panel = if view.selecting {
             None
         } else {
-            code_panel_hover(ui, &response, &code_panels, panel_fill)
+            code_panel_hover(
+                ui,
+                &response,
+                &code_panels,
+                crate::i18n::gettext(view.locale, "Click to copy").as_ref(),
+                panel_fill,
+            )
         };
         markup::paint_selectable_height(
             ui,

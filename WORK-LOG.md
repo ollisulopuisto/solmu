@@ -1,3 +1,25 @@
+## 2026-12-16: Code panel copy: review fixes for #730 (PR #755)
+
+Branch `claude/code-copy-click-fixes` from main 1d196eb. Copied text is
+unchanged (#749, #750). In `ui::conversation::code_panel_copy` the click's
+waiting copy (double-click delay) now carries the frame that last saw its
+block: any new press, a drag start, or the block not being on screen
+(scrolled away, chat switched, a skipped frame) drops it, so it can no
+longer copy the whole block mid-drag or fire later over the clipboard. A
+copy still fires if the pointer leaves a visible panel within the delay.
+`markup::code_hint_rect` gives the "Click to copy" spot; the pointer on it
+counts as on the panel (`code_panel_at`), so the hint stays while hovered
+and a click there copies. `paint_code_hint` keeps the hint and "Copied"
+inside the panel width: too narrow a panel shortens the text with an
+ellipsis, and painting is clipped to the band. The `code-copy-preview` demo
+page adds a one-line own block. Tests first (97c6022, red on main):
+`demo::code_copy_tests` drag after a click, press after a click, block
+leaves the screen, block scrolled out of view, hint hovered and clicked;
+`markup::monospace_tests::the_copy_hint_stays_inside_a_narrow_panel`.
+Not verified: the narrow-panel clamp in a capture (an English hint fits the
+100 pt minimum panel; it shows with longer translations or very narrow
+bubbles), and real-pointer behaviour outside the headless tests.
+
 ## 2026-12-16: Save a voice message or video straight from its player (PR #752)
 
 Instinct, branch `feat/media-player-save-icon`, based on main 7d4c9a7. Owner
