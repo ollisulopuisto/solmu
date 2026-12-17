@@ -177,6 +177,20 @@ fn messages_section(frame: &Frame) -> (egui::Rect, Vec<&Text>) {
         })
         .collect();
     section.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+    // The section's rows follow one another; a gap of more than a row
+    // ends it (the list's floating New message button sits further down).
+    let mut last = heading.bottom();
+    let rows = section
+        .iter()
+        .take_while(|text| {
+            let near = text.rect.top() - last <= crate::theme::ROW_HEIGHT;
+            if near {
+                last = last.max(text.rect.bottom());
+            }
+            near
+        })
+        .count();
+    section.truncate(rows);
     (heading, section)
 }
 

@@ -5741,8 +5741,15 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 }
                 app.conversations.get_mut(&id).unwrap().messages = messages;
             }
-            "search" => {
+            "search" | "search-more" | "search-more-error" => {
                 app.search = "do".into();
+                // Message search with more pages to load, or with the next
+                // page failed.
+                if part != "search" {
+                    let error = (part == "search-more-error")
+                        .then(|| "Message search unavailable: synthetic failure".to_owned());
+                    app.beeper_search_state = Some(("do".into(), error, true));
+                }
                 let mut hits = Vec::new();
                 for (chat, id) in [
                     ("120363012345678901@g.us", "group-reply"),
@@ -12257,6 +12264,9 @@ mod tests {
             "wide",
             "rail",
             "search",
+            "search-more",
+            "search-more,light",
+            "search-more-error",
             "forward-portuguese",
             "staged",
             "view-once-off",

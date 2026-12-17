@@ -2562,28 +2562,17 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
         }
     }
 
-    if let Some((query, error, truncated)) = &app.beeper_search_state
-        && query == app.search.trim()
-    {
-        if let Some(error) = error {
-            ui.add(egui::Label::new(egui::RichText::new(error).color(palette.warning)).wrap());
-            if *truncated && ui.button("Retry loading message results").clicked() {
-                app.actions.push(Action::SearchMore);
-            }
-        } else if *truncated {
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(
-                        "More message results are available. Load more to search older matches.",
-                    )
-                    .color(palette.warning),
-                )
-                .wrap(),
-            );
-            if ui.button("Load more message results").clicked() {
-                app.actions.push(Action::SearchMore);
-            }
+    // Message search pages: a failed page is an exception and says so at
+    // the top; more pages are a normal state, offered only by the link at
+    // the end of the Messages section.
+    let (search_error, more_messages) = match &app.beeper_search_state {
+        Some((query, error, truncated)) if query == app.search.trim() => {
+            (error.clone(), *truncated)
         }
+        _ => (None, false),
+    };
+    if let Some(error) = &search_error {
+        ui.add(egui::Label::new(egui::RichText::new(error).color(palette.warning)).wrap());
     }
     let contacts: Vec<Contact> = if app.search_scope_active() {
         Vec::new()
@@ -2597,7 +2586,7 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
         && !chats
             .iter()
             .any(|chat| app.me.as_deref() == Some(chat.id.as_str()));
-    if chats.is_empty() && hits.is_empty() && contacts.is_empty() && !offer_self {
+    if chats.is_empty() && hits.is_empty() && contacts.is_empty() && !offer_self && !more_messages {
         widgets::empty_state(
             ui,
             &palette,
@@ -2634,10 +2623,13 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
                     }
                 }
             }
-            if !hits.is_empty() {
+            if !hits.is_empty() || more_messages {
                 section(ui, &palette, "Messages");
                 for hit in &hits {
                     ui.push_id(("hit", &hit.chat, &hit.id), |ui| hit_row(app, ui, hit));
+                }
+                if more_messages {
+                    load_more_messages(app, ui, search_error.is_some());
                 }
             }
             if !contacts.is_empty() || offer_self {
@@ -2651,6 +2643,38 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
             }
             ui.add_space(8.0);
         });
+}
+
+/// The Messages section's last line while message search has more pages:
+/// a link that asks for the next page, or for the failed one again.
+fn load_more_messages(app: &mut App, ui: &mut egui::Ui, failed: bool) {
+    let label = crate::i18n::gettext(
+        app.locale,
+        if failed {
+            "Retry loading messages"
+        } else {
+            "Load more messages"
+        },
+    );
+    ui.add_space(6.0);
+    let response = ui
+        .horizontal(|ui| {
+            // Under the hits' text, which starts 76 points in.
+            ui.add_space(76.0);
+            ui.add(
+                egui::Button::new(egui::RichText::new(label.as_ref()).color(app.palette.link))
+                    .frame(false),
+            )
+        })
+        .inner;
+    theme::reveal_focus(&response);
+    theme::focus_outline(ui, response.id, response.rect, 4.0);
+    if response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
+        app.actions.push(Action::SearchMore);
+    }
 }
 
 pub(super) fn section(ui: &mut egui::Ui, palette: &Palette, label: &str) {
