@@ -5748,15 +5748,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 if part == "search-more-limit" {
                     app.beeper_search_state = Some((
                         "do".into(),
-                        Some(
-                            "Showing the first 50 pages. Narrow the search for older matches."
-                                .to_owned(),
-                        ),
+                        Some(crate::backend::SearchStop::PageLimit),
                         false,
                     ));
                 } else if part != "search" {
-                    let error = (part == "search-more-error")
-                        .then(|| "Message search unavailable: synthetic failure".to_owned());
+                    let error =
+                        (part == "search-more-error").then_some(crate::backend::SearchStop::Failed);
                     app.beeper_search_state = Some(("do".into(), error, true));
                 }
                 let mut hits = Vec::new();

@@ -3,6 +3,7 @@
 use egui::{Align, Frame, Key, Layout, Margin, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
 use crate::app::App;
+use crate::backend::SearchStop;
 use crate::model::{Action, Chat, ChatFilter, ChatId, Contact, Dialog, Message, Page};
 use crate::theme::{self, Icon, Palette};
 
@@ -2564,15 +2565,17 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
 
     // Message search pages: a failed page is an exception and says so at
     // the top; more pages are a normal state, offered only by the link at
-    // the end of the Messages section.
-    let (search_error, more_messages) = match &app.beeper_search_state {
-        Some((query, error, truncated)) if query == app.search.trim() => {
-            (error.clone(), *truncated)
-        }
+    // the end of the Messages section, and the page limit is where that
+    // section stops.
+    let (stop, more_messages) = match &app.beeper_search_state {
+        Some((query, stop, truncated)) if query == app.search.trim() => (*stop, *truncated),
         _ => (None, false),
     };
-    if let Some(error) = &search_error {
-        ui.add(egui::Label::new(egui::RichText::new(error).color(palette.warning)).wrap());
+    let failed = stop == Some(SearchStop::Failed);
+    let limited = stop == Some(SearchStop::PageLimit);
+    if failed {
+        let error = crate::i18n::gettext(app.locale, "Message search is not available right now.");
+        ui.add(egui::Label::new(egui::RichText::new(error.as_ref()).color(palette.warning)).wrap());
     }
     let contacts: Vec<Contact> = if app.search_scope_active() {
         Vec::new()
@@ -2586,21 +2589,26 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
         && !chats
             .iter()
             .any(|chat| app.me.as_deref() == Some(chat.id.as_str()));
-    if chats.is_empty() && hits.is_empty() && contacts.is_empty() && !offer_self && !more_messages {
+    if chats.is_empty()
+        && hits.is_empty()
+        && contacts.is_empty()
+        && !offer_self
+        && !more_messages
+        && !limited
+    {
+        // Keep each catalog key a literal call: extraction reads gettext's
+        // argument, not a conditional expression.
+        let title = if failed {
+            crate::i18n::gettext(app.locale, "Message search failed")
+        } else {
+            crate::i18n::gettext(app.locale, "No results")
+        };
         widgets::empty_state(
             ui,
             &palette,
             Icon::Search,
-            if app
-                .beeper_search_state
-                .as_ref()
-                .is_some_and(|(query, error, _)| query == app.search.trim() && error.is_some())
-            {
-                "Message search failed"
-            } else {
-                "No results"
-            },
-            "Try another name, number, or message text.",
+            &title,
+            &crate::i18n::gettext(app.locale, "Try another name, number, or message text."),
         );
         return;
     }
@@ -2610,7 +2618,7 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             if !chats.is_empty() {
-                section(ui, &palette, "Chats");
+                section(ui, &palette, &crate::i18n::gettext(app.locale, "Chats"));
                 for chat in &chats {
                     let reveal = ui.is_enabled()
                         && app.scroll_chat_into_view.as_deref() == Some(chat.id.as_str());
@@ -2623,17 +2631,19 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
                     }
                 }
             }
-            if !hits.is_empty() || more_messages {
-                section(ui, &palette, "Messages");
+            if !hits.is_empty() || more_messages || limited {
+                section(ui, &palette, &crate::i18n::gettext(app.locale, "Messages"));
                 for hit in &hits {
                     ui.push_id(("hit", &hit.chat, &hit.id), |ui| hit_row(app, ui, hit));
                 }
                 if more_messages {
-                    load_more_messages(app, ui, search_error.is_some());
+                    load_more_messages(app, ui, failed);
+                } else if limited {
+                    page_limit(app, ui);
                 }
             }
             if !contacts.is_empty() || offer_self {
-                section(ui, &palette, "Contacts");
+                section(ui, &palette, &crate::i18n::gettext(app.locale, "Contacts"));
                 if offer_self {
                     ui.push_id("self", |ui| self_row(app, ui));
                 }
@@ -2675,6 +2685,25 @@ fn load_more_messages(app: &mut App, ui: &mut egui::Ui, failed: bool) {
     {
         app.actions.push(Action::SearchMore);
     }
+}
+
+/// The Messages section's last line when message search stopped at its page
+/// limit: where the list stops, in the secondary text colour. It is a limit,
+/// not a failure.
+fn page_limit(app: &App, ui: &mut egui::Ui) {
+    let text = crate::i18n::gettext(
+        app.locale,
+        "Older messages were not searched. Narrow the search to find them.",
+    );
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        // Under the hits' text, like the Load more link.
+        ui.add_space(76.0);
+        ui.add(
+            egui::Label::new(egui::RichText::new(text.as_ref()).color(app.palette.secondary))
+                .wrap(),
+        );
+    });
 }
 
 pub(super) fn section(ui: &mut egui::Ui, palette: &Palette, label: &str) {
