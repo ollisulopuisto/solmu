@@ -17225,32 +17225,6 @@ fn attachment_name(content: Option<&Content>, path: &Path) -> String {
     name.replace(['/', '\\'], "_")
 }
 
-/// Whether a conversation has visible content. Used by tests.
-#[allow(dead_code)]
-pub fn has_messages(conversation: &Conversation) -> bool {
-    !conversation.messages.is_empty()
-}
-
-#[allow(dead_code)]
-fn status_label(status: Delivery) -> &'static str {
-    match status {
-        Delivery::None => "",
-        Delivery::Unknown => "delivery status unavailable",
-        Delivery::Pending => "sending",
-        Delivery::Sent => "sent",
-        Delivery::Delivered => "delivered",
-        Delivery::ReadBySome => "read by at least one person",
-        Delivery::Read => "read",
-        Delivery::Played => "played",
-        Delivery::Failed => "failed",
-    }
-}
-
-#[allow(dead_code)]
-fn chat_of(chat: &ChatId) -> &str {
-    chat
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
