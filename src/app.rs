@@ -551,7 +551,9 @@ pub struct App {
     /// id): each is fetched once per session; failures keep the generic
     /// placeholder instead of re-fetching every batch.
     pub quote_fetches: std::collections::HashSet<(ChatId, String)>,
-    pub beeper_search_state: Option<(String, Option<String>, bool)>,
+    /// Message search across chats: the query, why it stopped short (the
+    /// interface words it), and whether more pages wait.
+    pub beeper_search_state: Option<(String, Option<crate::backend::SearchStop>, bool)>,
     composer_mentions: Vec<ComposerMention>,
     /// Byte offset of the `:` starting the active emoji query.
     pub emoji_start: Option<usize>,
@@ -7505,7 +7507,19 @@ impl App {
                     && (from, until) == self.chat_search_range()
                 {
                     self.chat_search_pending = false;
-                    self.beeper_chat_search_error = Some(error);
+                    // Keep each catalog key a literal call: extraction reads
+                    // gettext's argument, not a conditional expression.
+                    let message = match error {
+                        crate::backend::SearchStop::PageLimit => crate::i18n::gettext(
+                            self.locale,
+                            "Older messages were not searched. Narrow the search or pick a day to find them.",
+                        ),
+                        crate::backend::SearchStop::Failed => crate::i18n::gettext(
+                            self.locale,
+                            "Message search is not available right now.",
+                        ),
+                    };
+                    self.beeper_chat_search_error = Some(message.into_owned());
                 }
             }
             Event::BeeperSearchState {

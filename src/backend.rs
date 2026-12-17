@@ -1782,7 +1782,7 @@ pub enum Event {
     },
     BeeperSearchState {
         query: String,
-        error: Option<String>,
+        error: Option<SearchStop>,
         truncated: bool,
     },
     BeeperChatSearchError {
@@ -1790,7 +1790,7 @@ pub enum Event {
         query: String,
         from: Option<i64>,
         until: Option<i64>,
-        error: String,
+        error: SearchStop,
     },
     DraftSendConfirmed {
         owner: ChatId,
@@ -1902,6 +1902,16 @@ pub struct ChannelPicture {
     pub full: Option<String>,
     /// The small preview's direct path.
     pub preview: Option<String>,
+}
+
+/// Why message search stopped before the oldest match. The app words it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchStop {
+    /// The search read as many pages as it reads; older messages were not
+    /// searched.
+    PageLimit,
+    /// A page of results could not be loaded.
+    Failed,
 }
 
 /// Why the worker refused a send.

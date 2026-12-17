@@ -184,7 +184,7 @@ python3 scripts/render-demo.py raw.mp4 tour.json whats-new.mp4 --scale 1.5
 
 ## Chat-list scope previews
 
-`--demo-page search-more` shows the chat list's search with more message pages to load (the Load more messages link at the end of the Messages section), and `search-more-error` the same search after a page failed. `--demo-page scope-search` shows Unread with scoped search and an outside-scope hint; `scope-group` combines Unread and Groups. `grid` shows three synthetic incoming group messages on one bubble column. Add `,light` for the light palette and `--demo --demo-macos` for native Mac layout preview.
+`--demo-page search-more` shows the chat list's search with more message pages to load (the Load more messages link at the end of the Messages section), `search-more-error` the same search after a page failed, and `search-more-limit` the search stopped at its page limit. `--demo-page scope-search` shows Unread with scoped search and an outside-scope hint; `scope-group` combines Unread and Groups. `grid` shows three synthetic incoming group messages on one bubble column. Add `,light` for the light palette and `--demo --demo-macos` for native Mac layout preview.
 
 The four queue segments remain visible while typing. Filters composes category, favorites, labels, Unreplied and network/account choices rather than replacing the queue. All selects the whole current scope; Reset view removes the scope while preserving the query. The outside count covers available chat and backend message matches, not an estimated total across unloaded server pages. Unknown-chat and locked-chat message hits do not enter scoped results. Hide the chat list is in Filters and still uses Cmd+B (Ctrl+B off Mac).
 

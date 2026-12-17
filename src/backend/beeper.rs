@@ -6497,17 +6497,25 @@ fn emit_chat_search(
                 truncated: page.has_more && pages < 50,
             });
             if pages >= 50 && page.has_more {
-                emit(Event::BeeperChatSearchError { chat, query, from, until,
-                    error: "Showing the first 50 pages. Narrow the search or choose a day for older matches.".into() });
+                emit(Event::BeeperChatSearchError {
+                    chat,
+                    query,
+                    from,
+                    until,
+                    error: crate::backend::SearchStop::PageLimit,
+                });
             }
         }
-        Err(error) => emit(Event::BeeperChatSearchError {
-            chat,
-            query,
-            from,
-            until,
-            error: format!("Message search unavailable: {error}"),
-        }),
+        Err(error) => {
+            log::warn!("message search in chat {chat} failed: {error}");
+            emit(Event::BeeperChatSearchError {
+                chat,
+                query,
+                from,
+                until,
+                error: crate::backend::SearchStop::Failed,
+            })
+        }
     }
 }
 
@@ -6534,18 +6542,20 @@ fn emit_message_search(
             messages.sort_by_key(|m| std::cmp::Reverse(m.timestamp));
             emit(Event::BeeperSearchState {
                 query: query.clone(),
-                error: (pages >= 50 && page.has_more).then(|| {
-                    "Showing the first 50 pages. Narrow the search for older matches.".into()
-                }),
+                error: (pages >= 50 && page.has_more)
+                    .then_some(crate::backend::SearchStop::PageLimit),
                 truncated: page.has_more && pages < 50,
             });
             emit(Event::SearchHits { query, messages });
         }
-        Err(error) => emit(Event::BeeperSearchState {
-            query,
-            error: Some(format!("Message search unavailable: {error}")),
-            truncated: pages > 0 && pages < 50,
-        }),
+        Err(error) => {
+            log::warn!("message search failed: {error}");
+            emit(Event::BeeperSearchState {
+                query,
+                error: Some(crate::backend::SearchStop::Failed),
+                truncated: pages > 0 && pages < 50,
+            })
+        }
     }
 }
 
@@ -10528,7 +10538,14 @@ mod tests {
         run_message_search(&api, "fixture query".into(), &|event| {
             events.lock().unwrap().push(event)
         });
-        assert!(events.into_inner().unwrap().iter().any(|event|matches!(event,Event::BeeperSearchState{query,error:Some(_),..} if query=="fixture query")));
+        assert!(events.into_inner().unwrap().iter().any(|event| matches!(
+            event,
+            Event::BeeperSearchState {
+                query,
+                error: Some(crate::backend::SearchStop::Failed),
+                ..
+            } if query == "fixture query"
+        )));
         worker.join().unwrap();
     }
 
