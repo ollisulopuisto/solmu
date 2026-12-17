@@ -1,3 +1,39 @@
+## 2026-12-17: Search's Load more is a quiet link at the end of the messages (PR #759)
+
+Selkeä, branch `claude/search-load-more-quiet`, based on main 4d10833.
+Owner: "the yellow message is inelegant, we need not see it like that."
+- Before: while Beeper message search had more pages, `results` in
+  `src/ui/chats.rs` drew a warning-coloured sentence ("More message results
+  are available. Load more to search older matches.") and a framed "Load
+  more message results" button above the Chats section; neither through
+  gettext.
+- Now: no sentence. `load_more_messages` draws one frameless link in
+  `palette.link` (the transcript's "Show more" style), "Load more messages"
+  via gettext, as the Messages section's last line, under the hits' text
+  (76 pt in). Click queues `Action::SearchMore` as before. With more pages
+  and no hit yet, the Messages section shows with only the link instead of
+  "No results".
+- A failed page keeps its warning-coloured error at the top (an exception);
+  its retry moved to the same end-of-messages spot as the same link,
+  "Retry loading messages" (gettext).
+- No in-flight state: the app does not track a pending global SearchMore,
+  and none was added.
+- Demo pages `search-more` and `search-more-error` (DEMO.md,
+  `every_surface_lays_out`).
+- Tests first in `demo::search_more_tests` (gated to the demo feature):
+  link last in the Messages section in both themes, no warning-coloured
+  text, click queues SearchMore, link with no hits, error + retry, no link
+  on the last page. Red on 8f63e40: Ubuntu 154136024933, macOS
+  154136024884, only those five on their own assertions. After the red
+  run the test helper's Messages band was bounded by row gaps (it took in
+  the floating New message button when no Contacts heading followed).
+- Not changed: "Saved transcript results are partial…" (already gettext, not
+  a paging control); backend error strings ("Message search unavailable:
+  …", "Showing the first 50 pages…") are not translated, and the latter is
+  drawn as an error though it is a limit. POT/PO untouched.
+- Captures: Linux Xvfb, 2x, demo content; before = main plus the demo page
+  only. No merge without owner yes.
+
 ## 2026-12-16: Forwarding results leave the chat list once nothing needs attention (PR #757)
 
 Selkeä, branch `claude/forward-status-clears`, based on main 1174b33.
