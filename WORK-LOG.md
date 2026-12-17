@@ -1,3 +1,44 @@
+## 2026-12-17: Selecting messages leaves the transcript still (PR #761)
+
+Selkeä, branch `claude/select-mode-stable-layout`, based on main 10fc68b.
+Owner: "after selecting messages, the screen starts bouncing around,
+redrawing bubbles often and shifting their location back and forth".
+- Cause: `bubble_frame` (src/ui/conversation.rs) registers the bubble's
+  click target early from the rect it had the frame before, and while
+  selecting it returned that early response as is, so the row was laid out
+  from last frame's bubble rect. A row with reactions placed its reaction
+  block from `body.rect.bottom()` and reserved the overhang past the cursor,
+  so its height changed by however far the row had just moved; that moved
+  the rows again, the measured transcript height changed every frame and
+  `request_repaint` kept the loop going. In the demo it is `ada-photo`
+  (reactions) far above the viewport that bounces, which moves every row.
+  Outside selection the returned response was `inner.union(early)`, with the
+  same stale part, but stationary rows hid it.
+- Fix: `this_frame` sets the returned response's rect to this frame's
+  layout rect on both paths; the check box reads `response.rect` instead of
+  the "rect" temp it used as a workaround.
+- Tests first in `demo::select_bounce_tests` (demo feature): ten frames
+  with no input in selection mode, light and dark, card selected or none,
+  pointer gone / over the last bubble / off it: bubble rects and the run's
+  painted clocks identical frame to frame, the card keeps its clock, and
+  no immediate repaint in the last frames. A control runs the same frames
+  without a selection (layout only: the focused composer's cursor blinks).
+  Red on a90db37: Ubuntu 154383639618, macOS 154417466132 (rerun after
+  the scheduler_http flake), each on its own assertion only.
+- `the_separate_send_dialog_sends_with_an_accent_button` now renders a few
+  more frames before reading the Send button's fill: its frames give egui no
+  time, so its dialog fade only finished thanks to the extra passes the
+  moving transcript caused (alpha 0xFD without them).
+- Demo page `select-card` (DEMO.md, `every_surface_lays_out`): three sent
+  messages ending in a tall card, the card selected.
+- Not verified: the owner's missing clock line under the card is taken to be
+  the same bounce (the card's footer pushed under the selection bar on
+  alternate frames), not reproduced as such; the small overlay on the
+  bar's right side in the owner's shot (likely macOS) was not looked at.
+  The card shows no check box although selected (Interactive content is not
+  `can_select`); unchanged. Captures: Linux Xvfb, 2x, demo content; the
+  before pair is two runs 40 ms apart, not consecutive frames. POT/PO
+  untouched. No merge without owner yes.
 ## 2026-12-17: Search's notes are worded by the app; the page limit is quiet (PR #760)
 
 Selkeä, branch `claude/search-strings-gettext`, based on main 10fc68b

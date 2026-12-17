@@ -156,6 +156,8 @@ mod proofread_tests;
 // all-features suites, on their own assertions.
 #[cfg(all(test, feature = "demo"))]
 mod search_more_tests;
+#[cfg(all(test, feature = "demo"))]
+mod select_bounce_tests;
 #[cfg(test)]
 mod thread_line_scroll_tests;
 #[cfg(test)]
@@ -416,6 +418,56 @@ pub const RTL_SELF_CHAT: [&str; 3] = [
 /// Numbers inside right-to-left text on the `rtl` page: Arabic-Indic and
 /// European digits, a time, and a phone number, each reading left to right.
 const RTL_NUMBERS: &str = "لدي ٤٥ رسالة، الساعة ١٢:٣٠\nعندي 45 رسالة\nاتصل على +00 (00) 00000-0000";
+
+/// The first chat ends in three sent messages, the last a tall card with a
+/// picture, and the card is selected: the selection mode the owner saw
+/// bounce (`--demo-page select-card`).
+fn select_card_sample(app: &mut App) {
+    let chat = SAMPLES[0].id.to_owned();
+    let mut picture = media("image/jpeg", 48_000, Some(900), Some(1200));
+    picture.path = Some(sample_files(app).0);
+    let Some(conversation) = app.conversations.get_mut(&chat) else {
+        return;
+    };
+    let newest = conversation
+        .messages
+        .iter()
+        .map(|row| row.timestamp)
+        .max()
+        .unwrap_or_else(crate::util::now);
+    let card = Content::Interactive {
+        text: "Your table is booked.".into(),
+        card: Some(Box::new(crate::model::InteractiveCard {
+            body: "Your table is booked.\n\nFriday 19:00, four people.\nWe saved the window seat."
+                .into(),
+            buttons: vec![crate::model::InteractiveButton {
+                label: "See the booking".into(),
+                url: Some("https://example.com/".into()),
+                action: crate::model::InteractiveAction::Unavailable,
+            }],
+            image: Some(picture),
+            ..Default::default()
+        })),
+    };
+    for (n, content) in [
+        Content::text("Booked us a table for Friday"),
+        Content::text("Here is the confirmation"),
+        card,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        conversation.messages.push(message(
+            &chat,
+            &format!("select-card-{n}"),
+            true,
+            newest + 10 + n as i64 * 5,
+            content,
+        ));
+    }
+    app.open_chat = Some(chat.clone());
+    app.selection = Some((chat, vec!["select-card-2".into()]));
+}
 
 fn message(chat: &str, id: &str, from_me: bool, timestamp: i64, content: Content) -> Message {
     Message {
@@ -5094,6 +5146,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     app.selection = Some((chat, ids));
                 }
             }
+            "select-card" => select_card_sample(app),
             "quotes" => {
                 quote_sample(app);
                 app.scroll_to_bottom = false;
@@ -12212,6 +12265,7 @@ mod tests {
             "quotes",
             "quote-jump",
             "select",
+            "select-card",
             "delete-message",
             "delete-message-mine",
             "remove-pack",
@@ -28893,6 +28947,10 @@ mod tests {
             .find(|(name, role, _)| name == "Send to 2 chats" && *role == Role::Button)
             .map(|(_, _, pos)| *pos)
             .unwrap_or_else(|| panic!("no Send to 2 chats in {nodes:?}"));
+        // The dialog fades in over a few frames. These frames give no time,
+        // so egui steps its clock once per pass; let the fade finish rather
+        // than count on the passes a moving transcript used to add.
+        render(&mut app, &ctx);
         let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
         let accent = app.palette.accent;
         assert!(
