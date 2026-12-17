@@ -23,8 +23,8 @@ redrawing bubbles often and shifting their location back and forth".
   painted clocks identical frame to frame, the card keeps its clock, and
   no immediate repaint in the last frames. A control runs the same frames
   without a selection (layout only: the focused composer's cursor blinks).
-  Red on a90db37: Ubuntu 154383639618 on its own assertion; see the PR for
-  macOS.
+  Red on a90db37: Ubuntu 154383639618, macOS 154417466132 (rerun after
+  the scheduler_http flake), each on its own assertion only.
 - `the_separate_send_dialog_sends_with_an_accent_button` now renders a few
   more frames before reading the Send button's fill: its frames give egui no
   time, so its dialog fade only finished thanks to the extra passes the
@@ -39,6 +39,46 @@ redrawing bubbles often and shifting their location back and forth".
   `can_select`); unchanged. Captures: Linux Xvfb, 2x, demo content; the
   before pair is two runs 40 ms apart, not consecutive frames. POT/PO
   untouched. No merge without owner yes.
+## 2026-12-17: Search's notes are worded by the app; the page limit is quiet (PR #760)
+
+Selkeä, branch `claude/search-strings-gettext`, based on main 10fc68b
+(includes #759). Follow-ups from #759.
+- Before: the Beeper worker (`src/backend/beeper.rs`, `emit_message_search`
+  and `emit_chat_search`) sent English sentences: "Message search
+  unavailable: {error}" and "Showing the first 50 pages. Narrow the search
+  (or choose a day) for older matches.". The chat list drew either one at
+  the top in the warning colour. The results' headings Chats, Messages and
+  Contacts and the empty state ("No results", "Message search failed", "Try
+  another name, number, or message text.") were not gettext calls.
+- Now: the worker sends `backend::SearchStop` (`PageLimit` or `Failed`),
+  like #756's `Refusal`, and logs the failure's detail with `log::warn!`
+  (the user cannot act on it). `BeeperSearchState.error` and
+  `App::beeper_search_state` carry the typed value; `src/ui/chats.rs` words
+  it. A failure stays at the top in the warning colour: "Message search is
+  not available right now." The page limit is a line in
+  `palette.secondary` at the end of the Messages section, where the Load
+  more link sits (`page_limit`): "Older messages were not searched. Narrow
+  the search to find them." With no hit at the limit, the Messages section
+  still shows with that line instead of the "Message search failed" empty
+  state. The in-chat search (`BeeperChatSearchError`) gets its words from
+  the app's event handler via gettext ("…Narrow the search or pick a day to
+  find them." for its limit); its presentation in `src/ui/pane.rs` is not
+  changed. Headings and the empty state go through gettext; "Chats" reuses
+  the catalogued msgid, the others are new. POT/PO untouched.
+- Demo page `search-more-limit` (and `,light`), added to
+  `every_surface_lays_out`. `examples/search_state_checks.rs` sends the
+  typed reason.
+- Tests (`src/demo/search_more_tests.rs`, demo-gated): limit draws no
+  warning-coloured text, is secondary-coloured and last in Messages (both
+  themes); limit with no hits is not a failure; failure is warning-coloured
+  with the app's words and still retries (both themes); in Portuguese the
+  Chats heading reads "Conversas"; every heading and note is a literal in a
+  gettext call (a small extractor over chats.rs, app.rs and pane.rs, reading
+  the first literal after the locale argument as xgettext does). The worker
+  test for a failed search now matches `SearchStop::Failed`.
+- Not verified: translations of the new msgids (none until the maintainer
+  regenerates catalogs); the in-chat limit line's look; macOS by eye.
+  Captures: Linux Xvfb, 2x, demo content; before = main plus the demo page.
 
 ## 2026-12-17: Search's Load more is a quiet link at the end of the messages (PR #759)
 

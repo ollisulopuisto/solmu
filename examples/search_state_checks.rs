@@ -1,7 +1,7 @@
 //! Query-scoped search failure/recovery checks with real App event handling.
 use solmu::{
     app::App,
-    backend::{Event, LinkStatus},
+    backend::{Event, LinkStatus, SearchStop},
     paths::AppDirs,
     settings::Settings,
 };
@@ -21,7 +21,7 @@ fn main() {
                 query: query.into(),
                 from: None,
                 until: None,
-                error: "fixture error".into(),
+                error: SearchStop::Failed,
             })
             .unwrap()
     };
