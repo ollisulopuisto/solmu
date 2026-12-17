@@ -551,7 +551,9 @@ pub struct App {
     /// id): each is fetched once per session; failures keep the generic
     /// placeholder instead of re-fetching every batch.
     pub quote_fetches: std::collections::HashSet<(ChatId, String)>,
-    pub beeper_search_state: Option<(String, Option<String>, bool)>,
+    /// Message search across chats: the query, why it stopped short (the
+    /// interface words it), and whether more pages wait.
+    pub beeper_search_state: Option<(String, Option<crate::backend::SearchStop>, bool)>,
     composer_mentions: Vec<ComposerMention>,
     /// Byte offset of the `:` starting the active emoji query.
     pub emoji_start: Option<usize>,
@@ -4140,6 +4142,33 @@ impl App {
         })
     }
 
+    /// A forward with messages still to send or still waiting for their chat
+    /// to confirm them. A submitted message ends confirmed or unknown within
+    /// a minute, so it counts as work in flight, unlike
+    /// [`Self::composed_forward_running`], which gates retries.
+    pub fn forward_in_flight(&self) -> bool {
+        self.forward_items.iter().any(|item| {
+            matches!(
+                item.state,
+                crate::composed_forward::State::Waiting
+                    | crate::composed_forward::State::Sending
+                    | crate::composed_forward::State::Accepted { .. }
+            )
+        })
+    }
+
+    /// Messages that were not sent or whose outcome is unknown: the user has
+    /// something to check or retry.
+    pub fn forward_needs_attention(&self) -> bool {
+        self.forward_items.iter().any(|item| {
+            matches!(
+                item.state,
+                crate::composed_forward::State::FailedBeforeSend(_)
+                    | crate::composed_forward::State::Uncertain(_)
+            )
+        })
+    }
+
     fn is_composed_forward(&self, message: &Message) -> bool {
         message.from_me
             && self
@@ -7478,7 +7507,19 @@ impl App {
                     && (from, until) == self.chat_search_range()
                 {
                     self.chat_search_pending = false;
-                    self.beeper_chat_search_error = Some(error);
+                    // Keep each catalog key a literal call: extraction reads
+                    // gettext's argument, not a conditional expression.
+                    let message = match error {
+                        crate::backend::SearchStop::PageLimit => crate::i18n::gettext(
+                            self.locale,
+                            "Older messages were not searched. Narrow the search or pick a day to find them.",
+                        ),
+                        crate::backend::SearchStop::Failed => crate::i18n::gettext(
+                            self.locale,
+                            "Message search is not available right now.",
+                        ),
+                    };
+                    self.beeper_chat_search_error = Some(message.into_owned());
                 }
             }
             Event::BeeperSearchState {
@@ -10755,32 +10796,6 @@ impl App {
         self.follow_outgoing();
     }
 
-    #[allow(dead_code)]
-    fn send_files(&mut self, paths: Vec<PathBuf>) {
-        let Some(chat) = self.open_chat.clone() else {
-            self.toast_error("Open a chat first");
-            return;
-        };
-        if paths.is_empty() {
-            return;
-        }
-        self.toast(format!(
-            "Sending {} file{}…",
-            paths.len(),
-            if paths.len() == 1 { "" } else { "s" }
-        ));
-        self.backend.send(Command::SendFiles {
-            chat,
-            paths,
-            documents: false,
-            view_once: false,
-            caption: None,
-            mentions: Vec::new(),
-            quoting: None,
-        });
-        self.follow_outgoing();
-    }
-
     /// Proofreads the composer with `check` instead of Punakynä: the demo's
     /// synthetic checker, and the tests'.
     #[cfg(any(test, feature = "demo"))]
@@ -12589,6 +12604,7 @@ impl App {
                     &chat,
                 );
                 if !items.is_empty() {
+                    self.forward_results_seen = false;
                     self.backend.send(Command::BeeperForward {
                         generation: self.forward_generation,
                         prepared: true,
@@ -12616,6 +12632,7 @@ impl App {
                     return;
                 }
                 let items = crate::composed_forward::prepare_retry(&mut self.forward_items);
+                self.forward_results_seen = false;
                 self.backend.send(Command::BeeperForward {
                     generation: self.forward_generation,
                     prepared: true,
@@ -12679,6 +12696,7 @@ impl App {
                         Ok(items) => {
                             self.forward_generation = self.forward_generation.wrapping_add(1);
                             self.forward_items = items;
+                            self.forward_results_seen = false;
                             self.backend.send(Command::BeeperForward {
                                 generation: self.forward_generation,
                                 prepared: false,
@@ -14127,6 +14145,7 @@ impl App {
                     self.forward_reviewing = false;
                     self.forward_include_group = false;
                     self.forward_items.clear();
+                    self.forward_results_seen = false;
                     self.forward_generation = self.forward_generation.wrapping_add(1);
                     // Until the worker has read the messages' forwarding
                     // scores; it refuses a batch over the real limit anyway.

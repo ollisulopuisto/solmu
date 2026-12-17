@@ -1,3 +1,126 @@
+## 2026-12-17: Search's notes are worded by the app; the page limit is quiet (PR #760)
+
+Selkeä, branch `claude/search-strings-gettext`, based on main 10fc68b
+(includes #759). Follow-ups from #759.
+- Before: the Beeper worker (`src/backend/beeper.rs`, `emit_message_search`
+  and `emit_chat_search`) sent English sentences: "Message search
+  unavailable: {error}" and "Showing the first 50 pages. Narrow the search
+  (or choose a day) for older matches.". The chat list drew either one at
+  the top in the warning colour. The results' headings Chats, Messages and
+  Contacts and the empty state ("No results", "Message search failed", "Try
+  another name, number, or message text.") were not gettext calls.
+- Now: the worker sends `backend::SearchStop` (`PageLimit` or `Failed`),
+  like #756's `Refusal`, and logs the failure's detail with `log::warn!`
+  (the user cannot act on it). `BeeperSearchState.error` and
+  `App::beeper_search_state` carry the typed value; `src/ui/chats.rs` words
+  it. A failure stays at the top in the warning colour: "Message search is
+  not available right now." The page limit is a line in
+  `palette.secondary` at the end of the Messages section, where the Load
+  more link sits (`page_limit`): "Older messages were not searched. Narrow
+  the search to find them." With no hit at the limit, the Messages section
+  still shows with that line instead of the "Message search failed" empty
+  state. The in-chat search (`BeeperChatSearchError`) gets its words from
+  the app's event handler via gettext ("…Narrow the search or pick a day to
+  find them." for its limit); its presentation in `src/ui/pane.rs` is not
+  changed. Headings and the empty state go through gettext; "Chats" reuses
+  the catalogued msgid, the others are new. POT/PO untouched.
+- Demo page `search-more-limit` (and `,light`), added to
+  `every_surface_lays_out`. `examples/search_state_checks.rs` sends the
+  typed reason.
+- Tests (`src/demo/search_more_tests.rs`, demo-gated): limit draws no
+  warning-coloured text, is secondary-coloured and last in Messages (both
+  themes); limit with no hits is not a failure; failure is warning-coloured
+  with the app's words and still retries (both themes); in Portuguese the
+  Chats heading reads "Conversas"; every heading and note is a literal in a
+  gettext call (a small extractor over chats.rs, app.rs and pane.rs, reading
+  the first literal after the locale argument as xgettext does). The worker
+  test for a failed search now matches `SearchStop::Failed`.
+- Not verified: translations of the new msgids (none until the maintainer
+  regenerates catalogs); the in-chat limit line's look; macOS by eye.
+  Captures: Linux Xvfb, 2x, demo content; before = main plus the demo page.
+
+## 2026-12-17: Search's Load more is a quiet link at the end of the messages (PR #759)
+
+Selkeä, branch `claude/search-load-more-quiet`, based on main 4d10833.
+Owner: "the yellow message is inelegant, we need not see it like that."
+- Before: while Beeper message search had more pages, `results` in
+  `src/ui/chats.rs` drew a warning-coloured sentence ("More message results
+  are available. Load more to search older matches.") and a framed "Load
+  more message results" button above the Chats section; neither through
+  gettext.
+- Now: no sentence. `load_more_messages` draws one frameless link in
+  `palette.link` (the transcript's "Show more" style), "Load more messages"
+  via gettext, as the Messages section's last line, under the hits' text
+  (76 pt in). Click queues `Action::SearchMore` as before. With more pages
+  and no hit yet, the Messages section shows with only the link instead of
+  "No results".
+- A failed page keeps its warning-coloured error at the top (an exception);
+  its retry moved to the same end-of-messages spot as the same link,
+  "Retry loading messages" (gettext).
+- No in-flight state: the app does not track a pending global SearchMore,
+  and none was added.
+- Demo pages `search-more` and `search-more-error` (DEMO.md,
+  `every_surface_lays_out`).
+- Tests first in `demo::search_more_tests` (gated to the demo feature):
+  link last in the Messages section in both themes, no warning-coloured
+  text, click queues SearchMore, link with no hits, error + retry, no link
+  on the last page. Red on 8f63e40: Ubuntu 154136024933, macOS
+  154136024884, only those five on their own assertions. After the red
+  run the test helper's Messages band was bounded by row gaps (it took in
+  the floating New message button when no Contacts heading followed).
+- Not changed: "Saved transcript results are partial…" (already gettext, not
+  a paging control); backend error strings ("Message search unavailable:
+  …", "Showing the first 50 pages…") are not translated, and the latter is
+  drawn as an error though it is a limit. POT/PO untouched.
+- Captures: Linux Xvfb, 2x, demo content; before = main plus the demo page
+  only. No merge without owner yes.
+
+## 2026-12-16: Forwarding results leave the chat list once nothing needs attention (PR #757)
+
+Selkeä, branch `claude/forward-status-clears`, based on main 1174b33.
+- Cause: `forward_status` (src/ui/dialogs.rs) showed "Forwarding results" /
+  "View forwarding results" whenever `forward_items` was non-empty, and those
+  are only cleared when the next Forward dialog opens, so the entry stayed
+  for the rest of the session after any forward.
+- Now: "Forwarding in progress" while any item is Waiting, Sending or
+  Accepted (`App::forward_in_flight`; Accepted ends Confirmed or Uncertain
+  within the worker's 60-s confirmation wait). After that the entry shows
+  only if an item is FailedBeforeSend or Uncertain
+  (`App::forward_needs_attention`) and the results view has not been drawn
+  since the forward settled (`Account::forward_results_seen`, set by
+  `forward_results`, cleared by a new forward, a dialog open and both
+  retries). All confirmed: nothing; no toast, as the WhatsApp forward path
+  has none either. `composed_forward_running` (retry gating) is unchanged.
+- Results stay in `forward_items` until the next Forward dialog opens, but
+  once the entry is gone the UI has no other way back into the view (it only
+  reopens on an account switch if it was open then).
+- Demo parts `forward-done` and `forward-failed`: the view closed before the
+  forward finished, all confirmed or with a not-sent and an unknown item.
+- Tests (demo feature): running/accepted keeps the entry, all confirmed
+  hides it, failures stay until seen then go, an unknown-only result stays,
+  a retry brings it back and its failure shows again, a failure watched to
+  the end in the open view leaves nothing.
+- Not verified: Windows/Nix; real Beeper forwards (synthetic items only).
+
+## 2026-12-16: Deletion sweep — snapshot copies, stale harness modules, dead code
+
+Muse, branch `muse/bolt/solmu-deletion-sweep`, based on main 1174b33, rebased onto b05410b
+(after #752 and #757 merged). Owner-approved safe-now scope from the 2026-12-16
+deletion sweep: removed `repair-1105-backup/` and `zapfast-repair-1105/`
+(pre/post-repair snapshots, 74,382 lines, zero references; git history
+retains them) plus `REPAIR-1105.md`; removed the 20 stale `harness/src/`
+module copies that `check_adapter.py` overwrites from `src/` at staging
+(19,617 lines; harness-specific leaf stubs kept, staged tree verified
+byte-identical before/after); removed six zero-reference
+`#[allow(dead_code)]` functions (`send_files`, `recording_path`,
+`action_row`, `has_messages`, `status_label`, `chat_of`); removed
+`assets/networks/` (unreferenced duplicates of the `assets/icons/network-*`
+SVGs modulo fill; Simple Icons v15 CC0, LinkedIn v12) and
+`.ui-batch-notes.md` ("delete before any PR"). Excluded by owner decision:
+`harness/assets/i18n/` dedupe, demo, tests. Not compiled locally (no GUI
+libraries in this checkout); Python adapter/CI-scope tests pass before and
+after, CI is the Rust check. No merge by the author.
+
 ## 2026-12-16: Review fixes for #727 (caption mentions) and #752 (save from the player) (PR #756)
 
 Selkeä, branch `claude/review-fixes-727-752`, based on main 1d196eb.
