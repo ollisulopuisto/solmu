@@ -5101,16 +5101,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                     };
                                     ui.painter()
                                         .set(slot, egui::Shape::rect_filled(row, 0.0, fill));
-                                    // Beside the bubble as drawn this frame: the
-                                    // response carries the rect it had the frame before.
-                                    let drawn = ui
-                                        .ctx()
-                                        .data(|data| {
-                                            data.get_temp::<Rect>(
-                                                bubble_id(&chat.id, &message.id).with("rect"),
-                                            )
-                                        })
-                                        .unwrap_or(response.rect);
+                                    // Beside the bubble as drawn this frame.
+                                    let drawn = response.rect;
                                     let check = Rect::from_center_size(
                                         pos2(
                                             ui.max_rect().left() + SELECT_BOX / 2.0,
@@ -8973,7 +8965,7 @@ fn bubble_frame(
                 .any(|record| record.visible == message.id && record.job.member.matches(view.chat))
         })
     {
-        return bubble;
+        return this_frame(bubble, inner.response.rect);
     }
     theme::reveal_focus(&bubble);
     theme::focus_outline(
@@ -9224,7 +9216,19 @@ fn bubble_frame(
     // This frame's final rect, for later scrolling, with the bubble's own
     // clicks: the frame alone only senses hover, so a Ctrl-click to select
     // or a click to add to a selection would never register.
-    inner.response.union(bubble)
+    this_frame(inner.response.union(bubble), inner.response.rect)
+}
+
+/// The bubble's response with the rect it was laid out at this frame. The
+/// click target is registered early from the rect the bubble had the frame
+/// before, so that response carries the old rect; the row's reactions,
+/// footer, avatar and check box are placed from the returned one. Fed the
+/// old rect, a reaction row's overhang changed with how far the row had
+/// moved, which moved the rows below again: while selecting, the transcript
+/// bounced and never settled.
+fn this_frame(mut response: egui::Response, rect: Rect) -> egui::Response {
+    response.rect = rect;
+    response
 }
 
 /// Minimum shared width for cards inside message bubbles.
