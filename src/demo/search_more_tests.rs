@@ -1,0 +1,310 @@
+//! The chat list's search, while message search has more pages: one quiet
+//! "Load more messages" link at the end of the Messages section, where the
+//! list continues, and no warning-coloured note about it. A failed page is
+//! an exception: its error stays visible and the same spot offers a retry.
+
+use super::tests::app;
+use super::*;
+use egui::epaint::Shape;
+
+const WIDTH: f32 = 1180.0;
+const HEIGHT: f32 = 900.0;
+const LOAD_MORE: &str = "Load more messages";
+const RETRY: &str = "Retry loading messages";
+const ERROR: &str = "Message search unavailable: synthetic failure";
+
+/// One painted text: its string, rect and colour as drawn.
+struct Text {
+    text: String,
+    rect: egui::Rect,
+    colour: egui::Color32,
+}
+
+struct Frame {
+    texts: Vec<Text>,
+    /// The actions the interface queued this frame, before they ran.
+    actions: Vec<crate::model::Action>,
+}
+
+impl Frame {
+    fn find(&self, text: &str) -> Option<&Text> {
+        self.texts.iter().find(|painted| painted.text == text)
+    }
+}
+
+struct Bench {
+    app: App,
+    ctx: egui::Context,
+    time: f64,
+}
+
+impl Bench {
+    /// The demo's search page (`search` and `extra` flags), with the
+    /// message search for `query` in the given state.
+    fn new(extra: &str, query: &str, error: Option<&str>, truncated: bool) -> Self {
+        let mut app = app();
+        let page = if extra.is_empty() {
+            "search".to_owned()
+        } else {
+            format!("search,{extra}")
+        };
+        apply_flags(&mut app, Some(&page));
+        app.search = query.into();
+        app.beeper_search_state = Some((query.into(), error.map(str::to_owned), truncated));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut bench = Self {
+            app,
+            ctx,
+            time: 10.0,
+        };
+        for _ in 0..4 {
+            bench.frame(vec![egui::Event::PointerGone]);
+        }
+        bench
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>) -> Frame {
+        self.run(events, false)
+    }
+
+    fn settled(&mut self) -> Frame {
+        self.frame(Vec::new());
+        self.frame(Vec::new())
+    }
+
+    fn run(&mut self, events: Vec<egui::Event>, keep_actions: bool) -> Frame {
+        let mut actions = Vec::new();
+        self.time += 0.1;
+        self.ctx.all_styles_mut(|style| style.animation_time = 0.0);
+        let mut output = self.ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(WIDTH, HEIGHT),
+                )),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                self.app.background_frame(&ctx);
+                if keep_actions {
+                    crate::ui::show(&mut self.app, ui);
+                    actions = self.app.actions.clone();
+                    self.app.apply_queued_for_test(&ctx);
+                } else {
+                    self.app.frame_ui(ui);
+                }
+            },
+        );
+        output.textures_delta.clear();
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            painted(&clipped.shape, &mut texts);
+        }
+        Frame { texts, actions }
+    }
+
+    /// Clicks at `at`; returns the actions the press and release queued.
+    fn click(&mut self, at: egui::Pos2) -> Vec<crate::model::Action> {
+        let press = |down| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: down,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.frame(vec![egui::Event::PointerMoved(at)]);
+        let mut actions = self.run(vec![press(true)], true).actions;
+        actions.extend(self.run(vec![press(false)], true).actions);
+        actions
+    }
+}
+
+fn painted(shape: &Shape, out: &mut Vec<Text>) {
+    match shape {
+        Shape::Text(text) => {
+            let section = text
+                .galley
+                .job
+                .sections
+                .first()
+                .map(|section| section.format.color)
+                .unwrap_or(egui::Color32::PLACEHOLDER);
+            let colour =
+                text.override_text_color
+                    .unwrap_or(if section == egui::Color32::PLACEHOLDER {
+                        text.fallback_color
+                    } else {
+                        section
+                    });
+            out.push(Text {
+                text: text.galley.text().to_owned(),
+                rect: text.galley.rect.translate(text.pos.to_vec2()),
+                colour,
+            });
+        }
+        Shape::Vec(shapes) => shapes.iter().for_each(|shape| painted(shape, out)),
+        _ => {}
+    }
+}
+
+/// The chat list's texts from the Messages heading down to the next
+/// heading (or the list's end): the Messages section, top to bottom.
+fn messages_section(frame: &Frame) -> (egui::Rect, Vec<&Text>) {
+    let heading = frame
+        .texts
+        .iter()
+        .find(|painted| painted.text == "Messages")
+        .expect("the results have a Messages section")
+        .rect;
+    // The list's column: from the heading's inset to the list's width.
+    let column = heading.left() - 20.0..heading.left() + 280.0;
+    let end = frame
+        .texts
+        .iter()
+        .filter(|painted| painted.text == "Contacts" && painted.rect.top() > heading.bottom())
+        .map(|painted| painted.rect.top())
+        .fold(f32::INFINITY, f32::min);
+    let mut section: Vec<&Text> = frame
+        .texts
+        .iter()
+        .filter(|painted| {
+            column.contains(&painted.rect.left())
+                && painted.rect.top() > heading.bottom()
+                && painted.rect.bottom() <= end
+        })
+        .collect();
+    section.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+    (heading, section)
+}
+
+/// The link sits after every message hit, as the section's last line.
+fn assert_last_in_messages(frame: &Frame, label: &str) -> egui::Rect {
+    let (heading, section) = messages_section(frame);
+    let shown: Vec<&str> = section.iter().map(|text| text.text.as_str()).collect();
+    let link = section
+        .iter()
+        .find(|text| text.text == label)
+        .unwrap_or_else(|| panic!("{label:?} is in the Messages section: {shown:?}"))
+        .rect;
+    assert!(link.top() > heading.bottom(), "{label:?} is under Messages");
+    for text in &section {
+        if text.text != label {
+            assert!(
+                text.rect.bottom() <= link.top() + 0.5,
+                "{label:?} {link:?} sits below the hit text {:?} {:?}",
+                text.text,
+                text.rect
+            );
+        }
+    }
+    link
+}
+
+/// With more pages, the link follows the last message hit.
+#[test]
+fn load_more_follows_the_last_message_hit() {
+    for theme in ["", "light"] {
+        let mut bench = Bench::new(theme, "do", None, true);
+        assert!(
+            !bench.app.scoped_search_hits().is_empty(),
+            "the demo search has message hits"
+        );
+        let frame = bench.settled();
+        assert_last_in_messages(&frame, LOAD_MORE);
+        assert!(
+            frame
+                .find("More message results are available. Load more to search older matches.")
+                .is_none(),
+            "no sentence explains the link"
+        );
+    }
+}
+
+/// More pages are a normal state: nothing in the results is drawn in the
+/// warning colour, in either theme.
+#[test]
+fn more_pages_draw_no_warning_coloured_text() {
+    for theme in ["", "light"] {
+        let mut bench = Bench::new(theme, "do", None, true);
+        let warning = bench.app.palette.warning;
+        let frame = bench.settled();
+        let warned: Vec<&str> = frame
+            .texts
+            .iter()
+            .filter(|text| text.colour == warning)
+            .map(|text| text.text.as_str())
+            .collect();
+        assert!(
+            warned.is_empty(),
+            "{theme:?}: no warning-coloured text while more pages wait: {warned:?}"
+        );
+        let link = frame.find(LOAD_MORE).expect("the link is drawn");
+        assert_eq!(
+            link.colour, bench.app.palette.link,
+            "the link is drawn in the link colour"
+        );
+    }
+}
+
+/// Clicking the link asks for the next page.
+#[test]
+fn clicking_load_more_asks_for_the_next_page() {
+    let mut bench = Bench::new("", "do", None, true);
+    let frame = bench.settled();
+    let link = frame.find(LOAD_MORE).expect("the link is drawn").rect;
+    let actions = bench.click(link.center());
+    assert!(
+        actions.contains(&crate::model::Action::SearchMore),
+        "the click queues SearchMore: {actions:?}"
+    );
+}
+
+/// With no message hit yet but more pages, the Messages section still
+/// shows, holding only the link, instead of "No results".
+#[test]
+fn load_more_shows_where_the_messages_would_be() {
+    let mut bench = Bench::new("", "do", None, true);
+    bench.app.search_hits.clear();
+    let frame = bench.settled();
+    assert_last_in_messages(&frame, LOAD_MORE);
+
+    let mut bench = Bench::new("", "zqxv", None, true);
+    bench.app.search_hits.clear();
+    let frame = bench.settled();
+    assert!(
+        frame.find("No results").is_none(),
+        "more pages wait, so the search is not over"
+    );
+    assert_last_in_messages(&frame, LOAD_MORE);
+}
+
+/// A failed page stays an exception: its error is shown in the warning
+/// colour, and the same spot at the end of the messages offers a retry
+/// that asks for the page again.
+#[test]
+fn a_failed_page_keeps_its_error_and_retries_from_the_end_of_the_messages() {
+    let mut bench = Bench::new("", "do", Some(ERROR), true);
+    let warning = bench.app.palette.warning;
+    let frame = bench.settled();
+    let error = frame.find(ERROR).expect("the error is shown");
+    assert_eq!(error.colour, warning, "the error keeps the warning colour");
+    assert!(frame.find(LOAD_MORE).is_none(), "the link offers a retry");
+    let retry = assert_last_in_messages(&frame, RETRY);
+    let actions = bench.click(retry.center());
+    assert!(
+        actions.contains(&crate::model::Action::SearchMore),
+        "the retry queues SearchMore: {actions:?}"
+    );
+}
+
+/// Without more pages nothing is added under the hits.
+#[test]
+fn the_last_page_adds_no_link() {
+    let mut bench = Bench::new("", "do", None, false);
+    let frame = bench.settled();
+    assert!(frame.find(LOAD_MORE).is_none());
+    assert!(frame.find(RETRY).is_none());
+}

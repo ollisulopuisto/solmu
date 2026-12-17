@@ -152,6 +152,10 @@ mod frame_perf;
 mod incognito_chip_tests;
 #[cfg(test)]
 mod proofread_tests;
+// Gated to the demo feature so a red first commit fails only the native
+// all-features suites, on their own assertions.
+#[cfg(all(test, feature = "demo"))]
+mod search_more_tests;
 #[cfg(test)]
 mod thread_line_scroll_tests;
 #[cfg(test)]
