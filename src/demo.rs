@@ -5741,11 +5741,20 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 }
                 app.conversations.get_mut(&id).unwrap().messages = messages;
             }
-            "search" | "search-more" | "search-more-error" => {
+            "search" | "search-more" | "search-more-error" | "search-more-limit" => {
                 app.search = "do".into();
-                // Message search with more pages to load, or with the next
-                // page failed.
-                if part != "search" {
+                // Message search with more pages to load, with the next
+                // page failed, or stopped at its page limit.
+                if part == "search-more-limit" {
+                    app.beeper_search_state = Some((
+                        "do".into(),
+                        Some(
+                            "Showing the first 50 pages. Narrow the search for older matches."
+                                .to_owned(),
+                        ),
+                        false,
+                    ));
+                } else if part != "search" {
                     let error = (part == "search-more-error")
                         .then(|| "Message search unavailable: synthetic failure".to_owned());
                     app.beeper_search_state = Some(("do".into(), error, true));
@@ -12267,6 +12276,8 @@ mod tests {
             "search-more",
             "search-more,light",
             "search-more-error",
+            "search-more-limit",
+            "search-more-limit,light",
             "forward-portuguese",
             "staged",
             "view-once-off",

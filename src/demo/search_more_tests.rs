@@ -2,6 +2,8 @@
 //! "Load more messages" link at the end of the Messages section, where the
 //! list continues, and no warning-coloured note about it. A failed page is
 //! an exception: its error stays visible and the same spot offers a retry.
+//! The page limit is a limit, not a failure: a quiet line where the list
+//! stops. Every heading and note here goes through gettext.
 
 use super::tests::app;
 use super::*;
@@ -11,7 +13,12 @@ const WIDTH: f32 = 1180.0;
 const HEIGHT: f32 = 900.0;
 const LOAD_MORE: &str = "Load more messages";
 const RETRY: &str = "Retry loading messages";
-const ERROR: &str = "Message search unavailable: synthetic failure";
+/// The failed page's note, worded by the app.
+const FAILED: &str = "Message search is not available right now.";
+/// The page limit's note, worded by the app.
+const LIMIT: &str = "Older messages were not searched. Narrow the search to find them.";
+/// The words the worker used to send, which never reach the screen.
+const WORKER_WORDS: [&str; 2] = ["Message search unavailable", "Showing the first 50 pages"];
 
 /// One painted text: its string, rect and colour as drawn.
 struct Text {
@@ -40,17 +47,28 @@ struct Bench {
 
 impl Bench {
     /// The demo's search page (`search` and `extra` flags), with the
-    /// message search for `query` in the given state.
-    fn new(extra: &str, query: &str, error: Option<&str>, truncated: bool) -> Self {
-        let mut app = app();
+    /// message search for `query` either done or with more pages.
+    fn new(extra: &str, query: &str, truncated: bool) -> Self {
         let page = if extra.is_empty() {
             "search".to_owned()
         } else {
             format!("search,{extra}")
         };
-        apply_flags(&mut app, Some(&page));
-        app.search = query.into();
-        app.beeper_search_state = Some((query.into(), error.map(str::to_owned), truncated));
+        Self::with(&page, |app| {
+            app.search = query.into();
+            app.beeper_search_state = Some((query.into(), None, truncated));
+        })
+    }
+
+    /// A demo page as it is, such as `search-more-error`.
+    fn page(flags: &str) -> Self {
+        Self::with(flags, |_| {})
+    }
+
+    fn with(flags: &str, setup: impl FnOnce(&mut App)) -> Self {
+        let mut app = app();
+        apply_flags(&mut app, Some(flags));
+        setup(&mut app);
         let ctx = egui::Context::default();
         app.attach(&ctx);
         let mut bench = Self {
@@ -221,7 +239,7 @@ fn assert_last_in_messages(frame: &Frame, label: &str) -> egui::Rect {
 #[test]
 fn load_more_follows_the_last_message_hit() {
     for theme in ["", "light"] {
-        let mut bench = Bench::new(theme, "do", None, true);
+        let mut bench = Bench::new(theme, "do", true);
         assert!(
             !bench.app.scoped_search_hits().is_empty(),
             "the demo search has message hits"
@@ -242,7 +260,7 @@ fn load_more_follows_the_last_message_hit() {
 #[test]
 fn more_pages_draw_no_warning_coloured_text() {
     for theme in ["", "light"] {
-        let mut bench = Bench::new(theme, "do", None, true);
+        let mut bench = Bench::new(theme, "do", true);
         let warning = bench.app.palette.warning;
         let frame = bench.settled();
         let warned: Vec<&str> = frame
@@ -266,7 +284,7 @@ fn more_pages_draw_no_warning_coloured_text() {
 /// Clicking the link asks for the next page.
 #[test]
 fn clicking_load_more_asks_for_the_next_page() {
-    let mut bench = Bench::new("", "do", None, true);
+    let mut bench = Bench::new("", "do", true);
     let frame = bench.settled();
     let link = frame.find(LOAD_MORE).expect("the link is drawn").rect;
     let actions = bench.click(link.center());
@@ -280,12 +298,12 @@ fn clicking_load_more_asks_for_the_next_page() {
 /// shows, holding only the link, instead of "No results".
 #[test]
 fn load_more_shows_where_the_messages_would_be() {
-    let mut bench = Bench::new("", "do", None, true);
+    let mut bench = Bench::new("", "do", true);
     bench.app.search_hits.clear();
     let frame = bench.settled();
     assert_last_in_messages(&frame, LOAD_MORE);
 
-    let mut bench = Bench::new("", "zqxv", None, true);
+    let mut bench = Bench::new("", "zqxv", true);
     bench.app.search_hits.clear();
     let frame = bench.settled();
     assert!(
@@ -295,29 +313,185 @@ fn load_more_shows_where_the_messages_would_be() {
     assert_last_in_messages(&frame, LOAD_MORE);
 }
 
-/// A failed page stays an exception: its error is shown in the warning
-/// colour, and the same spot at the end of the messages offers a retry
-/// that asks for the page again.
+/// A failed page stays an exception: the app's note says so in the
+/// warning colour, and the same spot at the end of the messages offers a
+/// retry that asks for the page again.
 #[test]
 fn a_failed_page_keeps_its_error_and_retries_from_the_end_of_the_messages() {
-    let mut bench = Bench::new("", "do", Some(ERROR), true);
-    let warning = bench.app.palette.warning;
+    for theme in ["", ",light"] {
+        let mut bench = Bench::page(&format!("search-more-error{theme}"));
+        let warning = bench.app.palette.warning;
+        let frame = bench.settled();
+        let error = frame
+            .find(FAILED)
+            .unwrap_or_else(|| panic!("{theme:?}: the failure is shown: {}", shown(&frame)));
+        assert_eq!(error.colour, warning, "the error keeps the warning colour");
+        assert_no_worker_words(&frame);
+        assert!(frame.find(LOAD_MORE).is_none(), "the link offers a retry");
+        let retry = assert_last_in_messages(&frame, RETRY);
+        let actions = bench.click(retry.center());
+        assert!(
+            actions.contains(&crate::model::Action::SearchMore),
+            "the retry queues SearchMore: {actions:?}"
+        );
+    }
+}
+
+/// The page limit is where the list stops, not a failure: one quiet line
+/// in the secondary text colour after the last message hit, and nothing
+/// in the warning colour, in either theme.
+#[test]
+fn the_page_limit_ends_the_messages_quietly() {
+    for theme in ["", ",light"] {
+        let mut bench = Bench::page(&format!("search-more-limit{theme}"));
+        let palette = bench.app.palette;
+        let frame = bench.settled();
+        let warned: Vec<&str> = frame
+            .texts
+            .iter()
+            .filter(|text| text.colour == palette.warning)
+            .map(|text| text.text.as_str())
+            .collect();
+        assert!(
+            warned.is_empty(),
+            "{theme:?}: the limit draws no warning-coloured text: {warned:?}"
+        );
+        assert_no_worker_words(&frame);
+        let limit = frame
+            .find(LIMIT)
+            .unwrap_or_else(|| panic!("{theme:?}: the limit is shown: {}", shown(&frame)));
+        assert_eq!(
+            limit.colour, palette.secondary,
+            "{theme:?}: the limit is in the secondary text colour"
+        );
+        assert_last_in_messages(&frame, LIMIT);
+        assert!(frame.find(LOAD_MORE).is_none(), "nothing more to load");
+        assert!(frame.find(RETRY).is_none(), "nothing failed");
+    }
+}
+
+/// With every message hit filtered out at the limit, the Messages section
+/// still holds the limit line instead of a failure.
+#[test]
+fn the_page_limit_without_hits_is_not_a_failure() {
+    let mut bench = Bench::page("search-more-limit");
+    bench.app.search_hits.clear();
     let frame = bench.settled();
-    let error = frame.find(ERROR).expect("the error is shown");
-    assert_eq!(error.colour, warning, "the error keeps the warning colour");
-    assert!(frame.find(LOAD_MORE).is_none(), "the link offers a retry");
-    let retry = assert_last_in_messages(&frame, RETRY);
-    let actions = bench.click(retry.center());
     assert!(
-        actions.contains(&crate::model::Action::SearchMore),
-        "the retry queues SearchMore: {actions:?}"
+        frame.find("Message search failed").is_none(),
+        "the limit is not a failure: {}",
+        shown(&frame)
     );
+    assert_last_in_messages(&frame, LIMIT);
+}
+
+/// The results' headings go through gettext: in Portuguese the Chats
+/// heading reuses the catalogued "Chats" ("Conversas"), so no English
+/// "Chats" is drawn.
+#[test]
+fn the_result_headings_are_translated() {
+    let mut bench = Bench::with("search-more", |app| {
+        app.locale = crate::i18n::Locale::PortugueseBrazil;
+    });
+    let frame = bench.settled();
+    assert!(
+        frame.find("Conversas").is_some(),
+        "the Chats heading is translated: {}",
+        shown(&frame)
+    );
+    assert!(
+        frame.find("Chats").is_none(),
+        "no English Chats heading: {}",
+        shown(&frame)
+    );
+}
+
+/// The msgids extraction finds in `source`: the first string literal after
+/// the locale argument of each `gettext(` call, as `xgettext` reads them.
+fn extracted(source: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (at, _) in source.match_indices("gettext(") {
+        let rest = &source[at + "gettext(".len()..];
+        let Some(comma) = rest.find(',') else {
+            continue;
+        };
+        let rest = rest[comma + 1..].trim_start();
+        let Some(rest) = rest.strip_prefix('"') else {
+            continue;
+        };
+        let mut literal = String::new();
+        let mut chars = rest.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => break,
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        literal.push(next);
+                    }
+                }
+                c => literal.push(c),
+            }
+        }
+        found.push(literal);
+    }
+    found
+}
+
+/// Every heading and note of the search results, and the in-chat search's
+/// notes, is a literal inside a gettext call, so the catalogs can carry it.
+/// "Chats" is reused from the existing catalogue entry.
+#[test]
+fn the_search_words_are_gettext_literals() {
+    let chats = extracted(include_str!("../ui/chats.rs"));
+    let app = extracted(include_str!("../app.rs"));
+    let pane = extracted(include_str!("../ui/pane.rs"));
+    let all: Vec<&str> = chats
+        .iter()
+        .chain(&app)
+        .chain(&pane)
+        .map(String::as_str)
+        .collect();
+    for text in [
+        "Chats",
+        "Messages",
+        "Contacts",
+        "No results",
+        "Message search failed",
+        "Try another name, number, or message text.",
+        FAILED,
+        LIMIT,
+        "Older messages were not searched. Narrow the search or pick a day to find them.",
+    ] {
+        assert!(all.contains(&text), "{text:?} goes through gettext");
+    }
+    // The extractor itself reads a call split over lines.
+    assert_eq!(
+        extracted("gettext(\n    app.locale,\n    \"Split \\\"call\\\"\",\n)"),
+        ["Split \"call\""]
+    );
+}
+
+fn shown(frame: &Frame) -> String {
+    let texts: Vec<&str> = frame.texts.iter().map(|text| text.text.as_str()).collect();
+    format!("{texts:?}")
+}
+
+fn assert_no_worker_words(frame: &Frame) {
+    for text in &frame.texts {
+        for words in WORKER_WORDS {
+            assert!(
+                !text.text.contains(words),
+                "the worker's own words reach the screen: {:?}",
+                text.text
+            );
+        }
+    }
 }
 
 /// Without more pages nothing is added under the hits.
 #[test]
 fn the_last_page_adds_no_link() {
-    let mut bench = Bench::new("", "do", None, false);
+    let mut bench = Bench::new("", "do", false);
     let frame = bench.settled();
     assert!(frame.find(LOAD_MORE).is_none());
     assert!(frame.find(RETRY).is_none());
