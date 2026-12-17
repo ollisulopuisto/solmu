@@ -1,4 +1,4 @@
-## 2026-12-17: Finish the deletion sweep (supersedes #758)
+## 2026-12-17: Finish the deletion sweep (PR #762, supersedes #758)
 
 Branch `claude/deletion-sweep-rest` from main b6b74b5, with #758's head
 50a30af merged in (merge commit; #758's own branch untouched). #758's
