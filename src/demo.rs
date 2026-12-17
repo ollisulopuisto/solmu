@@ -156,6 +156,8 @@ mod proofread_tests;
 // all-features suites, on their own assertions.
 #[cfg(all(test, feature = "demo"))]
 mod search_more_tests;
+#[cfg(all(test, feature = "demo"))]
+mod select_bounce_tests;
 #[cfg(test)]
 mod thread_line_scroll_tests;
 #[cfg(test)]
