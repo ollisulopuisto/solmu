@@ -10796,32 +10796,6 @@ impl App {
         self.follow_outgoing();
     }
 
-    #[allow(dead_code)]
-    fn send_files(&mut self, paths: Vec<PathBuf>) {
-        let Some(chat) = self.open_chat.clone() else {
-            self.toast_error("Open a chat first");
-            return;
-        };
-        if paths.is_empty() {
-            return;
-        }
-        self.toast(format!(
-            "Sending {} file{}…",
-            paths.len(),
-            if paths.len() == 1 { "" } else { "s" }
-        ));
-        self.backend.send(Command::SendFiles {
-            chat,
-            paths,
-            documents: false,
-            view_once: false,
-            caption: None,
-            mentions: Vec::new(),
-            quoting: None,
-        });
-        self.follow_outgoing();
-    }
-
     /// Proofreads the composer with `check` instead of Punakynä: the demo's
     /// synthetic checker, and the tests'.
     #[cfg(any(test, feature = "demo"))]

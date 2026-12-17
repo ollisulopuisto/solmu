@@ -1,3 +1,24 @@
+## 2026-12-17: Finish the deletion sweep (supersedes #758)
+
+Branch `claude/deletion-sweep-rest` from main b6b74b5, with #758's head
+50a30af merged in (merge commit; #758's own branch untouched). #758's
+description lists 63 deletions and 5 modified files; its head had 35
+deletions (19 harness copies, `REPAIR-1105.md`, `.ui-batch-notes.md`,
+`assets/networks/`).
+- Added here: `repair-1105-backup/` and `zapfast-repair-1105/` (27 files),
+  and `harness/src/text_replace.rs`, the 20th stale harness copy:
+  `check_adapter.py` lists `text_replace.rs` in `LIVE_MODULES` and
+  overwrites it from `src/` at staging.
+- Dead functions removed: `App::send_files` (src/app.rs), `recording_path`
+  (src/audio.rs, with its now-unused `PathBuf` import), `action_row`
+  (src/ui/chats.rs), `has_messages`, `status_label`, `chat_of`
+  (src/ui/conversation.rs). `git grep -w` over the whole repo found each
+  name only at its definition (the `send_files` local in conversation.rs is
+  a different binding); `chat_of_argument` and `send_files_through_stub`
+  are different functions and stay.
+- No live code path changes. Excluded as in #758: `harness/assets/i18n/`,
+  demo, tests, POT/PO.
+
 ## 2026-12-17: Selecting messages leaves the transcript still (PR #761)
 
 Selkeä, branch `claude/select-mode-stable-layout`, based on main 10fc68b.
