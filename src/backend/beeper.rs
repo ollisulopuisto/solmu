@@ -4394,12 +4394,14 @@ pub fn run_timed(
         Ok(api) => api,
         Err(e) => {
             emit(Event::Link(LinkStatus::Failed(e)));
-            // Stay alive only to honour Shutdown.
+            // Stay alive only to honour Shutdown and to answer update
+            // commands, which come from GitHub and work without Beeper.
             while let Some(cmd) = commands.blocking_recv() {
                 crate::perf::started(queued.as_deref(), &cmd);
                 if matches!(cmd, Command::Shutdown) {
                     return;
                 }
+                super::update_commands::spawn(cmd, &events, &waker);
             }
             return;
         }
@@ -4852,6 +4854,10 @@ pub fn run_timed(
                             &draft_path, &api.base_url, &emit, &mut draft_warning_shown);
                     },
                     Ok(Command::Shutdown) => return,
+                    // Updates come from GitHub, not Beeper.
+                    Ok(command @ (Command::CheckForUpdates | Command::InspectUpdate | Command::DownloadUpdate { .. } | Command::InstallUpdate { .. })) => {
+                        super::update_commands::spawn(command, &events, &waker);
+                    },
                     Ok(Command::SendQuickReply { text, .. }) => emit(Event::Error(format!("Quick reply not sent: Beeper is not connected. Nothing was queued for retry.\n{text}"))),
                     Ok(Command::SendText { chat, text, .. }) => emit(Event::BeeperSendUncertain {
                         chat, text, message: "Beeper is not connected yet. Text restored; nothing was sent or queued for automatic retry.".into(),
@@ -5981,6 +5987,12 @@ pub fn run_timed(
                 Command::Resumed => {
                     log::info!("woke from sleep: refreshing chats and messages now");
                     refresh_after_wake = true;
+                }
+                command @ (Command::CheckForUpdates
+                | Command::InspectUpdate
+                | Command::DownloadUpdate { .. }
+                | Command::InstallUpdate { .. }) => {
+                    super::update_commands::spawn(command, &events, &waker);
                 }
                 _ => {}
             }

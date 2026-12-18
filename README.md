@@ -14,6 +14,8 @@ Choose an available Solmu DMG from this repository's [Releases](https://github.c
 
 The current macOS release workflow signs with a Developer ID, notarizes the DMG, validates the stapled ticket, and checks the app inside it. This does not apply retroactively to older unsigned trial downloads or to an ad-hoc local build. Do not disable system-wide protections for an unverified file.
 
+With **Check for updates** on in Settings, Solmu asks this repository's GitHub releases once a day whether a newer version exists. An update installs only if it is signed with Solmu's release key, and the Mac app updates itself on Apple silicon only.
+
 The repository also contains Linux and Windows build paths. The packaged Mac connection flow is the focus here; do not assume the inherited cross-platform packaging or old trial instructions provide the same setup.
 
 ## First connection

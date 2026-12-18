@@ -15,6 +15,7 @@ this is the whole scheme. Older releases (`v0.24.21` and before) keep their numb
 
 ## Unreleased
 
+- Check for updates works again and looks at Solmu's own releases on GitHub.
 - Save a voice message, audio file or video straight from its player: a download button next to the controls asks where to put the file, no right-click needed. A downloaded video that has not played yet has the button in the corner of its picture, and a narrow (upright) video keeps a seek bar: its time shows only the time played and, at normal speed, the speed chip steps back.
 - A picture or file waiting to send shows the names its caption mentions, not phone numbers.
 - When your account sends neither read receipts nor typing, an "Incognito" chip follows the status ("online", "last seen …") in the open chat's header; its tooltip says what that means, and clicking it (or Tab to it and Enter) turns both back on.

@@ -389,7 +389,7 @@ jobs:
       # Forks without the upstream updater's private key skip manifest
       # signing instead of failing the release; the in-app updater only
       # trusts releases signed by a key whose public half ships in the app.
-      HAS_UPDATE_SIGNING_KEY: ${{ secrets.ZAPFAST_UPDATE_SIGNING_KEY != '' }}
+      HAS_UPDATE_SIGNING_KEY: ${{ secrets.SOLMU_UPDATE_SIGNING_KEY != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -409,7 +409,7 @@ jobs:
           public-key: assets/update-public-key.hex
           key-env: SOLMU_UPDATE_SIGNING_KEY
         env:
-          ZAPFAST_UPDATE_SIGNING_KEY: ${{ secrets.ZAPFAST_UPDATE_SIGNING_KEY }}
+          SOLMU_UPDATE_SIGNING_KEY: ${{ secrets.SOLMU_UPDATE_SIGNING_KEY }}
       # Publish the reviewed notes committed before the tag, never a
       # generated summary. A stable tag without them stops here; a
       # prerelease without them gets a short placeholder.
