@@ -1,3 +1,30 @@
+## 2026-12-18: Check Solmu's own releases for updates (part A)
+
+Branch `claude/updater-solmu-releases` from main e54332a.
+- The four update commands (CheckForUpdates, InspectUpdate, DownloadUpdate,
+  InstallUpdate) had no handler since the WhatsApp worker was deleted in
+  07e7d8b: the Beeper loop dropped them in its catch-all. Ported from
+  `07e7d8b^:src/backend/worker.rs` into `spawn_update_command`
+  (src/backend/beeper.rs). The Beeper worker has no tokio runtime, so each
+  command runs on its own `std::thread` instead of `spawn_blocking`. Also
+  answered while Beeper is unreachable (both waiting loops), since updates
+  come from GitHub. Tests in `beeper::update_command_tests` use a stub
+  `Transport` (no network).
+- src/updates.rs: `ollisulopuisto/solmu`, slug `solmu`, legacy names
+  `zapfast`/`fastsapp`, bundle id `fi.sulopuisto.fast-beeper`, executables
+  `solmu`/`solmu-client`, `MacTarget::Arm64Only`, the owner's new publisher
+  key, no additional keys. `assets/update-public-key-next.hex` (ZapFast's
+  next key) deleted.
+- BeeperLauncher.swift answers `--version` first by running
+  `solmu-client --version` with inherited stdout (fastframe-update checks a
+  downloaded bundle's CFBundleExecutable this way). Not compiled here (no
+  Swift on Linux). verify.sh only inspects signatures and architectures and
+  runs no binary, so no `--version` check was added there.
+- release.yml signing uses `secrets.SOLMU_UPDATE_SIGNING_KEY` throughout.
+- Left for the release-channel PR: release.yml publishing
+  `solmu-v<version>-macos-arm64.dmg` with a signed `checksums.txt`, and an
+  end-to-end update on a Mac.
+
 ## 2026-12-17: Finish the deletion sweep (PR #762, supersedes #758)
 
 Branch `claude/deletion-sweep-rest` from main b6b74b5, with #758's head

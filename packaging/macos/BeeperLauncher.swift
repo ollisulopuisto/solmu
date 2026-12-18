@@ -2,6 +2,23 @@
 import AppKit
 import Foundation
 
+// `solmu --version` answers with the client's `solmu <version>` before
+// anything else runs. The updater checks a downloaded bundle this way, so it
+// must not read the connection, open a tunnel or show a window.
+if CommandLine.arguments.dropFirst().contains("--version") {
+    let version = Process()
+    version.executableURL = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
+        .deletingLastPathComponent().appendingPathComponent("solmu-client")
+    version.arguments = ["--version"]
+    do {
+        try version.run()
+        version.waitUntilExit()
+        exit(version.terminationStatus)
+    } catch {
+        exit(1)
+    }
+}
+
 struct Connection: Codable {
     let host: String
     let user: String
