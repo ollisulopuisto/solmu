@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+## 26.12.1
+
 - After an update with nothing new in its notes, What's New stays closed instead of showing older notes.
 - Check for updates works again and looks at Solmu's own releases on GitHub.
 - Save a voice message, audio file or video straight from its player: a download button next to the controls asks where to put the file, no right-click needed. A downloaded video that has not played yet has the button in the corner of its picture, and a narrow (upright) video keeps a seek bar: its time shows only the time played and, at normal speed, the speed chip steps back.

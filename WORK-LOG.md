@@ -1,3 +1,12 @@
+## 2026-12-18: Version 26.12.1 (first build on the new channels)
+
+Branch `claude/bump-26.12.1` from main 3ed6744. Ran
+`.github/scripts/bump-version.py` (next version from origin's tags: 26.12.1):
+Cargo.toml and the Cargo.lock `solmu` entry go from 26.11.18 to 26.12.1, and
+CHANGELOG `## Unreleased` moves under `## 26.12.1`. No code change. After
+merge the owner dispatches release.yml on main for the first `v26.12.1`
+prerelease; promotion (`since=26.11.18`) waits for the owner.
+
 ## 2026-12-18: Builds and promoted releases (update channels, part B)
 
 Branch `claude/build-release-channels` from main 02a3167 (part A, #763).
