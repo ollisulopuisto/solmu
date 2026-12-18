@@ -118,6 +118,12 @@ class BumpTests(unittest.TestCase):
             root = Path(directory)
             for name in ['Cargo.toml', 'Cargo.lock', 'CHANGELOG.md']:
                 shutil.copy(ROOT / name, root / name)
+            # Right after a bump the real Unreleased is empty, which bump()
+            # refuses; give it one note so this checks only the Cargo diff.
+            changelog_path = root / 'CHANGELOG.md'
+            text = changelog_path.read_text()
+            self.assertIn('## Unreleased\n\n', text)
+            changelog_path.write_text(text.replace('## Unreleased\n\n', '## Unreleased\n\n- A note.\n\n', 1))
             run(['git', 'init', '-q'], root)
             run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.'], root)
             run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base'], root)
