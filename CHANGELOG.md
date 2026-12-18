@@ -1,20 +1,24 @@
 # Changelog
 
 
-Newest first. One `## <version>` section per release, bullets under it;
-the app shows the sections newer than the version the user last
-acknowledged, and the latest sections when opened from Help. The
-`## Unreleased` section collects notes for the next release and is never
-shown automatically; move its bullets under the release version when the
-version in Cargo.toml is bumped.
+Newest first. One `## <version>` section per build, bullets under it; the
+app shows the sections newer than the version the user last acknowledged,
+and the latest sections when opened from Help. The `## Unreleased` section
+collects notes for the next build and is never shown automatically. Before
+each build, `python3 .github/scripts/bump-version.py` sets the next version
+and moves the Unreleased bullets under it, in a pull request of its own.
 
 Versions are CalVer, `YY.M.N`: the two-digit year, the month without a leading
-zero, and the number of the release in that month, starting at 1 (`26.11.1`).
-Cargo, the Mac bundle and the Windows installer need three numeric parts, so
-this is the whole scheme. Older releases (`v0.24.21` and before) keep their numbers.
+zero, and N, which counts the builds made in that month, starting at 1
+(`26.12.1`). Every build gets the next N. Only some builds are released to
+installed apps; an app that updates skips the builds in between and shows
+every section newer than its old version. Cargo, the Mac bundle and the
+Windows installer need three numeric parts, so this is the whole scheme.
+Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- After an update with nothing new in its notes, What's New stays closed instead of showing older notes.
 - Check for updates works again and looks at Solmu's own releases on GitHub.
 - Save a voice message, audio file or video straight from its player: a download button next to the controls asks where to put the file, no right-click needed. A downloaded video that has not played yet has the button in the corner of its picture, and a narrow (upright) video keeps a seek bar: its time shows only the time played and, at normal speed, the speed chip steps back.
 - A picture or file waiting to send shows the names its caption mentions, not phone numbers.

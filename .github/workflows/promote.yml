@@ -1,0 +1,157 @@
+name: Promote
+
+# Releases one build to installed apps: Actions -> Promote -> Run workflow,
+# with "Use workflow from" set to the build's tag (v<version>). The job
+# checks the build, signs its checksums with the update key and turns the
+# prerelease into the latest release, which the in-app updater reads
+# (packaging/UPDATE_SIGNING.md). It needs the release-signing environment's
+# approval, which only v* tags can request.
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: 'Notes start after this version (empty: the previous promoted release)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: promote ${{ github.ref_name }}
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    runs-on: ubuntu-latest
+    environment: release-signing
+    permissions:
+      contents: write
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The tag is a build this repository published from main: the Cargo
+      # version matches, the commit is on main, and its release is a
+      # prerelease (not a draft) carrying the Apple Silicon DMG.
+      - name: Check the build
+        id: build
+        run: |
+          version="${TAG#v}"
+          if ! [[ "$version" =~ ^[0-9]{2}\.[0-9]{1,2}\.[0-9]+$ ]]; then
+            echo "::error::$TAG is not a v<YY.M.N> build tag." >&2
+            exit 1
+          fi
+          cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "$cargo_version" != "$version" ]; then
+            echo "::error::$TAG holds Cargo version $cargo_version." >&2
+            exit 1
+          fi
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::$TAG is not on main." >&2
+            exit 1
+          fi
+          dmg="solmu-v$version-macos-arm64.dmg"
+          gh api "repos/$REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"
+          jq -e '.draft == false and .prerelease == true' "$RUNNER_TEMP/release.json" >/dev/null || {
+            echo "::error::$TAG is not a published prerelease (already promoted, or a draft)." >&2
+            exit 1
+          }
+          asset=$(jq -r --arg name "$dmg" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/release.json")
+          if [ -z "$asset" ]; then
+            echo "::error::$TAG has no $dmg." >&2
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "dmg=$dmg"
+            echo "asset=$asset"
+            echo "release=$(jq -r .id "$RUNNER_TEMP/release.json")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download the DMG
+        env:
+          DMG: ${{ steps.build.outputs.dmg }}
+        run: |
+          mkdir dist
+          gh release download "$TAG" --repo "$REPOSITORY" --pattern "$DMG" --dir dist
+          test -s "dist/$DMG"
+          test "$(ls dist)" = "$DMG"
+
+      # Built by release.yml on main, from exactly the tagged commit.
+      - name: Verify the build attestation
+        env:
+          DMG: ${{ steps.build.outputs.dmg }}
+        run: |
+          gh attestation verify "dist/$DMG" \
+            --repo "$REPOSITORY" \
+            --signer-workflow "$REPOSITORY/.github/workflows/release.yml" \
+            --source-ref refs/heads/main \
+            --source-digest "$GITHUB_SHA" \
+            --deny-self-hosted-runners
+
+      # Builds are promoted in order: an older build never replaces a newer
+      # latest release.
+      - name: Release notes since the previous promoted release
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+          SINCE: ${{ inputs.since }}
+        run: |
+          gh api --paginate "repos/$REPOSITORY/releases" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > "$RUNNER_TEMP/released.txt"
+          newer=$(python3 .github/scripts/release-notes.py newer "$VERSION" < "$RUNNER_TEMP/released.txt")
+          if [ -n "$newer" ]; then
+            echo "::error::v$newer is already released; $TAG is older." >&2
+            exit 1
+          fi
+          if [ -z "$SINCE" ]; then
+            SINCE=$(python3 .github/scripts/release-notes.py previous "$VERSION" < "$RUNNER_TEMP/released.txt")
+          fi
+          echo "Notes after: ${SINCE:-none}"
+          python3 .github/scripts/release-notes.py notes "$VERSION" --after "$SINCE" > "$RUNNER_TEMP/release-notes.md"
+
+      - uses: ruby/setup-ruby@a0102e0972be65f351c307e2d64b9314a57c8073 # v1
+        with:
+          ruby-version: '4.0'
+      # Writes checksums.txt for the DMG alone and checksums.txt.sig, after
+      # checking that the key matches the public key the app embeds.
+      - name: Sign the checksums
+        uses: crmne/native-packages/.github/actions/sign-release@25a4214d2f203357c84b069f39de7c17c0be6253 # v0.11.0
+        with:
+          directory: dist
+          public-key: assets/update-public-key.hex
+          key-env: SOLMU_UPDATE_SIGNING_KEY
+        env:
+          SOLMU_UPDATE_SIGNING_KEY: ${{ secrets.SOLMU_UPDATE_SIGNING_KEY }}
+
+      # Checksums first: the release becomes latest, and visible to the
+      # updater, only once its signed manifest is in place. A rerun after a
+      # failed promotion replaces the manifest it left behind.
+      - name: Upload the signed checksums
+        run: |
+          gh release upload "$TAG" dist/checksums.txt dist/checksums.txt.sig \
+            --repo "$REPOSITORY" --clobber
+
+      - name: Make it the latest release
+        env:
+          RELEASE: ${{ steps.build.outputs.release }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          jq -n --rawfile body "$RUNNER_TEMP/release-notes.md" --arg name "Solmu $VERSION" \
+            '{name: $name, body: $body, draft: false, prerelease: false, make_latest: "true"}' |
+            gh api -X PATCH "repos/$REPOSITORY/releases/$RELEASE" --input - >/dev/null
+          latest=$(gh api "repos/$REPOSITORY/releases/latest" --jq .tag_name)
+          if [ "$latest" != "$TAG" ]; then
+            echo "::error::releases/latest is $latest, not $TAG." >&2
+            exit 1
+          fi

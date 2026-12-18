@@ -1,11 +1,17 @@
 name: Release
 
+# Builds: Actions -> Release -> Run workflow on main, after the pull request
+# that bumps the version (.github/scripts/bump-version.py) has merged. Each
+# build publishes a public prerelease `v<version>` with the notarized DMG
+# and its attestation, and no checksums: the in-app updater ignores
+# prereleases. Promote.yml later signs one build and makes it the latest
+# release, which installed apps update to (packaging/UPDATE_SIGNING.md).
+#
+# No `push: tags` trigger: every v* tag belongs to one build, created by
+# this workflow's own release (a GITHUB_TOKEN tag starts no workflow), and a
+# hand-pushed v* tag must not rebuild over it or publish a release that
+# skips promotion.
 on:
-  push:
-    tags: ["v*"]
-  # Manual macOS-only builds: Actions -> Release -> Run workflow. Only the
-  # macOS job runs; the DMG lands on the rolling "macOS manual builds" draft
-  # release directly, without an intermediate workflow artifact. Tag pushes still run the full release.
   workflow_dispatch:
     inputs:
       macos_arch:
@@ -17,6 +23,11 @@ on:
 permissions:
   contents: read
 
+# One build at a time: two runs of one version would race for its tag.
+concurrency:
+  group: release-build
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
   # Baked into the binary by settings.rs; releases built without the
@@ -24,198 +35,40 @@ env:
   SOLMU_GIPHY_KEY: ${{ secrets.ZAPFAST_GIPHY_KEY || secrets.FASTSAPP_GIPHY_KEY }}
 
 jobs:
-  release-source:
-    name: tag is on main
+  version:
+    name: version is new
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-      - name: Require the release commit on main
+          persist-credentials: false
+      - name: Read the version and refuse a built one
+        id: version
+        env:
+          REF: ${{ github.ref }}
+          REPOSITORY: ${{ github.repository }}
         run: |
-          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
-            echo "Release tags must point to a commit already on origin/main." >&2
+          if [ "$REF" != refs/heads/main ]; then
+            echo "::error::Builds run from main only, not $REF." >&2
             exit 1
           fi
-
-  build:
-    name: build (${{ matrix.target }})
-    needs: release-source
-    # Linux and Windows builds belong to tag releases; manual runs are macOS only.
-    if: github.event_name == 'push'
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    runs-on: ${{ matrix.os }}
-    # The Windows jobs sign in to Azure Artifact Signing as the app
-    # registration that trusts only this environment, which deploys only
-    # from v* tags (PACKAGING.md, "Windows signing").
-    environment: ${{ startsWith(matrix.os, 'windows') && 'windows-signing' || '' }}
-    # The Artifact Signing account native-packages signs with; empty
-    # outside the windows-signing environment, which leaves builds unsigned.
-    env:
-      AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-      AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-      AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
-    # Linux builds run in Debian 12: the binary needs the glibc it was built
-    # against or newer (2.36), and bookworm's libpipewire (0.3.65) meets the
-    # PipeWire output's 0.3.53, which Ubuntu 22.04's does not. The packages
-    # install on Debian 12, Ubuntu 22.10, Fedora 37 and newer. Windows rows
-    # leave it empty and run on the host.
-    container: ${{ matrix.container }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            container: debian:12
-          # A native arm64 runner, so the GUI's system libraries need no
-          # cross-compilation sysroot.
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            container: debian:12
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-          # Cross-compiled from x64: the MSVC arm64 linker ships with the
-          # runner's Visual Studio.
-          - os: windows-latest
-            target: aarch64-pc-windows-msvc
-    steps:
-      # Before checkout and rustup: the bare image has no curl, git or
-      # certificates. Steps run as root, without sudo.
-      - name: GUI build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates curl git build-essential pkg-config \
-            libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev \
-            libpipewire-0.3-dev clang libclang-dev cmake perl
-      - uses: actions/checkout@v7
-      - name: Check release version
-        shell: bash
-        run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          # A trial tag `v<version>-rc.N` is allowed so the release job can be
-          # exercised before the real tag; any other suffix is refused.
-          case "$GITHUB_REF_NAME" in
-            "v$version" | "v$version"-rc.[0-9]*) ;;
-            *) exit 1 ;;
-          esac
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      # The repository pins its toolchain; add the cross-target's standard
-      # library to the toolchain the pin actually resolves to.
-      - run: rustup target add ${{ matrix.target }}
-      # No compiler cache: published binaries never build from outputs
-      # restored from an Actions cache.
-      - run: cargo build --locked --release --target ${{ matrix.target }}
-
-      # native-packages signs the Windows code (native-packages.yaml,
-      # windows.signing) through the Azure CLI sign-in below, once the
-      # windows-signing environment names a certificate profile.
-      - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
-        if: runner.os == 'Windows'
-        with:
-          ruby-version: '4.0'
-      - name: Install native-packages
-        if: runner.os == 'Windows'
-        run: gem install native-packages --version 0.11.0 --no-document
-      - name: Sign in to Azure for code signing
-        if: runner.os == 'Windows' && vars.AZURE_SIGNING_PROFILE != ''
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      # Signed before anything packs them, so the zip and the MSI both carry
-      # signed binaries.
-      - name: Sign the binaries
-        if: runner.os == 'Windows' && vars.AZURE_SIGNING_PROFILE != ''
-        shell: pwsh
-        run: native-packages sign-windows target\${{ matrix.target }}\release\solmu.exe
-
-      - name: Package
-        shell: bash
-        run: |
-          name="solmu-${GITHUB_REF_NAME}-${{ matrix.target }}"
-          mkdir -p "dist/$name"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "target/${{ matrix.target }}/release/solmu.exe" "dist/$name/"
-          else
-            cp "target/${{ matrix.target }}/release/solmu" "dist/$name/"
+          if ! [[ "$version" =~ ^[0-9]{2}\.[0-9]{1,2}\.[0-9]+$ ]]; then
+            echo "::error::Cargo.toml version $version is not YY.M.N." >&2
+            exit 1
           fi
-          cp README.md LICENSE THIRD-PARTY-NOTICES.md packaging/zapfast-portable.txt "dist/$name/"
-          if [ "${{ runner.os }}" = "Linux" ]; then
-            # Desktop integration for package builds and hand-installs.
-            cp --parents packaging/applications/zapfast.desktop packaging/icons/zapfast.svg contrib/omarchy/zapfast.json.tpl contrib/omarchy/zapfast-theme "dist/$name/"
-            # The Send Later scheduler, as its own versioned asset for a
-            # host-side updater. It must report the tag's version before it
-            # is attested, so a wrong or broken binary stops the release.
-            scheduler="dist/solmu-scheduler-${GITHUB_REF_NAME}-${{ matrix.target }}"
-            cp "target/${{ matrix.target }}/release/solmu-scheduler" "$scheduler"
-            # The binary reports the Cargo version, which a trial tag extends.
-            expected="${GITHUB_REF_NAME#v}"
-            expected="${expected%%-rc.*}"
-            test "$("$scheduler" --version)" = "solmu-scheduler $expected"
+          if git ls-remote --exit-code --tags "https://github.com/$REPOSITORY" "refs/tags/v$version" >/dev/null; then
+            echo "::error::v$version is already built. Merge a version bump (python3 .github/scripts/bump-version.py) first." >&2
+            exit 1
           fi
-          cd dist
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            7z a "$name.zip" "$name"
-          else
-            tar czf "$name.tar.gz" "$name"
-          fi
+          python3 .github/scripts/release-notes.py notes "$version" >/dev/null
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # The Windows installer: a per-user Windows Installer package, which also
-      # takes over a copy the Inno Setup program of 0.20.1 and earlier
-      # installed (PACKAGING.md, "Windows installer"). native-packages signs
-      # it before recording its checksum.
-      - name: Windows Installer package
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          dotnet tool install --global wix --version 5.0.2
-          wix extension add --global WixToolset.Util.wixext/5.0.2
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:Path += ";$env:USERPROFILE\.dotnet\tools"
-          $target = "${{ matrix.target }}"
-          $payload = "dist\windows-input-$target"
-          New-Item -ItemType Directory -Force $payload | Out-Null
-          Copy-Item "target\$target\release\solmu.exe", README.md, LICENSE, THIRD-PARTY-NOTICES.md, `
-            packaging\windows\solmu-installer.txt $payload
-          $packageTarget = if ($target.StartsWith("aarch64")) { "windows-arm64" } else { "windows-amd64" }
-          $version = $env:GITHUB_REF_NAME.TrimStart("v")
-          native-packages build --version $version --target $packageTarget `
-            --defer-recipes --output "$env:RUNNER_TEMP\windows-packages"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item "$env:RUNNER_TEMP\windows-packages\packages\$packageTarget\msi\*.msi" dist\
-          Remove-Item -Recurse $payload
-      - name: Attest release packages
-        uses: crmne/native-packages/.github/actions/attest@25a4214d2f203357c84b069f39de7c17c0be6253 # v0.11.0
-        with:
-          subject-path: |
-            dist/*.tar.gz
-            dist/*.zip
-            dist/*.msi
-            dist/solmu-scheduler-*
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.target }}
-          path: |
-            dist/*.tar.gz
-            dist/*.zip
-            dist/*.msi
-            dist/solmu-scheduler-*
-          if-no-files-found: error
-
-  # Manual builds only: the whole macOS window gallery and the About check run
-  # beside the DMG build and never delay it. A failure here is a regression to
-  # fix, not a reason to withhold the DMG. Tag releases get the same check from
-  # the CI test matrix on the exact release commit.
+  # The whole macOS window gallery and the About check run beside the DMG
+  # build and never delay it. A failure here is a regression to fix, not a
+  # reason to withhold the DMG.
   macos-gallery:
     name: macOS gallery
     if: ${{ github.event_name == 'workflow_dispatch' }}
@@ -235,7 +88,7 @@ jobs:
 
   macos:
     name: macOS app
-    needs: release-source
+    needs: version
     permissions:
       contents: write
       id-token: write
@@ -250,38 +103,30 @@ jobs:
       APPLE_ID: ${{ secrets.APPLE_ID }}
       APPLE_TEAM_ID: "LWSR8T5392"
       APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      # Tag builds version from the tag; manual builds from Cargo.toml plus a
-      # per-run suffix, so repeated builds of one version stay distinguishable
-      # and never collide with a tag artifact. bundle.sh strips the suffix for
-      # the bundle's numeric version.
+      # Every build has its own Cargo version, so the bundle, the package and
+      # `solmu --version` all report it unchanged, with no suffix.
       - name: Resolve version and DMG name
         shell: bash
+        env:
+          ARCH: ${{ inputs.macos_arch || 'arm64' }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-            # native-packages only accepts alpha/beta/rc prereleases.
-            # Keep the descriptive manual suffix for the download filename.
-            package_version="$version-alpha.${{ github.run_number }}"
-            version="$version-manual.${{ github.run_number }}"
-          else
-            version="${GITHUB_REF_NAME#v}"
-            package_version="$version"
-          fi
-          architecture=universal
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            architecture="${{ inputs.macos_arch || 'arm64' }}"
-          fi
-          case "$architecture" in arm64|universal) ;; *) exit 1 ;; esac
-          echo "MACOS_ARCH=$architecture" >> "$GITHUB_ENV"
-          echo "PACKAGE_TARGET=macos-$architecture" >> "$GITHUB_ENV"
-          echo "PACKAGE_VERSION=$package_version" >> "$GITHUB_ENV"
-          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
-          echo "DMG_NAME=solmu-v$version-macos-$architecture.dmg" >> "$GITHUB_ENV"
+          cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test -n "$VERSION"
+          test "$cargo_version" = "$VERSION"
+          case "$ARCH" in arm64|universal) ;; *) exit 1 ;; esac
+          echo "MACOS_ARCH=$ARCH" >> "$GITHUB_ENV"
+          echo "PACKAGE_TARGET=macos-$ARCH" >> "$GITHUB_ENV"
+          echo "PACKAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "DMG_NAME=solmu-v$VERSION-macos-$ARCH.dmg" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
       - name: Build selected Mac architectures
         run: bash packaging/macos/build-release.sh "$MACOS_ARCH"
+      - name: Binary reports the build version
+        run: test "$(macos-binary/solmu --version)" = "solmu $VERSION"
 
       - uses: ruby/setup-ruby@v1
         with:
@@ -309,127 +154,37 @@ jobs:
         uses: crmne/native-packages/.github/actions/attest@25a4214d2f203357c84b069f39de7c17c0be6253 # v0.11.0
         with:
           subject-path: dist/*.dmg
-      - uses: actions/upload-artifact@v7
-        if: github.event_name == 'push'
-        with:
-          name: macos-universal
-          path: dist/*.dmg
-          if-no-files-found: error
 
-      - name: Deliver manual DMG to the draft release
-        if: github.event_name == 'workflow_dispatch'
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          # Not a v* tag, so it can never retrigger this workflow.
-          tag_name: manual-macos
-          target_commitish: ${{ github.sha }}
-          name: macOS manual builds
-          body: |
-            Notarized macOS builds from manual runs (Apple Silicon by default) (Actions -> Release -> Run workflow).
-            Download the newest DMG; discard the draft to clear old builds. Multi-platform
-            releases still come from v* tags.
-          draft: true
-          prerelease: true
-          make_latest: false
-          files: dist/*.dmg
-
-  # The Linux build packaged as a Flatpak bundle: the same binary, in the
-  # sandbox packaging/flatpak describes, so nothing compiles twice. Flathub
-  # builds from source on its own machines, from the manifest beside it.
-  flatpak:
-    name: Flatpak bundle
-    # Tag releases only; manual runs are macOS only.
-    if: github.event_name == 'push'
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    needs: build
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
-      options: --privileged
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
-        with:
-          name: x86_64-unknown-linux-gnu
-          path: dist
-      - name: Unpack the Linux build
-        run: |
-          tar xzf dist/solmu-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu.tar.gz -C packaging/flatpak
-          mv packaging/flatpak/solmu-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu packaging/flatpak/built
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
-        with:
-          manifest-path: packaging/flatpak/rocks.zapfast.ZapFast.bundle.yml
-          bundle: solmu-${{ github.ref_name }}-x86_64.flatpak
-          cache: false
-          upload-artifact: false
-      - name: Attest Flatpak bundle
-        uses: crmne/native-packages/.github/actions/attest@25a4214d2f203357c84b069f39de7c17c0be6253 # v0.11.0
-        with:
-          subject-path: "*.flatpak"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: flatpak
-          path: "*.flatpak"
-          if-no-files-found: error
-
-  publish:
-    name: GitHub release
-    needs: [build, macos, flatpak]
-    # Full releases only ever come from tags. Manual runs deliver directly
-    # from the macOS job, and skipped needs stop this job regardless.
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    environment: release-signing
-    permissions:
-      contents: write
-    env:
-      # Forks without the upstream updater's private key skip manifest
-      # signing instead of failing the release; the in-app updater only
-      # trusts releases signed by a key whose public half ships in the app.
-      HAS_UPDATE_SIGNING_KEY: ${{ secrets.SOLMU_UPDATE_SIGNING_KEY != '' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          path: dist
-          merge-multiple: true
-      - uses: ruby/setup-ruby@a0102e0972be65f351c307e2d64b9314a57c8073 # v1
-        with:
-          ruby-version: '4.0'
-      - name: Sign update manifest
-        if: env.HAS_UPDATE_SIGNING_KEY == 'true'
-        uses: crmne/native-packages/.github/actions/sign-release@25a4214d2f203357c84b069f39de7c17c0be6253 # v0.11.0
-        with:
-          directory: dist
-          public-key: assets/update-public-key.hex
-          key-env: SOLMU_UPDATE_SIGNING_KEY
+      # The build's own CHANGELOG section. Promotion replaces the body with
+      # every section since the previous promoted release.
+      - name: Build notes
         env:
-          SOLMU_UPDATE_SIGNING_KEY: ${{ secrets.SOLMU_UPDATE_SIGNING_KEY }}
-      # Publish the reviewed notes committed before the tag, never a
-      # generated summary. A stable tag without them stops here; a
-      # prerelease without them gets a short placeholder.
-      - name: Release notes
+          REPOSITORY: ${{ github.repository }}
         run: |
-          notes="packaging/release-notes/${GITHUB_REF_NAME}.md"
-          if [ -f "$notes" ]; then
-            cp "$notes" release-notes.md
-          elif [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            echo "Prerelease build of Solmu ${GITHUB_REF_NAME}." > release-notes.md
-          else
-            echo "::error::Write $notes and push it before tagging a stable release."
+          if git ls-remote --exit-code --tags "https://github.com/$REPOSITORY" "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::v$VERSION appeared during the build; not publishing over it." >&2
             exit 1
           fi
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+          {
+            echo "Build $VERSION. Installed apps update only to promoted releases."
+            echo
+            python3 .github/scripts/release-notes.py notes "$VERSION"
+          } > "$RUNNER_TEMP/release-notes.md"
+
+      # A public prerelease with its own tag, created here at the built
+      # commit. The in-app updater reads only releases/latest, which skips
+      # prereleases, and this release has no signed checksums until
+      # promote.yml adds them.
+      - name: Publish the build as a prerelease
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          files: dist/*
-          name: Solmu ${{ github.ref_name }}
-          body_path: release-notes.md
+          tag_name: v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: Solmu ${{ env.VERSION }}
+          body_path: ${{ runner.temp }}/release-notes.md
           generate_release_notes: false
-          draft: ${{ contains(github.ref_name, '-') }}
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          make_latest: ${{ !contains(github.ref_name, '-') }}
+          draft: false
+          prerelease: true
+          make_latest: false
+          fail_on_unmatched_files: true
+          files: dist/${{ env.DMG_NAME }}
