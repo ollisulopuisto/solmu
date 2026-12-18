@@ -1,3 +1,46 @@
+## 2026-12-18: Builds and promoted releases (update channels, part B)
+
+Branch `claude/build-release-channels` from main 02a3167 (part A, #763).
+Owner decisions: CalVer `YY.M.N` with N bumped by every DMG build; builds
+are public prereleases `v<ver>` without checksums; only promoted releases
+reach installed apps (fastframe-update reads `releases/latest`); macOS arm64
+only; one signing key.
+- `.github/scripts/bump-version.py`: next N from origin's `v<YY.M>.*` tags
+  (UTC) and the Cargo version, sets Cargo.toml and the Cargo.lock `solmu`
+  entry offline, moves CHANGELOG `## Unreleased` under `## <ver>`, refuses an
+  empty Unreleased. Run on a branch, merged as a normal PR (no workflow
+  pushes to main). `.github/scripts/release-notes.py`: a version's section,
+  the sections since a previous version, and the previous/newer promoted tag.
+  Tests: `.github/scripts/test-release-scripts.py` (added to CI's selection
+  tests step).
+- release.yml: workflow_dispatch on main only. A `version` job fails if tag
+  `v<ver>` exists; the DMG is `solmu-v<ver>-macos-<arch>.dmg` with no
+  `-manual`/`-alpha` suffix; the macOS job checks `solmu --version`, attests,
+  and publishes a non-draft prerelease `v<ver>` at the built sha with
+  `make_latest: false`. Removed: the `push: tags: v*` trigger and the
+  Linux/Windows/Flatpak/publish jobs it ran (a hand-pushed tag would have
+  rebuilt over a build and signed a latest release around promotion), and the
+  `manual-macos` draft drop.
+- `.github/workflows/promote.yml`: dispatched on the tag, environment
+  `release-signing`. Checks the tag/Cargo version/main/prerelease/DMG,
+  `gh attestation verify` (repo, release.yml, refs/heads/main, tag sha),
+  refuses a build older than the latest release, builds notes since the
+  previous promoted release (input `since` overrides; the first promotion
+  needs it, the last full `v*` release is v0.24.0), signs with sign-release
+  at the same native-packages pin, uploads checksums first, then PATCHes
+  `prerelease=false`, `make_latest=true` and checks `releases/latest`.
+- What's New: an upgrade with no newer CHANGELOG section is acknowledged
+  without opening the dialog (`whatsnew::on_launch`), so old notes never show
+  as new; the dialog uses `whatsnew::shown`. CHANGELOG scheme text and the
+  whatsnew test say N counts builds.
+- Docs: packaging/UPDATE_SIGNING.md "Builds and releases", PACKAGING.md,
+  README install text. No version bump here; the first bump PR (26.12.1)
+  follows the merge.
+- Not verifiable without a real run: softprops creating the tag and
+  prerelease, `solmu --version` on the runner, `gh attestation verify` flags
+  against a real attestation, the `release-signing` deployment on a tag
+  dispatch, asset upload/PATCH, and the updater picking the promoted release.
+
 ## 2026-12-18: Check Solmu's own releases for updates (part A)
 
 Branch `claude/updater-solmu-releases` from main e54332a.

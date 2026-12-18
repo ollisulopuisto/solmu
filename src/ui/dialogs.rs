@@ -1019,12 +1019,10 @@ fn whats_new(app: &mut App, ui: &mut egui::Ui) {
         .last_changelog_version
         .as_deref()
         .and_then(crate::whatsnew::version);
-    let fresh = crate::whatsnew::newer_than(&sections, acknowledged);
-    let showing = if fresh.is_empty() {
-        crate::whatsnew::latest(&sections, 3)
-    } else {
-        fresh
-    };
+    // Opened automatically only when a newer section exists (see
+    // `whatsnew::on_launch`), so the fallback to the latest sections is
+    // what Help and the palette show, never old notes presented as new.
+    let showing = crate::whatsnew::shown(&sections, acknowledged);
     if showing.is_empty() {
         theme::text(
             ui,

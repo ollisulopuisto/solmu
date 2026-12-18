@@ -6,7 +6,7 @@ This fork builds on [ZapFast](https://github.com/crmne/zapfast). Its macOS app a
 
 ## Install on macOS
 
-Choose an available Solmu DMG from this repository's [Releases](https://github.com/ollisulopuisto/solmu/releases). Check its source commit, architecture and release notes. Routine manual builds target **Apple Silicon**; a universal build is a separate choice. Draft releases require repository access and can contain several older assets, so use the intended version, not an arbitrary file in the list.
+Download the latest Solmu DMG from this repository's [Releases](https://github.com/ollisulopuisto/solmu/releases) (Apple Silicon). The release marked **Latest** is the one installed apps update to. Every build in between is also listed, as a **Pre-release** with its own version: try one if you want a change before it is released, and check its notes first.
 
 1. Download the DMG. Compare its SHA-256 with the release asset digest or build attestation when provided: `shasum -a 256 path/to/Solmu.dmg`.
 2. Open the image and drag **Solmu.app** to **Applications**.
@@ -14,7 +14,7 @@ Choose an available Solmu DMG from this repository's [Releases](https://github.c
 
 The current macOS release workflow signs with a Developer ID, notarizes the DMG, validates the stapled ticket, and checks the app inside it. This does not apply retroactively to older unsigned trial downloads or to an ad-hoc local build. Do not disable system-wide protections for an unverified file.
 
-With **Check for updates** on in Settings, Solmu asks this repository's GitHub releases once a day whether a newer version exists. An update installs only if it is signed with Solmu's release key, and the Mac app updates itself on Apple silicon only.
+With **Check for updates** on in Settings, Solmu asks this repository's GitHub releases once a day whether a newer release exists; pre-releases are never offered. An update installs only if it is signed with Solmu's release key, and the Mac app updates itself on Apple silicon only.
 
 The repository also contains Linux and Windows build paths. The packaged Mac connection flow is the focus here; do not assume the inherited cross-platform packaging or old trial instructions provide the same setup.
 

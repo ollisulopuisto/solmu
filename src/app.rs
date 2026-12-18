@@ -10959,25 +10959,29 @@ impl App {
         }
         // What's New: once, at the first idle tick. A first run with the
         // feature only acknowledges the current version; an upgrade shows
-        // the sections newer than the acknowledged one. The dialog marks
-        // them seen when it closes.
+        // the sections newer than the acknowledged one, and an upgrade with
+        // no newer section is acknowledged without a dialog. The dialog
+        // marks them seen when it closes.
         if !self.changelog_checked && self.dialog.is_none() && !self.show_update {
             self.changelog_checked = true;
-            let current = crate::whatsnew::current();
-            match self
+            let last = self
                 .settings
                 .last_changelog_version
                 .as_deref()
-                .and_then(crate::whatsnew::version)
-            {
-                None => {
+                .and_then(crate::whatsnew::version);
+            match crate::whatsnew::on_launch(
+                &crate::whatsnew::sections(),
+                last,
+                crate::whatsnew::current(),
+            ) {
+                crate::whatsnew::OnLaunch::Acknowledge => {
                     self.settings.last_changelog_version = Some(env!("CARGO_PKG_VERSION").into());
                     self.settings_dirty = true;
                 }
-                Some(last) if last < current => {
+                crate::whatsnew::OnLaunch::Show => {
                     self.actions.push(Action::ShowDialog(Dialog::WhatsNew));
                 }
-                Some(_) => {}
+                crate::whatsnew::OnLaunch::Nothing => {}
             }
         }
         self.maybe_download_update();

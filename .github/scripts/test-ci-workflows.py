@@ -67,39 +67,53 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('fromJSON(needs.select.outputs.matrix)', text)
         self.assertIn('FAST_BEEPER_UPLOAD_ARTIFACTS', text)
 
-    def test_manual_mac_version_is_accepted_by_native_packaging(self):
+    def resolve_block(self):
         text = workflow('release.yml')
-        block = run_block(text.split('name: Resolve version and DMG name', 1)[1], '        run: |\n')
-        for event, tag in [('workflow_dispatch', 'main'), ('push', 'v0.24.0'), ('push', 'v0.25.0-rc.2')]:
-            script = block.replace('${{ github.event_name }}', event).replace('${{ github.run_number }}', '7').replace("${{ inputs.macos_arch || 'arm64' }}", 'arm64')
-            with tempfile.NamedTemporaryFile() as out:
-                env = dict(os.environ, GITHUB_REF_NAME=tag, GITHUB_ENV=out.name)
-                result = subprocess.run(['bash', '-eu', '-c', script], cwd=ROOT, env=env, capture_output=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                values = dict(line.split('=', 1) for line in Path(out.name).read_text().splitlines())
-                self.assertRegex(values['PACKAGE_VERSION'], r'^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$')
-                if event == 'workflow_dispatch':
-                    self.assertTrue(values['PACKAGE_VERSION'].endswith('-alpha.7'))
-                    self.assertTrue(values['DMG_NAME'].endswith('-manual.7-macos-arm64.dmg'))
-                else:
-                    self.assertEqual(values['PACKAGE_VERSION'], tag[1:])
-                    self.assertEqual(values['DMG_NAME'], f'solmu-{tag}-macos-universal.dmg')
-        self.assertIn('--version "$PACKAGE_VERSION" --target "$PACKAGE_TARGET"', text)
-        self.assertIn("if: github.event_name == 'workflow_dispatch'", text)
+        return run_block(text.split('name: Resolve version and DMG name', 1)[1], '        run: |\n')
 
-    def test_manual_mac_architecture_choice_and_tag_universal(self):
+    def run_resolve(self, version, arch):
+        with tempfile.NamedTemporaryFile() as out:
+            env = dict(os.environ, VERSION=version, ARCH=arch, GITHUB_ENV=out.name)
+            result = subprocess.run(['bash', '-eu', '-c', self.resolve_block()], cwd=ROOT, env=env, capture_output=True)
+            values = dict(line.split('=', 1) for line in Path(out.name).read_text().splitlines())
+            return result.returncode, values
+
+    def cargo_version(self):
+        import re
+        return re.search(r'^version = "([^"]+)"$', (ROOT / 'Cargo.toml').read_text(), re.M).group(1)
+
+    def test_a_build_reports_the_cargo_version_without_a_suffix(self):
+        version = self.cargo_version()
+        code, values = self.run_resolve(version, 'arm64')
+        self.assertEqual(code, 0)
+        # native-packages, the bundle and the DMG name all carry the plain
+        # version: no -manual.N or -alpha.N any more.
+        self.assertEqual(values['PACKAGE_VERSION'], version)
+        self.assertEqual(values['APP_VERSION'], version)
+        self.assertEqual(values['DMG_NAME'], f'solmu-v{version}-macos-arm64.dmg')
+        self.assertRegex(values['PACKAGE_VERSION'], r'^\d+\.\d+\.\d+$')
+        # A version that is not the checked-out Cargo version is refused.
+        code, _ = self.run_resolve('1.2.3', 'arm64')
+        self.assertNotEqual(code, 0)
+        text = workflow('release.yml')
+        self.assertIn('--version "$PACKAGE_VERSION" --target "$PACKAGE_TARGET"', text)
+        self.assertNotIn('-manual.', text)
+        self.assertNotIn('-alpha.', text)
+        self.assertIn('test "$(macos-binary/solmu --version)" = "solmu $VERSION"', text)
+
+    def test_manual_mac_architecture_choice(self):
         text = workflow('release.yml')
         self.assertIn('default: arm64', text)
-        block = run_block(text.split('name: Resolve version and DMG name', 1)[1], '        run: |\n')
-        for event, choice, expected in [('workflow_dispatch', 'arm64', 'arm64'), ('workflow_dispatch', 'universal', 'universal'), ('push', 'arm64', 'universal')]:
-            script = block.replace('${{ github.event_name }}', event).replace('${{ github.run_number }}', '7').replace("${{ inputs.macos_arch || 'arm64' }}", choice)
-            with tempfile.NamedTemporaryFile() as out:
-                result = subprocess.run(['bash', '-eu', '-c', script], cwd=ROOT, env=dict(os.environ, GITHUB_REF_NAME='v0.24.6', GITHUB_ENV=out.name), capture_output=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                values = dict(line.split('=', 1) for line in Path(out.name).read_text().splitlines())
-                self.assertEqual(values['MACOS_ARCH'], expected)
-                self.assertEqual(values['PACKAGE_TARGET'], 'macos-' + expected)
-                self.assertTrue(values['DMG_NAME'].endswith('-macos-' + expected + '.dmg'))
+        self.assertIn("ARCH: ${{ inputs.macos_arch || 'arm64' }}", text)
+        version = self.cargo_version()
+        for choice in ['arm64', 'universal']:
+            code, values = self.run_resolve(version, choice)
+            self.assertEqual(code, 0)
+            self.assertEqual(values['MACOS_ARCH'], choice)
+            self.assertEqual(values['PACKAGE_TARGET'], 'macos-' + choice)
+            self.assertTrue(values['DMG_NAME'].endswith('-macos-' + choice + '.dmg'))
+        code, _ = self.run_resolve(version, 'x86_64')
+        self.assertNotEqual(code, 0)
 
     def test_mac_build_and_verification_use_exact_selected_slices(self):
         build = ROOT / 'packaging/macos/build-release.sh'
@@ -272,55 +286,116 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("upload-artifact: ${{ vars.FAST_BEEPER_UPLOAD_ARTIFACTS == 'true' }}", workflow('flatpak.yml'))
 
 
-    def test_linux_tag_releases_publish_an_attested_scheduler_binary(self):
-        text = workflow('release.yml')
-        package = text.split('      - name: Package\n', 1)[1].split('name: Windows Installer package', 1)[0]
-        attest = text.split('name: Attest release packages', 1)[1].split('uses: actions/upload-artifact', 1)[0]
-        upload = text.split('          name: ${{ matrix.target }}\n', 1)[1].split('if-no-files-found', 1)[0]
-        # Existing packages keep their attestation and upload.
-        self.assertIn('dist/*.tar.gz', attest)
-        self.assertIn('dist/*.tar.gz', upload)
-        # The scheduler is a separate, versioned, per-target Linux asset...
-        self.assertIn('solmu-scheduler-${GITHUB_REF_NAME}-${{ matrix.target }}', package)
-        self.assertIn('release/solmu-scheduler', package)
-        # ...attested like the packages, and uploaded with them.
-        self.assertIn('dist/solmu-scheduler-*', attest)
-        self.assertIn('dist/solmu-scheduler-*', upload)
-        # A broken or mislabelled binary stops the release: it must answer
-        # --version with the tag's version before it is attested.
-        self.assertIn('--version', package)
-        self.assertIn('${GITHUB_REF_NAME#v}', package)
+    def stub_path(self, work, scripts):
+        bin_dir = Path(work) / 'bin'
+        bin_dir.mkdir()
+        for name, body in scripts.items():
+            stub = bin_dir / name
+            stub.write_text('#!/bin/bash\n' + body)
+            stub.chmod(0o755)
+        return str(bin_dir) + ':' + os.environ['PATH']
 
-    def test_release_candidate_tags_pass_the_version_checks(self):
+    def test_a_build_runs_from_main_and_refuses_a_built_version(self):
         text = workflow('release.yml')
-        check = run_block(text, '      - name: Check release version\n        shell: bash\n        run: |\n')
-        lines = [line.strip() for line in text.splitlines()]
-        start = lines.index('expected="${GITHUB_REF_NAME#v}"')
-        end = next(i for i in range(start, len(lines)) if lines[i].startswith('test "$("$scheduler" --version)"'))
-        expect = '\n'.join(lines[start:end + 1])
-        # The scheduler's --version always prints the Cargo version; a
-        # candidate tag must still be accepted against it.
+        block = run_block(text, '      - name: Read the version and refuse a built one\n        id: version\n        env:\n          REF: ${{ github.ref }}\n          REPOSITORY: ${{ github.repository }}\n        run: |\n')
         with tempfile.TemporaryDirectory() as work:
-            Path(work, 'Cargo.toml').write_text('[package]\nversion = "26.11.18"\n')
-            fake = Path(work, 'scheduler')
-            fake.write_text('#!/bin/sh\necho "solmu-scheduler 26.11.18"\n')
-            fake.chmod(0o755)
+            # git ls-remote answers from $TAGGED; everything else is real git.
+            path = self.stub_path(work, {'git': 'if [ "$1" = ls-remote ]; then [ "$TAGGED" = yes ]; exit; fi\nexec /usr/bin/git "$@"\n'})
 
-            def passes(script, tag):
-                env = dict(os.environ, GITHUB_REF_NAME=tag)
-                body = f'scheduler=./scheduler\n{script}\n'
-                return subprocess.run(['bash', '-eu', '-c', body], cwd=work, env=env,
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+            def run(ref, tagged):
+                with tempfile.NamedTemporaryFile() as out:
+                    env = dict(os.environ, PATH=path, REF=ref, REPOSITORY='o/r', TAGGED=tagged, GITHUB_OUTPUT=out.name)
+                    result = subprocess.run(['bash', '-eu', '-c', block], cwd=ROOT, env=env, capture_output=True, text=True)
+                    return result.returncode, Path(out.name).read_text(), result.stderr
 
-            for name, script in [('Cargo version check', check), ('scheduler version check', expect)]:
-                with self.subTest(name):
-                    # Positive control: the exact release tag is accepted.
-                    self.assertTrue(passes(script, 'v26.11.18'), 'the plain release tag must pass')
-                    self.assertTrue(passes(script, 'v26.11.18-rc.1'), 'a release candidate must pass')
-                    self.assertTrue(passes(script, 'v26.11.18-rc.12'))
-                    # Anything else is still refused.
-                    for bad in ['v26.11.19', 'v26.11.19-rc.1', 'v26.11.18-beta.1', 'v26.11.18-rc', 'v26.11.18rc.1', 'v26.11.18-']:
-                        self.assertFalse(passes(script, bad), f'{bad} must be refused')
+            code, output, err = run('refs/heads/main', 'no')
+            self.assertEqual(code, 0, err)
+            self.assertEqual(output.strip(), f'version={self.cargo_version()}')
+            code, _, err = run('refs/heads/main', 'yes')
+            self.assertNotEqual(code, 0)
+            self.assertIn('already built', err)
+            code, _, err = run('refs/heads/feature', 'no')
+            self.assertNotEqual(code, 0)
+            self.assertIn('main only', err)
+
+    def test_builds_are_prereleases_and_no_tag_push_builds(self):
+        text = workflow('release.yml')
+        trigger = text.split('\non:', 1)[1].split('\npermissions:', 1)[0]
+        # A v* tag is created by the build's own release; a pushed tag must
+        # not start another build or publish around promotion.
+        self.assertIn('workflow_dispatch:', trigger)
+        self.assertNotIn('push:', trigger)
+        self.assertNotIn('tags:', trigger)
+        publish = text.split('name: Publish the build as a prerelease', 1)[1]
+        for needle in ['tag_name: v${{ env.VERSION }}', 'target_commitish: ${{ github.sha }}',
+                       'draft: false', 'prerelease: true', 'make_latest: false',
+                       'files: dist/${{ env.DMG_NAME }}']:
+            self.assertIn(needle, publish)
+        # No signing, no checksums and no draft asset drop in a build.
+        code = '\n'.join(line for line in text.splitlines() if not line.strip().startswith('#'))
+        self.assertIn('make_latest', code, 'positive control: comments are dropped, code is kept')
+        for needle in ['manual-macos', 'sign-release', 'checksums', 'release-signing', 'SOLMU_UPDATE_SIGNING_KEY']:
+            self.assertNotIn(needle, code)
+        self.assertLess(text.index('name: Attest macOS package'), text.index('name: Publish the build as a prerelease'))
+        self.assertIn('group: release-build', text)
+        self.assertIn('cancel-in-progress: false', text)
+
+    def test_promotion_signs_first_then_makes_the_release_latest(self):
+        text = workflow('promote.yml')
+        release = workflow('release.yml')
+        trigger = text.split('\non:', 1)[1].split('\npermissions:', 1)[0]
+        self.assertIn('workflow_dispatch:', trigger)
+        self.assertNotIn('push:', trigger)
+        self.assertIn("if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')", text)
+        self.assertIn('environment: release-signing', text)
+        # sign-release at the same native-packages commit as the build's attest.
+        import re
+        pins = set(re.findall(r'crmne/native-packages/\.github/actions/\w[\w-]*@([0-9a-f]{40})', text + release))
+        self.assertEqual(len(pins), 1, pins)
+        self.assertIn('crmne/native-packages/.github/actions/sign-release@', text)
+        for needle in ['public-key: assets/update-public-key.hex', 'key-env: SOLMU_UPDATE_SIGNING_KEY',
+                       'SOLMU_UPDATE_SIGNING_KEY: ${{ secrets.SOLMU_UPDATE_SIGNING_KEY }}',
+                       'gh attestation verify', '--repo "$REPOSITORY"', '--source-digest "$GITHUB_SHA"']:
+            self.assertIn(needle, text)
+        order = [text.index(step) for step in [
+            'name: Verify the build attestation', 'name: Sign the checksums',
+            'name: Upload the signed checksums', 'name: Make it the latest release']]
+        self.assertEqual(order, sorted(order), 'verify, sign, upload, then promote')
+        patch = text.split('name: Make it the latest release', 1)[1]
+        self.assertIn('prerelease: false', patch)
+        self.assertIn('make_latest: "true"', patch)
+        self.assertIn('releases/latest', patch)
+
+    def test_promotion_accepts_only_a_published_prerelease_build(self):
+        text = workflow('promote.yml')
+        block = run_block(text, '      - name: Check the build\n        id: build\n        run: |\n')
+        version = self.cargo_version()
+        dmg = f'solmu-v{version}-macos-arm64.dmg'
+        good = dict(id=7, draft=False, prerelease=True, assets=[dict(name=dmg, id=9)])
+        cases = [
+            (f'v{version}', good, 'yes', True),
+            (f'v{version}', dict(good, draft=True), 'yes', False),
+            (f'v{version}', dict(good, prerelease=False), 'yes', False),
+            (f'v{version}', dict(good, assets=[dict(name=dmg.replace('arm64', 'universal'), id=9)]), 'yes', False),
+            (f'v{version}', good, 'no', False),
+            ('v1.2.3', good, 'yes', False),
+            (f'v{version}-rc.1', good, 'yes', False),
+        ]
+        for tag, release, on_main, accepted in cases:
+            with self.subTest(tag=tag, release=release, on_main=on_main), tempfile.TemporaryDirectory() as work:
+                Path(work, 'fixture.json').write_text(json.dumps(release))
+                path = self.stub_path(work, {
+                    'gh': f'cat {work}/fixture.json\n',
+                    'git': 'case "$1" in fetch) exit 0 ;; merge-base) [ "$ON_MAIN" = yes ]; exit ;; esac\nexec /usr/bin/git "$@"\n',
+                })
+                with tempfile.NamedTemporaryFile() as out:
+                    env = dict(os.environ, PATH=path, TAG=tag, REPOSITORY='o/r', GITHUB_SHA='0' * 40,
+                               RUNNER_TEMP=work, ON_MAIN=on_main, GITHUB_OUTPUT=out.name)
+                    result = subprocess.run(['bash', '-eu', '-c', block], cwd=ROOT, env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                    if accepted:
+                        values = dict(line.split('=', 1) for line in Path(out.name).read_text().splitlines())
+                        self.assertEqual(values, dict(version=version, dmg=dmg, asset='9', release='7'))
 
     def test_screenshot_gallery_runs_four_launches_at_a_time(self):
         text = workflow('ci.yml')

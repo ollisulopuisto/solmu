@@ -26,7 +26,9 @@ every configured input and recipe asset under `dist/`, then run
 `native-packages build --version 1.2.3 --target linux-amd64 --target linux-arm64`. Outputs go to
 `dist/packages/1.2.3`; use `--output` for a fresh destination when rebuilding.
 
-Stable tags run the existing native build jobs first. After binaries and
+Pushed `v*` tags no longer start a release (see "macOS builds and
+releases" below); this describes the packaging tool on its own. Stable tags
+ran the existing native build jobs first. After binaries and
 `checksums.txt` are published, the shared workflow verifies their hashes,
 builds the configured packages, and attaches them to the GitHub release.
 Configured recipes are attached as an archive. Package checksums are separate
@@ -58,21 +60,30 @@ for commands and supported formats.
 To upgrade the tool, change `tool.version` in `native-packages.yaml`, the matching immutable workflow reference, and any release-job gem installation
 pin together. Applications need no packaging Gemfile, lockfile or Ruby wrapper.
 
-## Manual macOS builds
+## macOS builds and releases
 
-For a notarized macOS DMG without a full release, run the Release workflow by
-hand: Actions -> Release -> Run workflow on `main`. Only the macOS job runs;
-Linux, Windows, Flatpak and the publish job stay tag-only. The DMG is named
-with the Cargo version, run number and architecture
-(`solmu-v0.24.6-manual.7-macos-arm64.dmg`). Manual runs default to Apple
-Silicon only (`macos_arch: arm64`); choose `universal` explicitly when Intel
-support is requested for a bigger release. Tag releases remain universal.
-The selected DMG lands on the rolling
-"macOS manual builds" draft release - release assets cost nothing to store,
-unlike workflow artifacts. Manual runs upload directly from the macOS job,
-with no intermediate artifact storage. Download the DMG from the draft; discard the draft
-to clear old builds. Stable multi-platform releases still come from `v*` tags
-only, and the draft never publishes itself.
+Solmu publishes macOS Apple Silicon DMGs on two channels; the full steps
+and the signing rules are in
+[`packaging/UPDATE_SIGNING.md`](packaging/UPDATE_SIGNING.md#builds-and-releases).
+
+- **Build:** merge a pull request made with
+  `python3 .github/scripts/bump-version.py` (the next `YY.M.N`, N counting
+  the month's builds), then Actions -> Release -> Run workflow on `main`.
+  The run publishes a public prerelease `v<version>` with
+  `solmu-v<version>-macos-arm64.dmg` and its attestation. Installed apps do
+  not update to it. `macos_arch: universal` builds an Intel and Apple
+  Silicon DMG instead, which cannot be promoted: the updater looks for the
+  `arm64` file.
+- **Release:** Actions -> Promote -> Run workflow on the build's tag, then
+  approve `release-signing`. It signs `checksums.txt` and makes the build
+  the latest release, which installed apps update to.
+
+The Release workflow no longer runs on pushed `v*` tags. The Linux, Windows
+and Flatpak release jobs it ran then were removed with that trigger (they
+are in the history before this change, at 02a3167); pushing a `v*` tag by
+hand builds nothing. The "macOS manual builds" draft release and the
+`-manual.N` file names are retired; older DMGs stay where they were
+published.
 
 ## Automatic macOS notarization
 
@@ -121,8 +132,8 @@ Packaging CI builds both architectures from the published v0.13.1 fixture on
 PRs; release runs use their own tag. Clean Ubuntu, Debian and Fedora containers
 install and remove each package, check GUI libraries loaded with `dlopen`, and
 verify desktop and theme assets. Run the same check locally with
-`bash packaging/test-install.sh ubuntu:24.04 /path/to/native-packages-output`. The macOS job selects `macos-arm64` for routine manual builds or
-`macos-universal` for explicit universal/tag builds from the same configuration with `--defer-recipes`, leaving Linux inputs and AUR
+`bash packaging/test-install.sh ubuntu:24.04 /path/to/native-packages-output`. The macOS job selects `macos-arm64` for routine builds or
+`macos-universal` for an explicit universal build from the same configuration with `--defer-recipes`, leaving Linux inputs and AUR
 recipe generation to the Linux packaging job after release assets exist.
 
 ## Windows installer
@@ -229,9 +240,9 @@ releases can reuse the same command or `wingetcreate update crmne.ZapFast`;
 change the templates here when the description or installers change, so the
 next submission keeps them.
 
-Manual macOS downloads keep their `-manual.N` filename. The package builder
-receives `-alpha.N` instead, one of its supported prerelease suffixes; the
-app bundle retains the numeric Cargo version. Tag release versions are unchanged.
+A macOS build passes its plain Cargo version to the package builder, the
+app bundle and the DMG name; every build has its own version, so no suffix
+is needed.
 
 ## macOS launcher and app switcher
 
