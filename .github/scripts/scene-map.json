@@ -264,6 +264,10 @@
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
+    "src/backend/update_commands.rs": {
+      "coverage": "full",
+      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
+    },
     "src/backend.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
@@ -1018,6 +1022,7 @@
     "src/backend/picture_edit.rs": "3d20da410e69ac7de9a9b14060470dcc11cf9de2a3186731b06a70b2e8c8242e",
     "src/backend/sticker_import.rs": "6487e876c498b9ff3cc45a38fdbb21aaef8afffdb0f23285b143767753f3b050",
     "src/backend/sticker_store.rs": "512beef09753458c361fe38642ce00ca6f62e13acfaba4d0160cc1f415868676",
+    "src/backend/update_commands.rs": "9ee208f089f03acdb7ce9dd3cc9d41c95d838b8c49c84e30ed23b401b6db674b",
     "src/backend.rs": "8a6486c94eeca81422527b8ebf3eabe2cf989d4e50ab5a62edf9d227fe03edec",
     "src/beeper_signin.rs": "623a47026d04847ac9e4239d30d93eed77c6cad83052b8334f39f202d4e6b4be",
     "src/bidi.rs": "d2d0b039521721dabd6b504597f6a7662007497ef4f1b89dbc58e7d7df6b736b",

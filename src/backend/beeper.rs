@@ -4357,179 +4357,6 @@ fn local_sticker_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     files
 }
 
-/// Answers the updater's commands from a thread of their own, because a
-/// release check or a download can take seconds or minutes, and emits the
-/// `Update*` events the app waits for. `updater` builds the updater; tests
-/// pass one without the network. Any other command is ignored and returns
-/// `None`.
-fn spawn_update_command(
-    command: Command,
-    events: &std::sync::mpsc::Sender<Event>,
-    waker: &Waker,
-    updater: fn() -> anyhow::Result<crate::updates::Updater>,
-) -> Option<std::thread::JoinHandle<()>> {
-    let events = events.clone();
-    let waker = waker.clone();
-    let send = move |event: Event| {
-        let _ = events.send(event);
-        waker.wake();
-    };
-    let job: Box<dyn FnOnce() + Send> = match command {
-        Command::InspectUpdate => Box::new(move || {
-            let result = updater()
-                .map_err(|error| format!("{error:#}"))
-                .and_then(|updater| updater.installation().map_err(|reason| reason.to_string()));
-            send(Event::UpdateSupport(result));
-        }),
-        Command::DownloadUpdate { release, source } => Box::new(move || {
-            let result = updater()
-                .and_then(|updater| {
-                    updater
-                        .with_source(source)
-                        .download(&release, |received, total| {
-                            send(Event::UpdateProgress { received, total });
-                        })
-                })
-                .map(Box::new)
-                .map_err(|error| format!("{error:#}"));
-            send(Event::UpdateDownloaded(result));
-        }),
-        Command::InstallUpdate {
-            prepared,
-            arguments,
-        } => Box::new(move || {
-            let result = updater()
-                .and_then(|updater| updater.handoff(*prepared, arguments))
-                .map_err(|error| format!("{error:#}"));
-            send(Event::UpdateInstalling(result));
-        }),
-        Command::CheckForUpdates => {
-            Box::new(
-                move || match updater().and_then(|updater| updater.check()) {
-                    Ok(Some(release)) => send(Event::UpdateAvailable {
-                        version: release.version,
-                        url: release.url,
-                    }),
-                    Ok(None) => log::debug!("this is the newest release"),
-                    Err(error) => log::debug!("could not check for a newer release: {error:#}"),
-                },
-            )
-        }
-        _ => return None,
-    };
-    Some(std::thread::spawn(job))
-}
-
-#[cfg(test)]
-mod update_command_tests {
-    use super::*;
-    use crate::updates::{CONFIG, Release, Source, Updater};
-    use fastframe_update::{Request, Response, Transport};
-
-    const LATEST: &str = "https://api.github.com/repos/ollisulopuisto/solmu/releases/latest";
-
-    /// GitHub's latest release of Solmu, tagged `tag`; anything else is a 404.
-    struct Latest(&'static str);
-
-    impl Transport for Latest {
-        fn get(&self, request: &Request<'_>) -> anyhow::Result<Response> {
-            if request.url != LATEST {
-                return Ok(Response {
-                    status: 404,
-                    location: None,
-                    body: Box::new(std::io::empty()),
-                });
-            }
-            let listing = serde_json::json!({
-                "tag_name": self.0,
-                "html_url": format!("https://github.com/ollisulopuisto/solmu/releases/tag/{}", self.0),
-            });
-            Ok(Response::ok(std::io::Cursor::new(listing.to_string())))
-        }
-    }
-
-    fn newer() -> anyhow::Result<Updater> {
-        Ok(Updater::new(CONFIG, Latest("v9999.1.1")))
-    }
-
-    fn same() -> anyhow::Result<Updater> {
-        Ok(Updater::new(
-            CONFIG,
-            Latest(concat!("v", env!("CARGO_PKG_VERSION"))),
-        ))
-    }
-
-    fn unavailable() -> anyhow::Result<Updater> {
-        anyhow::bail!("no HTTP client")
-    }
-
-    /// Runs `command` to the end and returns every event it emitted.
-    fn answer(command: Command, updater: fn() -> anyhow::Result<Updater>) -> (bool, Vec<Event>) {
-        let (events, received) = std::sync::mpsc::channel();
-        let handled = spawn_update_command(command, &events, &Waker::default(), updater)
-            .map(|job| job.join().unwrap())
-            .is_some();
-        drop(events);
-        (handled, received.iter().collect())
-    }
-
-    #[test]
-    fn a_check_announces_a_newer_release() {
-        let (handled, events) = answer(Command::CheckForUpdates, newer);
-        assert!(handled);
-        match events.as_slice() {
-            [Event::UpdateAvailable { version, url }] => {
-                assert_eq!(version, "9999.1.1");
-                assert_eq!(
-                    url,
-                    "https://github.com/ollisulopuisto/solmu/releases/tag/v9999.1.1"
-                );
-            }
-            other => panic!("expected one UpdateAvailable, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn a_check_stays_quiet_on_the_newest_release_or_a_failure() {
-        for updater in [same as fn() -> _, unavailable] {
-            let (handled, events) = answer(Command::CheckForUpdates, updater);
-            assert!(handled);
-            assert!(events.is_empty(), "{events:?}");
-        }
-    }
-
-    #[test]
-    fn inspect_and_download_report_their_failure() {
-        let (handled, events) = answer(Command::InspectUpdate, unavailable);
-        assert!(handled);
-        assert!(
-            matches!(events.as_slice(), [Event::UpdateSupport(Err(error))] if error == "no HTTP client"),
-            "{events:?}"
-        );
-
-        let download = Command::DownloadUpdate {
-            release: Release {
-                version: "9999.1.1".into(),
-                url: "https://github.com/ollisulopuisto/solmu/releases/tag/v9999.1.1".into(),
-            },
-            source: Source::github(),
-        };
-        let (handled, events) = answer(download, unavailable);
-        assert!(handled);
-        assert!(
-            matches!(events.as_slice(), [Event::UpdateDownloaded(Err(error))] if error == "no HTTP client"),
-            "{events:?}"
-        );
-    }
-
-    #[test]
-    fn other_commands_are_left_alone() {
-        let (handled, events) = answer(Command::Resumed, newer);
-        assert!(!handled);
-        assert!(events.is_empty());
-    }
-}
-
 pub fn run(
     cfg: BeeperConfig,
     dirs: AccountDirs,
@@ -4574,7 +4401,7 @@ pub fn run_timed(
                 if matches!(cmd, Command::Shutdown) {
                     return;
                 }
-                spawn_update_command(cmd, &events, &waker, crate::updates::updater);
+                super::update_commands::spawn(cmd, &events, &waker);
             }
             return;
         }
@@ -5029,7 +4856,7 @@ pub fn run_timed(
                     Ok(Command::Shutdown) => return,
                     // Updates come from GitHub, not Beeper.
                     Ok(command @ (Command::CheckForUpdates | Command::InspectUpdate | Command::DownloadUpdate { .. } | Command::InstallUpdate { .. })) => {
-                        spawn_update_command(command, &events, &waker, crate::updates::updater);
+                        super::update_commands::spawn(command, &events, &waker);
                     },
                     Ok(Command::SendQuickReply { text, .. }) => emit(Event::Error(format!("Quick reply not sent: Beeper is not connected. Nothing was queued for retry.\n{text}"))),
                     Ok(Command::SendText { chat, text, .. }) => emit(Event::BeeperSendUncertain {
@@ -6165,7 +5992,7 @@ pub fn run_timed(
                 | Command::InspectUpdate
                 | Command::DownloadUpdate { .. }
                 | Command::InstallUpdate { .. }) => {
-                    spawn_update_command(command, &events, &waker, crate::updates::updater);
+                    super::update_commands::spawn(command, &events, &waker);
                 }
                 _ => {}
             }

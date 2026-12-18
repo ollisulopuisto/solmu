@@ -21,6 +21,7 @@ pub mod local_ai;
 mod local_files;
 pub(crate) mod sticker_import;
 pub(crate) mod sticker_store;
+mod update_commands;
 /// Chats a free account pins; the worker enforces the cap.
 pub const PINNED_CHATS: usize = 3;
 /// Chats a WhatsApp Premium ("Plus") account pins.

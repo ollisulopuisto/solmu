@@ -4,11 +4,14 @@ Branch `claude/updater-solmu-releases` from main e54332a.
 - The four update commands (CheckForUpdates, InspectUpdate, DownloadUpdate,
   InstallUpdate) had no handler since the WhatsApp worker was deleted in
   07e7d8b: the Beeper loop dropped them in its catch-all. Ported from
-  `07e7d8b^:src/backend/worker.rs` into `spawn_update_command`
-  (src/backend/beeper.rs). The Beeper worker has no tokio runtime, so each
+  `07e7d8b^:src/backend/worker.rs` into the new `src/backend/update_commands.rs`,
+  called from src/backend/beeper.rs. A module of its own because the portable
+  harness (`check_adapter.py`) stages beeper.rs but has no updater or anyhow:
+  `harness/src/backend/update_commands.rs` stubs it (ignores the commands).
+  The Beeper worker has no tokio runtime, so each
   command runs on its own `std::thread` instead of `spawn_blocking`. Also
   answered while Beeper is unreachable (both waiting loops), since updates
-  come from GitHub. Tests in `beeper::update_command_tests` use a stub
+  come from GitHub. Tests in `update_commands::update_command_tests` use a stub
   `Transport` (no network).
 - src/updates.rs: `ollisulopuisto/solmu`, slug `solmu`, legacy names
   `zapfast`/`fastsapp`, bundle id `fi.sulopuisto.fast-beeper`, executables
