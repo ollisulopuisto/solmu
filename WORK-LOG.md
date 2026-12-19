@@ -32,6 +32,13 @@ Tests: `src/demo/settings_panes_tests.rs` (six tests, committed first; red on
 their own assertions at 3b5f17e, jobs 155792356739 ubuntu and 155792356658
 macOS), plus updated `ui::settings`, `settings_grid`, palette and tour tests.
 Local: fmt, clippy (both), `cargo test --lib --all-features` 3378 passed, doc.
+First CI run (b8382c6): macOS failed the fit test; General and Privacy were
+taller there (App Nap, Touch ID, long temp paths), so Storage used and Locked
+chats needed scrolling. Fixed by the sketch's shorter Privacy copy, a shorter
+App Nap, Touch ID and Lock after help, the proxy and folders in one group
+(as in the sketch), a one-line storage breakdown and paths kept to one line
+(shortened in the middle). The fit test now checks every painted text of a
+pane, help included. Measured on Linux with the macOS rows forced on.
 Unverified: macOS by eye (⌘ shortcuts, VoiceOver reading the tabs as tabs);
 ↓/↑ stepping through search matches is not implemented; PO catalogs not
 regenerated (maintainer does that on main).

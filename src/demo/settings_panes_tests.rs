@@ -414,6 +414,25 @@ fn every_setting_of_the_long_page_is_in_exactly_one_pane_and_fits() {
         assert_eq!(shown.selected().as_deref(), Some(PANES[index]));
     }
     let mut problems = Vec::new();
+    // Nothing in a pane, help included, needs scrolling.
+    let column = ctx
+        .data(|data| data.get_temp::<egui::Rangef>(crate::ui::settings::column_id()))
+        .expect("the settings column is laid out");
+    for (index, shown) in panes.iter().enumerate() {
+        for painted in shown
+            .texts
+            .iter()
+            .filter(|painted| column.contains(painted.rect.left()))
+        {
+            if painted.rect.bottom() > WINDOW.y {
+                problems.push(format!(
+                    "{:?} needs scrolling in {}: {:?}",
+                    painted.text, PANES[index], painted.rect
+                ));
+            }
+        }
+    }
+    let mut problems = Vec::new();
     for (source, text, pane) in inventory() {
         let found: Vec<&str> = panes
             .iter()

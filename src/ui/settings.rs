@@ -62,6 +62,8 @@ struct Row {
     title: Text,
     description: Text,
     keywords: Vec<Text>,
+    /// The description is a file path, kept to one line.
+    path: bool,
 }
 
 /// The settings search, folded like chat search so case and accents do not
@@ -149,6 +151,20 @@ impl Group {
         self.entries.push((row, Control::Field(Box::new(control))));
     }
 
+    /// A field whose description is a file path.
+    fn path_field(
+        &mut self,
+        label: impl Into<Text>,
+        path: &std::path::Path,
+        keywords: Vec<Text>,
+        control: impl FnOnce(&mut egui::Ui, &mut App) + 'static,
+    ) {
+        self.keyed_field(label, path.display().to_string(), keywords, control);
+        if let Some((row, _)) = self.entries.last_mut() {
+            row.path = true;
+        }
+    }
+
     fn check(
         &mut self,
         label: impl Into<Text>,
@@ -160,7 +176,7 @@ impl Group {
             label: label.into(),
             title: title.into(),
             description: description.into(),
-            keywords: Vec::new(),
+            ..Row::default()
         };
         self.entries.push((row, Control::Check(bind)));
     }
@@ -215,6 +231,15 @@ impl Pane {
                 let behind = ui.painter().add(egui::Shape::Noop);
                 let top = ui.cursor().top();
                 match control {
+                    Control::Field(control) if row.path => {
+                        grid::path_row(
+                            ui,
+                            &palette,
+                            &row.label.shown,
+                            &row.description.shown,
+                            |ui| control(ui, app),
+                        );
+                    }
                     Control::Field(control) => {
                         grid::row(
                             ui,
@@ -804,7 +829,7 @@ fn general(app: &App) -> Vec<Group> {
             translated(locale, "Allow App Nap"),
             translated(
                 locale,
-                "Saves battery by letting macOS pause Solmu even while its window is open. While off, Solmu stays awake only while a window is shown; hidden or minimized, macOS may pause it and new messages can arrive late.",
+                "Saves battery. macOS may pause Solmu, and new messages can arrive late.",
             ),
             Bind::Action(app.settings.allow_app_nap, Action::SetAllowAppNap),
         );
@@ -888,9 +913,9 @@ fn general(app: &App) -> Vec<Group> {
     let media = custom
         .clone()
         .unwrap_or_else(|| app.account().dirs.media_cache_dir());
-    files.keyed_field(
+    files.path_field(
         translated(locale, "Downloads"),
-        media.display().to_string(),
+        &media.clone(),
         vec![
             translated(locale, "Media cache (default download location)"),
             translated(locale, "Change…"),
@@ -962,7 +987,9 @@ fn general(app: &App) -> Vec<Group> {
         ],
         storage_usage,
     );
-    vec![startup, language, updates, network, files]
+    // As in the sketch, the proxy shares a group with the folders.
+    network.entries.append(&mut files.entries);
+    vec![startup, language, updates, network]
 }
 
 /// How Solmu looks: theme, type, size, motion and the chat list.
@@ -1283,7 +1310,7 @@ fn privacy(app: &App, beeper: bool) -> Vec<Group> {
     let receipts_note = if app.account_receipts_off {
         translated(locale, "Off for your account, so only groups get them.")
     } else {
-        translated(locale, "Let people see when you read their messages.")
+        Text::default()
     };
     others.check(
         translated(locale, "Others see"),
@@ -1326,10 +1353,7 @@ fn privacy(app: &App, beeper: bool) -> Vec<Group> {
         incognito.check(
             translated(locale, "Incognito"),
             translated(locale, "Read without marking chats read"),
-            translated(
-                locale,
-                "Opening a chat leaves it unread and does not show you typing. Mark read still works.",
-            ),
+            translated(locale, "Mark read still works."),
             Bind::Setting(|settings| &mut settings.beeper.incognito),
         );
     }
@@ -1338,10 +1362,7 @@ fn privacy(app: &App, beeper: bool) -> Vec<Group> {
     links.check(
         translated(locale, "Links"),
         translated(locale, "Fetch link previews"),
-        translated(
-            locale,
-            "The website sees your IP address and the link. No proxy is used.",
-        ),
+        Text::default(),
         Bind::Setting(|settings| &mut settings.auto_link_previews),
     );
     links.check(
@@ -1355,7 +1376,7 @@ fn privacy(app: &App, beeper: bool) -> Vec<Group> {
     );
     links.keyed_field(
         Text::default(),
-        translated(locale, "Previews are kept until Solmu closes."),
+        translated(locale, "Kept until Solmu closes."),
         vec![
             translated(locale, "Clear previews"),
             "Cached link previews".into(),
@@ -1537,9 +1558,9 @@ fn advanced(app: &App, beeper: bool) -> Vec<Group> {
         );
     }
     let log = app.dirs.log_file();
-    trouble.keyed_field(
+    trouble.path_field(
         translated(locale, "Log"),
-        log.display().to_string(),
+        &log.clone(),
         vec![trouble_label, "Debug mode".into()],
         move |ui, app| {
             if theme::soft_button(
@@ -2075,10 +2096,18 @@ fn app_lock_rows(app: &App, locks: &mut Group) {
     let enabled = app.settings.app_lock_hash.is_some();
     locks.field(
         translated(locale, "App lock"),
-        translated(
-            locale,
-            "Asks for a password at start and after a while unused. It keeps people using this computer out of your chats and encrypts nothing more. A forgotten password means unlinking.",
-        ),
+        // Once set, the rows under it say when it asks; the warnings stay.
+        if enabled {
+            translated(
+                locale,
+                "It does not encrypt your chats. A forgotten password means unlinking.",
+            )
+        } else {
+            translated(
+                locale,
+                "Asks for a password at start and after a while unused. It keeps people using this computer out of your chats and encrypts nothing more. A forgotten password means unlinking.",
+            )
+        },
         move |ui, app| {
             use crate::i18n::gettext;
             let modes = if enabled {
@@ -2118,7 +2147,7 @@ fn app_lock_rows(app: &App, locks: &mut Group) {
             translated(locale, "Lock after"),
             keyed(translated(
                 locale,
-                "Time without using Solmu, also counted while it is in the tray. Ctrl+Alt+Shift+L locks it at once.",
+                "Time without using Solmu, also in the tray. Ctrl+Alt+Shift+L locks at once.",
             )),
             move |ui, app| {
                 let selected = app.settings.app_lock_after;
@@ -2144,10 +2173,7 @@ fn app_lock_rows(app: &App, locks: &mut Group) {
             locks.check(
                 Text::default(),
                 translated(locale, "Unlock with Touch ID"),
-                translated(
-                    locale,
-                    "After the next password unlock, Touch ID can unlock for you. Turning this off or changing the password forgets the saved password.",
-                ),
+                translated(locale, "Starts after your next password unlock."),
                 Bind::Action(app.settings.app_lock_touch_id, Action::SetAppLockTouchId),
             );
         }
@@ -2832,7 +2858,7 @@ fn storage_usage(ui: &mut egui::Ui, app: &mut App) {
     ]
     .into_iter()
     .filter(|(_, count, _, always)| *always || *count > 0)
-    .map(|(label, count, bytes, _)| format!("{label} {count} · {}", crate::util::bytes(bytes)))
+    .map(|(label, _, bytes, _)| format!("{label} {}", crate::util::bytes(bytes)))
     .collect();
     // A reading that never arrived shows no size rather than zero.
     let breakdown = if measured {

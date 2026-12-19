@@ -71,6 +71,69 @@ pub fn row(
     hint: &str,
     control: impl FnOnce(&mut Ui),
 ) -> egui::Rect {
+    field_row(ui, palette, label, control, |ui| {
+        help(ui, palette, hint, 0.0)
+    })
+}
+
+/// A row whose help is a file path: one line, shortened in the middle so
+/// both the start and the file name stay readable.
+pub fn path_row(
+    ui: &mut Ui,
+    palette: &Palette,
+    label: &str,
+    path: &str,
+    control: impl FnOnce(&mut Ui),
+) -> egui::Rect {
+    field_row(ui, palette, label, control, |ui| {
+        let width = ui.available_width().max(1.0);
+        let font = theme::regular(TYPE_SCALE[0]);
+        let shown = middle_elided(path, |text| {
+            ui.fonts_mut(|fonts| {
+                fonts
+                    .layout_no_wrap(text.to_owned(), font.clone(), palette.secondary)
+                    .size()
+                    .x
+            }) <= width
+        });
+        help(ui, palette, &shown, 0.0);
+    })
+}
+
+/// The longest `text` that `fits`, cutting characters from the middle and
+/// putting an ellipsis there.
+fn middle_elided(text: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(text) {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let cut = |keep: usize| -> String {
+        let head = keep.div_ceil(2);
+        let tail = keep / 2;
+        let mut shown: String = chars[..head].iter().collect();
+        shown.push('…');
+        shown.extend(&chars[chars.len() - tail..]);
+        shown
+    };
+    let (mut low, mut high) = (0, chars.len());
+    while low < high {
+        let middle = (low + high).div_ceil(2);
+        if fits(&cut(middle)) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    cut(low)
+}
+
+fn field_row(
+    ui: &mut Ui,
+    palette: &Palette,
+    label: &str,
+    control: impl FnOnce(&mut Ui),
+    help_under: impl FnOnce(&mut Ui),
+) -> egui::Rect {
     let key = label.to_owned();
     form_row(ui, palette, label, CONTROL_HEIGHT / 2.0, |ui| {
         let cell = ui.horizontal_wrapped(|ui| {
@@ -87,7 +150,7 @@ pub fn row(
                 cell.response.rect,
             )
         });
-        help(ui, palette, hint, 0.0);
+        help_under(ui);
     })
     .0
 }
@@ -259,6 +322,18 @@ pub fn text(ui: &mut Ui, value: &mut String, width: f32) -> egui::Response {
 mod tests {
     use super::*;
     use egui::Rect;
+    #[test]
+    fn a_long_path_keeps_its_start_and_its_file_name() {
+        let path = "/Users/someone/Library/Application Support/Solmu/state/solmu.log";
+        let fits = |text: &str| text.chars().count() <= 30;
+        let shown = middle_elided(path, fits);
+        assert_eq!(shown.chars().count(), 30);
+        assert!(shown.starts_with("/Users/someone"));
+        assert!(shown.ends_with("solmu.log"));
+        assert!(shown.contains('…'));
+        assert_eq!(middle_elided("/tmp/a", fits), "/tmp/a");
+    }
+
     #[test]
     fn the_field_column_follows_the_label_column_and_keeps_the_approved_scale() {
         assert_eq!(field_offset(680.0), LABEL_WIDTH + COLUMN_GAP);
