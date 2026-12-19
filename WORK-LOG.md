@@ -1,3 +1,16 @@
+## 2026-12-19: Version 26.12.2
+
+Branch `claude/bump-26.12.2` from main 4ab9d8a. Ran
+`.github/scripts/bump-version.py`: Cargo.toml and the Cargo.lock `solmu`
+entry go from 26.12.1 to 26.12.2, and CHANGELOG `## Unreleased` (the
+Settings panes, #766) moves under `## 26.12.2`. No code change. After merge
+the owner's build makes the `v26.12.2` prerelease.
+
+Also noted: #765's log entry said "No code change", but that PR also fixed
+`test_the_real_tree_bumps_as_a_version_only_change` in
+`.github/scripts/test-release-scripts.py` to add a note under Unreleased in
+its copy (the real Unreleased is empty right after a bump).
+
 ## 2026-12-19: Settings in seven panes (Selkeä)
 
 Branch `claude/settings-panes` from main 25a1ba5, PR #766. Settings stays a
