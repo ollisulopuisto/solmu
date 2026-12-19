@@ -350,6 +350,10 @@ fn script() -> Vec<Cue> {
         32.5,
         Key(egui::Key::Comma, command(), "Ctrl + , · Settings"),
     );
+    add(
+        32.75,
+        Key(egui::Key::Num2, command(), "Ctrl + 2 · Appearance"),
+    );
     add(33.0, Move(Label("Dark")));
     add(33.35, Click(left));
     add(33.5, Move(Label("Light")));
@@ -1758,15 +1762,14 @@ mod tests {
         for _ in 0..3 {
             frame(&mut app, &mut tour, &ctx, Vec::new());
         }
-        assert!(tour.labels.contains_key("Profile photo"));
-        assert!(!tour.labels.contains_key("Last seen"));
+        // The account's privacy menus open from one row of the Privacy pane.
+        assert!(tour.labels.contains_key("Account privacy"));
         assert!(!tour.labels.contains_key("Enter sends"));
-        // The section title keeps every row in it.
+        // The pane's name opens the pane.
         app.settings_search = "privacy".into();
         for _ in 0..3 {
             frame(&mut app, &mut tour, &ctx, Vec::new());
         }
-        assert!(tour.labels.contains_key("Last seen"));
         assert!(tour.labels.contains_key("Send read receipts"));
     }
 
@@ -1774,7 +1777,8 @@ mod tests {
     fn receipts_and_typing_sit_in_settings_privacy() {
         let mut app = super::super::tests::app();
         app.page = Page::Settings;
-        // The section headings are translated, so pin the interface language
+        app.settings.settings_pane = crate::settings::SettingsPane::Privacy;
+        // The pane names are translated, so pin the interface language
         // rather than reading whatever this machine is set to.
         app.settings.interface_language = Some(crate::i18n::Locale::English);
         app.locale = crate::i18n::Locale::English;
@@ -1784,59 +1788,20 @@ mod tests {
         for _ in 0..3 {
             frame(&mut app, &mut tour, &ctx, Vec::new());
         }
-        // Privacy sits below the fold. How far below depends on the platform's
-        // own rows, so scroll until the section is on screen instead of by a
-        // fixed distance: a few points too far and the heading leaves the top
-        // of the view again, and `labels` only holds what a frame painted.
-        let wheel = |delta: f32| {
-            vec![
-                Event::PointerMoved(pos2(590.0, 400.0)),
-                Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: vec2(0.0, delta),
-                    modifiers: Modifiers::NONE,
-                    phase: egui::TouchPhase::Move,
-                },
-            ]
+        let label = |name: &str| {
+            *tour
+                .labels
+                .get(name)
+                .unwrap_or_else(|| panic!("{name} is on screen"))
         };
-        // The heading and the first category it writes, with both switches
-        // between them, have to share one frame for the order to mean
-        // anything.
-        let on_screen = |tour: &Tour| {
-            [
-                "Privacy",
-                "Send read receipts",
-                "Show when you are typing",
-                "Last seen",
-            ]
-            .iter()
-            .all(|label| tour.labels.contains_key(*label))
-        };
-        let mut frames = 0;
-        while !on_screen(&tour) && frames < 180 {
-            frame(&mut app, &mut tour, &ctx, wheel(-32.0));
-            frames += 1;
-        }
+        let receipts = label("Send read receipts");
+        let typing = label("Show when you are typing");
+        let account = label("Account privacy");
+        // Both checkboxes belong to the account, so they head the Privacy
+        // pane, above the row that opens the account's privacy menus.
         assert!(
-            on_screen(&tour),
-            "the Privacy section and its switches are on screen"
-        );
-        let privacy = *tour.labels.get("Privacy").expect("Privacy section");
-        let last_seen = *tour.labels.get("Last seen").expect("account last seen");
-        let receipts = *tour
-            .labels
-            .get("Send read receipts")
-            .expect("read receipts");
-        let typing = *tour.labels.get("Show when you are typing").expect("typing");
-        // Both switches belong to the account, so they sit inside the Privacy
-        // section, between its heading and the first category it writes.
-        assert!(
-            privacy.y < receipts.y && receipts.y < last_seen.y,
-            "receipts at {receipts:?} should sit between Privacy {privacy:?} and Last seen {last_seen:?}"
-        );
-        assert!(
-            privacy.y < typing.y && typing.y < last_seen.y,
-            "typing at {typing:?} should sit between Privacy {privacy:?} and Last seen {last_seen:?}"
+            receipts.y < typing.y && typing.y < account.y,
+            "receipts {receipts:?}, typing {typing:?}, account privacy {account:?}"
         );
     }
 
@@ -1846,6 +1811,7 @@ mod tests {
         // Keep Follow system unique to the open menu while scrolling its choices.
         app.settings.theme = ThemeChoice::Dark;
         app.page = Page::Settings;
+        app.settings.settings_pane = crate::settings::SettingsPane::Appearance;
         app.custom_themes =
             crate::theme::Catalog::preview(crate::theme::presets().collect(), false);
         let ctx = egui::Context::default();
@@ -2021,7 +1987,8 @@ mod tests {
                         .is_some_and(|(_, selected)| selected.len() >= 2),
                     matches!(app.dialog, Some(Dialog::Forward { .. })),
                     app.page == Page::Settings && tour.labels.contains_key("Русский"),
-                    app.settings_search == "privacy" && tour.labels.contains_key("Last seen"),
+                    app.settings_search == "privacy"
+                        && tour.labels.contains_key("Send read receipts"),
                     app.settings.theme == ThemeChoice::Light,
                 ];
                 for (seen, check) in seen.iter_mut().zip(checks) {

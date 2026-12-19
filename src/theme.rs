@@ -1183,6 +1183,7 @@ fastframe_icons::icons! {
         Send => "send",
         Settings => lucide "settings",
         Shield => "shield",
+        SlidersHorizontal => "sliders-horizontal",
         ShieldOff => "shield-off",
         Smartphone => lucide "smartphone",
         Smile => "smile",

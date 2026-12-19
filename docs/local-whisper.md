@@ -1,6 +1,6 @@
 # Local voice-note transcription
 
-Settings > Voice notes lets you select Off, On this computer, or My Wyoming
+Settings > Advanced > Voice notes lets you select Off, On this computer, or My Wyoming
 server. Existing Wyoming settings keep using that server after an update.
 Selecting a different engine is explicit. A local failure never sends audio
 to a saved server address.

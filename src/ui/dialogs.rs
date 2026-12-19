@@ -33,6 +33,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::CustomizeAvatar => 420.0,
                 Dialog::Shortcuts => shortcuts_width(ui.ctx().content_rect().width()),
                 Dialog::About => 380.0,
+                Dialog::Translation | Dialog::AccountPrivacy => {
+                    560.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(240.0))
+                }
                 Dialog::ConfirmUnlink => 380.0,
                 Dialog::ConfirmRemoveAccount(_) => 380.0,
                 Dialog::ConfirmClearMediaCache(_) => 380.0,
@@ -93,6 +96,18 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::Labels => super::labels::manager(app, ui, &palette),
                 Dialog::Shortcuts => shortcuts(app, ui),
                 Dialog::About => about(app, ui),
+                Dialog::Translation => {
+                    title(ui, app, &crate::i18n::gettext(app.locale, "Translation"));
+                    super::settings::translation_dialog(app, ui);
+                }
+                Dialog::AccountPrivacy => {
+                    title(
+                        ui,
+                        app,
+                        &crate::i18n::gettext(app.locale, "Account privacy"),
+                    );
+                    super::settings::account_privacy_dialog(app, ui);
+                }
                 Dialog::ConfirmUnlink => confirm_unlink(app, ui),
                 Dialog::ConfirmRemoveAccount(id) => confirm_remove(app, ui, id),
                 Dialog::ConfirmClearMediaCache(id) => confirm_clear_media(app, ui, id),

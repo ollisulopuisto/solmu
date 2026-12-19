@@ -2598,6 +2598,10 @@ pub struct InfoPanel {
 pub enum Dialog {
     /// Local-only avatar presentation editor, never a remote profile edit.
     CustomizeAvatar,
+    /// Settings > Advanced: setting up translation with a model you run.
+    Translation,
+    /// Settings > Privacy: who sees what of the account, per the phone.
+    AccountPrivacy,
     Shortcuts,
     About,
     ConfirmUnlink,

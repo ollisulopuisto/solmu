@@ -54,6 +54,47 @@ impl ThemeChoice {
     }
 }
 
+/// A pane of Settings, in toolbar order. Settings reopens on the one shown
+/// last.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingsPane {
+    #[default]
+    General,
+    Appearance,
+    Chats,
+    Notifications,
+    Privacy,
+    Accounts,
+    Advanced,
+}
+
+impl SettingsPane {
+    /// Every pane, left to right.
+    pub const ALL: [Self; 7] = [
+        Self::General,
+        Self::Appearance,
+        Self::Chats,
+        Self::Notifications,
+        Self::Privacy,
+        Self::Accounts,
+        Self::Advanced,
+    ];
+
+    /// The pane's English name, translated where it is shown.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Appearance => "Appearance",
+            Self::Chats => "Chats",
+            Self::Notifications => "Notifications",
+            Self::Privacy => "Privacy",
+            Self::Accounts => "Accounts",
+            Self::Advanced => "Advanced",
+        }
+    }
+}
+
 /// The typeface the interface is drawn with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -578,6 +619,8 @@ pub struct Settings {
     /// with the phone's "Keep chats archived". Off, a new message brings the
     /// chat back to the list.
     pub keep_chats_archived: bool,
+    /// The Settings pane shown last, so Settings reopens on it.
+    pub settings_pane: SettingsPane,
     /// Proxy for media and update downloads, such as
     /// `socks5h://127.0.0.1:9050`. Empty follows `ALL_PROXY` / `HTTPS_PROXY`.
     pub proxy: String,
@@ -749,6 +792,7 @@ impl Default for Settings {
             group_sounds: true,
             download_folder: None,
             keep_chats_archived: true,
+            settings_pane: SettingsPane::General,
             proxy: String::new(),
             check_for_updates: true,
             download_updates_automatically: false,

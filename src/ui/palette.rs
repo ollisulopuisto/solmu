@@ -33,10 +33,11 @@ pub enum PaletteCommand {
     WhatsNew,
     ScheduledQueue,
     SendLater,
+    About,
 }
 
 impl PaletteCommand {
-    const EVERY: [Self; 10] = [
+    const EVERY: [Self; 11] = [
         Self::SearchChats,
         Self::JumpToChat,
         Self::NewChat,
@@ -47,6 +48,7 @@ impl PaletteCommand {
         Self::WhatsNew,
         Self::ScheduledQueue,
         Self::SendLater,
+        Self::About,
     ];
 
     fn title(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
@@ -62,6 +64,7 @@ impl PaletteCommand {
             Self::WhatsNew => gettext(locale, "What's New"),
             Self::ScheduledQueue => gettext(locale, "Send Later queue"),
             Self::SendLater => gettext(locale, "Schedule this message"),
+            Self::About => gettext(locale, "About Solmu"),
         }
     }
 
@@ -75,6 +78,7 @@ impl PaletteCommand {
                 | Self::WhatsNew
                 | Self::ScheduledQueue
                 | Self::SendLater
+                | Self::About
         )
     }
 
@@ -198,6 +202,7 @@ fn execute(app: &mut App, row: &PaletteRow) {
                 app.actions.push(Action::ShowDialog(Dialog::ScheduledList))
             }
             PaletteCommand::SendLater => app.actions.push(Action::ShowDialog(Dialog::SendLater)),
+            PaletteCommand::About => app.actions.push(Action::ShowDialog(Dialog::About)),
         },
     }
     if row.queues_close() {
@@ -518,6 +523,7 @@ mod tests {
             (PaletteCommand::Shortcuts, Dialog::Shortcuts),
             (PaletteCommand::WhatsNew, Dialog::WhatsNew),
             (PaletteCommand::ScheduledQueue, Dialog::ScheduledList),
+            (PaletteCommand::About, Dialog::About),
         ];
         for (command, dialog) in cases {
             let (_root, mut app) = app();

@@ -158,6 +158,8 @@ mod proofread_tests;
 mod search_more_tests;
 #[cfg(all(test, feature = "demo"))]
 mod select_bounce_tests;
+#[cfg(all(test, feature = "demo"))]
+mod settings_panes_tests;
 #[cfg(test)]
 mod thread_line_scroll_tests;
 #[cfg(test)]
@@ -4708,6 +4710,18 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.settings.pinned_reactions = vec!["❤️".to_owned(), "👍".to_owned()];
             }
             "settings" => app.page = Page::Settings,
+            // One pane of Settings by its English name, as
+            // `settings-pane=appearance`.
+            choice if choice.starts_with("settings-pane=") => {
+                app.page = Page::Settings;
+                let name = &choice["settings-pane=".len()..];
+                if let Some(pane) = crate::settings::SettingsPane::ALL
+                    .into_iter()
+                    .find(|pane| pane.name().eq_ignore_ascii_case(name))
+                {
+                    app.settings.settings_pane = pane;
+                }
+            }
             choice if choice.starts_with("settings-search=") => {
                 app.page = Page::Settings;
                 app.settings_search = choice["settings-search=".len()..].to_owned();
@@ -29597,6 +29611,7 @@ mod tests {
     fn the_theme_row_opens_the_guide_to_making_a_theme() {
         let mut app = app();
         app.page = crate::model::Page::Settings;
+        app.settings.settings_pane = crate::settings::SettingsPane::Appearance;
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         app.attach(&ctx);

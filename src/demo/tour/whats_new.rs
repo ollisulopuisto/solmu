@@ -289,7 +289,7 @@ pub(super) fn script() -> Vec<Cue> {
     // Pointer moves take 280 ms. Click only after it reaches the field.
     add(77.5, Click(left));
     add(80.4, esc("Esc · Clear the search"));
-    add(80.6, Wheel(2000.0));
+    add(80.6, Key(K::Num2, command(), "Ctrl + 2 · Appearance"));
     add(81.0, Move(Label("Dark")));
     add(81.4, Click(left));
     add(81.9, Move(Label("Light")));

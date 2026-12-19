@@ -1,14 +1,15 @@
-//! The settings page.
+//! Settings: a toolbar of seven panes, one shown at a time, each a Forms
+//! grid of rows (a right-aligned label column, then the field column).
 
 use std::borrow::Cow;
 
-use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Vec2, pos2, vec2};
+use egui::{Align, CornerRadius, Layout, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
 use crate::app::App;
 use crate::i18n::Locale;
 use crate::model::{Action, Dialog, Page};
 use crate::privacy::{PrivacyChoice, PrivacyKind};
-use crate::settings::{Settings, ThemeChoice, WallpaperColor};
+use crate::settings::{Settings, SettingsPane, ThemeChoice, WallpaperColor};
 use crate::theme::{self, Icon, Palette};
 use crate::wallpaper;
 
@@ -51,13 +52,18 @@ fn translated(locale: Locale, source: &'static str) -> Text {
     }
 }
 
-/// The words a settings row is found by: its title and description, and for
-/// rows that draw themselves, the labels of what they contain.
+/// The words a settings row is found by: its label, its sentence and help,
+/// and for rows that draw themselves, the labels of what they contain.
 #[derive(Debug, Default)]
 struct Row {
+    /// The label column's text; empty for a row under the group's first.
+    label: Text,
+    /// A checkbox's sentence.
     title: Text,
     description: Text,
     keywords: Vec<Text>,
+    /// The description is a file path, kept to one line.
+    path: bool,
 }
 
 /// The settings search, folded like chat search so case and accents do not
@@ -82,84 +88,97 @@ impl Filter {
             || crate::util::search_key(&text.source).contains(&self.needle)
     }
 
-    /// Whether a row shows. A match on the section title keeps the whole
-    /// section, as a match on the row keeps the row.
-    fn shows(&self, section: &Text, row: &Row) -> bool {
-        self.is_empty()
-            || self.finds(section)
-            || self.finds(&row.title)
-            || self.finds(&row.description)
-            || row.keywords.iter().any(|keyword| self.finds(keyword))
+    /// Whether the search matches a row.
+    fn matches(&self, row: &Row) -> bool {
+        !self.is_empty()
+            && (self.finds(&row.label)
+                || self.finds(&row.title)
+                || self.finds(&row.description)
+                || row.keywords.iter().any(|keyword| self.finds(keyword)))
     }
 }
 
 type Draw = Box<dyn FnOnce(&mut egui::Ui, &mut App)>;
 
+/// Where a checkbox reads and writes its value.
+enum Bind {
+    /// A setting.
+    Setting(fn(&mut Settings) -> &mut bool),
+    /// A setting of the active account.
+    Account(fn(&mut crate::settings::AccountSettings) -> &mut bool),
+    /// A value changed through its action, which does the rest.
+    Action(bool, fn(bool) -> Action),
+}
+
 enum Control {
-    /// The control beside a titled row.
-    Row(Draw),
-    /// A switch bound to a setting.
-    Toggle(fn(&mut Settings) -> &mut bool),
-    /// A switch bound to the active WhatsApp account.
-    AccountToggle(fn(&mut crate::settings::AccountSettings) -> &mut bool),
+    /// The control in the field column.
+    Field(Draw),
+    /// A checkbox.
+    Check(Bind),
     /// Something that lays itself out, like the account card.
     Block(Draw),
 }
 
-/// A titled card of settings, drawn only when the search leaves a row in it.
-struct Section {
-    title: Text,
+/// Rows that belong together, split from the next group by a thin rule.
+#[derive(Default)]
+struct Group {
     entries: Vec<(Row, Control)>,
 }
 
-impl Section {
-    fn new(title: Text) -> Self {
-        Self {
-            title,
-            entries: Vec::new(),
-        }
-    }
-
-    fn row(
+impl Group {
+    fn field(
         &mut self,
-        title: impl Into<Text>,
+        label: impl Into<Text>,
         description: impl Into<Text>,
         control: impl FnOnce(&mut egui::Ui, &mut App) + 'static,
     ) {
-        let row = Row {
-            title: title.into(),
-            description: description.into(),
-            keywords: Vec::new(),
-        };
-        self.entries.push((row, Control::Row(Box::new(control))));
+        self.keyed_field(label, description, Vec::new(), control);
     }
 
-    fn toggle(
+    fn keyed_field(
         &mut self,
-        title: impl Into<Text>,
+        label: impl Into<Text>,
         description: impl Into<Text>,
-        field: fn(&mut Settings) -> &mut bool,
+        keywords: Vec<Text>,
+        control: impl FnOnce(&mut egui::Ui, &mut App) + 'static,
     ) {
         let row = Row {
-            title: title.into(),
+            label: label.into(),
             description: description.into(),
-            keywords: Vec::new(),
+            keywords,
+            ..Row::default()
         };
-        self.entries.push((row, Control::Toggle(field)));
+        self.entries.push((row, Control::Field(Box::new(control))));
     }
 
-    fn account_toggle(
+    /// A field whose description is a file path.
+    fn path_field(
         &mut self,
+        label: impl Into<Text>,
+        path: &std::path::Path,
+        keywords: Vec<Text>,
+        control: impl FnOnce(&mut egui::Ui, &mut App) + 'static,
+    ) {
+        self.keyed_field(label, path.display().to_string(), keywords, control);
+        if let Some((row, _)) = self.entries.last_mut() {
+            row.path = true;
+        }
+    }
+
+    fn check(
+        &mut self,
+        label: impl Into<Text>,
         title: impl Into<Text>,
         description: impl Into<Text>,
-        field: fn(&mut crate::settings::AccountSettings) -> &mut bool,
+        bind: Bind,
     ) {
         let row = Row {
+            label: label.into(),
             title: title.into(),
             description: description.into(),
-            keywords: Vec::new(),
+            ..Row::default()
         };
-        self.entries.push((row, Control::AccountToggle(field)));
+        self.entries.push((row, Control::Check(bind)));
     }
 
     fn block(&mut self, keywords: Vec<Text>, draw: impl FnOnce(&mut egui::Ui, &mut App) + 'static) {
@@ -169,46 +188,132 @@ impl Section {
         };
         self.entries.push((row, Control::Block(Box::new(draw))));
     }
+}
 
-    /// The rows the search leaves, in order.
-    fn visible(self, filter: &Filter) -> (Text, Vec<(Row, Control)>) {
-        let entries = self
-            .entries
-            .into_iter()
-            .filter(|(row, _)| filter.shows(&self.title, row))
-            .collect();
-        (self.title, entries)
+/// One pane of Settings and its groups of rows.
+struct Pane {
+    kind: SettingsPane,
+    groups: Vec<Group>,
+}
+
+impl Pane {
+    fn new(kind: SettingsPane, groups: Vec<Group>) -> Self {
+        Self {
+            kind,
+            groups: groups
+                .into_iter()
+                .filter(|group| !group.entries.is_empty())
+                .collect(),
+        }
     }
 
-    /// Draws the section, returning whether anything in it matched.
-    fn show(self, ui: &mut egui::Ui, app: &mut App, filter: &Filter) -> bool {
-        let (title, entries) = self.visible(filter);
-        if entries.is_empty() {
-            return false;
-        }
+    fn rows(&self) -> impl Iterator<Item = &Row> {
+        self.groups
+            .iter()
+            .flat_map(|group| group.entries.iter().map(|(row, _)| row))
+    }
+
+    /// Whether the search finds a row of this pane.
+    fn matches(&self, filter: &Filter) -> bool {
+        self.rows().any(|row| filter.matches(row))
+    }
+
+    /// Draws the pane's groups, marking the rows the search finds.
+    fn show(self, ui: &mut egui::Ui, app: &mut App, filter: &Filter) {
         let palette = app.palette;
-        section(ui, &palette, &title.shown, |ui| {
-            for (row, control) in entries {
+        let mark = mark_color(&palette);
+        for (index, group) in self.groups.into_iter().enumerate() {
+            if index > 0 {
+                grid::rule(ui, &palette);
+            }
+            for (row, control) in group.entries {
+                let hit = filter.matches(&row);
+                let behind = ui.painter().add(egui::Shape::Noop);
+                let top = ui.cursor().top();
                 match control {
-                    Control::Row(control) => widgets::setting_row(
-                        ui,
-                        &palette,
-                        &row.title.shown,
-                        &row.description.shown,
-                        |ui| control(ui, app),
-                    ),
-                    Control::Toggle(field) => {
-                        toggle(ui, app, &row.title.shown, &row.description.shown, field);
+                    Control::Field(control) if row.path => {
+                        grid::path_row(
+                            ui,
+                            &palette,
+                            &row.label.shown,
+                            &row.description.shown,
+                            |ui| control(ui, app),
+                        );
                     }
-                    Control::AccountToggle(field) => {
-                        account_toggle(ui, app, &row.title.shown, &row.description.shown, field);
+                    Control::Field(control) => {
+                        grid::row(
+                            ui,
+                            &palette,
+                            &row.label.shown,
+                            &row.description.shown,
+                            |ui| control(ui, app),
+                        );
                     }
+                    Control::Check(bind) => check(ui, app, &row, bind),
                     Control::Block(draw) => draw(ui, app),
                 }
+                if hit {
+                    let left = ui.max_rect().left();
+                    let right = ui.max_rect().right();
+                    let bottom = ui.cursor().top() - grid::ROW_GAP;
+                    let rect = Rect::from_min_max(pos2(left, top), pos2(right, bottom.max(top)))
+                        .expand2(vec2(8.0, 4.0));
+                    ui.painter().set(
+                        behind,
+                        egui::Shape::rect_filled(rect, CornerRadius::same(theme::RADIUS), mark),
+                    );
+                }
             }
-        });
-        true
+        }
     }
+}
+
+/// The tint behind a row the search finds: the accent's subtle tint, as on
+/// a chosen filter chip.
+fn mark_color(palette: &Palette) -> egui::Color32 {
+    palette.accent.gamma_multiply(0.18)
+}
+
+/// A checkbox row, writing its value where `bind` says.
+fn check(ui: &mut egui::Ui, app: &mut App, row: &Row, bind: Bind) {
+    let palette = app.palette;
+    let mut value = match &bind {
+        Bind::Setting(field) => *field(&mut app.settings),
+        Bind::Account(field) => *field(&mut app.account_mut().settings),
+        Bind::Action(value, _) => *value,
+    };
+    let (_, response) = grid::check(
+        ui,
+        &palette,
+        &row.label.shown,
+        &mut value,
+        &row.title.shown,
+        &row.description.shown,
+    );
+    if !response.changed() {
+        return;
+    }
+    match bind {
+        Bind::Setting(field) => {
+            *field(&mut app.settings) = value;
+            app.actions.push(Action::SettingsChanged);
+        }
+        Bind::Account(field) => {
+            *field(&mut app.account_mut().settings) = value;
+            app.account_mut().mark_settings_dirty();
+        }
+        Bind::Action(_, action) => app.actions.push(action(value)),
+    }
+}
+
+/// The pane the search opens: one whose name it finds, else the first with
+/// a matching row. `None` when nothing matches.
+fn searched_pane(panes: &[Pane], filter: &Filter, locale: Locale) -> Option<SettingsPane> {
+    panes
+        .iter()
+        .find(|pane| filter.finds(&translated(locale, pane.kind.name())))
+        .or_else(|| panes.iter().find(|pane| pane.matches(filter)))
+        .map(|pane| pane.kind)
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -219,9 +324,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let palette = app.palette;
     let locale = app.locale;
+    let filter = Filter::new(&app.settings_search);
+    let mut panes = panes(app);
+    let found = if filter.is_empty() {
+        Some(app.settings.settings_pane)
+    } else {
+        searched_pane(&panes, &filter, locale)
+    };
+    let chosen = found.unwrap_or(app.settings.settings_pane);
+    choose_by_number(app, ui);
+
     // The caption buttons Solmu draws, beside the column's title row when
     // it reaches the top-right corner, or above it when the window is narrow.
-    // Measured where the row stands unscrolled, so scrolling moves it away.
     let page = ui.max_rect();
     let column_width = (page.width() - 2.0 * SIDE_MARGIN).clamp(0.0, COLUMN_WIDTH);
     let room = super::caption_room(
@@ -233,92 +347,314 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
             vec2(column_width, 32.0),
         ),
-        TITLE_MIN_CONTENT,
+        if column_width < grid::NARROW {
+            TITLE_MIN_CONTENT
+        } else {
+            TITLE_MIN_CONTENT + SEARCH_WIDTH + 16.0
+        },
     );
-    egui::ScrollArea::vertical()
-        .id_salt("settings")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            // The column keeps a readable width and sits in the middle of a
-            // wide window instead of leaving the space on its right empty.
-            let full = ui.available_width();
-            let width = (full - 2.0 * SIDE_MARGIN).clamp(0.0, COLUMN_WIDTH);
-            let column = Rect::from_min_size(
-                ui.cursor().min + vec2((full - width) / 2.0, TOP_MARGIN),
-                vec2(width, ui.available_height()),
-            );
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(column_id(), column.x_range()));
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .max_rect(column)
-                    .layout(Layout::top_down(Align::Min)),
-                |ui| {
-                    ui.set_width(width);
-                    grid::style(ui);
-                    ui.add_space(room.top);
-                    ui.horizontal(|ui| {
-                        ui.add_space(room.left);
-                        if theme::icon_button(
-                            ui,
-                            Icon::ArrowLeft,
-                            20.0,
-                            palette.secondary,
-                            palette.text,
-                            "Back (Esc)",
-                        )
-                        .clicked()
-                        {
-                            app.actions.push(Action::Open(Page::Chats));
-                        }
-                        theme::text(
-                            ui,
-                            crate::i18n::gettext(locale, "Settings"),
-                            theme::bold(24.0),
-                            palette.text,
-                        );
-                    });
-                    ui.add_space(16.0);
-                    search(app, ui);
+    // The column keeps a readable width and sits in the middle of a wide
+    // window instead of leaving the space on its right empty.
+    let full = ui.available_width();
+    let width = column_width.min((full - 2.0 * SIDE_MARGIN).max(0.0));
+    let left = ui.cursor().min.x + (full - width) / 2.0;
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(column_id(), egui::Rangef::new(left, left + width)));
+    let header = Rect::from_min_size(
+        pos2(left, ui.cursor().min.y + TOP_MARGIN),
+        vec2(width, ui.available_height()),
+    );
+    let header = ui
+        .scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(header)
+                .layout(Layout::top_down(Align::Min)),
+            |ui| {
+                ui.set_width(width);
+                grid::style(ui);
+                ui.add_space(room.top);
+                let narrow = width < grid::NARROW;
+                ui.horizontal(|ui| {
+                    ui.add_space(room.left);
+                    if theme::icon_button(
+                        ui,
+                        Icon::ArrowLeft,
+                        20.0,
+                        palette.secondary,
+                        palette.text,
+                        "Back (Esc)",
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::Open(Page::Chats));
+                    }
+                    theme::text(
+                        ui,
+                        crate::i18n::gettext(locale, chosen.name()),
+                        theme::bold(24.0),
+                        palette.text,
+                    );
+                    if !narrow {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add_space(room.right);
+                            search(app, ui, SEARCH_WIDTH);
+                        });
+                    }
+                });
+                if narrow {
                     ui.add_space(8.0);
-                    let filter = Filter::new(&app.settings_search);
-                    let mut found = false;
-                    for section in sections(app) {
-                        found |= section.show(ui, app, &filter);
-                    }
-                    if !found {
-                        ui.add_space(24.0);
-                        theme::paragraph(
-                            ui,
-                            crate::i18n::gettext(locale, "No settings match “{query}”.")
-                                .replace("{query}", app.settings_search.trim()),
-                            theme::regular(14.0),
-                            palette.secondary,
-                        );
-                    }
-                },
-            );
-            ui.add_space(TOP_MARGIN);
-        });
+                    search(app, ui, width);
+                }
+                ui.add_space(12.0);
+                toolbar(app, ui, chosen);
+                ui.add_space(4.0);
+                let (rule, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
+                ui.painter().hline(
+                    rule.x_range(),
+                    rule.center().y,
+                    egui::Stroke::new(1.0, palette.outline.gamma_multiply(0.5)),
+                );
+            },
+        )
+        .response
+        .rect;
+    // The pane under the toolbar. It fits the default window; a scroll
+    // area only catches a window made smaller than that.
+    let body = Rect::from_min_max(
+        pos2(page.left(), header.bottom()),
+        pos2(page.right(), page.bottom()),
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(body)
+            .layout(Layout::top_down(Align::Min)),
+        |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt(("settings", chosen))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let full = ui.available_width();
+                    let column = Rect::from_min_size(
+                        ui.cursor().min + vec2((full - width) / 2.0, grid::GROUP_GAP + 4.0),
+                        vec2(width, ui.available_height()),
+                    );
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(column)
+                            .layout(Layout::top_down(Align::Min)),
+                        |ui| {
+                            ui.set_width(width);
+                            grid::style(ui);
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            match found {
+                                Some(kind) => {
+                                    let index = panes
+                                        .iter()
+                                        .position(|pane| pane.kind == kind)
+                                        .expect("every pane is built");
+                                    panes.swap_remove(index).show(ui, app, &filter);
+                                }
+                                None => {
+                                    ui.add_space(24.0);
+                                    ui.vertical_centered(|ui| {
+                                        theme::paragraph(
+                                            ui,
+                                            crate::i18n::gettext(
+                                                locale,
+                                                "No setting matches “{query}”.",
+                                            )
+                                            .replace("{query}", app.settings_search.trim()),
+                                            theme::regular(14.0),
+                                            palette.secondary,
+                                        );
+                                    });
+                                }
+                            }
+                        },
+                    );
+                    ui.add_space(TOP_MARGIN);
+                });
+        },
+    );
 }
 
 /// Widest the settings column grows.
 const COLUMN_WIDTH: f32 = grid::COLUMN_WIDTH;
 /// Least space beside the settings column.
 const SIDE_MARGIN: f32 = 32.0;
-/// Space above and below the settings column.
+/// Space above the settings column.
 const TOP_MARGIN: f32 = 24.0;
+/// The search field's width at the right of the title row.
+const SEARCH_WIDTH: f32 = 200.0;
 /// What the title row needs beside the caption buttons Solmu draws: Back
-/// and the title.
+/// and the title, and the search field when it shares the row.
 const TITLE_MIN_CONTENT: f32 = 220.0;
+/// A pane button's icon, and its name under it.
+const PANE_ICON: f32 = 26.0;
+const PANE_NAME: f32 = 11.5;
 
 /// Where the settings column was laid out, for layout tests.
 pub fn column_id() -> egui::Id {
     egui::Id::new("settings-column")
 }
 
-/// The search field above the settings.
-fn search(app: &mut App, ui: &mut egui::Ui) {
+/// A pane button's id, so the arrow keys can hand focus along the toolbar.
+fn pane_button_id(pane: SettingsPane) -> egui::Id {
+    egui::Id::new(("settings-pane", pane))
+}
+
+/// The icon of a pane's button.
+fn pane_icon(pane: SettingsPane) -> Icon {
+    match pane {
+        SettingsPane::General => Icon::Settings,
+        SettingsPane::Appearance => Icon::Sun,
+        SettingsPane::Chats => Icon::MessageCircle,
+        SettingsPane::Notifications => Icon::Bell,
+        SettingsPane::Privacy => Icon::Shield,
+        SettingsPane::Accounts => Icon::Users,
+        SettingsPane::Advanced => Icon::SlidersHorizontal,
+    }
+}
+
+/// Shows `pane` from now on, and next time Settings opens. Choosing a pane
+/// ends a search.
+fn choose(app: &mut App, pane: SettingsPane) {
+    if !app.settings_search.is_empty() {
+        app.actions.push(Action::SearchSettings(String::new()));
+    }
+    if app.settings.settings_pane != pane {
+        app.settings.settings_pane = pane;
+        app.actions.push(Action::SettingsChanged);
+    }
+}
+
+/// Command+1 to Command+7 (Ctrl off the Mac) choose a pane by its place.
+fn choose_by_number(app: &mut App, ui: &egui::Ui) {
+    if app.dialog.is_some() {
+        return;
+    }
+    const KEYS: [egui::Key; 7] = [
+        egui::Key::Num1,
+        egui::Key::Num2,
+        egui::Key::Num3,
+        egui::Key::Num4,
+        egui::Key::Num5,
+        egui::Key::Num6,
+        egui::Key::Num7,
+    ];
+    let pressed = ui.input_mut(|input| {
+        KEYS.iter()
+            .position(|key| input.consume_key(egui::Modifiers::COMMAND, *key))
+    });
+    if let Some(index) = pressed {
+        choose(app, SettingsPane::ALL[index]);
+    }
+}
+
+/// The pane buttons, left to right: an icon with the pane's name under it.
+/// The chosen one has the active surface behind it and its icon in the
+/// accent. ← and → move along the toolbar while a button has focus.
+fn toolbar(app: &mut App, ui: &mut egui::Ui, chosen: SettingsPane) {
+    let palette = app.palette;
+    let locale = app.locale;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+        for (index, pane) in SettingsPane::ALL.into_iter().enumerate() {
+            let selected = pane == chosen;
+            let name = crate::i18n::gettext(locale, pane.name());
+            let text = widgets::line(
+                ui,
+                &name,
+                theme::regular(PANE_NAME),
+                palette.text,
+                f32::INFINITY,
+                1,
+            );
+            let size = vec2(
+                (text.size().x + 16.0).max(64.0),
+                5.0 + PANE_ICON + 2.0 + text.size().y + 4.0,
+            );
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            let id = pane_button_id(pane);
+            let response = ui.interact(rect, id, Sense::click());
+            ui.memory_mut(|memory| {
+                memory.set_focus_lock_filter(
+                    id,
+                    egui::EventFilter {
+                        horizontal_arrows: true,
+                        ..Default::default()
+                    },
+                )
+            });
+            theme::reveal_focus(&response);
+            theme::focus_outline(ui, id, rect, f32::from(theme::RADIUS));
+            if ui.is_rect_visible(rect) {
+                let fill = if selected {
+                    palette.surface_active
+                } else if response.hovered() {
+                    palette.surface_hover
+                } else {
+                    egui::Color32::TRANSPARENT
+                };
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(theme::RADIUS), fill);
+                let (tint, label) = if selected {
+                    (palette.accent, palette.text)
+                } else {
+                    (palette.secondary, palette.secondary)
+                };
+                let icon = Rect::from_center_size(
+                    pos2(rect.center().x, rect.top() + 5.0 + PANE_ICON / 2.0),
+                    Vec2::splat(PANE_ICON),
+                );
+                theme::paint_icon(ui, pane_icon(pane), icon, PANE_ICON, tint);
+                text.paint(
+                    ui,
+                    pos2(rect.center().x - text.size().x / 2.0, icon.bottom() + 2.0),
+                    label,
+                );
+            }
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::SelectableLabel,
+                    true,
+                    selected,
+                    name.as_ref(),
+                )
+            });
+            ui.ctx().accesskit_node_builder(id, |node| {
+                node.set_role(egui::accesskit::Role::Tab);
+                node.set_selected(selected);
+            });
+            let shortcut = super::keys::label(&format!("Ctrl+{}", index + 1));
+            let response = response.on_hover_text(format!("{name} ({shortcut})"));
+            if response.clicked() {
+                choose(app, pane);
+                // The arrow keys then move along the toolbar from here.
+                response.request_focus();
+            }
+            if response.has_focus() {
+                let step = ui.input_mut(|input| {
+                    if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
+                        1
+                    } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+                        SettingsPane::ALL.len() - 1
+                    } else {
+                        0
+                    }
+                });
+                if step > 0 {
+                    let next = SettingsPane::ALL[(index + step) % SettingsPane::ALL.len()];
+                    choose(app, next);
+                    ui.memory_mut(|memory| memory.request_focus(pane_button_id(next)));
+                }
+            }
+        }
+    });
+}
+
+/// The search field at the right of the title row.
+fn search(app: &mut App, ui: &mut egui::Ui, width: f32) {
     let palette = app.palette;
     let mut text = app.settings_search.clone();
     let response = widgets::search_field_sized(
@@ -327,9 +663,9 @@ fn search(app: &mut App, ui: &mut egui::Ui) {
         egui::Id::new(SEARCH_ID),
         &mut text,
         &crate::i18n::gettext(app.locale, "Search settings"),
-        ui.available_width(),
-        56.0,
-        10.0,
+        width,
+        32.0,
+        8.0,
     );
     if text != app.settings_search {
         app.actions.push(Action::SearchSettings(text));
@@ -337,7 +673,66 @@ fn search(app: &mut App, ui: &mut egui::Ui) {
     if app.focus_settings_search {
         app.focus_settings_search = false;
         response.request_focus();
-        response.scroll_to_me(Some(Align::Min));
+    }
+}
+
+/// The translation set-up Advanced opens: where the model runs, which one,
+/// the language, and a place to try it.
+pub fn translation_dialog(app: &mut App, ui: &mut egui::Ui) {
+    grid::style(ui);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    local_ai_settings(ui, app);
+    grid::rule(ui, &app.palette.clone());
+    local_ai_try(ui, app);
+}
+
+/// Who sees what of the account, as the phone keeps it: one menu per kind,
+/// editable while connected with a fresh reading.
+pub fn account_privacy_dialog(app: &mut App, ui: &mut egui::Ui) {
+    let locale = app.locale;
+    let palette = app.palette;
+    grid::style(ui);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let editable = app.is_connected() && app.account_privacy.editable();
+    let note = if app.account_privacy.fetch_failed {
+        Some(crate::i18n::gettext(
+            locale,
+            "Could not load your account privacy. Trying again when Solmu reconnects.",
+        ))
+    } else if !app.is_connected() {
+        Some(crate::i18n::gettext(
+            locale,
+            "Connect to WhatsApp to change your account privacy.",
+        ))
+    } else if !app.account_privacy.loaded {
+        Some(crate::i18n::gettext(
+            locale,
+            "Loading your account privacy…",
+        ))
+    } else {
+        None
+    };
+    if let Some(note) = note {
+        widgets::rich_text(ui, &note, theme::regular(13.0), palette.secondary);
+        ui.add_space(12.0);
+    }
+    for kind in PrivacyKind::ALL {
+        let Some(current) = app.account_privacy.get(kind) else {
+            continue;
+        };
+        let mut description = kind.hint(locale).into_owned();
+        // The people an Except list leaves out are chosen on the phone.
+        if current == PrivacyChoice::Except {
+            let note = crate::i18n::gettext(locale, "Change who is excluded on your phone.");
+            description = if description.is_empty() {
+                note.into_owned()
+            } else {
+                format!("{description} {note}")
+            };
+        }
+        widgets::setting_row(ui, &palette, &kind.label(locale), &description, |ui| {
+            ui.add_enabled_ui(editable, |ui| privacy_control(ui, app, kind));
+        });
     }
 }
 
@@ -390,527 +785,88 @@ fn beeper_account_rows(
     rows
 }
 
-/// Every settings section, in page order, with the rows this setup offers.
-fn sections(app: &App) -> Vec<Section> {
+/// Every pane, in toolbar order, with the rows this setup offers.
+fn panes(app: &App) -> Vec<Pane> {
+    let beeper = !app.backend.is_offline() || !app.beeper_accounts.is_empty();
+    vec![
+        Pane::new(SettingsPane::General, general(app)),
+        Pane::new(SettingsPane::Appearance, appearance(app, beeper)),
+        Pane::new(SettingsPane::Chats, chats(app)),
+        Pane::new(SettingsPane::Notifications, notifications(app, beeper)),
+        Pane::new(SettingsPane::Privacy, privacy(app, beeper)),
+        Pane::new(SettingsPane::Accounts, accounts(app, beeper)),
+        Pane::new(SettingsPane::Advanced, advanced(app, beeper)),
+    ]
+}
+
+/// Starting and running, language, updates, the network and files.
+fn general(app: &App) -> Vec<Group> {
     let locale = app.locale;
     let palette = app.palette;
-
-    let mut beeper = Section::new("Beeper view".into());
-    beeper.toggle("Incognito mode", "Keep chats unread on automatic open/focus and suppress typing. Explicit Mark read still works.", |s| &mut s.beeper.incognito);
-    beeper.toggle("Compact chat list", "Use smaller chat rows.", |s| {
-        &mut s.beeper.compact_list
-    });
-    beeper.toggle(
-        "Show message previews",
-        "Show latest message text beneath each chat.",
-        |s| &mut s.beeper.show_previews,
-    );
-    beeper.toggle(
-        "Show unread message counts",
-        "Off keeps an unread dot without the number.",
-        |s| &mut s.beeper.show_unread_counts,
-    );
-    beeper.toggle(
-        "Show network and account labels",
-        "Full identity remains available in the conversation header.",
-        |s| &mut s.beeper.show_network_labels,
-    );
-    beeper.toggle(
-        "Notify for focused chat",
-        "Allow desktop notifications even while reading the chat.",
-        |s| &mut s.beeper.notify_focused_chat,
-    );
-    beeper.toggle("Notify for group messages", "Off suppresses ordinary group notifications. Mentions and replies to you can still notify.", |s| &mut s.beeper.notify_group_messages);
-    beeper.toggle("Debug mode", "Show action results and failures above the chat list. Failures are always written to the log.", |s| &mut s.beeper.debug_mode);
-    let mut accounts = Section::new(translated(locale, "Accounts"));
-    accounts.block(
-        vec!["Accounts".into(), "Inbox".into(), "Notifications".into()],
-        accounts_table,
-    );
-    let mut local_ai = Section::new(translated(locale, "Local AI translation"));
-    local_ai.block(
-        vec![
-            "Local AI".into(),
-            "Translate locally".into(),
-            "llama.cpp".into(),
-        ],
-        local_ai_settings,
-    );
-    let mut local_try = Section::new(translated(locale, "Try it"));
-    local_try.block(
-        vec!["Local AI".into(), "Translate locally".into()],
-        local_ai_try,
-    );
-    // Voice-note transcription is not Beeper-specific: every mode that
-    // can play a voice note must reach these controls, so the section is
-    // always listed, unlike the Beeper-only one above.
-    let mut media_tools = Section::new(translated(locale, "Media tools"));
-    media_tools.block(
-        vec![
-            "ffmpeg".into(),
-            "ffprobe".into(),
-            "Transcription".into(),
-            "Media tools".into(),
-        ],
-        |ui, app| super::media_tools::show(app, ui),
-    );
-    let mut transcription = Section::new(translated(locale, "Voice notes"));
-    transcription.block(
-        vec![
-            "Transcription".into(),
-            "Voice notes".into(),
-            "Wyoming".into(),
-            "Whisper".into(),
-        ],
-        voice_settings,
-    );
-
-    let mut appearance = Section::new(translated(locale, "Appearance"));
-    let status = app
-        .custom_themes
-        .status(app.settings.custom_theme.as_deref());
-    let detail = if let Some(status) = status {
-        theme::theme_status(status).to_owned().into()
-    } else if app.custom_themes.follows_omarchy() {
-        translated(locale, "Follow system uses your Omarchy colours.")
-    } else {
-        Text::default()
-    };
-    appearance.row(translated(locale, "Theme"), detail, theme_picker);
-    appearance.row(translated(locale, "Themes"), "", |ui, app| {
-        if ui
-            .button(crate::i18n::gettext(app.locale, "How to"))
-            .clicked()
-        {
-            app.actions.push(Action::OpenUrl(THEMES_GUIDE.to_owned()));
-        }
-        if ui
-            .button(crate::i18n::gettext(app.locale, "Open folder"))
-            .clicked()
-        {
-            app.actions.push(Action::OpenThemesFolder);
-        }
-    });
-    appearance.block(
-        vec!["Accounts".into(), "Chat background".into()],
-        account_backgrounds,
-    );
-    appearance.row(
-        translated(locale, "Font"),
-        translated(
-            locale,
-            "System is your desktop's interface font. Inter looks the same on every computer.",
-        ),
-        font_picker,
-    );
-    appearance.row(
-        translated(locale, "Wallpaper"),
-        Text::default(),
-        move |ui, app| {
-            let label = if app.account().settings.wallpaper_image.is_some() {
-                crate::i18n::gettext(app.locale, "Image").into_owned()
-            } else {
-                wallpaper_label(app.locale, app.settings.wallpaper_color_for(palette.dark))
-            };
-            if theme::soft_button(ui, &palette, Some(Icon::ChevronRight), &label, false).clicked() {
-                app.actions.push(Action::Open(Page::Wallpaper));
-            }
-        },
-    );
-    appearance.row(
-        translated(locale, "Zoom"),
-        keyed(translated(
-            locale,
-            "Ctrl+Plus and Ctrl+Minus work anywhere, and Ctrl+0 resets it.",
-        )),
-        move |ui, app| {
-            if ui.button(crate::i18n::gettext(locale, "Larger")).clicked() {
-                app.actions.push(Action::ZoomBy(0.1));
-            }
-            theme::text(
-                ui,
-                format!("{:.0}%", app.settings.zoom * 100.0),
-                theme::medium(14.0),
-                palette.text,
-            );
-            if ui.button(crate::i18n::gettext(locale, "Smaller")).clicked() {
-                app.actions.push(Action::ZoomBy(-0.1));
-            }
-        },
-    );
-    appearance.row(
-        translated(locale, "Reduce motion"),
-        translated(locale, "Show bubble size changes instantly."),
-        |ui, app| {
-            let mut value = app.settings.reduce_motion;
-            let response = widgets::switch(ui, &app.palette, &mut value);
-            theme::reveal_focus(&response);
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::WidgetType::Checkbox,
-                    ui.is_enabled(),
-                    value,
-                    &*crate::i18n::gettext(app.locale, "Reduce motion"),
-                )
-            });
-            if response.changed() {
-                app.settings.reduce_motion = value;
-                app.actions.push(Action::SettingsChanged);
-            }
-        },
-    );
-    appearance.row(translated(locale, "Language"), "", language_picker);
-    // macOS keeps its own traffic lights over Solmu's headers.
-    if cfg!(any(windows, target_os = "linux")) {
-        appearance.row(
-            translated(locale, "Custom title bar"),
-            translated(
-                locale,
-                "Draw Solmu's own title bar and window buttons instead of the desktop's.",
-            ),
-            custom_titlebar_switch,
-        );
-    }
-
-    let mut quick_reactions = Section::new(translated(locale, "Quick reactions"));
-    for slot in 0..Settings::QUICK_REACTION_SLOTS {
-        let pinned = app
-            .settings
-            .pinned_reactions
-            .get(slot)
-            .is_some_and(|emoji| emojis::get(emoji).is_some());
-        quick_reactions.row(
-            format!("Quick reaction {}", slot + 1),
-            if pinned {
-                translated(locale, "Pinned")
-            } else {
-                translated(locale, "Automatic, from your most-used reactions")
-            },
-            move |ui, app| quick_reaction_slot(ui, app, slot),
-        );
-    }
-
-    let mut chats = Section::new(translated(locale, "Chats"));
-    chats.toggle(
-        "Show queue counts",
-        "Count chats in All, Unread, Reply later and Read later, within the current search and filters. Linked people count once.",
-        |s| &mut s.beeper.show_queue_counts,
-    );
-    chats.toggle(
-        translated(locale, "Enter sends"),
-        keyed(translated(locale, "When off, Ctrl+Enter sends.")),
-        |settings| &mut settings.enter_sends,
-    );
-    chats.toggle(
-        translated(locale, "Proofreading"),
-        proofreading_description(locale, app.proofread.installed()),
-        |settings| &mut settings.proofreading,
-    );
-    chats.account_toggle(
-        translated(locale, "Download files automatically"),
-        translated(
-            locale,
-            "Incoming images up to 64 MiB download as soon as received. Other files download as they come into view.",
-        ),
-        |settings| &mut settings.auto_download,
-    );
-    chats.account_toggle(
-        translated(locale, "Fetch older history"),
-        translated(
-            locale,
-            "Asks your phone in the background for older messages in the open, pinned and ten most recent chats.",
-        ),
-        |settings| &mut settings.history_prefetch,
-    );
-    // macOS has no public API to pause other apps' media.
-    if crate::media_pause::SUPPORTED {
-        chats.toggle(
-            translated(locale, "Pause other media while recording or playing"),
-            translated(locale, "Music and videos in other apps resume afterwards."),
-            |settings| &mut settings.pause_other_media,
-        );
-    }
-    chats.row(
-        translated(locale, "Keep chats archived"),
-        translated(
-            locale,
-            "When off, a new message brings an archived chat back to the list.",
-        ),
-        move |ui, app| {
-            let mut keep = app.settings.keep_chats_archived;
-            let response = widgets::switch(ui, &palette, &mut keep);
-            theme::reveal_focus(&response);
-            let label = crate::i18n::gettext(app.locale, "Keep chats archived");
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::WidgetType::Checkbox,
-                    ui.is_enabled(),
-                    keep,
-                    label.as_ref(),
-                )
-            });
-            if response.changed() {
-                app.actions.push(Action::SetKeepChatsArchived(keep));
-            }
-        },
-    );
-    chats.row(
-        translated(locale, "Locked chats code"),
-        translated(
-            locale,
-            "Opens the Locked tab on this computer. It hides chats, it does not encrypt them.",
-        ),
-        move |ui, app| {
-            // The buffer lives in egui memory: the hash is the only
-            // stored form, so there is nothing to read it back from.
-            let code_id = egui::Id::new("settings-chat-lock-code");
-            let mut code: String = ui.data_mut(|data| data.get_temp(code_id).unwrap_or_default());
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut code)
-                    .font(theme::regular(13.0))
-                    .text_color(palette.text)
-                    .desired_width(grid::TEXT_WIDTH.min(ui.available_width()))
-                    .hint_text(crate::i18n::gettext(app.locale, "Secret code"))
-                    .password(true),
-            );
-            if response.changed() {
-                let trimmed = code.trim().to_owned();
-                app.actions.push(Action::SetChatLockCode(Some(trimmed)));
-            }
-            if app.settings.chat_lock_code_hash.is_some()
-                && ui
-                    .small_button(crate::i18n::gettext(app.locale, "Clear"))
-                    .clicked()
-            {
-                code.clear();
-                app.actions.push(Action::SetChatLockCode(None));
-            }
-            ui.data_mut(|data| data.insert_temp(code_id, code));
-        },
-    );
-
-    let mut notifications = Section::new(translated(locale, "Notifications"));
-    notifications.account_toggle(
-        translated(locale, "Desktop notifications"),
-        translated(
-            locale,
-            "For chats you are not looking at. Muted chats stay quiet.",
-        ),
-        |settings| &mut settings.notifications,
-    );
-    if app.account().settings.notifications {
-        let (title, description) = sound_text(locale, false);
-        notifications.toggle(
-            translated(locale, "Show message content in notifications"),
-            translated(locale, "When off, they say only “New message”."),
-            |settings| &mut settings.notification_content,
-        );
-        notifications.row(title, description, |ui, app| sound_control(ui, app, false));
-        notifications.row(
-            translated(locale, "Limit repeat notifications"),
-            translated(
-                locale,
-                "After one notification, a chat stays quiet for 10 minutes. Opening the chat resets this. In groups, mentions and replies to you still notify.",
-            ),
-            |ui, app| {
-                let palette = app.palette;
-                let locale = app.locale;
-                let selected = app.account().settings.limit_notifications;
-                let response = egui::ComboBox::from_id_salt("limit_notifications")
-                    .selected_text(selected.label(locale))
-                    .width(200.0_f32.min(ui.available_width()))
-                    .show_ui(ui, |ui| {
-                        for limit in crate::settings::NotificationLimit::ALL {
-                            if theme_option(
-                                ui,
-                                &palette,
-                                limit.label(locale).as_ref(),
-                                limit == selected,
-                            ) {
-                                app.account_mut().settings.limit_notifications = limit;
-                                app.account_mut().mark_settings_dirty();
-                            }
-                        }
-                    });
-                theme::reveal_focus(&response.response);
-            },
-        );
-        notifications.toggle(
-            translated(locale, "Play sounds for group messages"),
-            translated(
-                locale,
-                "When off, only mentions and replies to you make a sound.",
-            ),
-            |settings| &mut settings.group_sounds,
-        );
-        let (title, description) = sound_text(locale, true);
-        notifications.row(title, description, |ui, app| sound_control(ui, app, true));
-    }
-
-    let mut privacy = Section::new(translated(locale, "Privacy"));
-    let receipts_note = if app.account_receipts_off {
-        translated(locale, "Off for your account, so only groups get them.")
-    } else {
-        translated(locale, "Let people see when you read their messages.")
-    };
-    privacy.account_toggle(
-        translated(locale, "Send read receipts"),
-        receipts_note,
-        |settings| &mut settings.send_read_receipts,
-    );
-    privacy.account_toggle(
-        translated(locale, "Show when you are typing"),
-        "",
-        |settings| &mut settings.send_typing,
-    );
-    privacy.toggle(
-        translated(locale, "Automatically fetch link previews"),
-        translated(locale, "Off by default. Visible links contact websites directly, sharing your IP address and the requested URL. No proxy is used."),
-        |settings| &mut settings.auto_link_previews,
-    );
-    privacy.toggle(
-        translated(locale, "Remove tracking parameters when opening, copying and fetching links"),
-        translated(locale, "Off by default. Removes known tracking keys, keeps recognized signed URLs, and never changes messages. Some links may still need their original parameters."),
-        |settings| &mut settings.remove_link_tracking,
-    );
-    privacy.row(translated(locale, "Cached link previews"), translated(locale, "Kept in memory on this device only, until Solmu closes. Clearing also cancels pending requests."), move |ui, app| {
-        if ui.button(crate::i18n::gettext(locale, "Clear cached previews")).clicked() {
-            app.actions.push(Action::ClearLinkPreviews);
-        }
-    });
-    app_lock_rows(app, &mut privacy);
-    // The account values live on the phone: they are shown once fetched and
-    // edited only while connected with a fresh snapshot.
-    let editable = app.is_connected() && app.account_privacy.editable();
-    let note = if app.account_privacy.fetch_failed {
-        Some(crate::i18n::gettext(
-            locale,
-            "Could not load your account privacy. Trying again when Solmu reconnects.",
-        ))
-    } else if !app.is_connected() {
-        Some(crate::i18n::gettext(
-            locale,
-            "Connect to WhatsApp to change your account privacy.",
-        ))
-    } else if !app.account_privacy.loaded {
-        Some(crate::i18n::gettext(
-            locale,
-            "Loading your account privacy…",
-        ))
-    } else {
-        None
-    };
-    if let Some(note) = note {
-        privacy.block(Vec::new(), move |ui, _app| {
-            widgets::rich_text(ui, &note, theme::regular(13.0), palette.secondary);
-            ui.add_space(8.0);
-        });
-    }
-    for kind in PrivacyKind::ALL {
-        let Some(current) = app.account_privacy.get(kind) else {
-            continue;
-        };
-        let title = Text {
-            shown: kind.label(locale),
-            source: kind.label(Locale::English),
-        };
-        let mut description = Text {
-            shown: kind.hint(locale),
-            source: kind.hint(Locale::English),
-        };
-        // The people an Except list leaves out are chosen on the phone.
-        if current == PrivacyChoice::Except {
-            let note = translated(locale, "Change who is excluded on your phone.");
-            let join = |hint: &str, note: &str| {
-                if hint.is_empty() {
-                    note.to_owned()
-                } else {
-                    format!("{hint} {note}")
-                }
-            };
-            description = Text {
-                shown: join(&description.shown, &note.shown).into(),
-                source: join(&description.source, &note.source).into(),
-            };
-        }
-        privacy.row(title, description, move |ui, app| {
-            ui.add_enabled_ui(editable, |ui| privacy_control(ui, app, kind));
-        });
-    }
-
-    let mut system = Section::new(translated(locale, "System"));
-    system.toggle(
-        translated(locale, "Keep running when the window closes"),
-        keyed(translated(locale, "Quit from the tray or with Ctrl+Q.")),
-        |settings| &mut settings.keep_running_in_background,
-    );
-    if app.start_with_system.is_some() {
-        system.row(
+    let mut startup = Group::default();
+    let startup_label = translated(locale, "Startup");
+    if let Some(enabled) = app.start_with_system {
+        startup.check(
+            startup_label.clone(),
             translated(locale, "Start at login"),
             translated(locale, "Starts in the tray, without a window."),
-            move |ui, app| {
-                let Some(mut enabled) = app.start_with_system else {
-                    return;
-                };
-                let response = widgets::switch(ui, &palette, &mut enabled);
-                theme::reveal_focus(&response);
-                let label = crate::i18n::gettext(app.locale, "Start at login");
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::WidgetType::Checkbox,
-                        ui.is_enabled(),
-                        enabled,
-                        label.as_ref(),
-                    )
-                });
-                if response.changed() {
-                    app.actions.push(Action::SetStartWithSystem(enabled));
-                }
-            },
+            Bind::Action(enabled, Action::SetStartWithSystem),
         );
     }
-    system.toggle(
-        translated(locale, "Check for updates"),
-        translated(
-            locale,
-            "Asks GitHub once a day, sending only the Solmu version.",
-        ),
-        |settings| &mut settings.check_for_updates,
-    );
-    system.toggle(
-        translated(locale, "Download updates automatically"),
-        translated(
-            locale,
-            "You still choose when to restart. Package managers and Flatpak update Solmu themselves.",
-        ),
-        |settings| &mut settings.download_updates_automatically,
+    startup.check(
+        if app.start_with_system.is_some() {
+            Text::default()
+        } else {
+            startup_label
+        },
+        translated(locale, "Keep running when the window closes"),
+        keyed(translated(locale, "Quit from the tray or with Ctrl+Q.")),
+        Bind::Setting(|settings| &mut settings.keep_running_in_background),
     );
     if crate::biometrics::supported() {
-        system.row(
+        startup.check(
+            Text::default(),
             translated(locale, "Allow App Nap"),
             translated(
                 locale,
-                "Saves battery by letting macOS pause Solmu even while its window is open. While off, Solmu stays awake only while a window is shown; hidden or minimized, macOS may pause it and new messages can arrive late.",
+                "Saves battery. macOS may pause Solmu, and new messages can arrive late.",
             ),
+            Bind::Action(app.settings.allow_app_nap, Action::SetAllowAppNap),
+        );
+    }
+
+    let mut language = Group::default();
+    language.field(translated(locale, "Language"), "", language_picker);
+
+    let mut updates = Group::default();
+    updates.check(
+        translated(locale, "Updates"),
+        translated(locale, "Check for updates"),
+        translated(locale, "Once a day."),
+        Bind::Setting(|settings| &mut settings.check_for_updates),
+    );
+    updates.check(
+        Text::default(),
+        translated(locale, "Download updates automatically"),
+        translated(locale, "Restarting stays your choice."),
+        Bind::Setting(|settings| &mut settings.download_updates_automatically),
+    );
+    if let Some(update) = &app.update {
+        let label = crate::i18n::gettext(locale, "Update to {version}")
+            .replace("{version}", &update.version);
+        updates.keyed_field(
+            Text::default(),
+            "",
+            vec![label.clone().into()],
             move |ui, app| {
-                let mut allow = app.settings.allow_app_nap;
-                let response = widgets::switch(ui, &palette, &mut allow);
-                theme::reveal_focus(&response);
-                let label = crate::i18n::gettext(app.locale, "Allow App Nap");
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::WidgetType::Checkbox,
-                        ui.is_enabled(),
-                        allow,
-                        label.as_ref(),
-                    )
-                });
-                if response.changed() {
-                    app.actions.push(Action::SetAllowAppNap(allow));
+                if ui.button(label).clicked() {
+                    app.actions.push(Action::ShowUpdate);
                 }
             },
         );
     }
+
+    let mut network = Group::default();
     let environment = app
         .settings
         .proxy
@@ -928,10 +884,10 @@ fn sections(app: &App) -> Vec<Section> {
         }
         None => translated(
             locale,
-            "For WhatsApp, media, and updates. Empty uses ALL_PROXY or HTTPS_PROXY.",
+            "For messages, media and updates. Empty uses ALL_PROXY or HTTPS_PROXY.",
         ),
     };
-    system.row(translated(locale, "Proxy"), description, move |ui, app| {
+    network.field(translated(locale, "Proxy"), description, move |ui, app| {
         let id = egui::Id::new("settings-proxy-draft");
         let mut draft = ui
             .data(|data| data.get_temp::<String>(id))
@@ -950,8 +906,599 @@ fn sections(app: &App) -> Vec<Section> {
             ui.data_mut(|data| data.insert_temp(id, draft));
         }
     });
-    system.row(
-        translated(locale, "GIPHY API key"),
+
+    let mut files = Group::default();
+    let open_folder = crate::i18n::gettext(locale, "Open folder");
+    let custom = app.settings.download_folder.clone();
+    let media = custom
+        .clone()
+        .unwrap_or_else(|| app.account().dirs.media_cache_dir());
+    files.path_field(
+        translated(locale, "Downloads"),
+        &media.clone(),
+        vec![
+            translated(locale, "Media cache (default download location)"),
+            translated(locale, "Change…"),
+        ],
+        {
+            let open_folder = open_folder.clone();
+            move |ui, app| {
+                if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), &open_folder, false)
+                    .clicked()
+                {
+                    let _ = std::fs::create_dir_all(&media);
+                    app.actions.push(Action::OpenFolder(media.clone()));
+                }
+                if theme::soft_button(
+                    ui,
+                    &palette,
+                    None,
+                    &crate::i18n::gettext(app.locale, "Change…"),
+                    false,
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::PickDownloadFolder);
+                }
+                if custom.is_some()
+                    && theme::soft_button(
+                        ui,
+                        &palette,
+                        None,
+                        &crate::i18n::gettext(app.locale, "Use default"),
+                        false,
+                    )
+                    .clicked()
+                {
+                    app.actions.push(Action::SetDownloadFolder(None));
+                }
+            }
+        },
+    );
+    // The account on screen: each number keeps its own archive and media.
+    let state = app.account().dirs.state.clone();
+    files.keyed_field(
+        translated(locale, "App data"),
+        translated(
+            locale,
+            "Settings and encrypted drafts. Message history stays in Beeper.",
+        ),
+        vec![translated(locale, "Local app data")],
+        move |ui, app| {
+            if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), &open_folder, false)
+                .clicked()
+            {
+                app.actions.push(Action::OpenFolder(state));
+            }
+        },
+    );
+    files.block(
+        vec![
+            translated(locale, "Storage used"),
+            "Disposable".into(),
+            translated(locale, "Cache limit"),
+            "Budget".into(),
+            translated(locale, "Media cache"),
+            translated(locale, "Images"),
+            translated(locale, "Videos and GIFs"),
+            translated(locale, "Stickers"),
+            translated(locale, "Other"),
+            translated(locale, "Clear…"),
+        ],
+        storage_usage,
+    );
+    // As in the sketch, the proxy shares a group with the folders.
+    network.entries.append(&mut files.entries);
+    vec![startup, language, updates, network]
+}
+
+/// How Solmu looks: theme, type, size, motion and the chat list.
+fn appearance(app: &App, beeper: bool) -> Vec<Group> {
+    let locale = app.locale;
+    let palette = app.palette;
+    let mut look = Group::default();
+    let status = app
+        .custom_themes
+        .status(app.settings.custom_theme.as_deref());
+    let detail = if let Some(status) = status {
+        theme::theme_status(status).to_owned().into()
+    } else if app.custom_themes.follows_omarchy() {
+        translated(locale, "Follow system uses your Omarchy colours.")
+    } else {
+        Text::default()
+    };
+    look.field(translated(locale, "Theme"), detail, theme_picker);
+    look.field(translated(locale, "Themes"), "", |ui, app| {
+        if ui
+            .button(crate::i18n::gettext(app.locale, "Open folder"))
+            .clicked()
+        {
+            app.actions.push(Action::OpenThemesFolder);
+        }
+        if ui
+            .button(crate::i18n::gettext(app.locale, "How to"))
+            .clicked()
+        {
+            app.actions.push(Action::OpenUrl(THEMES_GUIDE.to_owned()));
+        }
+    });
+    look.field(
+        translated(locale, "Font"),
+        translated(
+            locale,
+            "System is your desktop's interface font. Inter looks the same on every computer.",
+        ),
+        font_picker,
+    );
+    look.field(
+        translated(locale, "Wallpaper"),
+        Text::default(),
+        move |ui, app| {
+            let label = if app.account().settings.wallpaper_image.is_some() {
+                crate::i18n::gettext(app.locale, "Image").into_owned()
+            } else {
+                wallpaper_label(app.locale, app.settings.wallpaper_color_for(palette.dark))
+            };
+            if theme::soft_button(ui, &palette, Some(Icon::ChevronRight), &label, false).clicked() {
+                app.actions.push(Action::Open(Page::Wallpaper));
+            }
+        },
+    );
+
+    let mut size = Group::default();
+    size.field(
+        translated(locale, "Zoom"),
+        keyed(translated(
+            locale,
+            "Ctrl+Plus and Ctrl+Minus work anywhere, and Ctrl+0 resets it.",
+        )),
+        move |ui, app| {
+            if ui.button(crate::i18n::gettext(locale, "Smaller")).clicked() {
+                app.actions.push(Action::ZoomBy(-0.1));
+            }
+            theme::text(
+                ui,
+                format!("{:.0}%", app.settings.zoom * 100.0),
+                theme::medium(14.0),
+                palette.text,
+            );
+            if ui.button(crate::i18n::gettext(locale, "Larger")).clicked() {
+                app.actions.push(Action::ZoomBy(0.1));
+            }
+        },
+    );
+    size.check(
+        translated(locale, "Motion"),
+        translated(locale, "Reduce motion"),
+        translated(locale, "Show bubble size changes instantly."),
+        Bind::Setting(|settings| &mut settings.reduce_motion),
+    );
+    // macOS keeps its own traffic lights over Solmu's headers.
+    if cfg!(any(windows, target_os = "linux")) {
+        size.check(
+            translated(locale, "Window"),
+            translated(locale, "Custom title bar"),
+            translated(
+                locale,
+                "Draw Solmu's own title bar and window buttons instead of the desktop's.",
+            ),
+            Bind::Action(app.settings.custom_titlebar, Action::SetCustomTitlebar),
+        );
+    }
+
+    let mut list = Group::default();
+    if beeper {
+        list.check(
+            translated(locale, "Chat list"),
+            translated(locale, "Compact chat list"),
+            translated(locale, "Smaller rows."),
+            Bind::Setting(|settings| &mut settings.beeper.compact_list),
+        );
+        list.check(
+            Text::default(),
+            translated(locale, "Show message previews"),
+            translated(locale, "The latest message under each chat."),
+            Bind::Setting(|settings| &mut settings.beeper.show_previews),
+        );
+        list.check(
+            Text::default(),
+            translated(locale, "Show unread counts"),
+            translated(locale, "Off keeps a dot without the number."),
+            Bind::Setting(|settings| &mut settings.beeper.show_unread_counts),
+        );
+        list.check(
+            Text::default(),
+            translated(locale, "Show network and account labels"),
+            translated(locale, "The chat header always shows them."),
+            Bind::Setting(|settings| &mut settings.beeper.show_network_labels),
+        );
+    }
+    vec![look, size, list]
+}
+
+/// The work itself: queues, writing, media, history and quick reactions.
+fn chats(app: &App) -> Vec<Group> {
+    let locale = app.locale;
+    let mut queues = Group::default();
+    queues.check(
+        translated(locale, "Queues"),
+        translated(locale, "Show queue counts"),
+        translated(
+            locale,
+            "Count chats in All, Unread, Reply later and Read later, within the current search and filters. Linked people count once.",
+        ),
+        Bind::Setting(|settings| &mut settings.beeper.show_queue_counts),
+    );
+
+    let mut writing = Group::default();
+    writing.check(
+        translated(locale, "Writing"),
+        translated(locale, "Enter sends"),
+        keyed(translated(locale, "When off, Ctrl+Enter sends.")),
+        Bind::Setting(|settings| &mut settings.enter_sends),
+    );
+    writing.check(
+        Text::default(),
+        translated(locale, "Proofreading"),
+        proofreading_description(locale, app.proofread.installed()),
+        Bind::Setting(|settings| &mut settings.proofreading),
+    );
+
+    let mut media = Group::default();
+    media.check(
+        translated(locale, "Media"),
+        translated(locale, "Download files automatically"),
+        translated(
+            locale,
+            "Incoming images up to 64 MiB download as soon as received. Other files download as they come into view.",
+        ),
+        Bind::Account(|settings| &mut settings.auto_download),
+    );
+    // macOS has no public API to pause other apps' media.
+    if crate::media_pause::SUPPORTED {
+        media.check(
+            Text::default(),
+            translated(locale, "Pause other media while recording or playing"),
+            translated(locale, "Music and videos in other apps resume afterwards."),
+            Bind::Setting(|settings| &mut settings.pause_other_media),
+        );
+    }
+
+    let mut history = Group::default();
+    history.check(
+        translated(locale, "History"),
+        translated(locale, "Fetch older history"),
+        translated(
+            locale,
+            "Asks your phone in the background for older messages in the open, pinned and ten most recent chats.",
+        ),
+        Bind::Account(|settings| &mut settings.history_prefetch),
+    );
+    history.check(
+        Text::default(),
+        translated(locale, "Keep chats archived"),
+        translated(
+            locale,
+            "When off, a new message brings an archived chat back to the list.",
+        ),
+        Bind::Action(
+            app.settings.keep_chats_archived,
+            Action::SetKeepChatsArchived,
+        ),
+    );
+
+    let mut reactions = Group::default();
+    let mut keywords: Vec<Text> = (1..=Settings::QUICK_REACTION_SLOTS)
+        .map(|slot| format!("Quick reaction {slot}").into())
+        .collect();
+    keywords.push(translated(locale, "Pinned"));
+    keywords.push(translated(locale, "Choose emoji"));
+    reactions.keyed_field(
+        translated(locale, "Quick reactions"),
+        translated(
+            locale,
+            "Shown first when you react to a message. An empty slot fills with your most-used reaction.",
+        ),
+        keywords,
+        |ui, app| {
+            for slot in 0..Settings::QUICK_REACTION_SLOTS {
+                quick_reaction_slot(ui, app, slot);
+            }
+        },
+    );
+    vec![queues, writing, media, history, reactions]
+}
+
+/// Everything that decides when and how Solmu alerts.
+fn notifications(app: &App, beeper: bool) -> Vec<Group> {
+    let locale = app.locale;
+    let on = app.account().settings.notifications;
+    let mut notify = Group::default();
+    notify.check(
+        translated(locale, "Notify me"),
+        translated(locale, "Desktop notifications"),
+        translated(
+            locale,
+            "For chats you are not looking at. Muted chats stay quiet.",
+        ),
+        Bind::Account(|settings| &mut settings.notifications),
+    );
+    let mut sounds = Group::default();
+    if on {
+        notify.check(
+            Text::default(),
+            translated(locale, "Show message content"),
+            translated(locale, "When off, they say only “New message”."),
+            Bind::Setting(|settings| &mut settings.notification_content),
+        );
+        notify.field(
+            translated(locale, "Limit repeat notifications"),
+            translated(
+                locale,
+                "After one notification, a chat stays quiet for 10 minutes. Opening the chat resets this. In groups, mentions and replies to you still notify.",
+            ),
+            |ui, app| {
+                let palette = app.palette;
+                let locale = app.locale;
+                let selected = app.account().settings.limit_notifications;
+                let response = egui::ComboBox::from_id_salt("limit_notifications")
+                    .selected_text(selected.label(locale))
+                    .width(grid::MENU_WIDTH.min(ui.available_width()))
+                    .show_ui(ui, |ui| {
+                        for limit in crate::settings::NotificationLimit::ALL {
+                            if theme_option(
+                                ui,
+                                &palette,
+                                limit.label(locale).as_ref(),
+                                limit == selected,
+                            ) {
+                                app.account_mut().settings.limit_notifications = limit;
+                                app.account_mut().mark_settings_dirty();
+                            }
+                        }
+                    });
+                theme::reveal_focus(&response.response);
+            },
+        );
+        let (title, description) = sound_text(locale, false);
+        sounds.field(title, description, |ui, app| sound_control(ui, app, false));
+        let (title, description) = sound_text(locale, true);
+        sounds.field(title, description, |ui, app| sound_control(ui, app, true));
+    }
+    let mut groups = Group::default();
+    let groups_label = translated(locale, "Group chats");
+    if beeper {
+        groups.check(
+            groups_label.clone(),
+            translated(locale, "Notify for group messages"),
+            translated(locale, "Mentions and replies to you still notify."),
+            Bind::Setting(|settings| &mut settings.beeper.notify_group_messages),
+        );
+    }
+    if on {
+        groups.check(
+            if beeper {
+                Text::default()
+            } else {
+                groups_label
+            },
+            translated(locale, "Play sounds for group messages"),
+            translated(
+                locale,
+                "When off, only mentions and replies to you make a sound.",
+            ),
+            Bind::Setting(|settings| &mut settings.group_sounds),
+        );
+    }
+    let mut open = Group::default();
+    if beeper {
+        open.check(
+            translated(locale, "Open chat"),
+            translated(locale, "Notify while the chat is open"),
+            Text::default(),
+            Bind::Setting(|settings| &mut settings.beeper.notify_focused_chat),
+        );
+    }
+    vec![notify, sounds, groups, open]
+}
+
+/// What others see, what is fetched, and locks.
+fn privacy(app: &App, beeper: bool) -> Vec<Group> {
+    let locale = app.locale;
+    let palette = app.palette;
+    let mut others = Group::default();
+    let receipts_note = if app.account_receipts_off {
+        translated(locale, "Off for your account, so only groups get them.")
+    } else {
+        Text::default()
+    };
+    others.check(
+        translated(locale, "Others see"),
+        translated(locale, "Send read receipts"),
+        receipts_note,
+        Bind::Account(|settings| &mut settings.send_read_receipts),
+    );
+    others.check(
+        Text::default(),
+        translated(locale, "Show when you are typing"),
+        Text::default(),
+        Bind::Account(|settings| &mut settings.send_typing),
+    );
+    let mut keywords = vec![translated(locale, "Account privacy")];
+    for kind in PrivacyKind::ALL {
+        keywords.push(Text {
+            shown: kind.label(locale),
+            source: kind.label(Locale::English),
+        });
+    }
+    others.keyed_field(
+        translated(locale, "Account privacy"),
+        translated(
+            locale,
+            "Who sees your last seen, profile photo and About, as your phone keeps it.",
+        ),
+        keywords,
+        |ui, app| {
+            if ui
+                .button(crate::i18n::gettext(app.locale, "Edit…"))
+                .clicked()
+            {
+                app.actions.push(Action::ShowDialog(Dialog::AccountPrivacy));
+            }
+        },
+    );
+
+    let mut incognito = Group::default();
+    if beeper {
+        incognito.check(
+            translated(locale, "Incognito"),
+            translated(locale, "Read without marking chats read"),
+            translated(locale, "Mark read still works."),
+            Bind::Setting(|settings| &mut settings.beeper.incognito),
+        );
+    }
+
+    let mut links = Group::default();
+    links.check(
+        translated(locale, "Links"),
+        translated(locale, "Fetch link previews"),
+        Text::default(),
+        Bind::Setting(|settings| &mut settings.auto_link_previews),
+    );
+    links.check(
+        Text::default(),
+        translated(locale, "Remove tracking from links"),
+        translated(
+            locale,
+            "When you open, copy or preview a link. Messages stay as they are; a few links may need what is removed.",
+        ),
+        Bind::Setting(|settings| &mut settings.remove_link_tracking),
+    );
+    links.keyed_field(
+        Text::default(),
+        translated(locale, "Kept until Solmu closes."),
+        vec![
+            translated(locale, "Clear previews"),
+            "Cached link previews".into(),
+        ],
+        move |ui, app| {
+            if ui
+                .button(crate::i18n::gettext(locale, "Clear previews"))
+                .clicked()
+            {
+                app.actions.push(Action::ClearLinkPreviews);
+            }
+        },
+    );
+
+    let mut locks = Group::default();
+    app_lock_rows(app, &mut locks);
+    locks.field(
+        translated(locale, "Locked chats"),
+        translated(
+            locale,
+            "The code opens the Locked tab on this computer. It hides chats, it does not encrypt them.",
+        ),
+        move |ui, app| {
+            // The buffer lives in egui memory: the hash is the only
+            // stored form, so there is nothing to read it back from.
+            let code_id = egui::Id::new("settings-chat-lock-code");
+            let mut code: String = ui.data_mut(|data| data.get_temp(code_id).unwrap_or_default());
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut code)
+                    .font(theme::regular(13.0))
+                    .text_color(palette.text)
+                    .desired_width(grid::MENU_WIDTH.min(ui.available_width()))
+                    .hint_text(crate::i18n::gettext(app.locale, "Secret code"))
+                    .password(true),
+            );
+            if response.changed() {
+                let trimmed = code.trim().to_owned();
+                app.actions.push(Action::SetChatLockCode(Some(trimmed)));
+            }
+            if app.settings.chat_lock_code_hash.is_some()
+                && ui
+                    .button(crate::i18n::gettext(app.locale, "Clear"))
+                    .clicked()
+            {
+                code.clear();
+                app.actions.push(Action::SetChatLockCode(None));
+            }
+            ui.data_mut(|data| data.insert_temp(code_id, code));
+        },
+    );
+    vec![others, incognito, links, locks]
+}
+
+/// Signed-in accounts and their own choices.
+fn accounts(app: &App, beeper: bool) -> Vec<Group> {
+    let locale = app.locale;
+    let mut table = Group::default();
+    if beeper {
+        table.block(
+            vec![
+                translated(locale, "Accounts"),
+                translated(locale, "Inbox"),
+                translated(locale, "Notifications"),
+                translated(locale, "Chat theme"),
+                translated(locale, "Background"),
+                translated(locale, "Chat background"),
+            ],
+            accounts_table,
+        );
+    }
+    let mut card = Group::default();
+    card.block(
+        vec![
+            translated(locale, "Your name"),
+            Text {
+                shown: crate::i18n::pgettext(locale, "profile", "About"),
+                source: "About".into(),
+            },
+            translated(locale, "Change profile picture"),
+            translated(locale, "Unlink this computer"),
+            translated(locale, "Add account"),
+            translated(locale, "Remove this account"),
+        ],
+        |ui, app| account(app, ui),
+    );
+    vec![table, card]
+}
+
+/// Optional tools and troubleshooting.
+fn advanced(app: &App, beeper: bool) -> Vec<Group> {
+    let locale = app.locale;
+    let palette = app.palette;
+    let mut tools = Group::default();
+    if beeper {
+        tools.keyed_field(
+            translated(locale, "Translation"),
+            translated(
+                locale,
+                "Translates text you select with a model you run. Only that text is sent.",
+            ),
+            vec![
+                translated(locale, "Local AI translation"),
+                "Local AI".into(),
+                "Translate locally".into(),
+                "llama.cpp".into(),
+                translated(locale, "Model"),
+                translated(locale, "Translate into"),
+                translated(locale, "Allow private LAN address"),
+                translated(locale, "Try it"),
+            ],
+            |ui, app| {
+                if ui
+                    .button(crate::i18n::gettext(app.locale, "Set up…"))
+                    .clicked()
+                {
+                    app.actions.push(Action::ShowDialog(Dialog::Translation));
+                }
+            },
+        );
+    }
+    tools.field(
+        translated(locale, "GIPHY key"),
         if crate::settings::BUILT_IN_GIPHY_KEY.is_some() {
             translated(
                 locale,
@@ -976,106 +1523,45 @@ fn sections(app: &App) -> Vec<Section> {
         },
     );
 
-    let mut account_section = Section::new(translated(locale, "Account"));
-    account_section.block(
+    // Voice-note transcription is not Beeper-specific: every mode that can
+    // play a voice note reaches these controls.
+    let mut voice = Group::default();
+    voice.block(
         vec![
-            translated(locale, "Your name"),
-            Text {
-                shown: crate::i18n::pgettext(locale, "profile", "About"),
-                source: "About".into(),
-            },
-            translated(locale, "Change profile picture"),
-            translated(locale, "Unlink this computer"),
-            translated(locale, "Add account"),
-            translated(locale, "Remove this account"),
+            translated(locale, "Voice notes"),
+            translated(locale, "Transcription"),
+            "Wyoming".into(),
+            "Whisper".into(),
+            translated(locale, "Saved transcripts"),
         ],
-        |ui, app| account(app, ui),
+        voice_settings,
     );
 
-    let mut files = Section::new(translated(locale, "Files"));
-    // The account on screen: each number keeps its own archive and media.
-    let state = app.account().dirs.state.clone();
-    let archive_description = crate::i18n::gettext(
-        locale,
-        "Message history stays in Beeper. Local app data includes settings and encrypted drafts.",
-    )
-    .into_owned();
-    let open_folder = crate::i18n::gettext(locale, "Open folder");
-    files.row(translated(locale, "Local app data"), archive_description, {
-        let open_folder = open_folder.clone();
-        move |ui, app| {
-            if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), &open_folder, false)
-                .clicked()
-            {
-                app.actions.push(Action::OpenFolder(state));
-            }
-        }
-    });
-    let custom = app.settings.download_folder.clone();
-    let media = custom
-        .clone()
-        .unwrap_or_else(|| app.account().dirs.media_cache_dir());
-    files.row(
-        translated(
-            locale,
-            if custom.is_none() {
-                "Media cache (default download location)"
-            } else {
-                "Downloads"
-            },
-        ),
-        media.display().to_string(),
-        move |ui, app| {
-            if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), &open_folder, false)
-                .clicked()
-            {
-                let _ = std::fs::create_dir_all(&media);
-                app.actions.push(Action::OpenFolder(media.clone()));
-            }
-            if theme::soft_button(
-                ui,
-                &palette,
-                None,
-                &crate::i18n::gettext(app.locale, "Change…"),
-                false,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::PickDownloadFolder);
-            }
-            if custom.is_some()
-                && theme::soft_button(
-                    ui,
-                    &palette,
-                    None,
-                    &crate::i18n::gettext(app.locale, "Use default"),
-                    false,
-                )
-                .clicked()
-            {
-                app.actions.push(Action::SetDownloadFolder(None));
-            }
-        },
-    );
-    files.block(
+    let mut media = Group::default();
+    media.block(
         vec![
-            translated(locale, "Storage used"),
-            "Disposable".into(),
-            "Cache limit".into(),
-            "Budget".into(),
-            translated(locale, "Media cache"),
-            translated(locale, "Images"),
-            translated(locale, "Videos and GIFs"),
-            translated(locale, "Stickers"),
-            translated(locale, "Other"),
-            translated(locale, "Clear…"),
+            "ffmpeg".into(),
+            "ffprobe".into(),
+            translated(locale, "Media tools"),
         ],
-        storage_usage,
+        |ui, app| super::media_tools::show(app, ui),
     );
+
+    let mut trouble = Group::default();
+    let trouble_label = translated(locale, "Troubleshooting");
+    if beeper {
+        trouble.check(
+            trouble_label.clone(),
+            translated(locale, "Show action results above the chat list"),
+            translated(locale, "Failures are always written to the log."),
+            Bind::Setting(|settings| &mut settings.beeper.debug_mode),
+        );
+    }
     let log = app.dirs.log_file();
-    files.row(
+    trouble.path_field(
         translated(locale, "Log"),
-        log.display().to_string(),
+        &log.clone(),
+        vec![trouble_label, "Debug mode".into()],
         move |ui, app| {
             if theme::soft_button(
                 ui,
@@ -1090,40 +1576,7 @@ fn sections(app: &App) -> Vec<Section> {
             }
         },
     );
-
-    let mut about_section = Section::new(translated(locale, "About"));
-    about_section.block(
-        vec![
-            "Solmu".into(),
-            translated(locale, "Keyboard shortcuts"),
-            translated(locale, "Source code"),
-            "whatsapp-rust".into(),
-        ],
-        |ui, app| about(app, ui),
-    );
-
-    let mut sections = vec![
-        appearance,
-        chats,
-        quick_reactions,
-        media_tools,
-        transcription,
-        notifications,
-        privacy,
-        system,
-        account_section,
-        files,
-        about_section,
-    ];
-    // Live sessions always offer Beeper settings. Offline demos only show
-    // them when their seeded account inventory makes them meaningful.
-    if !app.backend.is_offline() || !app.beeper_accounts.is_empty() {
-        sections.insert(0, local_try);
-        sections.insert(0, local_ai);
-        sections.insert(0, accounts);
-        sections.insert(0, beeper);
-    }
-    sections
+    vec![tools, voice, media, trouble]
 }
 
 fn accounts_table(ui: &mut egui::Ui, app: &mut App) {
@@ -1140,10 +1593,10 @@ fn accounts_table(ui: &mut egui::Ui, app: &mut App) {
         .show(ui, |ui| {
             // Preserve readable identity and headers. Narrow settings panes
             // scroll this table rather than shrinking names to three letters.
-            ui.set_min_width(700.0);
+            ui.set_min_width(ui.available_width());
             egui::Grid::new("preferences-accounts")
-                .spacing(vec2(12.0, 12.0))
-                .min_row_height(44.0)
+                .spacing(vec2(10.0, 6.0))
+                .min_row_height(grid::CONTROL_HEIGHT)
                 .show(ui, |ui| {
                     for title in [
                         gettext(locale, "Account"),
@@ -1151,7 +1604,8 @@ fn accounts_table(ui: &mut egui::Ui, app: &mut App) {
                         gettext(locale, "Previews"),
                         gettext(locale, "Inbox"),
                         gettext(locale, "Sound"),
-                        gettext(locale, "Theme"),
+                        gettext(locale, "Chat theme"),
+                        gettext(locale, "Background"),
                     ] {
                         ui.add(
                             egui::Label::new(
@@ -1166,7 +1620,7 @@ fn accounts_table(ui: &mut egui::Ui, app: &mut App) {
                     for (id, (label, raw_id, origin, status)) in accounts {
                         let identity = ui
                             .add_sized(
-                                vec2(180.0, 44.0),
+                                vec2(140.0, grid::CONTROL_HEIGHT),
                                 egui::Label::new(
                                     egui::RichText::new(&label)
                                         .font(theme::medium(14.0))
@@ -1184,10 +1638,12 @@ fn accounts_table(ui: &mut egui::Ui, app: &mut App) {
                         let settings = app.settings.beeper.accounts.entry(id.clone()).or_default();
                         let before = settings.clone();
                         ui.push_id(("notifications", &id), |ui| {
-                            widgets::switch(ui, &palette, &mut settings.notifications)
+                            ui.checkbox(&mut settings.notifications, "")
+                                .on_hover_text(gettext(locale, "Notify"))
                         });
                         ui.push_id(("previews", &id), |ui| {
-                            widgets::switch(ui, &palette, &mut settings.previews)
+                            ui.checkbox(&mut settings.previews, "")
+                                .on_hover_text(gettext(locale, "Previews"))
                         });
                         egui::ComboBox::from_id_salt(("inbox", &id))
                             .width(96.0)
@@ -1301,6 +1757,32 @@ fn accounts_table(ui: &mut egui::Ui, app: &mut App) {
                                 combo.response.rect,
                             )
                         });
+                        let pick = if palette.dark {
+                            &mut settings.dark_background
+                        } else {
+                            &mut settings.background
+                        };
+                        egui::ComboBox::from_id_salt(("account-background", &id))
+                            .width(96.0)
+                            .selected_text(
+                                (*pick)
+                                    .map(|color| wallpaper_label(locale, color))
+                                    .unwrap_or_else(|| gettext(locale, "Global").into_owned()),
+                            )
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    pick,
+                                    None,
+                                    gettext(locale, "Follow global setting"),
+                                );
+                                for color in WallpaperColor::choices(palette.dark).iter().copied() {
+                                    ui.selectable_value(
+                                        pick,
+                                        Some(color),
+                                        wallpaper_label(locale, color),
+                                    );
+                                }
+                            });
                         if before != *settings {
                             app.actions.push(Action::SettingsChanged);
                         }
@@ -1308,51 +1790,6 @@ fn accounts_table(ui: &mut egui::Ui, app: &mut App) {
                     }
                 });
         });
-}
-
-fn account_backgrounds(ui: &mut egui::Ui, app: &mut App) {
-    for (id, (label, _, _, _)) in beeper_account_rows(app) {
-        let locale = app.locale;
-        let palette = app.palette;
-        let dark = palette.dark;
-        widgets::setting_row(
-            ui,
-            &palette,
-            &label,
-            &crate::i18n::gettext(locale, "Chat background"),
-            |ui| {
-                let settings = app.settings.beeper.accounts.entry(id.clone()).or_default();
-                let pick = if dark {
-                    &mut settings.dark_background
-                } else {
-                    &mut settings.background
-                };
-                let before = *pick;
-                egui::ComboBox::from_id_salt(("account-background", &id))
-                    .width(grid::MENU_WIDTH.min(ui.available_width()))
-                    .selected_text(
-                        (*pick)
-                            .map(|color| wallpaper_label(locale, color))
-                            .unwrap_or_else(|| {
-                                crate::i18n::gettext(locale, "Follow global setting").into_owned()
-                            }),
-                    )
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            pick,
-                            None,
-                            crate::i18n::gettext(locale, "Follow global setting"),
-                        );
-                        for color in WallpaperColor::choices(dark).iter().copied() {
-                            ui.selectable_value(pick, Some(color), wallpaper_label(locale, color));
-                        }
-                    });
-                if before != *pick {
-                    app.actions.push(Action::SettingsChanged);
-                }
-            },
-        );
-    }
 }
 
 fn local_ai_settings(ui: &mut egui::Ui, app: &mut App) {
@@ -1394,14 +1831,13 @@ fn local_ai_settings(ui: &mut egui::Ui, app: &mut App) {
             grid::TEXT_WIDTH,
         );
     });
-    widgets::setting_row(
+    grid::check(
         ui,
         &palette,
+        "",
+        &mut app.settings.beeper.local_ai_allow_lan,
         &gettext(locale, "Allow private LAN address"),
         &gettext(locale, "Selected text leaves this computer."),
-        |ui| {
-            widgets::switch(ui, &palette, &mut app.settings.beeper.local_ai_allow_lan);
-        },
     );
     if before != app.settings.beeper {
         app.actions.push(Action::SettingsChanged);
@@ -1463,40 +1899,48 @@ fn voice_settings(ui: &mut egui::Ui, app: &mut App) {
         app.settings.transcription_language.clone(),
     );
     let mut choice = before.0;
-    widgets::setting_row(ui, &palette, &gettext(locale, "Transcription"), "", |ui| {
-        ui.scope(|ui| {
-            ui.spacing_mut().button_padding = vec2(4.0, 6.0);
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                for (engine, label) in [
-                    (TranscriptionEngine::Off, gettext(locale, "Off")),
-                    (
-                        TranscriptionEngine::Local,
-                        gettext(locale, "On this computer"),
-                    ),
-                    (TranscriptionEngine::Wyoming, gettext(locale, "My server")),
-                ] {
-                    let enabled = engine != TranscriptionEngine::Local
-                        || crate::whisper_runtime::artifact().is_some();
-                    let response = ui.add_enabled(
-                        enabled,
-                        egui::Button::new(egui::RichText::new(label).font(theme::regular(12.0)))
+    widgets::setting_row(
+        ui,
+        &palette,
+        &gettext(locale, "Voice notes"),
+        &gettext(locale, "Turn voice notes into text."),
+        |ui| {
+            ui.scope(|ui| {
+                ui.spacing_mut().button_padding = vec2(4.0, 6.0);
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    for (engine, label) in [
+                        (TranscriptionEngine::Off, gettext(locale, "Off")),
+                        (
+                            TranscriptionEngine::Local,
+                            gettext(locale, "On this computer"),
+                        ),
+                        (TranscriptionEngine::Wyoming, gettext(locale, "My server")),
+                    ] {
+                        let enabled = engine != TranscriptionEngine::Local
+                            || crate::whisper_runtime::artifact().is_some();
+                        let response = ui.add_enabled(
+                            enabled,
+                            egui::Button::new(
+                                egui::RichText::new(label).font(theme::regular(12.0)),
+                            )
                             .selected(choice == engine)
                             .min_size(vec2(0.0, grid::CONTROL_HEIGHT)),
-                    );
-                    ui.ctx().data_mut(|data| {
-                        data.insert_temp(
-                            egui::Id::new(("transcription-choice", engine as u8)),
-                            response.rect,
-                        )
-                    });
-                    if response.clicked() {
-                        choice = engine;
+                        );
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(
+                                egui::Id::new(("transcription-choice", engine as u8)),
+                                response.rect,
+                            )
+                        });
+                        if response.clicked() {
+                            choice = engine;
+                        }
                     }
-                }
+                });
             });
-        });
-    });
+        },
+    );
     if choice != before.0 {
         app.settings.transcription_engine = Some(choice);
     }
@@ -1600,7 +2044,7 @@ fn voice_settings(ui: &mut egui::Ui, app: &mut App) {
     widgets::setting_row(
         ui,
         &palette,
-        &gettext(locale, "Language"),
+        &gettext(locale, "Spoken language"),
         &gettext(locale, "Empty detects automatically."),
         |ui| {
             grid::text(
@@ -1645,24 +2089,31 @@ fn voice_settings(ui: &mut egui::Ui, app: &mut App) {
 
 /// The app lock: a password, how long Solmu may go unused, and the form
 /// that sets, changes, or removes the password.
-fn app_lock_rows(app: &App, privacy: &mut Section) {
+fn app_lock_rows(app: &App, locks: &mut Group) {
     use crate::app_lock::FormMode;
     let locale = app.locale;
     let palette = app.palette;
     let enabled = app.settings.app_lock_hash.is_some();
-    privacy.row(
+    locks.field(
         translated(locale, "App lock"),
-        translated(
-            locale,
-            "Asks for a password at start and after a while unused. It keeps people using this computer out of your chats and encrypts nothing more. A forgotten password means unlinking.",
-        ),
+        // Once set, the rows under it say when it asks; the warnings stay.
+        if enabled {
+            translated(
+                locale,
+                "It does not encrypt your chats. A forgotten password means unlinking.",
+            )
+        } else {
+            translated(
+                locale,
+                "Asks for a password at start and after a while unused. It keeps people using this computer out of your chats and encrypts nothing more. A forgotten password means unlinking.",
+            )
+        },
         move |ui, app| {
             use crate::i18n::gettext;
-            // The row lays its controls out from the right.
             let modes = if enabled {
                 vec![
-                    (FormMode::TurnOff, gettext(app.locale, "Turn off…")),
                     (FormMode::Change, gettext(app.locale, "Change password…")),
+                    (FormMode::TurnOff, gettext(app.locale, "Turn off…")),
                 ]
             } else {
                 vec![(FormMode::Set, gettext(app.locale, "Set password…"))]
@@ -1676,26 +2127,33 @@ fn app_lock_rows(app: &App, privacy: &mut Section) {
     );
     if app.app_lock.form.is_some() {
         // Found by the same words as its row, so a search keeps them together.
-        privacy.block(
+        locks.block(
             vec![
                 translated(locale, "App lock"),
                 translated(locale, "Lock after"),
             ],
-            app_lock_form,
+            |ui, app| {
+                let offset = grid::field_offset(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.add_space(offset);
+                    ui.vertical(|ui| app_lock_form(ui, app));
+                });
+                ui.add_space(grid::ROW_GAP);
+            },
         );
     }
     if enabled {
-        privacy.row(
+        locks.field(
             translated(locale, "Lock after"),
             keyed(translated(
                 locale,
-                "Time without using Solmu, also counted while it is in the tray. Ctrl+Alt+Shift+L locks it at once.",
+                "Time without using Solmu, also in the tray. Ctrl+Alt+Shift+L locks at once.",
             )),
             move |ui, app| {
                 let selected = app.settings.app_lock_after;
                 let response = egui::ComboBox::from_id_salt("app_lock_after")
                     .selected_text(selected.label(app.locale))
-                    .width(200.0_f32.min(ui.available_width()))
+                    .width(grid::MENU_WIDTH.min(ui.available_width()))
                     .show_ui(ui, |ui| {
                         for after in crate::settings::AutoLock::ALL {
                             if theme_option(
@@ -1712,29 +2170,11 @@ fn app_lock_rows(app: &App, privacy: &mut Section) {
             },
         );
         if crate::biometrics::supported() {
-            privacy.row(
+            locks.check(
+                Text::default(),
                 translated(locale, "Unlock with Touch ID"),
-                translated(
-                    locale,
-                    "After the next password unlock, Touch ID can unlock for you. Turning this off or changing the password forgets the saved password.",
-                ),
-                move |ui, app| {
-                    let mut on = app.settings.app_lock_touch_id;
-                    let response = widgets::switch(ui, &palette, &mut on);
-                    theme::reveal_focus(&response);
-                    let label = crate::i18n::gettext(app.locale, "Unlock with Touch ID");
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::WidgetType::Checkbox,
-                            ui.is_enabled(),
-                            on,
-                            label.as_ref(),
-                        )
-                    });
-                    if response.changed() {
-                        app.actions.push(Action::SetAppLockTouchId(on));
-                    }
-                },
+                translated(locale, "Starts after your next password unlock."),
+                Bind::Action(app.settings.app_lock_touch_id, Action::SetAppLockTouchId),
             );
         }
     }
@@ -1860,7 +2300,7 @@ fn keyed(text: Text) -> Text {
 /// The theme menu and the button that opens the themes folder.
 fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
     let palette = app.palette;
-    ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
         let selected = app
             .settings
             .custom_theme
@@ -1950,7 +2390,9 @@ fn font_picker(ui: &mut egui::Ui, app: &mut App) {
     theme::reveal_focus(&response.response);
 }
 
-/// One quick-reaction slot: choose or change its emoji, free it, move it.
+/// One quick-reaction slot as a button showing its pinned emoji (or "Auto"
+/// when the slot fills itself); its menu frees or moves it and picks an
+/// emoji.
 fn quick_reaction_slot(ui: &mut egui::Ui, app: &mut App, slot: usize) {
     let palette = app.palette;
     let locale = app.locale;
@@ -1960,61 +2402,78 @@ fn quick_reaction_slot(ui: &mut egui::Ui, app: &mut App, slot: usize) {
         .get(slot)
         .filter(|emoji| emojis::get(emoji).is_some())
         .cloned();
-    ui.horizontal(|ui| {
-        let choose_label = crate::i18n::gettext(locale, "Choose emoji").into_owned();
-        let choose = match &pinned {
-            Some(emoji) => {
-                let response = ui.add(egui::Button::new(" ").min_size(vec2(116.0, 32.0)));
-                let line = widgets::line(ui, emoji, theme::regular(20.0), palette.text, 40.0, 1);
-                if ui.is_rect_visible(response.rect) {
-                    line.paint(
-                        ui,
-                        pos2(
-                            response.rect.center().x - line.size().x / 2.0,
-                            response.rect.center().y - line.size().y / 2.0,
-                        ),
-                        palette.text,
-                    );
-                }
-                response
-            }
-            None => ui.add(egui::Button::new(choose_label.as_str()).min_size(vec2(116.0, 32.0))),
-        };
-        choose.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, choose_label.as_str())
-        });
-        theme::reveal_focus(&choose);
-        egui::Popup::menu(&choose)
-            .width(320.0)
-            .frame(widgets::menu_frame(&palette))
-            .show(|ui| quick_reaction_choices(ui, app, &palette, slot));
-        let unpin = pinned.is_some() && ui.button(crate::i18n::gettext(locale, "Unpin")).clicked();
-        if unpin {
-            app.actions.push(Action::SetQuickReaction {
-                slot,
-                emoji: String::new(),
-            });
-        }
-        for (down, arrow) in [(false, "\u{2191}"), (true, "\u{2193}")] {
-            let enabled = if down {
-                slot + 1 < Settings::QUICK_REACTION_SLOTS
+    let choose_label = crate::i18n::gettext(locale, "Choose emoji").into_owned();
+    let auto = crate::i18n::gettext(locale, "Auto");
+    let response = ui.add(egui::Button::new(" ").min_size(vec2(48.0, grid::CONTROL_HEIGHT)));
+    let (text, font) = match &pinned {
+        Some(emoji) => (emoji.as_str(), theme::regular(20.0)),
+        None => (auto.as_ref(), theme::regular(12.0)),
+    };
+    let line = widgets::line(ui, text, font, palette.secondary, 44.0, 1);
+    if ui.is_rect_visible(response.rect) {
+        line.paint(
+            ui,
+            pos2(
+                response.rect.center().x - line.size().x / 2.0,
+                response.rect.center().y - line.size().y / 2.0,
+            ),
+            if pinned.is_some() {
+                palette.text
             } else {
-                slot > 0
-            };
-            let response =
-                ui.add_enabled(enabled, egui::Button::new(arrow).min_size(vec2(32.0, 32.0)));
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::WidgetType::Button,
-                    enabled,
-                    if down { "Move down" } else { "Move up" },
-                )
-            });
-            if response.clicked() {
-                app.actions.push(Action::MoveQuickReaction { slot, down });
-            }
-        }
+                palette.secondary
+            },
+        );
+    }
+    let name = crate::i18n::gettext(locale, "Quick reaction {slot}")
+        .replace("{slot}", &(slot + 1).to_string());
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name.as_str()));
+    theme::reveal_focus(&response);
+    let response = response.on_hover_text(match &pinned {
+        Some(_) => crate::i18n::gettext(locale, "Pinned"),
+        None => crate::i18n::gettext(locale, "Automatic, from your most-used reactions"),
     });
+    egui::Popup::menu(&response)
+        .width(320.0)
+        .frame(widgets::menu_frame(&palette))
+        .show(|ui| {
+            ui.horizontal(|ui| {
+                theme::text(ui, &choose_label, theme::medium(13.0), palette.secondary);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    for (down, arrow, label) in [
+                        (true, "\u{2192}", "Move right"),
+                        (false, "\u{2190}", "Move left"),
+                    ] {
+                        let enabled = if down {
+                            slot + 1 < Settings::QUICK_REACTION_SLOTS
+                        } else {
+                            slot > 0
+                        };
+                        let response = ui.add_enabled(enabled, egui::Button::new(arrow));
+                        let label = crate::i18n::gettext(locale, label);
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::Button,
+                                enabled,
+                                label.as_ref(),
+                            )
+                        });
+                        if response.clicked() {
+                            app.actions.push(Action::MoveQuickReaction { slot, down });
+                        }
+                    }
+                    if pinned.is_some()
+                        && ui.button(crate::i18n::gettext(locale, "Unpin")).clicked()
+                    {
+                        app.actions.push(Action::SetQuickReaction {
+                            slot,
+                            emoji: String::new(),
+                        });
+                    }
+                });
+            });
+            quick_reaction_choices(ui, app, &palette, slot);
+        });
 }
 
 /// The emoji a slot can be pinned to, as a scrolling grid.
@@ -2370,44 +2829,8 @@ fn storage_usage(ui: &mut egui::Ui, app: &mut App) {
     let stats = app.storage_stats.unwrap_or_default();
     let measured = app.storage_stats.is_some();
     let total = stats.bytes_total();
-    ui.horizontal(|ui| {
-        theme::text(
-            ui,
-            crate::i18n::gettext(locale, "Storage used"),
-            theme::medium(14.0),
-            palette.text,
-        );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let clearing = app.storage_clearing;
-            let label = crate::i18n::gettext(locale, "Clear…");
-            let clear = ui
-                .add_enabled_ui(measured && total > 0 && !clearing, |ui| {
-                    theme::soft_button(ui, &palette, Some(Icon::Trash), &label, false)
-                })
-                .inner;
-            if clear.clicked() {
-                let id = app.account().id.clone();
-                app.actions
-                    .push(Action::ShowDialog(Dialog::ConfirmClearMediaCache(id)));
-            }
-            // A reading that never arrived shows no size rather than zero.
-            if measured {
-                theme::text(
-                    ui,
-                    crate::util::bytes(total),
-                    theme::semibold(14.0),
-                    palette.text,
-                );
-            }
-        });
-    });
-    ui.add_space(2.0);
-    if !measured {
-        return;
-    }
-    ui.add_space(8.0);
     // Other only shows when there is something in it.
-    for (label, count, bytes, always) in [
+    let kinds: Vec<String> = [
         (
             crate::i18n::gettext(locale, "Images"),
             stats.images,
@@ -2432,76 +2855,45 @@ fn storage_usage(ui: &mut egui::Ui, app: &mut App) {
             stats.other_bytes,
             false,
         ),
-    ] {
-        if always || count > 0 {
-            storage_bar_row(ui, &palette, &label, count, bytes, total);
-        }
-    }
-}
-
-/// One labelled bar: the kind, how many files and how much they weigh, and
-/// the share of the total they take.
-fn storage_bar_row(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    label: &str,
-    count: u64,
-    bytes: u64,
-    total: u64,
-) {
-    ui.horizontal(|ui| {
-        theme::text(ui, label, theme::medium(14.0), palette.text);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            theme::text(
-                ui,
-                format!("{count} · {}", crate::util::bytes(bytes)),
-                theme::regular(13.0),
-                palette.secondary,
-            );
-        });
-    });
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
-    if ui.is_rect_visible(rect) {
-        ui.painter()
-            .rect_filled(rect, rect.height() / 2.0, palette.outline);
-        let width = crate::model::StorageStats::bar_width(bytes, total, rect.width());
-        if width > 0.5 {
-            ui.painter().rect_filled(
-                Rect::from_min_size(rect.min, vec2(width, rect.height())),
-                rect.height() / 2.0,
-                palette.accent,
-            );
-        }
-    }
-    ui.add_space(8.0);
-}
-
-/// A titled group of settings on a rounded card.
-fn section(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    title: &str,
-    add_contents: impl FnOnce(&mut egui::Ui),
-) {
-    ui.add_space(24.0);
-    theme::text(ui, title, theme::bold(18.0), palette.text);
-    ui.add_space(8.0);
-    Frame::new()
-        .fill(theme::blend(palette.panel, palette.surface, 0.5))
-        .stroke(Stroke::new(1.0, palette.outline))
-        .corner_radius(CornerRadius::same(theme::RADIUS + 2))
-        // Every row ends with its own gap, so the bottom margin is smaller.
-        .inner_margin(Margin {
-            left: 20,
-            right: 20,
-            top: 4,
-            bottom: 4,
-        })
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            grid::begin_card(ui);
-            add_contents(ui);
-        });
+    ]
+    .into_iter()
+    .filter(|(_, count, _, always)| *always || *count > 0)
+    .map(|(label, _, bytes, _)| format!("{label} {}", crate::util::bytes(bytes)))
+    .collect();
+    // A reading that never arrived shows no size rather than zero.
+    let breakdown = if measured {
+        kinds.join(", ")
+    } else {
+        String::new()
+    };
+    widgets::setting_row(
+        ui,
+        &palette,
+        &crate::i18n::gettext(locale, "Storage used"),
+        &breakdown,
+        |ui| {
+            if measured {
+                theme::text(
+                    ui,
+                    crate::util::bytes(total),
+                    theme::semibold(14.0),
+                    palette.text,
+                );
+            }
+            let clearing = app.storage_clearing;
+            let label = crate::i18n::gettext(locale, "Clear…");
+            let clear = ui
+                .add_enabled_ui(measured && total > 0 && !clearing, |ui| {
+                    theme::soft_button(ui, &palette, Some(Icon::Trash), &label, false)
+                })
+                .inner;
+            if clear.clicked() {
+                let id = app.account().id.clone();
+                app.actions
+                    .push(Action::ShowDialog(Dialog::ConfirmClearMediaCache(id)));
+            }
+        },
+    );
 }
 
 /// Our WhatsApp profile, which can be edited in place, and unlinking.
@@ -2682,125 +3074,6 @@ fn profile_field(
     response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))
 }
 
-/// The version, links to more about Solmu, and who made it.
-fn about(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    let locale = app.locale;
-    widgets::setting_row(ui, &palette, "Solmu", crate::version::display(), |ui| {
-        if let Some(update) = &app.update {
-            let label = crate::i18n::gettext(locale, "Update to {version}")
-                .replace("{version}", &update.version);
-            if ui.button(label).clicked() {
-                app.actions.push(Action::ShowUpdate);
-            }
-        }
-    });
-    widgets::setting_row(
-        ui,
-        &palette,
-        &crate::i18n::gettext(locale, "Keyboard shortcuts"),
-        "",
-        |ui| {
-            if ui
-                .button(crate::i18n::gettext(locale, "Keyboard shortcuts"))
-                .clicked()
-            {
-                app.actions.push(Action::ShowDialog(Dialog::Shortcuts));
-            }
-        },
-    );
-    widgets::setting_row(
-        ui,
-        &palette,
-        &crate::i18n::gettext(locale, "Source code"),
-        "",
-        |ui| {
-            if ui
-                .button(crate::i18n::gettext(locale, "Source code"))
-                .clicked()
-            {
-                app.actions
-                    .push(Action::OpenUrl(env!("CARGO_PKG_REPOSITORY").to_owned()));
-            }
-            if ui.button("whatsapp-rust").clicked() {
-                app.actions.push(Action::OpenUrl(
-                    "https://github.com/oxidezap/whatsapp-rust".to_owned(),
-                ));
-            }
-        },
-    );
-    widgets::setting_row(ui, &palette, "ZapFast", "", |ui| {
-        if widgets::credit(ui, &palette, locale) {
-            app.actions
-                .push(Action::OpenUrl(widgets::AUTHOR_URL.to_owned()));
-        }
-    });
-}
-
-/// The Custom title bar switch. Turning it over replaces the window, so it
-/// goes through its action rather than straight into the settings.
-fn custom_titlebar_switch(ui: &mut egui::Ui, app: &mut App) {
-    let palette = app.palette;
-    let label = crate::i18n::gettext(app.locale, "Custom title bar");
-    let mut value = app.settings.custom_titlebar;
-    let response = widgets::switch(ui, &palette, &mut value);
-    theme::reveal_focus(&response);
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), value, &label)
-    });
-    if response.changed() {
-        app.actions.push(Action::SetCustomTitlebar(value));
-    }
-}
-
-fn toggle(
-    ui: &mut egui::Ui,
-    app: &mut App,
-    label: &str,
-    description: &str,
-    field: impl Fn(&mut crate::settings::Settings) -> &mut bool,
-) {
-    let palette = app.palette;
-    let mut value = *field(&mut app.settings);
-    let mut changed = false;
-    widgets::setting_row(ui, &palette, label, description, |ui| {
-        let response = widgets::switch(ui, &palette, &mut value);
-        theme::reveal_focus(&response);
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), value, label)
-        });
-        changed = response.changed();
-    });
-    if changed {
-        *field(&mut app.settings) = value;
-        app.actions.push(Action::SettingsChanged);
-    }
-}
-
-fn account_toggle(
-    ui: &mut egui::Ui,
-    app: &mut App,
-    label: &str,
-    description: &str,
-    field: impl Fn(&mut crate::settings::AccountSettings) -> &mut bool,
-) {
-    let palette = app.palette;
-    let mut value = *field(&mut app.account_mut().settings);
-    let mut changed = false;
-    widgets::setting_row(ui, &palette, label, description, |ui| {
-        let response = widgets::switch(ui, &palette, &mut value);
-        theme::reveal_focus(&response);
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), value, label)
-        });
-        changed = response.changed();
-    });
-    if changed {
-        *field(&mut app.account_mut().settings) = value;
-        app.account_mut().mark_settings_dirty();
-    }
-}
-
 /// Title and description of the sound for new messages or for mentions and
 /// replies to us, as Pidgin plays one sound for messages and alerts when a
 /// chat says your name.
@@ -2844,19 +3117,6 @@ fn sound_control(ui: &mut egui::Ui, app: &mut App, mention: bool) {
             .map(|(_, name)| name.to_string())
             .unwrap_or_default(),
     };
-    if !matches!(current, NotificationSound::System | NotificationSound::None)
-        && theme::icon_button(
-            ui,
-            Icon::Play,
-            16.0,
-            palette.secondary,
-            palette.text,
-            &gettext(locale, "Play"),
-        )
-        .clicked()
-    {
-        app.actions.push(Action::PreviewSound(current.clone()));
-    }
     let response = egui::ComboBox::from_id_salt(("notification-sound", mention))
         .selected_text(selected)
         .width(grid::MENU_WIDTH.min(ui.available_width()))
@@ -2875,6 +3135,19 @@ fn sound_control(ui: &mut egui::Ui, app: &mut App, mention: bool) {
             }
         });
     theme::reveal_focus(&response.response);
+    if !matches!(current, NotificationSound::System | NotificationSound::None)
+        && theme::icon_button(
+            ui,
+            Icon::Play,
+            16.0,
+            palette.secondary,
+            palette.text,
+            &gettext(locale, "Play"),
+        )
+        .clicked()
+    {
+        app.actions.push(Action::PreviewSound(current.clone()));
+    }
 }
 
 /// One account privacy category's picker: what the phone holds, and the
@@ -2887,7 +3160,7 @@ fn privacy_control(ui: &mut egui::Ui, app: &mut App, kind: PrivacyKind) {
     let selected = current.map_or(Cow::Borrowed("\u{2014}"), |choice| choice.label(locale));
     let pending = app.account_privacy.pending(kind);
     ui.add_enabled_ui(!pending, |ui| {
-        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
             let salt = format!("privacy_{}", kind.wire_name());
             let response = egui::ComboBox::from_id_salt(salt)
                 .selected_text(" ")
@@ -2970,42 +3243,6 @@ fn theme_option(ui: &mut egui::Ui, palette: &theme::Palette, text: &str, selecte
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The About section links to shortcuts and source; an About chip inside
-    /// it would only reopen the dialog already on screen, so none exists.
-    #[test]
-    fn the_about_section_does_not_offer_a_second_about_dialog() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, _) = App::headless(
-            crate::paths::AppDirs::under(directory.path()),
-            crate::settings::Settings::default(),
-        );
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        crate::theme::install(&ctx);
-        app.attach(&ctx);
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            about(&mut app, ui);
-        });
-        output.textures_delta.clear();
-        let tree = output
-            .platform_output
-            .accesskit_update
-            .expect("accessibility tree");
-        let buttons: Vec<_> = tree
-            .nodes
-            .iter()
-            .filter(|(_, node)| node.role() == egui::accesskit::Role::Button)
-            .filter_map(|(_, node)| node.label().or_else(|| node.value()))
-            .collect();
-        for expected in ["Keyboard shortcuts", "Source code", "whatsapp-rust"] {
-            assert!(buttons.contains(&expected), "missing chip: {expected}");
-        }
-        assert!(
-            !buttons.contains(&"About"),
-            "the About section must not open a second About dialog"
-        );
-    }
 
     #[test]
     fn voice_engine_segments_are_inline_and_pick_server_directly() {
@@ -3118,10 +3355,10 @@ mod tests {
             })
             .expect("identity exposes its allocated rect");
         assert!(
-            identity.width() >= 180.0,
+            identity.width() >= 140.0,
             "identity must not collapse into Dis..."
         );
-        assert!(identity.height() >= 44.0);
+        assert!(identity.height() >= grid::CONTROL_HEIGHT);
     }
 
     /// The account panel's theme combo is reachable by clicks alone: the
@@ -3276,6 +3513,25 @@ mod tests {
         assert!(app.settings.beeper.accounts.contains_key(&first));
     }
 
+    /// The rows of `pane` the search finds.
+    fn found(app: &App, kind: SettingsPane, query: &str) -> Vec<String> {
+        let filter = Filter::new(query);
+        panes(app)
+            .into_iter()
+            .find(|pane| pane.kind == kind)
+            .unwrap()
+            .rows()
+            .filter(|row| filter.matches(row))
+            .map(|row| {
+                if row.title.shown.is_empty() {
+                    row.label.shown.to_string()
+                } else {
+                    row.title.shown.to_string()
+                }
+            })
+            .collect()
+    }
+
     #[test]
     fn quick_reaction_slots_are_searchable_offline() {
         let directory = tempfile::tempdir().unwrap();
@@ -3283,12 +3539,10 @@ mod tests {
             crate::paths::AppDirs::under(directory.path()),
             Settings::default(),
         );
-        let section = sections(&app)
-            .into_iter()
-            .find(|section| section.title.source == "Quick reactions")
-            .unwrap();
-        let (_, rows) = section.visible(&Filter::new("quick reaction 6"));
-        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            found(&app, SettingsPane::Chats, "quick reaction 6"),
+            ["Quick reactions"]
+        );
     }
 
     #[test]
@@ -3299,114 +3553,124 @@ mod tests {
             Settings::default(),
         );
         let filter = Filter::new("queue");
-        let section = sections(&app)
+        let pane = panes(&app)
             .into_iter()
-            .find(|section| section.title.source == "Chats")
+            .find(|pane| pane.kind == SettingsPane::Chats)
             .unwrap();
-        let (_, rows) = section.visible(&filter);
-        let (_, control) = rows
+        let (_, control) = pane
+            .groups
             .into_iter()
-            .find(|(row, _)| row.title.source == "Show queue counts")
+            .flat_map(|group| group.entries)
+            .find(|(row, _)| filter.matches(row) && row.title.source == "Show queue counts")
             .expect("searchable offline");
-        let Control::Toggle(setting) = control else {
-            panic!("queue counts is a preference toggle")
+        let Control::Check(Bind::Setting(setting)) = control else {
+            panic!("queue counts is a preference checkbox")
         };
         *setting(&mut app.settings) = false;
         assert!(!app.settings.beeper.show_queue_counts);
         assert!(app.settings.beeper.show_unread_counts);
     }
 
-    fn titles(section: Section, filter: &Filter) -> Vec<String> {
-        let (_, rows) = section.visible(filter);
-        rows.into_iter()
-            .map(|(row, _)| row.title.shown.into_owned())
+    fn titles(group: &Group, filter: &Filter) -> Vec<String> {
+        group
+            .entries
+            .iter()
+            .filter(|(row, _)| filter.matches(row))
+            .map(|(row, _)| {
+                if row.title.shown.is_empty() {
+                    row.label.shown.to_string()
+                } else {
+                    row.title.shown.to_string()
+                }
+            })
             .collect()
     }
 
-    fn window(locale: Locale) -> Section {
-        let mut window = Section::new(translated(locale, "Notifications"));
-        window.toggle("Check for updates", "Ask GitHub once a day.", |settings| {
-            &mut settings.check_for_updates
-        });
+    fn window(locale: Locale) -> Group {
+        let mut window = Group::default();
+        window.check(
+            "",
+            "Check for updates",
+            "Ask GitHub once a day.",
+            Bind::Setting(|settings| &mut settings.check_for_updates),
+        );
         let (title, description) = sound_text(locale, false);
-        window.row(title, description, |_, _| {});
-        window.toggle(
+        window.field(title, description, |_, _| {});
+        window.check(
+            "",
             translated(locale, "Play sounds for group messages"),
             "",
-            |settings| &mut settings.group_sounds,
+            Bind::Setting(|settings| &mut settings.group_sounds),
         );
         window
     }
 
     #[test]
-    fn an_empty_search_shows_every_row() {
+    fn an_empty_search_marks_no_row() {
         let filter = Filter::new("  ");
         assert!(filter.is_empty());
-        assert_eq!(window(Locale::English).visible(&filter).1.len(), 3);
+        assert!(titles(&window(Locale::English), &filter).is_empty());
     }
 
     #[test]
     fn the_search_matches_titles_and_descriptions_ignoring_case_and_accents() {
-        let rows = |query| titles(window(Locale::English), &Filter::new(query));
+        let rows = |query| titles(&window(Locale::English), &Filter::new(query));
         assert_eq!(
             rows("SOUND"),
             ["Message sound", "Play sounds for group messages"]
         );
         assert_eq!(rows("github"), ["Check for updates"]);
-        assert!(rows("proxy").is_empty(), "an empty section is left out");
+        assert!(rows("proxy").is_empty());
         // Ö is a letter of its own, as in Finnish: "TÖNE" finds "Töne" and
         // "tone" does not.
-        let german = |query| titles(window(Locale::German), &Filter::new(query));
+        let german = |query| titles(&window(Locale::German), &Filter::new(query));
         assert_eq!(german("TÖNE"), ["Töne für Gruppennachrichten abspielen"]);
         assert!(german("tone").is_empty());
     }
 
     #[test]
     fn a_translated_setting_is_found_in_english_too() {
-        let german = |query| titles(window(Locale::German), &Filter::new(query));
+        let german = |query| titles(&window(Locale::German), &Filter::new(query));
         assert_eq!(german("Nachrichtenton"), ["Nachrichtenton"]);
         assert_eq!(german("message sound"), ["Nachrichtenton"]);
     }
 
+    /// A pane's name finds the pane, in English and translated, before any
+    /// row that mentions the word.
     #[test]
-    fn a_matching_section_title_keeps_all_its_rows() {
-        let rows = titles(window(Locale::German), &Filter::new("notifications"));
-        assert_eq!(rows.len(), 3);
-        let rows = titles(window(Locale::German), &Filter::new("benachrichtigungen"));
-        assert_eq!(rows.len(), 3);
-        let rows = titles(window(Locale::Turkish), &Filter::new("bildirimler"));
-        assert_eq!(rows.len(), 3);
+    fn a_pane_name_opens_its_pane() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            Settings::default(),
+        );
+        let panes = panes(&app);
+        assert_eq!(
+            searched_pane(&panes, &Filter::new("notifications"), Locale::English),
+            Some(SettingsPane::Notifications)
+        );
+        app.locale = Locale::German;
+        let panes = super::panes(&app);
+        assert_eq!(
+            searched_pane(&panes, &Filter::new("benachrichtigungen"), Locale::German),
+            Some(SettingsPane::Notifications)
+        );
+        assert_eq!(
+            searched_pane(&panes, &Filter::new("zzqx"), Locale::German),
+            None
+        );
     }
 
     #[test]
     fn blocks_are_found_by_their_keywords() {
-        let mut account = Section::new(translated(Locale::English, "Account"));
+        let mut account = Group::default();
         account.block(
             vec![translated(Locale::English, "Unlink this computer")],
             |_, _| {},
         );
-        assert_eq!(account.visible(&Filter::new("unlink")).1.len(), 1);
-        let mut account = Section::new(translated(Locale::English, "Account"));
+        assert_eq!(titles(&account, &Filter::new("unlink")).len(), 1);
+        let mut account = Group::default();
         account.block(Vec::new(), |_, _| {});
-        assert!(account.visible(&Filter::new("unlink")).1.is_empty());
-    }
-
-    /// Searching the protocol library's name keeps the section whose chip
-    /// links it: the keyword list names every chip the section draws.
-    #[test]
-    fn settings_search_finds_the_protocol_library_chip() {
-        let directory = tempfile::tempdir().unwrap();
-        let (app, _) = App::headless(
-            crate::paths::AppDirs::under(directory.path()),
-            crate::settings::Settings::default(),
-        );
-        let about = sections(&app)
-            .into_iter()
-            .find(|section| section.title.shown == "About")
-            .expect("About section");
-        assert!(
-            !about.visible(&Filter::new("whatsapp-rust")).1.is_empty(),
-            "searching whatsapp-rust must keep the About section"
-        );
+        assert!(titles(&account, &Filter::new("unlink")).is_empty());
     }
 }
