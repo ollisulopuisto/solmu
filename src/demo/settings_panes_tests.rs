@@ -449,11 +449,15 @@ fn boolean_settings_are_checkboxes_on_the_field_column() {
     let mut lefts = Vec::new();
     for (index, pane) in PANES.iter().enumerate() {
         let shown = choose(&mut app, &ctx, index);
-        for node in shown
-            .nodes
-            .iter()
-            .filter(|node| node.role == Role::CheckBox && !node.label.is_empty())
-        {
+        // The settings column, not the chat list beside it.
+        let column = ctx
+            .data(|data| data.get_temp::<egui::Rangef>(crate::ui::settings::column_id()))
+            .expect("the settings column is laid out");
+        for node in shown.nodes.iter().filter(|node| {
+            node.role == Role::CheckBox
+                && !node.label.is_empty()
+                && column.contains(node.rect.center().x)
+        }) {
             let text = shown.texts_named(&node.label);
             assert!(
                 text.iter()
@@ -531,7 +535,9 @@ fn the_last_pane_is_remembered_and_arrows_move_along_the_toolbar() {
         "the pane is saved with the settings"
     );
     // A restart: new settings read back from what was saved.
-    let settings: Settings = serde_json::from_value(saved).unwrap();
+    let mut settings: Settings = serde_json::from_value(saved).unwrap();
+    // With a password saved, Solmu starts locked; the fixture sets it again.
+    settings.app_lock_hash = None;
     let root = tempfile::tempdir().unwrap();
     let (mut again, _events) = App::headless(AppDirs::under(root.path()), settings);
     populate(&mut again);

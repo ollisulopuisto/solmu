@@ -35,12 +35,12 @@ message offers the download again, without a restart.
 A download is reported as complete only after its local path is recorded in
 the archive. If that write fails, the attachment shows a failure instead;
 the downloaded file is kept in its destination.
-**Settings > Files > Storage used** shows how much space the account on screen
+**Settings > General > Storage used** shows how much space the account on screen
 has in its media cache, split into images, videos and GIFs, stickers, and other
 files. **Clear…** there deletes that account's cached attachments after asking:
 its messages, its other caches, and the other accounts' files stay, and so do
 files in a download folder you chose.
-**Settings > Files > Change…** sends new downloads to another folder, leaving
+**Settings > General > Downloads > Change…** sends new downloads to another folder, leaving
 earlier ones in place. New downloads use one fixed layout inside that folder:
 `<account>/<chat name>/file`, where the account folder is the account's phone
 number, such as `+15550001111` (`Account 1` until the number is known). Chat
@@ -113,9 +113,15 @@ attach the archive, keys, or full logs from older releases.
 
 ## Settings
 
-Changes on the Settings page are saved to `settings.json` immediately. The
-search field at the top finds a setting by its
-name or description, in the interface language or in English.
+Settings shows one pane at a time, chosen from the toolbar at its top:
+General, Appearance, Chats, Notifications, Privacy, Accounts and Advanced.
+Ctrl+1 to Ctrl+7 (Cmd on macOS) choose a pane by its place, and ← and →
+move along the toolbar while it has focus. Settings reopens on the pane
+shown last. Changes are saved to `settings.json` immediately. The search
+field at the right of the title finds a setting by its name or description,
+in the interface language or in English: it opens the first pane with a
+match and marks the matching rows. About Solmu is in the command palette
+(Ctrl+P) and, on macOS, in the app menu.
 
 **Appearance**
 
@@ -351,7 +357,7 @@ the new one.
 
 Each run starts `solmu.log` afresh and records warnings and errors, never
 message contents, phone numbers, or keys. Include the end of this file when
-reporting an issue. **Settings > Files > Log > Open** shows it. The run before
+reporting an issue. **Settings > Advanced > Log > Open** shows it. The run before
 is kept beside it as `solmu.previous.log`: if Solmu froze and you had to
 restart it, that file holds what happened.
 

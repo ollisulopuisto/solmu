@@ -1,21 +1,35 @@
-//! Shared Preferences geometry. Values are the P1–P4 design grid.
+//! Shared Preferences geometry: the Forms grid (a right-aligned 200 px
+//! label column, then the field column).
 use crate::theme::{self, Palette};
-use egui::{Align, Layout, Ui, vec2};
+use egui::{Align, Layout, Sense, Ui, pos2, vec2};
 
-pub const COLUMN_WIDTH: f32 = 720.0;
+/// The settings column's width: the Forms dialog width.
+pub const COLUMN_WIDTH: f32 = 680.0;
 pub const CONTROL_HEIGHT: f32 = 32.0;
 pub const TEXT_WIDTH: f32 = 280.0;
 pub const MENU_WIDTH: f32 = 200.0;
 pub const SHORT_WIDTH: f32 = 120.0;
-pub const GUTTER: f32 = 16.0;
-pub const ROW_HEIGHT: f32 = 56.0;
 pub const TYPE_SCALE: [f32; 5] = [12.0, 13.0, 14.0, 18.0, 24.0];
+/// The Forms grid's label column, right-aligned.
+pub const LABEL_WIDTH: f32 = 200.0;
+/// Between the label column and the field column.
+pub const COLUMN_GAP: f32 = 12.0;
+/// Between rows.
+pub const ROW_GAP: f32 = 10.0;
+/// Above and below the rule between groups.
+pub const GROUP_GAP: f32 = 16.0;
+/// Narrower than this, labels go above their fields.
+pub const NARROW: f32 = 520.0;
+/// A checkbox row's height, so its sentence lines up with its label.
+const CHECK_HEIGHT: f32 = 20.0;
 
-/// Five of twelve columns, with the seven remaining columns holding labels.
-pub fn control_width(width: f32) -> f32 {
-    ((width - 11.0 * GUTTER).max(0.0) / 12.0 * 5.0 + 4.0 * GUTTER)
-        .min(TEXT_WIDTH)
-        .min((width - GUTTER).max(0.0) * 0.5)
+/// Where the field column starts in a form `width` wide, from its left edge.
+pub fn field_offset(width: f32) -> f32 {
+    if width < NARROW {
+        0.0
+    } else {
+        LABEL_WIDTH + COLUMN_GAP
+    }
 }
 
 pub fn style(ui: &mut Ui) {
@@ -44,74 +58,194 @@ pub fn style(ui: &mut Ui) {
     }
 }
 
-pub fn begin_card(ui: &mut Ui) {
-    let key = ui.id().with("settings-row-seen");
-    ui.data_mut(|data| data.insert_temp(key, false));
-}
+/// Kept for callers that start a group of rows; the Forms grid separates
+/// rows by space alone, so there is nothing to reset.
+pub fn begin_card(_ui: &mut Ui) {}
 
-pub fn row(ui: &mut Ui, palette: &Palette, label: &str, hint: &str, control: impl FnOnce(&mut Ui)) {
-    let key = ui.id().with("settings-row-seen");
-    let seen = ui.data_mut(|data| {
-        let seen = data.get_temp::<bool>(key).unwrap_or(false);
-        data.insert_temp(key, true);
-        seen
-    });
-    if seen {
-        let (rule, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
-        ui.painter().hline(
-            rule.x_range(),
-            rule.center().y,
-            egui::Stroke::new(1.0, palette.outline.gamma_multiply(0.5)),
-        );
-    }
-    ui.add_space(12.0);
-    let width = ui.available_width();
-    let controls = control_width(width);
-    let labels = (width - controls - GUTTER).max(0.0);
-    let response = ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = GUTTER;
-        let left = ui.allocate_ui_with_layout(
-            vec2(labels, CONTROL_HEIGHT),
-            Layout::top_down(Align::Min),
-            |ui| {
-                ui.set_width(labels);
-                super::widgets::rich_text(ui, label, theme::medium(14.0), palette.text);
-                if !hint.is_empty() {
-                    let line = super::widgets::line(
-                        ui,
-                        hint,
-                        theme::regular(13.0),
-                        palette.secondary,
-                        labels,
-                        usize::MAX,
-                    );
-                    let (rect, _) = ui.allocate_exact_size(line.size(), egui::Sense::hover());
-                    if ui.is_rect_visible(rect) {
-                        line.paint(ui, rect.min, palette.secondary);
-                    }
-                }
-            },
-        );
-        let height = left.response.rect.height().max(CONTROL_HEIGHT);
-        let right = ui.allocate_ui_with_layout(
-            vec2(controls, height),
-            Layout::right_to_left(Align::Center).with_main_wrap(true),
-            |ui| {
-                ui.set_width(controls);
-                ui.spacing_mut().text_edit_width = TEXT_WIDTH.min(controls);
-                ui.spacing_mut().combo_width = MENU_WIDTH.min(controls);
-                control(ui);
-            },
-        );
+/// A form row: `label` right-aligned in the label column, the control in
+/// the field column with `hint` under it. Returns the row's rect.
+pub fn row(
+    ui: &mut Ui,
+    palette: &Palette,
+    label: &str,
+    hint: &str,
+    control: impl FnOnce(&mut Ui),
+) -> egui::Rect {
+    let key = label.to_owned();
+    form_row(ui, palette, label, CONTROL_HEIGHT / 2.0, |ui| {
+        let cell = ui.horizontal_wrapped(|ui| {
+            ui.set_min_height(CONTROL_HEIGHT);
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            let width = ui.available_width();
+            ui.spacing_mut().text_edit_width = TEXT_WIDTH.min(width);
+            ui.spacing_mut().combo_width = MENU_WIDTH.min(width);
+            control(ui);
+        });
         ui.ctx().data_mut(|data| {
             data.insert_temp(
-                egui::Id::new(("settings-control-cell", label)),
-                right.response.rect,
+                egui::Id::new(("settings-control-cell", key)),
+                cell.response.rect,
             )
         });
-    });
-    ui.add_space((ROW_HEIGHT - response.response.rect.height() - 12.0).max(12.0));
+        help(ui, palette, hint, 0.0);
+    })
+    .0
+}
+
+/// A setting that is a checkbox: the box at the field column's left edge,
+/// `text` after it and `hint` under the text. Returns the row's rect and
+/// the checkbox's response.
+pub fn check(
+    ui: &mut Ui,
+    palette: &Palette,
+    label: &str,
+    value: &mut bool,
+    text: &str,
+    hint: &str,
+) -> (egui::Rect, egui::Response) {
+    form_row(ui, palette, label, CHECK_HEIGHT / 2.0, |ui| {
+        ui.spacing_mut().interact_size.y = CHECK_HEIGHT;
+        // A box the user can see when it is empty, filled with the accent
+        // when it is ticked, like the platform's own checkboxes.
+        let checked = *value;
+        let widgets = &mut ui.visuals_mut().widgets;
+        for state in [
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+        ] {
+            state.corner_radius = egui::CornerRadius::same(theme::RADIUS_SMALL);
+            state.expansion = 0.0;
+            if checked {
+                state.bg_fill = palette.accent;
+                state.weak_bg_fill = palette.accent;
+                state.bg_stroke = egui::Stroke::new(1.0, palette.accent);
+                state.fg_stroke = egui::Stroke::new(2.0, palette.on_accent);
+            } else {
+                state.bg_fill = palette.surface;
+                state.weak_bg_fill = palette.surface;
+                state.bg_stroke = egui::Stroke::new(1.0, palette.outline);
+            }
+        }
+        widgets.hovered.bg_stroke = egui::Stroke::new(1.0, palette.accent);
+        let response = ui.add(egui::Checkbox::new(
+            value,
+            egui::RichText::new(text)
+                .font(theme::regular(TYPE_SCALE[2]))
+                .color(palette.text),
+        ));
+        theme::reveal_focus(&response);
+        let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
+        help(ui, palette, hint, indent);
+        response
+    })
+}
+
+/// Help under a field (`text-xs`, tertiary), indented by `indent`.
+pub fn help(ui: &mut Ui, palette: &Palette, text: &str, indent: f32) {
+    if text.is_empty() {
+        return;
+    }
+    let width = (ui.available_width() - indent).max(1.0);
+    let line = super::widgets::line(
+        ui,
+        text,
+        theme::regular(TYPE_SCALE[0]),
+        palette.secondary,
+        width,
+        usize::MAX,
+    );
+    ui.add_space(2.0);
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(indent + line.size().x, line.size().y), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        line.paint(
+            ui,
+            pos2(rect.left() + indent, rect.top()),
+            palette.secondary,
+        );
+    }
+}
+
+/// The thin rule between groups of rows, with the group gap above and below.
+pub fn rule(ui: &mut Ui, palette: &Palette) {
+    ui.add_space(GROUP_GAP - ROW_GAP);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        egui::Stroke::new(1.0, palette.outline.gamma_multiply(0.5)),
+    );
+    ui.add_space(GROUP_GAP);
+}
+
+/// Lays a row out on the Forms grid: the label right-aligned in its column
+/// with its first line centred on `line` (the field's first text line),
+/// the field column top-down from the row's top. Under [`NARROW`] the label
+/// goes above the field. Ends with the row gap.
+fn form_row<R>(
+    ui: &mut Ui,
+    palette: &Palette,
+    label: &str,
+    line: f32,
+    field: impl FnOnce(&mut Ui) -> R,
+) -> (egui::Rect, R) {
+    let width = ui.available_width();
+    let top = ui.cursor().min;
+    let inner = if width < NARROW {
+        if !label.is_empty() {
+            super::widgets::rich_text(ui, label, theme::medium(TYPE_SCALE[2]), palette.text);
+        }
+        ui.scope(|ui| {
+            ui.set_width(width);
+            field(ui)
+        })
+        .inner
+    } else {
+        let offset = field_offset(width);
+        let field_rect = egui::Rect::from_min_size(
+            pos2(top.x + offset, top.y),
+            vec2((width - offset).max(1.0), f32::INFINITY),
+        );
+        let inner = ui
+            .scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(field_rect)
+                    .layout(Layout::top_down(Align::Min)),
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    field(ui)
+                },
+            )
+            .inner;
+        if !label.is_empty() {
+            let text = super::widgets::line(
+                ui,
+                label,
+                theme::regular(TYPE_SCALE[2]),
+                palette.text,
+                LABEL_WIDTH,
+                2,
+            );
+            let first = ui.fonts_mut(|fonts| fonts.row_height(&theme::regular(TYPE_SCALE[2])));
+            let at = pos2(
+                top.x + LABEL_WIDTH - text.size().x,
+                top.y + line - first / 2.0,
+            );
+            let rect = egui::Rect::from_min_size(at, text.size());
+            if ui.is_rect_visible(rect) {
+                text.paint(ui, at, palette.text);
+            }
+            // A label taller than its field pushes the next row down.
+            if rect.bottom() > ui.cursor().top() {
+                ui.advance_cursor_after_rect(egui::Rect::from_min_max(top, rect.max));
+            }
+        }
+        inner
+    };
+    let rect = egui::Rect::from_min_max(top, pos2(top.x + width, ui.min_rect().bottom()));
+    ui.add_space(ROW_GAP);
+    (rect, inner)
 }
 
 pub fn text(ui: &mut Ui, value: &mut String, width: f32) -> egui::Response {
@@ -126,10 +260,9 @@ mod tests {
     use super::*;
     use egui::Rect;
     #[test]
-    fn grid_shrinks_control_cells_and_keeps_the_approved_scale() {
-        assert!(control_width(680.0) <= TEXT_WIDTH);
-        assert!(control_width(280.0) < control_width(680.0));
-        assert!(control_width(8.0) >= 0.0);
+    fn the_field_column_follows_the_label_column_and_keeps_the_approved_scale() {
+        assert_eq!(field_offset(680.0), LABEL_WIDTH + COLUMN_GAP);
+        assert_eq!(field_offset(NARROW - 1.0), 0.0);
         assert_eq!(TYPE_SCALE, [12.0, 13.0, 14.0, 18.0, 24.0]);
         assert_eq!(CONTROL_HEIGHT, 32.0);
     }
@@ -157,7 +290,7 @@ mod tests {
             })
         };
         assert_eq!(rect("First").left(), rect("Second").left());
-        assert_eq!(rect("First").right(), rect("Second").right());
+        assert!((rect("First").left() - (LABEL_WIDTH + COLUMN_GAP)).abs() < 0.5);
         assert!(rect("First").height() >= CONTROL_HEIGHT);
     }
 }

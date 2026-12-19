@@ -1,3 +1,41 @@
+## 2026-12-19: Settings in seven panes (Selkeä)
+
+Branch `claude/settings-panes` from main 25a1ba5, PR #766. Settings stays a
+page in the main window (owner decision: no separate window; the existing
+Ctrl/⌘+, , the sidebar button and the back arrow still open and close it).
+- One pane at a time under a toolbar: General, Appearance, Chats,
+  Notifications, Privacy, Accounts, Advanced (`theme::Icon` Settings, Sun,
+  MessageCircle, Bell, Shield, Users and a new `SlidersHorizontal`, added as
+  Solmu's own Lucide asset because fastframe-icons 0.15.2 has no
+  sliders-horizontal). The title is the pane name. The pane is persisted
+  (`Settings::settings_pane`, JSON `settings_pane`), Ctrl/⌘+1–7 choose a
+  pane, ←/→ move along the focused toolbar; the buttons are AccessKit tabs.
+- Rows use the Forms grid (`src/ui/settings_grid.rs`): right-aligned 200 px
+  label column, field column, help under the field; on/off settings are
+  checkboxes; groups split by a thin rule. Narrow windows put the label above.
+- "Beeper view" is gone: Incognito → Privacy; compact list, previews, unread
+  counts, network labels → Appearance > Chat list; its notify rows →
+  Notifications; Debug mode → Advanced > Troubleshooting. Files → General;
+  Local AI, Try it, media tools and voice notes → Advanced. Account privacy
+  and Translation set-up open as dialogs (`Dialog::AccountPrivacy`,
+  `Dialog::Translation`). Per-account chat backgrounds are a column of the
+  Accounts table. Storage bars became one "Storage used" row with a
+  breakdown.
+- About left Settings: the command palette has "About Solmu"; the macOS app
+  menu already had About.
+- Search covers every pane: a pane name opens it, otherwise the first pane
+  with a match opens and matching rows are marked; no match says
+  "No setting matches “…”.".
+- Demo: `--demo-page settings-pane=<name>`; tours updated (Ctrl+2 instead of
+  scrolling to Appearance).
+Tests: `src/demo/settings_panes_tests.rs` (six tests, committed first; red on
+their own assertions at 3b5f17e, jobs 155792356739 ubuntu and 155792356658
+macOS), plus updated `ui::settings`, `settings_grid`, palette and tour tests.
+Local: fmt, clippy (both), `cargo test --lib --all-features` 3378 passed, doc.
+Unverified: macOS by eye (⌘ shortcuts, VoiceOver reading the tabs as tabs);
+↓/↑ stepping through search matches is not implemented; PO catalogs not
+regenerated (maintainer does that on main).
+
 ## 2026-12-18: Version 26.12.1 (first build on the new channels)
 
 Branch `claude/bump-26.12.1` from main 3ed6744. Ran

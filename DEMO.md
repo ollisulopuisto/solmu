@@ -119,6 +119,10 @@ in a `yaml` code block above a reaction, and a message that opens with code.
 row that is wider than the bubble and scrolls sideways, a Markdown one with
 `|---|`, and a reply with a single pipe that stays prose.
 The editable group includes a multiline description; the locked group has none.
+`--demo-page settings-pane=appearance` opens Settings on one pane, by its
+English name (general, appearance, chats, notifications, privacy, accounts,
+advanced).
+
 For deterministic theme screenshots, `--demo-page settings,omarchy` and
 `--demo-page settings,omarchy-light` preview following dark and light Omarchy
 palettes without changing the desktop theme.
