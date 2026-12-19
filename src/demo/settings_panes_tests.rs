@@ -1,0 +1,602 @@
+//! Settings in seven panes (owner-approved sketch, 2026-12-19): a toolbar of
+//! panes, one pane at a time, every setting of the former long page in
+//! exactly one pane, checkboxes on the Forms grid, search across panes, the
+//! last pane remembered, and About outside Settings. Synthetic demo content
+//! only.
+
+use super::tests::app;
+use super::*;
+use crate::paths::AppDirs;
+use crate::settings::Settings;
+use egui::accesskit::Role;
+
+/// The default window, as `main` opens it.
+const WINDOW: egui::Vec2 = egui::vec2(1180.0, 780.0);
+
+/// The panes, left to right.
+const PANES: [&str; 7] = [
+    "General",
+    "Appearance",
+    "Chats",
+    "Notifications",
+    "Privacy",
+    "Accounts",
+    "Advanced",
+];
+
+/// An accessibility node of the last frame.
+#[derive(Debug, Clone)]
+struct Node {
+    label: String,
+    role: Role,
+    rect: egui::Rect,
+    selected: Option<bool>,
+}
+
+/// A text the last frame painted.
+#[derive(Debug, Clone)]
+struct Painted {
+    text: String,
+    rect: egui::Rect,
+    size: f32,
+}
+
+/// What a frame showed.
+struct Shown {
+    nodes: Vec<Node>,
+    texts: Vec<Painted>,
+    fills: Vec<(egui::Rect, egui::Color32)>,
+}
+
+impl Shown {
+    /// The pane buttons, left to right.
+    fn tabs(&self) -> Vec<&Node> {
+        let mut tabs: Vec<&Node> = self
+            .nodes
+            .iter()
+            .filter(|node| node.role == Role::Tab)
+            .collect();
+        tabs.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
+        tabs
+    }
+
+    /// The name of the pane the toolbar shows as chosen.
+    fn selected(&self) -> Option<String> {
+        let chosen: Vec<_> = self
+            .tabs()
+            .into_iter()
+            .filter(|tab| tab.selected == Some(true))
+            .map(|tab| tab.label.clone())
+            .collect();
+        assert!(chosen.len() <= 1, "one pane at a time: {chosen:?}");
+        chosen.into_iter().next()
+    }
+
+    fn texts_named(&self, text: &str) -> Vec<&Painted> {
+        self.texts.iter().filter(|t| t.text == text).collect()
+    }
+}
+
+fn collect_shape(shape: &egui::Shape, shown: &mut Shown) {
+    match shape {
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_shape(s, shown)),
+        egui::Shape::Text(text) => {
+            let size = text
+                .galley
+                .job
+                .sections
+                .first()
+                .map_or(0.0, |section| section.format.font_id.size);
+            shown.texts.push(Painted {
+                text: text.galley.text().to_owned(),
+                rect: text.galley.rect.translate(text.pos.to_vec2()),
+                size,
+            });
+        }
+        egui::Shape::Rect(rect) => shown.fills.push((rect.rect, rect.fill)),
+        _ => {}
+    }
+}
+
+/// One frame of the whole window with `events`.
+fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> Shown {
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, WINDOW)),
+            events,
+            ..Default::default()
+        },
+        |ui| {
+            let ctx = ui.ctx().clone();
+            app.background_frame(&ctx);
+            app.frame_ui(ui);
+        },
+    );
+    output.textures_delta.clear();
+    let scale = ctx.pixels_per_point() as f64;
+    let mut shown = Shown {
+        nodes: Vec::new(),
+        texts: Vec::new(),
+        fills: Vec::new(),
+    };
+    if let Some(tree) = output.platform_output.accesskit_update {
+        for (_, node) in &tree.nodes {
+            let Some(bounds) = node.bounds() else {
+                continue;
+            };
+            shown.nodes.push(Node {
+                label: node
+                    .label()
+                    .or_else(|| node.value())
+                    .unwrap_or_default()
+                    .to_owned(),
+                role: node.role(),
+                rect: egui::Rect::from_min_max(
+                    egui::pos2((bounds.x0 / scale) as f32, (bounds.y0 / scale) as f32),
+                    egui::pos2((bounds.x1 / scale) as f32, (bounds.y1 / scale) as f32),
+                ),
+                selected: node.is_selected(),
+            });
+        }
+    }
+    for clipped in &output.shapes {
+        collect_shape(&clipped.shape, &mut shown);
+    }
+    shown
+}
+
+/// A frame with `events`, then frames until the layout settles.
+fn settle(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> Shown {
+    frame(app, ctx, events);
+    frame(app, ctx, Vec::new());
+    frame(app, ctx, Vec::new());
+    frame(app, ctx, Vec::new())
+}
+
+fn key(key: egui::Key, modifiers: egui::Modifiers) -> Vec<egui::Event> {
+    vec![egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }]
+}
+
+fn click(at: egui::Pos2) -> Vec<egui::Event> {
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    vec![egui::Event::PointerMoved(at), press(true), press(false)]
+}
+
+const DIGITS: [egui::Key; 7] = [
+    egui::Key::Num1,
+    egui::Key::Num2,
+    egui::Key::Num3,
+    egui::Key::Num4,
+    egui::Key::Num5,
+    egui::Key::Num6,
+    egui::Key::Num7,
+];
+
+/// Command+digit (Ctrl+digit off the Mac) for the pane at `index`.
+fn choose(app: &mut App, ctx: &egui::Context, index: usize) -> Shown {
+    settle(app, ctx, key(DIGITS[index], egui::Modifiers::COMMAND))
+}
+
+/// The demo on Settings with every conditional row of the former long page
+/// present: Beeper accounts, notifications on, an app lock password and a
+/// start-at-login choice.
+fn fixture(app: &mut App) {
+    networks_sample(app);
+    app.start_with_system = Some(false);
+    app.settings.app_lock_hash = Some(crate::app_lock::verifier("demo-password"));
+    app.account_mut().settings.notifications = true;
+    app.page = Page::Settings;
+}
+
+fn settings_app() -> (App, egui::Context) {
+    let mut app = app();
+    fixture(&mut app);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    app.attach(&ctx);
+    settle(&mut app, &ctx, Vec::new());
+    (app, ctx)
+}
+
+/// Every setting of the long Settings page on main (25a1ba5), by its title
+/// there, with the text that shows it now and the pane that holds it. Built
+/// from main's `sections()`, so none is lost; the About section left
+/// Settings and is checked by `about_is_not_a_pane`.
+fn inventory() -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut rows = vec![
+        // Beeper view, dissolved.
+        (
+            "Incognito mode",
+            "Read without marking chats read",
+            "Privacy",
+        ),
+        ("Compact chat list", "Compact chat list", "Appearance"),
+        (
+            "Show message previews",
+            "Show message previews",
+            "Appearance",
+        ),
+        (
+            "Show unread message counts",
+            "Show unread counts",
+            "Appearance",
+        ),
+        (
+            "Show network and account labels",
+            "Show network and account labels",
+            "Appearance",
+        ),
+        (
+            "Notify for focused chat",
+            "Notify while the chat is open",
+            "Notifications",
+        ),
+        (
+            "Notify for group messages",
+            "Notify for group messages",
+            "Notifications",
+        ),
+        (
+            "Debug mode",
+            "Show action results above the chat list",
+            "Advanced",
+        ),
+        // Accounts.
+        ("Accounts", "Inbox", "Accounts"),
+        // Local AI translation and Try it.
+        ("Local AI translation", "Translation", "Advanced"),
+        // Media tools and Voice notes.
+        ("Media tools", "ffmpeg", "Advanced"),
+        ("Voice notes", "Voice notes", "Advanced"),
+        // Appearance.
+        ("Theme", "Theme", "Appearance"),
+        ("Themes", "Themes", "Appearance"),
+        ("Chat background", "Background", "Accounts"),
+        ("Font", "Font", "Appearance"),
+        ("Wallpaper", "Wallpaper", "Appearance"),
+        ("Zoom", "Zoom", "Appearance"),
+        ("Reduce motion", "Reduce motion", "Appearance"),
+        ("Language", "Language", "General"),
+        // Quick reactions: six slots, one row.
+        ("Quick reaction 1", "Quick reactions", "Chats"),
+        // Chats.
+        ("Show queue counts", "Show queue counts", "Chats"),
+        ("Enter sends", "Enter sends", "Chats"),
+        ("Proofreading", "Proofreading", "Chats"),
+        (
+            "Download files automatically",
+            "Download files automatically",
+            "Chats",
+        ),
+        ("Fetch older history", "Fetch older history", "Chats"),
+        ("Keep chats archived", "Keep chats archived", "Chats"),
+        ("Locked chats code", "Locked chats", "Privacy"),
+        // Notifications.
+        (
+            "Desktop notifications",
+            "Desktop notifications",
+            "Notifications",
+        ),
+        (
+            "Show message content in notifications",
+            "Show message content",
+            "Notifications",
+        ),
+        ("Message sound", "Message sound", "Notifications"),
+        (
+            "Limit repeat notifications",
+            "Limit repeat notifications",
+            "Notifications",
+        ),
+        (
+            "Play sounds for group messages",
+            "Play sounds for group messages",
+            "Notifications",
+        ),
+        ("Mention sound", "Mention sound", "Notifications"),
+        // Privacy.
+        ("Send read receipts", "Send read receipts", "Privacy"),
+        (
+            "Show when you are typing",
+            "Show when you are typing",
+            "Privacy",
+        ),
+        (
+            "Automatically fetch link previews",
+            "Fetch link previews",
+            "Privacy",
+        ),
+        (
+            "Remove tracking parameters when opening, copying and fetching links",
+            "Remove tracking from links",
+            "Privacy",
+        ),
+        ("Cached link previews", "Clear previews", "Privacy"),
+        ("App lock", "App lock", "Privacy"),
+        ("Lock after", "Lock after", "Privacy"),
+        ("Last seen and online", "Account privacy", "Privacy"),
+        // System.
+        (
+            "Keep running when the window closes",
+            "Keep running when the window closes",
+            "General",
+        ),
+        ("Start at login", "Start at login", "General"),
+        ("Check for updates", "Check for updates", "General"),
+        (
+            "Download updates automatically",
+            "Download updates automatically",
+            "General",
+        ),
+        ("Proxy", "Proxy", "General"),
+        ("GIPHY API key", "GIPHY key", "Advanced"),
+        // Account.
+        ("Account", "Add account", "Accounts"),
+        // Files.
+        ("Local app data", "App data", "General"),
+        ("Downloads", "Downloads", "General"),
+        ("Storage used", "Storage used", "General"),
+        ("Log", "Log", "Advanced"),
+    ];
+    if cfg!(any(windows, target_os = "linux")) {
+        rows.push(("Custom title bar", "Custom title bar", "Appearance"));
+    }
+    if crate::media_pause::SUPPORTED {
+        rows.push((
+            "Pause other media while recording or playing",
+            "Pause other media while recording or playing",
+            "Chats",
+        ));
+    }
+    if crate::biometrics::supported() {
+        rows.push(("Allow App Nap", "Allow App Nap", "General"));
+        rows.push(("Unlock with Touch ID", "Unlock with Touch ID", "Privacy"));
+    }
+    rows
+}
+
+/// The toolbar shows the seven panes left to right on one line, one chosen,
+/// and the title above it is the chosen pane's name.
+#[test]
+fn the_toolbar_shows_seven_panes_in_order_and_the_title_names_the_pane() {
+    let (mut app, ctx) = settings_app();
+    let shown = settle(&mut app, &ctx, Vec::new());
+    let tabs = shown.tabs();
+    let names: Vec<&str> = tabs.iter().map(|tab| tab.label.as_str()).collect();
+    assert_eq!(names, PANES, "the pane toolbar");
+    for pair in tabs.windows(2) {
+        assert!(
+            (pair[0].rect.center().y - pair[1].rect.center().y).abs() < 0.5,
+            "one toolbar line: {pair:?}"
+        );
+    }
+    let chosen = shown.selected().expect("a pane is chosen");
+    let title = shown
+        .texts_named(&chosen)
+        .into_iter()
+        .find(|text| text.size >= 18.0)
+        .unwrap_or_else(|| panic!("the title names the pane {chosen:?}"));
+    assert!(
+        title.rect.bottom() <= tabs[0].rect.top() + 0.5,
+        "the title sits above the toolbar: {title:?} {:?}",
+        tabs[0]
+    );
+    for (index, pane) in PANES.iter().enumerate() {
+        let shown = choose(&mut app, &ctx, index);
+        assert_eq!(shown.selected().as_deref(), Some(*pane));
+        assert!(
+            shown.texts_named(pane).iter().any(|text| text.size >= 18.0),
+            "the title follows the pane"
+        );
+    }
+}
+
+/// Every setting the long page had is in exactly one pane, the one it was
+/// given, and shows there without scrolling in the default window.
+#[test]
+fn every_setting_of_the_long_page_is_in_exactly_one_pane_and_fits() {
+    let (mut app, ctx) = settings_app();
+    let panes: Vec<Shown> = (0..PANES.len())
+        .map(|index| choose(&mut app, &ctx, index))
+        .collect();
+    for (index, shown) in panes.iter().enumerate() {
+        assert_eq!(shown.selected().as_deref(), Some(PANES[index]));
+    }
+    let mut problems = Vec::new();
+    for (source, text, pane) in inventory() {
+        let found: Vec<&str> = panes
+            .iter()
+            .enumerate()
+            .filter(|(_, shown)| !shown.texts_named(text).is_empty())
+            .map(|(index, _)| PANES[index])
+            .collect();
+        if found != [pane] {
+            problems.push(format!(
+                "{source:?} ({text:?}) in {found:?}, expected [{pane}]"
+            ));
+            continue;
+        }
+        let index = PANES.iter().position(|name| *name == pane).unwrap();
+        for painted in panes[index].texts_named(text) {
+            if painted.rect.bottom() > WINDOW.y || painted.rect.top() < 0.0 {
+                problems.push(format!(
+                    "{text:?} needs scrolling in {pane}: {:?}",
+                    painted.rect
+                ));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// A yes-or-no setting is a checkbox with its sentence after the box, on
+/// the Forms grid's field column: every checkbox of every pane starts at
+/// the same x, and the box's clickable area holds its text.
+#[test]
+fn boolean_settings_are_checkboxes_on_the_field_column() {
+    let (mut app, ctx) = settings_app();
+    let mut lefts = Vec::new();
+    for (index, pane) in PANES.iter().enumerate() {
+        let shown = choose(&mut app, &ctx, index);
+        for node in shown
+            .nodes
+            .iter()
+            .filter(|node| node.role == Role::CheckBox && !node.label.is_empty())
+        {
+            let text = shown.texts_named(&node.label);
+            assert!(
+                text.iter()
+                    .any(|text| node.rect.expand(0.5).contains_rect(text.rect)),
+                "{pane}: {:?} is a checkbox with its sentence after the box: {node:?} {text:?}",
+                node.label
+            );
+            lefts.push((node.label.clone(), node.rect.left()));
+        }
+    }
+    for name in ["Desktop notifications", "Enter sends", "Compact chat list"] {
+        assert!(
+            lefts.iter().any(|(label, _)| label == name),
+            "{name} is a checkbox: {lefts:?}"
+        );
+    }
+    let first = lefts[0].1;
+    for (label, left) in &lefts {
+        assert!(
+            (left - first).abs() < 0.5,
+            "{label} starts on the field column ({left} vs {first})"
+        );
+    }
+}
+
+/// Typing in the search opens the first pane with a match and marks the
+/// matching rows; nothing found says so in the pane's place.
+#[test]
+fn search_opens_the_pane_with_the_match_and_marks_the_row() {
+    let (mut app, ctx) = settings_app();
+    let mark = app.palette.accent.gamma_multiply(0.18);
+    for (query, pane, row) in [
+        ("proxy", "General", "Proxy"),
+        ("compact", "Appearance", "Compact chat list"),
+        ("enter sends", "Chats", "Enter sends"),
+        ("mention sound", "Notifications", "Mention sound"),
+        ("incognito", "Privacy", "Read without marking chats read"),
+        ("add account", "Accounts", "Add account"),
+        ("ffmpeg", "Advanced", "ffmpeg"),
+    ] {
+        app.settings_search = query.into();
+        let shown = settle(&mut app, &ctx, Vec::new());
+        assert_eq!(shown.selected().as_deref(), Some(pane), "{query}");
+        let texts = shown.texts_named(row);
+        assert!(!texts.is_empty(), "{query}: {row} shows");
+        assert!(
+            texts.iter().any(|text| shown
+                .fills
+                .iter()
+                .any(|(rect, fill)| *fill == mark && rect.contains_rect(text.rect))),
+            "{query}: the {row} row is marked"
+        );
+    }
+    app.settings_search = "zzqx".into();
+    let shown = settle(&mut app, &ctx, Vec::new());
+    assert!(
+        !shown
+            .texts_named("No setting matches \u{201c}zzqx\u{201d}.")
+            .is_empty(),
+        "no match says so"
+    );
+}
+
+/// Settings reopens on the pane it showed last, also after a restart, and
+/// the arrow keys move along the toolbar while it has focus.
+#[test]
+fn the_last_pane_is_remembered_and_arrows_move_along_the_toolbar() {
+    let (mut app, ctx) = settings_app();
+    let shown = choose(&mut app, &ctx, 3);
+    assert_eq!(shown.selected().as_deref(), Some("Notifications"));
+    let saved = serde_json::to_value(&app.settings).unwrap();
+    assert_eq!(
+        saved.get("settings_pane").and_then(|pane| pane.as_str()),
+        Some("notifications"),
+        "the pane is saved with the settings"
+    );
+    // A restart: new settings read back from what was saved.
+    let settings: Settings = serde_json::from_value(saved).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (mut again, _events) = App::headless(AppDirs::under(root.path()), settings);
+    populate(&mut again);
+    fixture(&mut again);
+    let ctx2 = egui::Context::default();
+    ctx2.enable_accesskit();
+    again.attach(&ctx2);
+    let shown = settle(&mut again, &ctx2, Vec::new());
+    assert_eq!(shown.selected().as_deref(), Some("Notifications"));
+
+    // A click gives the Chats button focus; → and ← then move along.
+    let chats = shown
+        .tabs()
+        .into_iter()
+        .find(|tab| tab.label == "Chats")
+        .expect("the Chats pane button")
+        .rect
+        .center();
+    let shown = settle(&mut again, &ctx2, click(chats));
+    assert_eq!(shown.selected().as_deref(), Some("Chats"));
+    let shown = settle(
+        &mut again,
+        &ctx2,
+        key(egui::Key::ArrowRight, egui::Modifiers::NONE),
+    );
+    assert_eq!(shown.selected().as_deref(), Some("Notifications"));
+    settle(
+        &mut again,
+        &ctx2,
+        key(egui::Key::ArrowLeft, egui::Modifiers::NONE),
+    );
+    let shown = settle(
+        &mut again,
+        &ctx2,
+        key(egui::Key::ArrowLeft, egui::Modifiers::NONE),
+    );
+    assert_eq!(shown.selected().as_deref(), Some("Appearance"));
+}
+
+/// About is not a pane and no pane carries the old About rows; About Solmu
+/// is reachable from the command palette on every platform (and from the
+/// app menu on the Mac).
+#[test]
+fn about_is_not_a_pane() {
+    let (mut app, ctx) = settings_app();
+    for (index, pane) in PANES.iter().enumerate() {
+        let shown = choose(&mut app, &ctx, index);
+        assert!(
+            shown.tabs().iter().all(|tab| tab.label != "About"),
+            "no About pane"
+        );
+        for gone in ["Source code", "whatsapp-rust", "Keyboard shortcuts"] {
+            assert!(
+                shown
+                    .nodes
+                    .iter()
+                    .all(|node| !(node.role == Role::Button && node.label == gone)),
+                "{pane}: {gone} left Settings with About"
+            );
+        }
+    }
+    assert!(
+        crate::ui::palette::entries(&app, "about")
+            .iter()
+            .any(|entry| entry.title == "About Solmu"),
+        "the command palette offers About Solmu"
+    );
+}

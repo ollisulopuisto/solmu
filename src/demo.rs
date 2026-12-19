@@ -158,6 +158,8 @@ mod proofread_tests;
 mod search_more_tests;
 #[cfg(all(test, feature = "demo"))]
 mod select_bounce_tests;
+#[cfg(all(test, feature = "demo"))]
+mod settings_panes_tests;
 #[cfg(test)]
 mod thread_line_scroll_tests;
 #[cfg(test)]
