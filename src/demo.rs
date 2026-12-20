@@ -4722,6 +4722,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     app.settings.settings_pane = pane;
                 }
             }
+            // Voice notes through a server, with an address and a spoken
+            // language filled in (`voice-server,settings-pane=advanced`).
+            "voice-server" => {
+                app.settings.transcription_engine =
+                    Some(crate::settings::TranscriptionEngine::Wyoming);
+                app.settings.transcription_wyoming = "192.0.2.10:10300".to_owned();
+                app.settings.transcription_language = "fi".to_owned();
+            }
             choice if choice.starts_with("settings-search=") => {
                 app.page = Page::Settings;
                 app.settings_search = choice["settings-search=".len()..].to_owned();

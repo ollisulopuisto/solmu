@@ -311,10 +311,12 @@ fn form_row<R>(
     (rect, inner)
 }
 
+/// A one-line text field at the control height, its value centred in it
+/// as the label beside it is.
 pub fn text(ui: &mut Ui, value: &mut String, width: f32) -> egui::Response {
     ui.add_sized(
         vec2(width.min(ui.available_width()), CONTROL_HEIGHT),
-        egui::TextEdit::singleline(value),
+        egui::TextEdit::singleline(value).vertical_align(Align::Center),
     )
 }
 
