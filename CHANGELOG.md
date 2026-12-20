@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Check for updates whenever you like: Check Now in Settings > General, Check for Updates in the Solmu menu on macOS, or Check for updates in the command palette. Solmu says when it is up to date or could not check.
+
 ## 26.12.3
 
 - In Settings, text fields show their value in the middle of the field. Accounts lists your accounts, and the account you pick shows its own choices beside the list, so nothing is cut off at the edge.

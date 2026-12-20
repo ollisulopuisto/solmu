@@ -916,6 +916,8 @@ pub struct App {
     pub update_download: crate::updates::DownloadState,
     pub update_support: Option<Result<crate::updates::Installation, String>>,
     update_inspecting: bool,
+    /// The user asked for the running check, so its answer is shown.
+    pub(crate) update_check_asked: bool,
     pub update_arguments: Vec<String>,
     /// Whether to scroll the conversation to its newest message.
     pub scroll_to_bottom: bool,
@@ -1923,6 +1925,7 @@ impl App {
             update_download: Default::default(),
             update_support: None,
             update_inspecting: false,
+            update_check_asked: false,
             update_arguments: Vec::new(),
             scroll_to_bottom: true,
             scroll_to_bottom_forced: false,
@@ -7316,10 +7319,26 @@ impl App {
             }
             Event::UpdateAvailable { version, url } => {
                 let notice = crate::updates::Release { version, url };
-                if self.update.as_ref() != Some(&notice) {
+                if self.update.as_ref() != Some(&notice) && !self.update_check_asked {
                     self.toast(format!("Solmu {} is available", notice.version));
                 }
                 self.update = Some(notice);
+                if std::mem::take(&mut self.update_check_asked) {
+                    self.actions.push(Action::ShowUpdate);
+                }
+            }
+            Event::UpdateCheckDone(failure) => {
+                if std::mem::take(&mut self.update_check_asked) {
+                    match failure {
+                        None => {
+                            self.toast(crate::i18n::gettext(self.locale, "Solmu is up to date."))
+                        }
+                        Some(_) => self.toast_error(crate::i18n::gettext(
+                            self.locale,
+                            "Could not check for updates.",
+                        )),
+                    }
+                }
             }
             Event::UpdateSupport(result) => {
                 self.update_support = Some(result);
@@ -14802,6 +14821,15 @@ impl App {
                     self.chat_search_month = day;
                 }
                 self.request_chat_search();
+            }
+            Action::CheckForUpdates => {
+                if self.update.is_some() {
+                    self.actions.push(Action::ShowUpdate);
+                } else if !self.update_check_asked {
+                    self.update_check_asked = true;
+                    self.last_update_check = Some(Instant::now());
+                    self.backend.send(Command::CheckForUpdates);
+                }
             }
             Action::ShowUpdate => {
                 self.show_update = self.update.is_some();

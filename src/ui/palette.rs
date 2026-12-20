@@ -33,11 +33,12 @@ pub enum PaletteCommand {
     WhatsNew,
     ScheduledQueue,
     SendLater,
+    CheckForUpdates,
     About,
 }
 
 impl PaletteCommand {
-    const EVERY: [Self; 11] = [
+    const EVERY: [Self; 12] = [
         Self::SearchChats,
         Self::JumpToChat,
         Self::NewChat,
@@ -48,6 +49,7 @@ impl PaletteCommand {
         Self::WhatsNew,
         Self::ScheduledQueue,
         Self::SendLater,
+        Self::CheckForUpdates,
         Self::About,
     ];
 
@@ -64,6 +66,7 @@ impl PaletteCommand {
             Self::WhatsNew => gettext(locale, "What's New"),
             Self::ScheduledQueue => gettext(locale, "Send Later queue"),
             Self::SendLater => gettext(locale, "Schedule this message"),
+            Self::CheckForUpdates => gettext(locale, "Check for updates"),
             Self::About => gettext(locale, "About Solmu"),
         }
     }
@@ -202,6 +205,7 @@ fn execute(app: &mut App, row: &PaletteRow) {
                 app.actions.push(Action::ShowDialog(Dialog::ScheduledList))
             }
             PaletteCommand::SendLater => app.actions.push(Action::ShowDialog(Dialog::SendLater)),
+            PaletteCommand::CheckForUpdates => app.actions.push(Action::CheckForUpdates),
             PaletteCommand::About => app.actions.push(Action::ShowDialog(Dialog::About)),
         },
     }

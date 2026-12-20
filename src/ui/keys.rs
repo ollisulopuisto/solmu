@@ -1938,6 +1938,7 @@ pub fn help_rows() -> impl Iterator<Item = (&'static str, &'static str)> {
 /// Every command the macOS Go, Chat and View menus send beyond the registry's
 /// own accelerators. `menu_actions` builds each one.
 pub const MENU_COMMANDS: &[&str] = &[
+    "check-for-updates",
     "go-chats",
     "go-bookmarks",
     "go-starred",
@@ -2067,6 +2068,7 @@ pub fn menu_actions(app: &App, id: &str) -> Vec<Action> {
     }
     let chat = app.current_chat();
     let action = match id {
+        "check-for-updates" => Some(Action::CheckForUpdates),
         "go-chats" => return Destination::Chats.actions(app),
         "go-starred" => return Destination::Starred.actions(app),
         "go-archived" => return Destination::Archived.actions(app),

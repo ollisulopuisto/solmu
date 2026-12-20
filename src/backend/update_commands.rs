@@ -68,8 +68,14 @@ fn spawn_with(
                         version: release.version,
                         url: release.url,
                     }),
-                    Ok(None) => log::debug!("this is the newest release"),
-                    Err(error) => log::debug!("could not check for a newer release: {error:#}"),
+                    Ok(None) => {
+                        log::debug!("this is the newest release");
+                        send(Event::UpdateCheckDone(None));
+                    }
+                    Err(error) => {
+                        log::debug!("could not check for a newer release: {error:#}");
+                        send(Event::UpdateCheckDone(Some(format!("{error:#}"))));
+                    }
                 },
             )
         }
@@ -155,7 +161,10 @@ mod update_command_tests {
         for updater in [same as fn() -> _, unavailable] {
             let (handled, events) = answer(Command::CheckForUpdates, updater);
             assert!(handled);
-            assert_eq!(events.len(), 1, "{events:?}");
+            assert!(
+                matches!(events.as_slice(), [Event::UpdateCheckDone(_)]),
+                "{events:?}"
+            );
         }
     }
 

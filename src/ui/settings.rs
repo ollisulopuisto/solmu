@@ -115,6 +115,9 @@ enum Control {
     Field(Draw),
     /// A checkbox.
     Check(Bind),
+    /// A checkbox with a control at the right end of its line, as Check
+    /// Now beside Check for updates.
+    CheckWith(Bind, Draw),
     /// Something that lays itself out, like the account card.
     Block(Draw),
 }
@@ -179,6 +182,26 @@ impl Group {
             ..Row::default()
         };
         self.entries.push((row, Control::Check(bind)));
+    }
+
+    fn check_with(
+        &mut self,
+        label: impl Into<Text>,
+        title: impl Into<Text>,
+        description: impl Into<Text>,
+        keywords: Vec<Text>,
+        bind: Bind,
+        control: impl FnOnce(&mut egui::Ui, &mut App) + 'static,
+    ) {
+        let row = Row {
+            label: label.into(),
+            title: title.into(),
+            description: description.into(),
+            keywords,
+            ..Row::default()
+        };
+        self.entries
+            .push((row, Control::CheckWith(bind, Box::new(control))));
     }
 
     fn block(&mut self, keywords: Vec<Text>, draw: impl FnOnce(&mut egui::Ui, &mut App) + 'static) {
@@ -249,7 +272,13 @@ impl Pane {
                             |ui| control(ui, app),
                         );
                     }
-                    Control::Check(bind) => check(ui, app, &row, bind),
+                    Control::Check(bind) => {
+                        check(ui, app, &row, bind);
+                    }
+                    Control::CheckWith(bind, control) => {
+                        let line = check(ui, app, &row, bind);
+                        beside(ui, app, line, control);
+                    }
                     Control::Block(draw) => draw(ui, app),
                 }
                 if hit {
@@ -274,8 +303,37 @@ fn mark_color(palette: &Palette) -> egui::Color32 {
     palette.accent.gamma_multiply(0.18)
 }
 
-/// A checkbox row, writing its value where `bind` says.
-fn check(ui: &mut egui::Ui, app: &mut App, row: &Row, bind: Bind) {
+/// The narrowest room beside a checkbox that still takes its control;
+/// with less, the control goes under the row.
+const BESIDE_MIN_WIDTH: f32 = 120.0;
+
+/// Draws `control` at the right end of the checkbox line `line`.
+fn beside(ui: &mut egui::Ui, app: &mut App, line: Rect, control: Draw) {
+    let left = line.right() + grid::COLUMN_GAP;
+    let right = ui.max_rect().right();
+    if right - left < BESIDE_MIN_WIDTH {
+        ui.horizontal(|ui| {
+            ui.add_space(line.left() - ui.max_rect().left());
+            control(ui, app);
+        });
+        ui.add_space(grid::ROW_GAP);
+        return;
+    }
+    let rect = Rect::from_min_max(
+        pos2(left, line.center().y - grid::CONTROL_HEIGHT / 2.0),
+        pos2(right, line.center().y + grid::CONTROL_HEIGHT / 2.0),
+    );
+    let mut cell = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    control(&mut cell, app);
+}
+
+/// A checkbox row, writing its value where `bind` says. Returns the
+/// checkbox's line.
+fn check(ui: &mut egui::Ui, app: &mut App, row: &Row, bind: Bind) -> Rect {
     let palette = app.palette;
     let mut value = match &bind {
         Bind::Setting(field) => *field(&mut app.settings),
@@ -291,7 +349,7 @@ fn check(ui: &mut egui::Ui, app: &mut App, row: &Row, bind: Bind) {
         &row.description.shown,
     );
     if !response.changed() {
-        return;
+        return response.rect;
     }
     match bind {
         Bind::Setting(field) => {
@@ -304,6 +362,7 @@ fn check(ui: &mut egui::Ui, app: &mut App, row: &Row, bind: Bind) {
         }
         Bind::Action(_, action) => app.actions.push(action(value)),
     }
+    response.rect
 }
 
 /// The pane the search opens: one whose name it finds, else the first with
@@ -839,11 +898,32 @@ fn general(app: &App) -> Vec<Group> {
     language.field(translated(locale, "Language"), "", language_picker);
 
     let mut updates = Group::default();
-    updates.check(
+    let check_now = translated(locale, "Check Now");
+    updates.check_with(
         translated(locale, "Updates"),
         translated(locale, "Check for updates"),
         translated(locale, "Once a day."),
+        vec![check_now.clone()],
         Bind::Setting(|settings| &mut settings.check_for_updates),
+        move |ui, app| {
+            if let Some(update) = &app.update {
+                let label = crate::i18n::gettext(app.locale, "Update to {version}")
+                    .replace("{version}", &update.version);
+                if ui.button(label).clicked() {
+                    app.actions.push(Action::ShowUpdate);
+                }
+                return;
+            }
+            let checking = app.update_check_asked;
+            let text = if checking {
+                crate::i18n::gettext(app.locale, "Checking\u{2026}").into_owned()
+            } else {
+                check_now.shown.to_string()
+            };
+            if ui.add_enabled(!checking, egui::Button::new(text)).clicked() {
+                app.actions.push(Action::CheckForUpdates);
+            }
+        },
     );
     updates.check(
         Text::default(),
@@ -851,20 +931,6 @@ fn general(app: &App) -> Vec<Group> {
         translated(locale, "Restarting stays your choice."),
         Bind::Setting(|settings| &mut settings.download_updates_automatically),
     );
-    if let Some(update) = &app.update {
-        let label = crate::i18n::gettext(locale, "Update to {version}")
-            .replace("{version}", &update.version);
-        updates.keyed_field(
-            Text::default(),
-            "",
-            vec![label.clone().into()],
-            move |ui, app| {
-                if ui.button(label).clicked() {
-                    app.actions.push(Action::ShowUpdate);
-                }
-            },
-        );
-    }
 
     let mut network = Group::default();
     let environment = app
