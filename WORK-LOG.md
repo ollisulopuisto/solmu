@@ -1,3 +1,22 @@
+## 2026-12-20: Settings text fields centred, Accounts pane fits
+
+Branch `claude/settings-fields-fit` from main a38691f, PR #768. Owner
+reports on 26.12.2: the voice-note fields showed their value at the top of
+the field, and the Accounts table ran past the column and stretched long
+account names letter by letter.
+- `settings_grid::text` centres the value vertically (it is 32 px tall
+  through `add_sized`; egui drew the value at the top).
+- The Accounts table is now a list of accounts (network, then account name,
+  wrapping on plain lines) with the chosen account's choices beside it on a
+  small Forms grid (under it below `grid::NARROW`). Same strings, same
+  per-account settings; the chosen account lives in egui temp memory.
+- Demo page `voice-server` fills in a server address and spoken language.
+- Tests: `settings_grid::tests::a_text_field_centres_its_value_vertically`,
+  `settings_panes_tests::the_accounts_pane_fits_its_column_with_a_long_account_name`
+  (both red on main first). Noted, not changed:
+  `every_setting_of_the_long_page_is_in_exactly_one_pane_and_fits` shadows
+  its first `problems` list, so its first scrolling check never asserts.
+
 ## 2026-12-19: Version 26.12.2
 
 Branch `claude/bump-26.12.2` from main 4ab9d8a. Ran

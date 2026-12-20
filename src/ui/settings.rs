@@ -1579,6 +1579,14 @@ fn advanced(app: &App, beeper: bool) -> Vec<Group> {
     vec![tools, voice, media, trouble]
 }
 
+/// The account list's width beside the chosen account's choices.
+const ACCOUNT_LIST_WIDTH: f32 = 200.0;
+/// The label column of the chosen account's choices.
+const ACCOUNT_LABEL_WIDTH: f32 = 96.0;
+
+/// Signed-in accounts as a list with the chosen account's own choices
+/// beside it (under it in a narrow window), so every choice fits the
+/// settings column whatever the account names are.
 fn accounts_table(ui: &mut egui::Ui, app: &mut App) {
     use crate::i18n::gettext;
     let locale = app.locale;
@@ -1588,208 +1596,267 @@ fn accounts_table(ui: &mut egui::Ui, app: &mut App) {
         ui.label(gettext(locale, "Waiting for account inventory."));
         return;
     }
-    egui::ScrollArea::horizontal()
-        .id_salt("preferences-account-table")
-        .show(ui, |ui| {
-            // Preserve readable identity and headers. Narrow settings panes
-            // scroll this table rather than shrinking names to three letters.
-            ui.set_min_width(ui.available_width());
-            egui::Grid::new("preferences-accounts")
-                .spacing(vec2(10.0, 6.0))
-                .min_row_height(grid::CONTROL_HEIGHT)
+    let chosen_id = egui::Id::new("preferences-account-chosen");
+    let mut chosen = ui
+        .data(|data| data.get_temp::<String>(chosen_id))
+        .filter(|id| accounts.contains_key(id))
+        .unwrap_or_else(|| accounts.keys().next().cloned().unwrap_or_default());
+    let width = ui.available_width();
+    let narrow = width < grid::NARROW;
+    let list_width = if narrow {
+        width
+    } else {
+        ACCOUNT_LIST_WIDTH.min(width / 2.0)
+    };
+    let list = |ui: &mut egui::Ui, chosen: &mut String| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (id, (label, raw_id, origin, status)) in &accounts {
+            let selected = *chosen == *id;
+            let (network, name) = label.split_once(" · ").unwrap_or((label, ""));
+            let frame = egui::Frame::new()
+                .fill(if selected {
+                    palette.surface_active
+                } else {
+                    egui::Color32::TRANSPARENT
+                })
+                .corner_radius(CornerRadius::same(theme::RADIUS))
+                .inner_margin(egui::Margin::symmetric(10, 6))
                 .show(ui, |ui| {
-                    for title in [
-                        gettext(locale, "Account"),
-                        gettext(locale, "Notify"),
-                        gettext(locale, "Previews"),
-                        gettext(locale, "Inbox"),
-                        gettext(locale, "Sound"),
-                        gettext(locale, "Chat theme"),
-                        gettext(locale, "Background"),
-                    ] {
+                    ui.set_width(list_width - 20.0);
+                    ui.set_min_height(grid::CONTROL_HEIGHT - 12.0);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(network)
+                                .font(theme::medium(14.0))
+                                .color(palette.text),
+                        )
+                        .wrap()
+                        .selectable(false),
+                    );
+                    if !name.is_empty() {
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(title)
-                                    .font(theme::regular(12.0))
+                                egui::RichText::new(name)
+                                    .font(theme::regular(12.5))
                                     .color(palette.secondary),
                             )
-                            .extend(),
+                            .wrap()
+                            .selectable(false),
                         );
                     }
-                    ui.end_row();
-                    for (id, (label, raw_id, origin, status)) in accounts {
-                        let identity = ui
-                            .add_sized(
-                                vec2(140.0, grid::CONTROL_HEIGHT),
-                                egui::Label::new(
-                                    egui::RichText::new(&label)
-                                        .font(theme::medium(14.0))
-                                        .color(palette.text),
-                                )
-                                .wrap(),
-                            )
-                            .on_hover_text(format!("{raw_id}\n{origin}\n{status}"));
-                        ui.ctx().data_mut(|data| {
-                            data.insert_temp(
-                                beeper_account_widget_id(&id, "Account identity"),
-                                identity.rect,
-                            )
-                        });
-                        let settings = app.settings.beeper.accounts.entry(id.clone()).or_default();
-                        let before = settings.clone();
-                        ui.push_id(("notifications", &id), |ui| {
-                            ui.checkbox(&mut settings.notifications, "")
-                                .on_hover_text(gettext(locale, "Notify"))
-                        });
-                        ui.push_id(("previews", &id), |ui| {
-                            ui.checkbox(&mut settings.previews, "")
-                                .on_hover_text(gettext(locale, "Previews"))
-                        });
-                        egui::ComboBox::from_id_salt(("inbox", &id))
-                            .width(96.0)
-                            .selected_text(match settings.inbox {
-                                crate::settings::BeeperInbox::All => {
-                                    gettext(locale, "All messages")
-                                }
-                                crate::settings::BeeperInbox::Unread => {
-                                    gettext(locale, "Unread messages")
-                                }
-                                crate::settings::BeeperInbox::None => {
-                                    gettext(locale, "Hidden from Inbox (search still finds chats)")
-                                }
-                            })
-                            .show_ui(ui, |ui| {
-                                for (value, text) in [
-                                    (
-                                        crate::settings::BeeperInbox::All,
-                                        gettext(locale, "All messages"),
-                                    ),
-                                    (
-                                        crate::settings::BeeperInbox::Unread,
-                                        gettext(locale, "Unread messages"),
-                                    ),
-                                    (
-                                        crate::settings::BeeperInbox::None,
-                                        gettext(
-                                            locale,
-                                            "Hidden from Inbox (search still finds chats)",
-                                        ),
-                                    ),
-                                ] {
-                                    ui.selectable_value(&mut settings.inbox, value, text);
-                                }
-                            });
-                        egui::ComboBox::from_id_salt(("sound", &id))
-                            .width(96.0)
-                            .selected_text(match &settings.sound {
-                                None => gettext(locale, "Global"),
-                                Some(crate::settings::NotificationSound::None) => {
-                                    gettext(locale, "Silent")
-                                }
-                                Some(crate::settings::NotificationSound::Receive) => {
-                                    gettext(locale, "Pidgin")
-                                }
-                                Some(crate::settings::NotificationSound::Alert) => {
-                                    gettext(locale, "Pidgin alert")
-                                }
-                                Some(crate::settings::NotificationSound::System) => {
-                                    gettext(locale, "System default")
-                                }
-                                _ => gettext(locale, "Custom sound"),
-                            })
-                            .show_ui(ui, |ui| {
-                                for (value, text) in [
-                                    (None, gettext(locale, "Follow global setting")),
-                                    (
-                                        Some(crate::settings::NotificationSound::None),
-                                        gettext(locale, "Silent"),
-                                    ),
-                                    (
-                                        Some(crate::settings::NotificationSound::Receive),
-                                        gettext(locale, "Pidgin"),
-                                    ),
-                                    (
-                                        Some(crate::settings::NotificationSound::Alert),
-                                        gettext(locale, "Pidgin alert"),
-                                    ),
-                                    (
-                                        Some(crate::settings::NotificationSound::System),
-                                        gettext(locale, "System default"),
-                                    ),
-                                ] {
-                                    ui.selectable_value(&mut settings.sound, value, text);
-                                }
-                            });
-                        let combo = egui::ComboBox::from_id_salt(("theme", &id))
-                            .width(96.0)
-                            .selected_text(
-                                settings
-                                    .theme
-                                    .map(|choice| choice.label().to_owned())
-                                    .unwrap_or_else(|| gettext(locale, "Global").into_owned()),
-                            )
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut settings.theme,
-                                    None,
-                                    gettext(locale, "Follow global theme"),
-                                );
-                                for choice in crate::settings::ThemeChoice::ALL.iter().copied() {
-                                    if choice == crate::settings::ThemeChoice::System {
-                                        continue;
-                                    }
-                                    let item = ui.selectable_value(
-                                        &mut settings.theme,
-                                        Some(choice),
-                                        choice.label(),
-                                    );
-                                    ui.ctx().data_mut(|data| {
-                                        data.insert_temp(
-                                            beeper_account_widget_id(&id, choice.label()),
-                                            item.rect,
-                                        )
-                                    });
-                                }
-                            });
-                        ui.ctx().data_mut(|data| {
-                            data.insert_temp(
-                                beeper_account_widget_id(&id, "Conversation theme"),
-                                combo.response.rect,
-                            )
-                        });
-                        let pick = if palette.dark {
-                            &mut settings.dark_background
-                        } else {
-                            &mut settings.background
-                        };
-                        egui::ComboBox::from_id_salt(("account-background", &id))
-                            .width(96.0)
-                            .selected_text(
-                                (*pick)
-                                    .map(|color| wallpaper_label(locale, color))
-                                    .unwrap_or_else(|| gettext(locale, "Global").into_owned()),
-                            )
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    pick,
-                                    None,
-                                    gettext(locale, "Follow global setting"),
-                                );
-                                for color in WallpaperColor::choices(palette.dark).iter().copied() {
-                                    ui.selectable_value(
-                                        pick,
-                                        Some(color),
-                                        wallpaper_label(locale, color),
-                                    );
-                                }
-                            });
-                        if before != *settings {
-                            app.actions.push(Action::SettingsChanged);
-                        }
-                        ui.end_row();
+                });
+            let response = frame
+                .response
+                .interact(Sense::click())
+                .on_hover_text(format!("{raw_id}\n{origin}\n{status}"));
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::SelectableLabel,
+                    true,
+                    selected,
+                    label.as_str(),
+                )
+            });
+            if response.clicked() {
+                *chosen = id.clone();
+            }
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    beeper_account_widget_id(id, "Account identity"),
+                    response.rect,
+                )
+            });
+        }
+    };
+    if narrow {
+        list(ui, &mut chosen);
+        ui.add_space(grid::GROUP_GAP);
+        account_choices(ui, app, &chosen);
+    } else {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(list_width);
+                list(ui, &mut chosen);
+            });
+            ui.add_space(grid::GROUP_GAP);
+            ui.vertical(|ui| account_choices(ui, app, &chosen));
+        });
+    }
+    ui.data_mut(|data| data.insert_temp(chosen_id, chosen));
+}
+
+/// A right-aligned label in the chosen account's label column.
+fn detail_label(ui: &mut egui::Ui, palette: &Palette, label: &str) {
+    ui.allocate_ui_with_layout(
+        vec2(ACCOUNT_LABEL_WIDTH, grid::CONTROL_HEIGHT),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            ui.set_min_size(vec2(ACCOUNT_LABEL_WIDTH, grid::CONTROL_HEIGHT));
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(label)
+                        .font(theme::regular(14.0))
+                        .color(palette.text),
+                )
+                .selectable(false),
+            );
+        },
+    );
+}
+
+/// The chosen account's own choices, on a small Forms grid.
+fn account_choices(ui: &mut egui::Ui, app: &mut App, id: &str) {
+    use crate::i18n::gettext;
+    let locale = app.locale;
+    let palette = app.palette;
+    let id = id.to_owned();
+    let settings = app.settings.beeper.accounts.entry(id.clone()).or_default();
+    let before = settings.clone();
+    egui::Grid::new(("preferences-account-choices", &id))
+        .num_columns(2)
+        .spacing(vec2(grid::COLUMN_GAP, 6.0))
+        .min_row_height(grid::CONTROL_HEIGHT)
+        .show(ui, |ui| {
+            detail_label(ui, &palette, &gettext(locale, "Notify"));
+            ui.push_id(("notifications", &id), |ui| {
+                ui.checkbox(&mut settings.notifications, "")
+                    .on_hover_text(gettext(locale, "Notify"))
+            });
+            ui.end_row();
+            detail_label(ui, &palette, &gettext(locale, "Previews"));
+            ui.push_id(("previews", &id), |ui| {
+                ui.checkbox(&mut settings.previews, "")
+                    .on_hover_text(gettext(locale, "Previews"))
+            });
+            ui.end_row();
+            detail_label(ui, &palette, &gettext(locale, "Inbox"));
+            egui::ComboBox::from_id_salt(("inbox", &id))
+                .width(grid::MENU_WIDTH.min(ui.available_width()))
+                .selected_text(match settings.inbox {
+                    crate::settings::BeeperInbox::All => gettext(locale, "All messages"),
+                    crate::settings::BeeperInbox::Unread => gettext(locale, "Unread messages"),
+                    crate::settings::BeeperInbox::None => {
+                        gettext(locale, "Hidden from Inbox (search still finds chats)")
+                    }
+                })
+                .show_ui(ui, |ui| {
+                    for (value, text) in [
+                        (
+                            crate::settings::BeeperInbox::All,
+                            gettext(locale, "All messages"),
+                        ),
+                        (
+                            crate::settings::BeeperInbox::Unread,
+                            gettext(locale, "Unread messages"),
+                        ),
+                        (
+                            crate::settings::BeeperInbox::None,
+                            gettext(locale, "Hidden from Inbox (search still finds chats)"),
+                        ),
+                    ] {
+                        ui.selectable_value(&mut settings.inbox, value, text);
                     }
                 });
+            ui.end_row();
+            detail_label(ui, &palette, &gettext(locale, "Sound"));
+            egui::ComboBox::from_id_salt(("sound", &id))
+                .width(grid::MENU_WIDTH.min(ui.available_width()))
+                .selected_text(match &settings.sound {
+                    None => gettext(locale, "Global"),
+                    Some(crate::settings::NotificationSound::None) => gettext(locale, "Silent"),
+                    Some(crate::settings::NotificationSound::Receive) => gettext(locale, "Pidgin"),
+                    Some(crate::settings::NotificationSound::Alert) => {
+                        gettext(locale, "Pidgin alert")
+                    }
+                    Some(crate::settings::NotificationSound::System) => {
+                        gettext(locale, "System default")
+                    }
+                    _ => gettext(locale, "Custom sound"),
+                })
+                .show_ui(ui, |ui| {
+                    for (value, text) in [
+                        (None, gettext(locale, "Follow global setting")),
+                        (
+                            Some(crate::settings::NotificationSound::None),
+                            gettext(locale, "Silent"),
+                        ),
+                        (
+                            Some(crate::settings::NotificationSound::Receive),
+                            gettext(locale, "Pidgin"),
+                        ),
+                        (
+                            Some(crate::settings::NotificationSound::Alert),
+                            gettext(locale, "Pidgin alert"),
+                        ),
+                        (
+                            Some(crate::settings::NotificationSound::System),
+                            gettext(locale, "System default"),
+                        ),
+                    ] {
+                        ui.selectable_value(&mut settings.sound, value, text);
+                    }
+                });
+            ui.end_row();
+            detail_label(ui, &palette, &gettext(locale, "Chat theme"));
+            let combo = egui::ComboBox::from_id_salt(("theme", &id))
+                .width(grid::MENU_WIDTH.min(ui.available_width()))
+                .selected_text(
+                    settings
+                        .theme
+                        .map(|choice| choice.label().to_owned())
+                        .unwrap_or_else(|| gettext(locale, "Global").into_owned()),
+                )
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut settings.theme,
+                        None,
+                        gettext(locale, "Follow global theme"),
+                    );
+                    for choice in crate::settings::ThemeChoice::ALL.iter().copied() {
+                        if choice == crate::settings::ThemeChoice::System {
+                            continue;
+                        }
+                        let item =
+                            ui.selectable_value(&mut settings.theme, Some(choice), choice.label());
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(
+                                beeper_account_widget_id(&id, choice.label()),
+                                item.rect,
+                            )
+                        });
+                    }
+                });
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    beeper_account_widget_id(&id, "Conversation theme"),
+                    combo.response.rect,
+                )
+            });
+            ui.end_row();
+            detail_label(ui, &palette, &gettext(locale, "Background"));
+            let pick = if palette.dark {
+                &mut settings.dark_background
+            } else {
+                &mut settings.background
+            };
+            egui::ComboBox::from_id_salt(("account-background", &id))
+                .width(grid::MENU_WIDTH.min(ui.available_width()))
+                .selected_text(
+                    (*pick)
+                        .map(|color| wallpaper_label(locale, color))
+                        .unwrap_or_else(|| gettext(locale, "Global").into_owned()),
+                )
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(pick, None, gettext(locale, "Follow global setting"));
+                    for color in WallpaperColor::choices(palette.dark).iter().copied() {
+                        ui.selectable_value(pick, Some(color), wallpaper_label(locale, color));
+                    }
+                });
+            ui.end_row();
         });
+    if before != *settings {
+        app.actions.push(Action::SettingsChanged);
+    }
 }
 
 fn local_ai_settings(ui: &mut egui::Ui, app: &mut App) {
@@ -3315,7 +3382,7 @@ mod tests {
     }
 
     #[test]
-    fn narrow_account_table_keeps_identity_readable_and_scrolls_controls() {
+    fn a_narrow_account_list_keeps_identity_readable() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(
             crate::paths::AppDirs::under(directory.path()),
