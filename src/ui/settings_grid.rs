@@ -322,6 +322,46 @@ pub fn text(ui: &mut Ui, value: &mut String, width: f32) -> egui::Response {
 mod tests {
     use super::*;
     use egui::Rect;
+    /// A text field's value sits in the middle of the field's height, as
+    /// the label beside it does (owner report, 2026-12-20).
+    #[test]
+    fn a_text_field_centres_its_value_vertically() {
+        let ctx = egui::Context::default();
+        let mut field = None;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 200.0))),
+                ..Default::default()
+            },
+            |ui| {
+                style(ui);
+                let mut value = String::from("fi");
+                field = Some(text(ui, &mut value, SHORT_WIDTH).rect);
+            },
+        );
+        output.textures_delta.clear();
+        let field = field.expect("the field is laid out");
+        let mut value = None;
+        fn find(shape: &egui::Shape, out: &mut Option<Rect>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| find(s, out)),
+                egui::Shape::Text(text) if text.galley.text() == "fi" => {
+                    *out = Some(text.galley.rect.translate(text.pos.to_vec2()));
+                }
+                _ => {}
+            }
+        }
+        for clipped in &output.shapes {
+            find(&clipped.shape, &mut value);
+        }
+        let value = value.expect("the value is painted");
+        assert_eq!(field.height(), CONTROL_HEIGHT);
+        assert!(
+            (value.center().y - field.center().y).abs() <= 1.0,
+            "value {value:?} is not centred in field {field:?}"
+        );
+    }
+
     #[test]
     fn a_long_path_keeps_its_start_and_its_file_name() {
         let path = "/Users/someone/Library/Application Support/Solmu/state/solmu.log";

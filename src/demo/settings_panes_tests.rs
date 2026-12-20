@@ -39,6 +39,8 @@ struct Painted {
     text: String,
     rect: egui::Rect,
     size: f32,
+    /// Whether the text's lines were stretched to the full wrap width.
+    justify: bool,
 }
 
 /// What a frame showed.
@@ -91,6 +93,7 @@ fn collect_shape(shape: &egui::Shape, shown: &mut Shown) {
                 text: text.galley.text().to_owned(),
                 rect: text.galley.rect.translate(text.pos.to_vec2()),
                 size,
+                justify: text.galley.job.justify,
             });
         }
         egui::Shape::Rect(rect) => shown.fills.push((rect.rect, rect.fill)),
@@ -624,4 +627,54 @@ fn about_is_not_a_pane() {
             .any(|entry| entry.title == "About Solmu"),
         "the command palette offers About Solmu"
     );
+}
+
+/// The Accounts pane fits the settings column (owner report, 2026-12-20):
+/// a long account name wraps onto plain, unstretched lines, and no
+/// account choice or column title runs past the column's right edge.
+#[test]
+fn the_accounts_pane_fits_its_column_with_a_long_account_name() {
+    let (mut app, ctx) = settings_app();
+    for accounts in app.beeper_accounts.values_mut() {
+        accounts.push(crate::backend::BeeperAccountInfo {
+            id: "example-long".into(),
+            name: "Example Person With A Long Name".into(),
+            network: "Facebook/Messenger".into(),
+            status: "connected".into(),
+            own_user_id: None,
+        });
+    }
+    let index = PANES.iter().position(|name| *name == "Accounts").unwrap();
+    let shown = choose(&mut app, &ctx, index);
+    let column = ctx
+        .data(|data| data.get_temp::<egui::Rangef>(crate::ui::settings::column_id()))
+        .expect("the settings column is laid out");
+    let mut problems = Vec::new();
+    for painted in shown
+        .texts
+        .iter()
+        .filter(|painted| column.contains(painted.rect.left()))
+    {
+        if painted.rect.right() > column.max + 0.5 {
+            problems.push(format!(
+                "{:?} runs past the column ({column:?}): {:?}",
+                painted.text, painted.rect
+            ));
+        }
+    }
+    let names: Vec<&Painted> = shown
+        .texts
+        .iter()
+        .filter(|painted| painted.text.contains("Example Person"))
+        .collect();
+    assert!(!names.is_empty(), "the long account name is shown");
+    for painted in names {
+        if painted.justify {
+            problems.push(format!("{:?} is stretched to its wrap width", painted.text));
+        }
+        if painted.text.contains('\u{2026}') {
+            problems.push(format!("{:?} is cut short", painted.text));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
