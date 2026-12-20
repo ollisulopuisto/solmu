@@ -1,3 +1,12 @@
+## 2026-12-20: Version 26.12.3
+
+Branch `claude/bump-26.12.3` from main 5883fbe. Added the missing CHANGELOG
+note for #768 (settings text fields centred, Accounts as a list with the
+chosen account's choices) under Unreleased, then ran
+`.github/scripts/bump-version.py`: Cargo.toml and the Cargo.lock `solmu`
+entry go from 26.12.2 to 26.12.3 and the note moves under `## 26.12.3`.
+After merge the owner's build makes the `v26.12.3` prerelease.
+
 ## 2026-12-20: Settings text fields centred, Accounts pane fits
 
 Branch `claude/settings-fields-fit` from main a38691f, PR #768. Owner
