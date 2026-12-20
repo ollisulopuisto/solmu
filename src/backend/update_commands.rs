@@ -147,12 +147,15 @@ mod update_command_tests {
         }
     }
 
+    /// A check by hand needs an answer when nothing is newer or the check
+    /// failed, so the check reports both; the app stays quiet about them
+    /// unless the user asked.
     #[test]
-    fn a_check_stays_quiet_on_the_newest_release_or_a_failure() {
+    fn a_check_reports_the_newest_release_and_a_failure() {
         for updater in [same as fn() -> _, unavailable] {
             let (handled, events) = answer(Command::CheckForUpdates, updater);
             assert!(handled);
-            assert!(events.is_empty(), "{events:?}");
+            assert_eq!(events.len(), 1, "{events:?}");
         }
     }
 
