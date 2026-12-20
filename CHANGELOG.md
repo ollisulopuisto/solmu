@@ -18,6 +18,10 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+## 26.12.3
+
+- In Settings, text fields show their value in the middle of the field. Accounts lists your accounts, and the account you pick shows its own choices beside the list, so nothing is cut off at the edge.
+
 ## 26.12.2
 
 - Settings shows one pane at a time, chosen from a toolbar: General, Appearance, Chats, Notifications, Privacy, Accounts and Advanced. Settings reopens on the last pane, and Ctrl+1 to Ctrl+7 (Cmd on macOS) choose one. Yes-or-no settings are checkboxes with their help under them. The search opens the first pane with a match and marks the row. The former Beeper view settings sit with their topic (Incognito under Privacy, the chat list choices under Appearance, the group and open-chat notifications under Notifications, action results under Advanced > Troubleshooting); translation set-up and the account's privacy menus open from their rows. About Solmu moved out of Settings to the command palette (and the app menu on macOS).
