@@ -1,3 +1,24 @@
+## 2026-12-20: Check for updates by hand
+
+Branch `claude/check-updates-now` from main 62955d9, PR #770 (owner request).
+- `Action::CheckForUpdates` asks the backend now (even with the daily check
+  off) and remembers the user asked (`App::update_check_asked`). The backend
+  now answers every check: `Event::UpdateCheckDone(None)` when nothing is
+  newer, `Some(error)` when the check failed. Only an asked-for check shows
+  "Solmu is up to date." or "Could not check for updates."; one that finds a
+  release opens the update dialog. The daily check stays quiet.
+- Entry points: macOS Solmu menu "Check for Updates…" (`check-for-updates`
+  in `MENU_COMMANDS`), the palette command "Check for updates", and a Check
+  Now button at the right end of the "Check for updates" checkbox line in
+  General (`Control::CheckWith`; on its own line when the column is too
+  narrow). It shows "Update to {version}" once a release is known. The
+  button shares the checkbox line because General on macOS already ends at
+  768 of 780 px; a row of its own would push Proxy and Storage off-screen.
+- Tests: `src/app/update_check_tests.rs`,
+  `update_command_tests::a_check_reports_the_newest_release_and_a_failure`
+  (replaces the "stays quiet" test), and
+  `settings_panes_tests::general_has_a_check_now_button_under_updates`.
+
 ## 2026-12-20: Version 26.12.3
 
 Branch `claude/bump-26.12.3` from main 5883fbe. Added the missing CHANGELOG

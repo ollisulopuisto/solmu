@@ -1737,6 +1737,8 @@ pub enum Event {
         version: String,
         url: String,
     },
+    /// A check found nothing newer (`None`) or failed (`Some(error)`).
+    UpdateCheckDone(Option<String>),
     UpdateSupport(Result<crate::updates::Installation, String>),
     UpdateProgress {
         received: u64,

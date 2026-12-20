@@ -678,3 +678,18 @@ fn the_accounts_pane_fits_its_column_with_a_long_account_name() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+/// General > Updates has a button that checks now (owner request,
+/// 2026-12-20).
+#[test]
+fn general_has_a_check_now_button_under_updates() {
+    let (mut app, ctx) = settings_app();
+    let shown = choose(&mut app, &ctx, 0);
+    assert!(
+        shown
+            .nodes
+            .iter()
+            .any(|node| node.role == Role::Button && node.label == "Check Now"),
+        "no Check Now button in General"
+    );
+}

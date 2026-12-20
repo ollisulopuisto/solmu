@@ -3565,6 +3565,8 @@ pub enum Action {
     SwitcherSearch(String),
     ChatSearchMore,
     StopLinkedSearch,
+    /// Check for a newer release now and say what was found.
+    CheckForUpdates,
     ShowUpdate,
     CloseUpdate,
     DownloadUpdate,

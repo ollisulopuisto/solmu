@@ -111,6 +111,7 @@ fn build_menu() -> tray_icon::menu::Result<Menu> {
     let app = Submenu::new("Solmu", true);
     app.append_items(&[
         &Native::about(Some("About Solmu"), Some(about_metadata())),
+        &item("check-for-updates", "Check for Updates\u{2026}", None),
         &Native::separator(),
         &registered("settings"),
         &Native::separator(),
