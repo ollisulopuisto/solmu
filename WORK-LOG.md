@@ -1,3 +1,12 @@
+## 2026-12-20: Version 26.12.4
+
+Branch `claude/bump-26.12.4` from main 1ca0603. Ran
+`.github/scripts/bump-version.py`: Cargo.toml and the Cargo.lock `solmu`
+entry go from 26.12.3 to 26.12.4, and the Unreleased note (Check for updates
+by hand, #770) moves under `## 26.12.4`. No code change. After merge the
+owner's build makes the `v26.12.4` prerelease. 26.12.3 was promoted to the
+latest release on 2026-12-20 (`promote.yml`, `since=26.11.18`).
+
 ## 2026-12-20: Check for updates by hand
 
 Branch `claude/check-updates-now` from main 62955d9, PR #770 (owner request).
