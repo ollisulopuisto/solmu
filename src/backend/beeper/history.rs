@@ -7,14 +7,14 @@
 //! commands (`LoadChat`, `LoadRestoredChat`, `LoadUntil`, `FetchOlder`,
 //! `ResolveQuotes`) off the command queue before the control worker sees it
 //! and runs them here, on a few threads, with the same Events and waker. The
-//! control worker still hears every `LoadChat`, so it polls the chat the app
-//! opened.
+//! control worker still hears every `LoadChat`, so the chat the app opened is
+//! polled.
 //!
 //! Order: the requests for one chat run one at a time, in the order the app
 //! asked for them, so an older page starts from the cursor the page before it
 //! left and is never applied before the first page. Different chats load side
-//! by side. The control worker polls a chat, and applies its push events,
-//! only while no request for it is queued or running here ([`Pool::lane`]):
+//! by side. A chat is polled (polls.rs), and its push events are applied, only
+//! while no request for it is queued or running here ([`Lanes::hold`]):
 //! nothing live lands ahead of the first page, and a page waits for at most
 //! the one poll request of its own chat that was already on the way.
 use super::*;
@@ -301,30 +301,57 @@ impl Pool {
         rx
     }
 
-    /// Runs `f` on `chat`'s cursors while holding its lane, so no history
-    /// request for the chat starts meanwhile. `None`, without running `f`,
-    /// when a request for the chat is queued or on the way.
+    /// The chats' lanes, for a thread that polls them.
+    pub(super) fn lanes(&self) -> Lanes {
+        Lanes(self.inner.clone())
+    }
+
+    /// [`Lanes::hold`] for the control worker.
     pub(super) fn lane<R>(
         &self,
         chat: &ChatId,
         f: impl FnOnce(&mut HashMap<ChatId, ChatCursors>) -> R,
     ) -> Option<R> {
-        let id = {
-            let mut state = self.inner.lock();
-            if state.busy(chat) {
-                return None;
-            }
-            state.claim(Some(chat.clone()), None)
-        };
-        let result = self.inner.with_cursors(chat, f);
-        self.inner.release(id);
-        Some(result)
+        hold(&self.inner, chat, f)
     }
 
     /// Chats Beeper answered 404 for since the last call.
     pub(super) fn take_dead(&self) -> HashSet<ChatId> {
         std::mem::take(&mut self.inner.lock().dead)
     }
+}
+
+/// The lanes of the chats, shared with the thread that polls them.
+pub(super) struct Lanes(Arc<Inner>);
+
+impl Lanes {
+    /// Runs `f` on `chat`'s cursors while holding its lane, so no other
+    /// request for the chat starts meanwhile. `None`, without running `f`,
+    /// when one is queued or on the way.
+    pub(super) fn hold<R>(
+        &self,
+        chat: &ChatId,
+        f: impl FnOnce(&mut HashMap<ChatId, ChatCursors>) -> R,
+    ) -> Option<R> {
+        hold(&self.0, chat, f)
+    }
+}
+
+fn hold<R>(
+    inner: &Inner,
+    chat: &ChatId,
+    f: impl FnOnce(&mut HashMap<ChatId, ChatCursors>) -> R,
+) -> Option<R> {
+    let id = {
+        let mut state = inner.lock();
+        if state.busy(chat) {
+            return None;
+        }
+        state.claim(Some(chat.clone()), None)
+    };
+    let result = inner.with_cursors(chat, f);
+    inner.release(id);
+    Some(result)
 }
 
 impl Drop for Pool {

@@ -31,6 +31,7 @@ mod gallery;
 pub(crate) use gallery::album_of_page;
 mod history;
 mod linked_search;
+mod polls;
 mod send_later;
 mod shared;
 mod ws;
@@ -366,13 +367,13 @@ fn canonical_network(network: &str) -> String {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 struct BeeperBridge {
     #[serde(rename = "type", default)]
     bridge_type: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BeeperAccount {
     #[serde(default)]
@@ -445,6 +446,20 @@ struct Api {
     /// direct chat, not the chat's own. Only these may be dropped when the
     /// participant's picture goes away.
     borrowed_avatar_chats: std::sync::Arc<std::sync::Mutex<HashSet<String>>>,
+    /// How many requests that change something have been answered, on any
+    /// thread.
+    changes: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+/// A request that changes something. Counts as answered when dropped.
+struct Changing<'a>(&'a Api);
+
+impl Drop for Changing<'_> {
+    fn drop(&mut self) {
+        self.0
+            .changes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// Account-scoped exact self identities only, never names/phone suffix matching.
@@ -1352,9 +1367,24 @@ impl Api {
             preview_fallbacks: Default::default(),
             avatar_sources: Default::default(),
             borrowed_avatar_chats: Default::default(),
+            changes: Default::default(),
             read_only: std::env::var("BEEPER_READONLY")
                 .is_ok_and(|v| matches!(v.as_str(), "1" | "true" | "yes")),
         })
+    }
+
+    /// Reads with `read`, again up to `retries` times while a change was
+    /// answered meanwhile: what was read may be from before it.
+    fn settled<T>(&self, retries: usize, read: impl Fn() -> T) -> T {
+        let count = || self.changes.load(std::sync::atomic::Ordering::SeqCst);
+        for _ in 0..retries {
+            let before = count();
+            let result = read();
+            if count() == before {
+                return result;
+            }
+        }
+        read()
     }
 
     fn get_text(&self, path: &str, query: &[(&str, String)]) -> Result<String, String> {
@@ -1383,6 +1413,12 @@ impl Api {
     }
 
     fn post(&self, path: &str, body: serde_json::Value) -> Result<(), String> {
+        let _changing = (!self.read_only).then(|| Changing(self));
+        self.signal(path, body)
+    }
+
+    /// Posts something that changes no list or message, such as typing.
+    fn signal(&self, path: &str, body: serde_json::Value) -> Result<(), String> {
         if self.read_only {
             return Err("Beeper read-only mode: no changes were sent".into());
         }
@@ -1414,6 +1450,7 @@ impl Api {
         if self.read_only {
             return Err("Beeper read-only mode: no changes were sent".into());
         }
+        let _changing = Changing(self);
         let mut request = self
             .http
             .request(method, format!("{}{path}", self.base_url));
@@ -1439,6 +1476,7 @@ impl Api {
         if self.read_only {
             return Err("Beeper read-only mode: no changes were sent".into());
         }
+        let _changing = Changing(self);
         let response = self
             .http
             .request(
@@ -2208,6 +2246,7 @@ impl Api {
             Ok(payload)
         };
         let payload = prepare().map_err(State::FailedBeforeSend)?;
+        let _changing = Changing(self);
         let response = self
             .http
             .post(format!(
@@ -2257,6 +2296,7 @@ impl Api {
         if !mentions.is_empty() {
             payload["mentions"] = mentions.into();
         }
+        let _changing = Changing(self);
         let response = self
             .http
             .post(format!(
@@ -2467,6 +2507,7 @@ impl Api {
         if let Some(started) = post_started {
             started.store(true, std::sync::atomic::Ordering::Release);
         }
+        let _changing = Changing(self);
         let response = self
             .http
             .post(format!(
@@ -2608,7 +2649,7 @@ impl Api {
     }
 
     fn typing(&self, chat: &str, composing: bool) -> Result<(), String> {
-        self.post(
+        self.signal(
             &format!("/v1/chats/{}/typing", encode_segment(chat)),
             serde_json::json!({ "state": if composing { "typing" } else { "paused" } }),
         )
@@ -4836,7 +4877,7 @@ pub fn run_timed(
         Err(()) => emit(Event::DraftShelfUnavailable),
     }
 
-    let mut accounts = loop {
+    let accounts = loop {
         match api.accounts() {
             Ok(a) => break a,
             Err(e) => {
@@ -4934,21 +4975,9 @@ pub fn run_timed(
 
     emit(Event::Contacts(Vec::new()));
 
-    // Base ids of messages already shown and notified for, per chat, by
-    // either live path: the push feed applies an event at once while the
-    // forward poll catches up right behind it, so both record what they
-    // notified and the later sighting stays silent.
-    let mut feed_applied: HashMap<ChatId, HashSet<String>> = HashMap::new();
     let mut search_cache = std::collections::HashMap::<String, CachedSearch>::new();
     let mut chat_search_cache = (String::new(), CachedSearch::default());
-    let mut open_chat: Option<ChatId> = None;
-    let mut watched_chats: Vec<ChatId> = Vec::new();
-    // Chats the Server answered 404 for: permanent per id, so polling and
-    // history stop instead of retrying forever.
-    let mut dead_chats: HashSet<ChatId> = HashSet::new();
     let mut read_sync = crate::read_sync::ReadSync::default();
-    let mut last_chat_refresh = Instant::now() - CHAT_REFRESH;
-    let mut last_msg_poll = Instant::now();
     // Push feed: an event applies its payload at once and the next tick
     // polls too, so a changed or missing feed costs latency, never data.
     // Skipped in tests, whose fake servers do not speak WebSocket.
@@ -4956,26 +4985,28 @@ pub fn run_timed(
     let _feed = (!cfg!(test))
         .then(|| ws::spawn(&cfg.base_url, &cfg.token, feed_wake))
         .flatten();
-    let mut feed_refresh_pending = false;
-    let mut last_receipt_refresh = Instant::now();
-    let mut draft_sends: HashMap<(ChatId, String), (ChatId, u64)> = HashMap::new();
-    let mut pending_sends: Vec<(ChatId, String, Instant)> = Vec::new();
-    let mut tracked_media: HashMap<(String, String), (String, crate::merged::Member)> =
-        HashMap::new();
-    let mut forward_pending = HashMap::new();
     let mut pending_storage: Option<(u64, bool)> = None;
-    // Set by Command::Resumed: after a wake every poll timer is due at once,
-    // so a link the server dropped during sleep is noticed on the next tick.
-    let mut refresh_after_wake = false;
     // Downloads the worker's queue had no room for wait here, not fail.
     let mut media_backlog = MediaBacklog::default();
     // A viewer-album request waits for a busy gallery worker instead of failing.
     let mut gallery_backlog = GalleryBacklog::default();
 
+    // The timed reads run beside this worker, so a slow one never holds up
+    // a send (polls.rs).
+    let polls = polls::Polls::new(
+        api.clone(),
+        accounts,
+        &history,
+        events.clone(),
+        waker.clone(),
+    );
     // From here on, history commands skip this worker's queue (history.rs).
     let mut commands = history.split(commands, std::thread::current());
     loop {
-        dead_chats.extend(history.take_dead());
+        polls.bury(history.take_dead());
+        if let Some(connected) = polls.take_connected() {
+            read_sync.connection_state(connected);
+        }
         if let Some((chat, around, _)) = gallery_backlog.flush(&gallery_tx) {
             emit(Event::BeeperViewerMedia {
                 chat,
@@ -5096,7 +5127,7 @@ pub fn run_timed(
                 Command::LoadStorageStats { token } => pending_storage = Some((token, false)),
                 Command::ClearMediaCache { token } => pending_storage = Some((token, true)),
                 Command::WatchBeeperChats(chats) => {
-                    watched_chats = chats.into_iter().take(8).collect();
+                    polls.watch(chats.into_iter().take(8).collect());
                 }
                 command @ (Command::SaveSnapshot(_) | Command::ClearSnapshot) => {
                     if draft_store.is_none() {
@@ -5150,7 +5181,7 @@ pub fn run_timed(
                 }
                 // The router already handed the page to the history threads
                 // (history.rs); here it only names the chat to poll.
-                Command::LoadChat { chat, .. } => open_chat = Some(chat),
+                Command::LoadChat { chat, .. } => polls.open(chat),
                 // The router hands these to the history threads.
                 Command::LoadRestoredChat { .. }
                 | Command::LoadUntil { .. }
@@ -5158,13 +5189,11 @@ pub fn run_timed(
                 | Command::ResolveQuotes { .. } => {}
                 Command::BeeperResumeForwards(marks) => {
                     for mark in crate::composed_forward::unresolved_marks(marks, &api.base_url) {
-                        let key = (mark.member.chat.clone(), mark.message.clone());
-                        if let std::collections::hash_map::Entry::Vacant(entry) =
-                            forward_pending.entry(key)
-                        {
-                            entry.insert(mark.member.account);
-                            pending_sends.push((mark.member.chat, mark.message, Instant::now()));
-                        }
+                        polls.follow(
+                            mark.member.chat,
+                            mark.message,
+                            polls::Follow::Forward(mark.member.account),
+                        );
                     }
                 }
                 Command::BeeperForward {
@@ -5229,15 +5258,11 @@ pub fn run_timed(
                             } else {
                                 accepted.chat
                             };
-                            if let Some(draft) = draft {
-                                draft_sends
-                                    .insert((target.clone(), accepted.pending_id.clone()), draft);
-                            }
-                            pending_sends.push((target, accepted.pending_id, Instant::now()));
+                            polls.follow(target, accepted.pending_id, polls::Follow::Text(draft));
                         }
                         Err(e) => {
                             if not_found(&e) {
-                                dead_chats.insert(chat.clone());
+                                polls.bury([chat.clone()]);
                             }
                             if quick_reply {
                                 emit(Event::Error(format!(
@@ -5256,12 +5281,16 @@ pub fn run_timed(
                     // Pull the echo (and anything else new) straight away,
                     // unless a page of this chat is still loading: the poll
                     // after it brings the echo.
-                    let applied = feed_applied.entry(chat.clone()).or_default();
-                    if history.lane(&chat, |cursors| {
-                        poll_newer(&api, &chat, cursors, applied, &emit)
-                    }) == Some(true)
-                    {
-                        dead_chats.insert(chat.clone());
+                    match history.lane(&chat, |cursors| {
+                        polls.with_applied(&chat, |applied| {
+                            poll_newer(&api, &chat, cursors, applied, &emit)
+                        })
+                    }) {
+                        Some(true) => polls.bury([chat]),
+                        Some(false) => {}
+                        // A poll of the chat may be on the way that asked
+                        // before the send: the next one follows it at once.
+                        None => polls.messages_due(),
                     }
                 }
                 // Off this worker, so a slow scheduler never holds up a chat.
@@ -5322,22 +5351,22 @@ pub fn run_timed(
                         // which logs it and shows it only in Debug mode.
                         log::warn!("archive request failed or uncertain for chat {chat}: {error}");
                     }
-                    api.refresh_chat(&chat, &accounts, &emit);
-                    last_chat_refresh = Instant::now() - CHAT_REFRESH;
+                    api.refresh_chat(&chat, &polls.accounts(), &emit);
+                    polls.chats_due();
                 }
                 Command::SetPinned(chat, value) => {
                     if let Err(e) = api.change_chat(&chat, "isPinned", value) {
                         emit(Event::Info(e));
                     }
-                    api.refresh_chat(&chat, &accounts, &emit);
-                    last_chat_refresh = Instant::now() - CHAT_REFRESH;
+                    api.refresh_chat(&chat, &polls.accounts(), &emit);
+                    polls.chats_due();
                 }
                 Command::SetMuted(chat, until) => {
                     if until.is_some_and(|v| v != 0) {
                         emit(Event::Info(
                             "Beeper supports indefinite mute only; no timed mute was sent".into(),
                         ));
-                        api.refresh_chat(&chat, &accounts, &emit);
+                        api.refresh_chat(&chat, &polls.accounts(), &emit);
                     } else {
                         let expected = until.is_some();
                         // A forever mute is also a local promise ("Hide and
@@ -5352,7 +5381,7 @@ pub fn run_timed(
                                         held,
                                     )));
                                 }
-                                api.refresh_chat(&chat, &accounts, &emit);
+                                api.refresh_chat(&chat, &polls.accounts(), &emit);
                             }
                             // No echo to check: the chat's own record answers.
                             Ok(None) => {
@@ -5369,15 +5398,15 @@ pub fn run_timed(
                                     }
                                     Err(e) => emit(Event::Info(e)),
                                 }
-                                api.refresh_chat(&chat, &accounts, &emit);
+                                api.refresh_chat(&chat, &polls.accounts(), &emit);
                             }
                             Err(e) => {
                                 emit(Event::Info(e));
-                                api.refresh_chat(&chat, &accounts, &emit);
+                                api.refresh_chat(&chat, &polls.accounts(), &emit);
                             }
                         }
                     }
-                    last_chat_refresh = Instant::now() - CHAT_REFRESH;
+                    polls.chats_due();
                 }
                 Command::PrepareEdit {
                     chat,
@@ -5527,6 +5556,7 @@ pub fn run_timed(
                                 );
                                 return None;
                             }
+                            let accounts = polls.accounts();
                             let account_own = accounts
                                 .iter()
                                 .find(|a| a.account_id == chat_wire.account_id)
@@ -5986,7 +6016,7 @@ pub fn run_timed(
                 }
                 Command::Resumed => {
                     log::info!("woke from sleep: refreshing chats and messages now");
-                    refresh_after_wake = true;
+                    polls.all_due();
                 }
                 command @ (Command::CheckForUpdates
                 | Command::InspectUpdate
@@ -5996,15 +6026,6 @@ pub fn run_timed(
                 }
                 _ => {}
             }
-        }
-
-        if refresh_after_wake {
-            refresh_after_wake = false;
-            force_polls_due(
-                &mut last_chat_refresh,
-                &mut last_msg_poll,
-                &mut last_receipt_refresh,
-            );
         }
 
         if let Some((token, clear)) = pending_storage
@@ -6023,18 +6044,17 @@ pub fn run_timed(
         }
 
         while let Ok((local, member, pending_id)) = pending_media_accepted_rx.try_recv() {
-            tracked_media.insert(
-                (member.chat.clone(), pending_id.clone()),
-                (local, member.clone()),
+            polls.follow(
+                member.chat.clone(),
+                pending_id,
+                polls::Follow::Media(local, member),
             );
-            pending_sends.push((member.chat, pending_id, Instant::now()));
         }
         while let Ok((chat, pending_id, account)) = forward_accepted_rx.try_recv() {
-            forward_pending.insert((chat.clone(), pending_id.clone()), account);
-            pending_sends.push((chat, pending_id, Instant::now()));
+            polls.follow(chat, pending_id, polls::Follow::Forward(account));
         }
         while let Ok((chat, pending_id)) = accepted_rx.try_recv() {
-            pending_sends.push((chat, pending_id, Instant::now()));
+            polls.follow(chat, pending_id, polls::Follow::Text(None));
         }
         let mut feed_woken = false;
         while let Ok(event) = feed_events.try_recv() {
@@ -6042,7 +6062,7 @@ pub fn run_timed(
             match event {
                 ws::FeedEvent::Wake => {}
                 ws::FeedEvent::Upserted { chat, entries } => {
-                    if dead_chats.contains(&chat) {
+                    if polls.is_dead(&chat) {
                         continue;
                     }
                     // Hydrated entries update the chat now, without an HTTP
@@ -6051,10 +6071,11 @@ pub fn run_timed(
                     // ordinary poll below picks the event up instead. So does
                     // it while a page of the chat loads (`lane` gives `None`),
                     // so the event never lands ahead of that page.
-                    let live = open_chat.as_ref() == Some(&chat) || watched_chats.contains(&chat);
-                    let applied = feed_applied.entry(chat.clone()).or_default();
+                    let live = polls.is_live(&chat);
                     history.lane(&chat, |_| {
-                        apply_feed_messages(&api, &chat, entries, live, applied, &emit)
+                        polls.with_applied(&chat, |applied| {
+                            apply_feed_messages(&api, &chat, entries, live, applied, &emit)
+                        })
                     });
                 }
                 ws::FeedEvent::Deleted { chat, ids } => {
@@ -6068,125 +6089,7 @@ pub fn run_timed(
             }
         }
         if feed_woken {
-            last_msg_poll = Instant::now() - MSG_POLL;
-            feed_refresh_pending = true;
-        }
-        // Events inside the throttle wait for it instead of being dropped.
-        if feed_refresh_pending && last_chat_refresh.elapsed() >= WS_REFRESH_MIN {
-            feed_refresh_pending = false;
-            last_chat_refresh = Instant::now() - CHAT_REFRESH;
-        }
-        if last_msg_poll.elapsed() >= MSG_POLL {
-            let _span = crate::perf::timer("poll:messages");
-            last_msg_poll = Instant::now();
-            let targets = if watched_chats.is_empty() {
-                open_chat.clone().into_iter().collect()
-            } else {
-                watched_chats.clone()
-            };
-            for chat in targets {
-                if dead_chats.contains(&chat) {
-                    continue;
-                }
-                // A chat whose page is still loading is polled after it, from
-                // the cursor that page leaves.
-                let applied = feed_applied.entry(chat.clone()).or_default();
-                if history.lane(&chat, |cursors| {
-                    poll_newer(&api, &chat, cursors, applied, &emit)
-                }) == Some(true)
-                {
-                    dead_chats.insert(chat);
-                }
-            }
-            pending_sends.retain(|(chat, pending_id, started)| {
-                let key = (chat.clone(), pending_id.clone());
-                if let Some((local, member)) = tracked_media.get(&key).cloned() {
-                    let keep = poll_media_send(
-                        &api,
-                        &local,
-                        &member,
-                        pending_id,
-                        started.elapsed(),
-                        &emit,
-                    );
-                    if !keep {
-                        tracked_media.remove(&key);
-                    }
-                    keep
-                } else if let Some(account) = forward_pending.get(&key).cloned() {
-                    let keep = poll_forward_mark(
-                        &api,
-                        chat,
-                        pending_id,
-                        &account,
-                        started.elapsed(),
-                        &emit,
-                    );
-                    if !keep {
-                        forward_pending.remove(&key);
-                    }
-                    keep
-                } else {
-                    let keep = poll_draft_send(
-                        &api,
-                        chat,
-                        pending_id,
-                        started.elapsed(),
-                        draft_sends.get(&key),
-                        &emit,
-                    );
-                    if !keep {
-                        draft_sends.remove(&key);
-                    }
-                    keep
-                }
-            });
-        }
-        if last_chat_refresh.elapsed() >= CHAT_REFRESH {
-            let _span = crate::perf::timer("poll:inventory");
-            last_chat_refresh = Instant::now();
-            let connected = refresh_inventory(&api, &mut accounts, &emit);
-            read_sync.connection_state(connected);
-        }
-        // Receipt refresh: the forward-only poll never re-returns already
-        // loaded messages, so their delivery/read ticks stall. Refetch the
-        // open chat's newest page on a slow cadence; the UI merge upserts
-        // by id, so scroll position, composer and read state are untouched
-        // and no extra notifications fire (no Incoming events here).
-        // A linked person's other chats are watched, not open, and their
-        // ticks stall the same way, so every watched chat is refreshed.
-        if last_receipt_refresh.elapsed() >= RECEIPT_REFRESH {
-            let _span = crate::perf::timer("poll:receipts");
-            last_receipt_refresh = Instant::now();
-            let mut targets = watched_chats.clone();
-            if let Some(open) = &open_chat
-                && !targets.contains(open)
-            {
-                targets.push(open.clone());
-            }
-            for chat in &targets {
-                // Skipped while a page of the chat loads: that page is newer.
-                history.lane(chat, |_| {
-                    let Ok(page) = api.list_messages(chat, None, None) else {
-                        return;
-                    };
-                    let mut messages: Vec<Message> = page
-                        .items
-                        .iter()
-                        .filter(|m| !m.is_hidden && !m.is_deleted)
-                        .flat_map(|m| api.map_messages(m, chat))
-                        .collect();
-                    messages.sort_by_key(|m| m.timestamp);
-                    if !messages.is_empty() {
-                        emit(Event::Messages {
-                            chat: chat.clone(),
-                            messages,
-                            older: false,
-                            complete: false,
-                        });
-                    }
-                });
-            }
+            polls.feed_woke();
         }
 
         // A command sent by the UI wakes this thread at once (see
@@ -6583,7 +6486,7 @@ fn refresh_inventory(api: &Api, accounts: &mut Vec<BeeperAccount>, emit: &dyn Fn
         }
         Err(error) => Some(error),
     };
-    match api.list_chats() {
+    match api.settled(polls::RETRIES, || api.list_chats()) {
         Ok(page) => {
             let connected = account_error.is_none();
             if let Some(error) = account_error {
@@ -7117,19 +7020,6 @@ fn apply_feed_messages(
         applied = true;
     }
     applied
-}
-
-/// `Command::Resumed`: after a wake every poll is due at once. A link open
-/// across sleep can look established while nothing arrives, so the next tick
-/// re-reads everything instead of waiting the timers out.
-fn force_polls_due(
-    last_chat_refresh: &mut Instant,
-    last_msg_poll: &mut Instant,
-    last_receipt_refresh: &mut Instant,
-) {
-    *last_chat_refresh = Instant::now() - CHAT_REFRESH;
-    *last_msg_poll = Instant::now() - MSG_POLL;
-    *last_receipt_refresh = Instant::now() - RECEIPT_REFRESH;
 }
 
 #[cfg(test)]
@@ -7841,16 +7731,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn a_wake_makes_every_poll_due_at_once() {
-        let mut chat = Instant::now();
-        let mut messages = Instant::now();
-        let mut receipts = Instant::now();
-        force_polls_due(&mut chat, &mut messages, &mut receipts);
-        assert!(chat.elapsed() >= CHAT_REFRESH);
-        assert!(messages.elapsed() >= MSG_POLL);
-        assert!(receipts.elapsed() >= RECEIPT_REFRESH);
-    }
     use crate::paths::AppDirs;
     use std::io::{Read, Write};
     use std::net::TcpListener;
