@@ -1,3 +1,15 @@
+## 2026-12-22: m4a recordings with their index at the end play
+
+Branch `claude/m4a-playback` from main 7b12e90. Owner report: an audio file
+sent from an Android phone fails with "The format of the data has not been
+recognized." `rodio::Decoder::new` does not know the file's length, and
+symphonia's MP4 reader then cannot reach a `moov` box after `mdat`, where phone
+recorders put it. `audio::decoder` opens files with `Decoder::try_from(File)`,
+for playback and transcription. Test (red first):
+`audio::tests::an_m4a_with_its_index_at_the_end_is_decoded`, with the synthetic
+fixture `tests/fixtures/audio/synthetic-tone-aac.b64`. The owner's own file was
+not examined, only its extension. Still unsupported: AMR, FLAC, WebM audio.
+
 ## 2026-12-22: A fading reply line ends in its chain icon
 
 Branch `claude/chain-icon-quick-menu` from main 499c332, PR #772. Owner
