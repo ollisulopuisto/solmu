@@ -894,6 +894,8 @@ fn general(app: &App) -> Vec<Group> {
         );
     }
 
+    whatsapp_links(app, &mut startup);
+
     let mut language = Group::default();
     language.field(translated(locale, "Language"), "", language_picker);
 
@@ -1059,6 +1061,66 @@ fn general(app: &App) -> Vec<Group> {
 }
 
 /// How Solmu looks: theme, type, size, motion and the chat list.
+/// Which app opens WhatsApp links, with the button that moves them to Solmu
+/// or back. Only where Solmu can open them: an installed copy on a Mac.
+fn whatsapp_links(app: &App, group: &mut Group) {
+    let locale = app.locale;
+    let palette = app.palette;
+    let Some(found) = &app.link_handler.found else {
+        return;
+    };
+    let named = |text: Text, name: &str| Text {
+        shown: text.shown.replace("{app}", name).into(),
+        source: text.source.replace("{app}", name).into(),
+    };
+    let current = match &found.current {
+        Some(app) => app.name.clone(),
+        None => crate::i18n::gettext(locale, "No app").into_owned(),
+    };
+    let asks = translated(locale, "macOS asks you before it changes this.");
+    let open_in = translated(locale, "Open in {app}");
+    let before = app.settings.whatsapp_links_before.as_ref();
+    let (description, button) = match before {
+        _ if !found.ours => (asks, Some(named(open_in, "Solmu"))),
+        Some(before) if found.before_installed => (asks, Some(named(open_in, &before.name))),
+        Some(before) => (
+            named(
+                translated(
+                    locale,
+                    "{app}, which opened them before, is no longer installed.",
+                ),
+                &before.name,
+            ),
+            None,
+        ),
+        None => (Text::default(), None),
+    };
+    let take = !found.ours;
+    group.keyed_field(
+        translated(locale, "WhatsApp links"),
+        description,
+        button.iter().cloned().collect(),
+        move |ui, app| {
+            ui.label(
+                egui::RichText::new(current)
+                    .font(theme::medium(14.0))
+                    .color(palette.text),
+            );
+            let Some(button) = button else {
+                return;
+            };
+            let clicked = ui
+                .add_enabled_ui(!app.link_handler.asking(), |ui| {
+                    theme::soft_button(ui, &palette, None, &button.shown, false).clicked()
+                })
+                .inner;
+            if clicked {
+                app.actions.push(Action::SetWhatsappLinks(take));
+            }
+        },
+    );
+}
+
 fn appearance(app: &App, beeper: bool) -> Vec<Group> {
     let locale = app.locale;
     let palette = app.palette;

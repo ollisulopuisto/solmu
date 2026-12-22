@@ -1,3 +1,19 @@
+## 2026-12-22: Choose the app for WhatsApp links in Settings (#578)
+
+Branch `claude/whatsapp-link-handler` from main 672e3b3.
+- New `src/link_handler.rs`: the state rules are plain Rust with tests; the
+  macOS half asks `NSWorkspace` on a thread of its own. `block2` was already in
+  the tree; it is now a direct macOS dependency for the completion handler.
+- The row is `whatsapp_links` in `src/ui/settings.rs`; the app reads the state
+  each time Settings opens (`tick_link_handler`), never at launch.
+- After a change Solmu reads the state back instead of trusting the answer, so
+  a declined question needs no special case.
+- The issue asked to point to macOS when the old app is gone. macOS has no
+  setting for this, so the row says that the app is gone and has no button.
+- Demo flags `links-elsewhere`, `links-here` and `links-stuck` show the row.
+- Not checked: the real question and change, which need a Mac
+  (`docs/whatsapp-handoff.md`).
+
 ## 2026-12-22: One mark per thread message, dimming on demand
 
 Branch `claude/thread-marks` from main 7b12e90, PR #773. The owner picked this

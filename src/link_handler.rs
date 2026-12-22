@@ -6,6 +6,8 @@
 //! answer. The only thing Solmu stores is the app that had the links before,
 //! to be able to give them back.
 
+use std::sync::mpsc::{Receiver, TryRecvError};
+
 use serde::{Deserialize, Serialize};
 
 /// An app that opens the links.
@@ -48,21 +50,194 @@ pub struct Outcome {
 }
 
 /// Remembers the app that has the links before Solmu asks for them.
-pub fn remember(_found: Option<&Found>, _before: &mut Option<Handler>) {}
-
-/// Whether the change that was asked for did not happen.
-pub fn finish(_outcome: &Outcome, _before: &mut Option<Handler>) -> bool {
-    false
+pub fn remember(found: Option<&Found>, before: &mut Option<Handler>) {
+    if let Some(found) = found
+        && !found.ours
+    {
+        before.clone_from(&found.current);
+    }
 }
 
-/// The state of the links.
+/// Whether the change that was asked for did not happen: the person kept the
+/// app they had, or macOS refused. Forgets the stored app once Solmu no
+/// longer has the links, so that it can never go stale.
+pub fn finish(outcome: &Outcome, before: &mut Option<Handler>) -> bool {
+    let Some(found) = &outcome.found else {
+        return false;
+    };
+    if !found.ours {
+        *before = None;
+    }
+    match outcome.wish {
+        Wish::Read => false,
+        Wish::Take => !found.ours,
+        Wish::Restore => found.ours,
+    }
+}
+
+/// The state of the links and the one read or change in flight.
 #[derive(Default)]
 pub struct LinkHandler {
     /// What the last read or change found.
     pub found: Option<Found>,
+    /// Whether the last frame showed Settings: each opening reads again.
+    pub shown: bool,
+    asked: bool,
     /// Every read and change asked for, on any system.
     #[cfg(test)]
     pub wishes: Vec<Wish>,
+    job: Option<Receiver<Outcome>>,
+}
+
+impl LinkHandler {
+    /// Whether a change waits for the person's answer to macOS.
+    pub fn asking(&self) -> bool {
+        self.asked && self.job.is_some()
+    }
+
+    /// Starts a read or change on a thread of its own: Launch Services may
+    /// block, and a change waits for the person.
+    pub fn start(&mut self, wish: Wish, before: Option<Handler>, wake: impl Fn() + Send + 'static) {
+        if self.asking() {
+            return;
+        }
+        #[cfg(test)]
+        self.wishes.push(wish);
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("link-handler".into())
+            .spawn(move || {
+                let _ = sender.send(Outcome {
+                    wish,
+                    found: act(wish, before.as_ref()),
+                });
+                wake();
+            });
+        match spawned {
+            Ok(_) => {
+                self.asked = wish != Wish::Read;
+                self.job = Some(receiver);
+            }
+            Err(error) => log::warn!("could not read which app opens the links: {error}"),
+        }
+    }
+
+    /// The finished read or change, if there is one.
+    pub fn poll(&mut self) -> Option<Outcome> {
+        let result = self.job.as_ref()?.try_recv();
+        if matches!(result, Err(TryRecvError::Empty)) {
+            return None;
+        }
+        self.job = None;
+        result.ok()
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn act(_wish: Wish, _before: Option<&Handler>) -> Option<Found> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn act(wish: Wish, before: Option<&Handler>) -> Option<Found> {
+    macos::act(wish, before)
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::time::Duration;
+
+    use block2::RcBlock;
+    use objc2::rc::{Retained, autoreleasepool};
+    use objc2::runtime::NSObjectProtocol;
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSBundle, NSError, NSFileManager, NSString, NSURL};
+
+    use super::{Found, Handler, Wish};
+
+    /// How long the person has to answer macOS before Settings shows the
+    /// state again. A later answer still counts, and the next read finds it.
+    const ANSWER: Duration = Duration::from_secs(120);
+
+    pub fn act(wish: Wish, before: Option<&Handler>) -> Option<Found> {
+        autoreleasepool(|_| {
+            // Only an installed bundle can be the app for a kind of link.
+            let bundle = NSBundle::mainBundle();
+            let own = bundle.bundleIdentifier()?.to_string();
+            let workspace = NSWorkspace::sharedWorkspace();
+            // Asking for a change needs macOS 12.
+            if !workspace.respondsToSelector(objc2::sel!(
+                setDefaultApplicationAtURL:toOpenURLsWithScheme:completionHandler:
+            )) {
+                return None;
+            }
+            let target = match wish {
+                Wish::Read => None,
+                Wish::Take => Some(bundle.bundleURL()),
+                Wish::Restore => before.and_then(|before| installed(&workspace, before)),
+            };
+            let taken = target.is_some_and(|app| set(&workspace, &app));
+            let mut found = read(&workspace, &own, before)?;
+            // Launch Services may answer a moment late after a change.
+            for _ in 0..10 {
+                if !taken || found.ours == (wish == Wish::Take) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+                found = read(&workspace, &own, before)?;
+            }
+            Some(found)
+        })
+    }
+
+    fn installed(workspace: &NSWorkspace, app: &Handler) -> Option<Retained<NSURL>> {
+        workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(&app.id))
+    }
+
+    fn read(workspace: &NSWorkspace, own: &str, before: Option<&Handler>) -> Option<Found> {
+        let link = NSURL::URLWithString(&NSString::from_str("whatsapp://send"))?;
+        let current = workspace
+            .URLForApplicationToOpenURL(&link)
+            .and_then(|url| describe(&url));
+        Some(Found {
+            ours: current.as_ref().is_some_and(|app| app.id == own),
+            current,
+            before_installed: before.is_some_and(|app| installed(workspace, app).is_some()),
+        })
+    }
+
+    fn describe(url: &NSURL) -> Option<Handler> {
+        let id = NSBundle::bundleWithURL(url)?.bundleIdentifier()?;
+        let path = url.path()?;
+        let name = NSFileManager::defaultManager().displayNameAtPath(&path);
+        let name = name.to_string();
+        Some(Handler {
+            id: id.to_string(),
+            name: name.strip_suffix(".app").unwrap_or(&name).to_owned(),
+        })
+    }
+
+    /// Asks macOS to let `app` open the links and waits for the answer.
+    fn set(workspace: &NSWorkspace, app: &NSURL) -> bool {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let done = RcBlock::new(move |error: *mut NSError| {
+            // SAFETY: AppKit passes nil or an error that lives for the call.
+            let error = unsafe { error.as_ref() };
+            if let Some(error) = error {
+                log::info!("the app for the links stayed: {}", error.code());
+            }
+            let _ = sender.send(error.is_none());
+        });
+        workspace.setDefaultApplicationAtURL_toOpenURLsWithScheme_completionHandler(
+            app,
+            &NSString::from_str("whatsapp"),
+            Some(&done),
+        );
+        receiver.recv_timeout(ANSWER).unwrap_or(false)
+    }
 }
 
 #[cfg(all(test, feature = "demo"))]
