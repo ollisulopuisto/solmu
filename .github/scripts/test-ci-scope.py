@@ -25,14 +25,14 @@ def reviewed_selection(paths, **kwargs):
 
 class ScopeTests(unittest.TestCase):
     def test_only_reviewed_changes_reduce_scenes_not_test_families(self):
-        selected = reviewed_selection(['src/reply_router.rs']).split()
-        self.assertEqual(len(selected), 9)
-        self.assertEqual(reviewed_selection(['src/reply_router.rs'], full=True), 'full')
-        self.assertTrue(scope.classify(['src/reply_router.rs'])['native'])
+        selected = reviewed_selection(['src/ui/message_info.rs']).split()
+        self.assertEqual(len(selected), 4)
+        self.assertEqual(reviewed_selection(['src/ui/message_info.rs'], full=True), 'full')
+        self.assertTrue(scope.classify(['src/ui/message_info.rs'])['native'])
         for extra in ['src/app.rs', 'src/ui/keys.rs', 'src/ui/conversation.rs',
                       'src/ui/merged.rs', 'src/ui/reply_tail.rs', 'src/theme.rs',
                       'src/unknown.rs', '.github/workflows/ci.yml']:
-            self.assertEqual(reviewed_selection(['src/reply_router.rs', extra]), 'full', extra)
+            self.assertEqual(reviewed_selection(['src/ui/message_info.rs', extra]), 'full', extra)
         self.assertEqual(reviewed_selection([]), 'full')
 
     def test_nested_crate_manifests_and_locks_select_audit(self):
@@ -159,7 +159,7 @@ class SceneMapTests(unittest.TestCase):
         registry = reviewed_registry()
         registry['modules'].pop('src/ui/settings.rs')
         self.assertTrue(scope.scene_map_errors(registry=registry))
-        self.assertEqual(scope.scene_scope(['src/reply_router.rs'], registry=registry), 'full')
+        self.assertEqual(scope.scene_scope(['src/ui/message_info.rs'], registry=registry), 'full')
         registry['modules']['src/brand_new.rs'] = {'coverage': 'full', 'reason': 'new'}
         self.assertTrue(scope.scene_map_errors(registry=registry))
 

@@ -4653,6 +4653,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                     egui::style::ScrollAnimation::none(),
                 );
             }
+            super::reply_threads::reserve_lines(ui);
             // Keep ordinary conversation-space clicks useful: after reading,
             // the next keystroke should go straight to the composer. Register
             // this before the message controls so text, links, media, and
@@ -6707,13 +6708,10 @@ fn paint_hover_grid(ctx: &egui::Context, snapshot: &HoverSnapshot, actions: &mut
                             widget: r.id,
                             layer: r.layer_id,
                             anchor: rect,
-                            place: super::reply_threads::TipPlace::Beside {
-                                keep_off: g.bounds(),
-                                body: None,
-                            },
+                            keep_off: g.bounds(),
+                            body: None,
                             viewport: bounds,
                             label: label.clone().into_owned(),
-                            hint: None,
                             dim: snapshot.palette.secondary,
                         },
                         super::reply_threads::bubble_rects(ctx),
@@ -6836,9 +6834,16 @@ fn grouped_hover_actions(
         d.insert_temp(entry_id, entry);
         entry
     });
-    if let Some(g) =
-        Geometry::beside_pointer(bubble.rect, bounds, quick.len() + 1, bubble.rect.center())
-    {
+    // The mark is beside the bubble too, and stays free to point at.
+    let beside = ui
+        .ctx()
+        .data(|d| d.get_temp::<Rect>(thread_mark_id(message)))
+        .map_or(bubble.rect, |mark| bubble.rect.union(mark));
+    let place = |anchor| {
+        Geometry::beside_pointer(beside, bounds, quick.len() + 1, anchor)
+            .or_else(|| Geometry::beside_pointer(bubble.rect, bounds, quick.len() + 1, anchor))
+    };
+    if let Some(g) = place(bubble.rect.center()) {
         ui.ctx()
             .data_mut(|d| d.insert_temp(bubble.id.with("react-rect"), g.cell(quick.len())));
     }
@@ -6850,8 +6855,7 @@ fn grouped_hover_actions(
         return false;
     };
     let frame = ui.ctx().cumulative_frame_nr();
-    let g = Geometry::beside_pointer(bubble.rect, bounds, quick.len() + 1, anchor);
-    let Some(g) = g else {
+    let Some(g) = place(anchor) else {
         return false;
     };
     ui.ctx()
@@ -7113,16 +7117,10 @@ fn bubble(
     if overlap.is_some() {
         ui.add_space(-STREAK_OVERLAP - ui.spacing().item_spacing.y);
     }
-    // Reserve the chain slot before layout, not on hover, so neighbouring
-    // messages and their media cannot be covered and hover never reflows.
-    if !in_thread_pass() && album.is_none() && message.quoted.is_some() {
-        ui.add_space(super::reply_tail::SLOT_HEIGHT);
-    }
     let mut response = None;
     let mut area = ui.available_rect_before_wrap();
     // Tails are part of the painted bounds, including beside a linked chip.
     area.max.x = area.max.x.min(footer_right);
-    // Chain targets live above the body, not in a reply-only horizontal gutter.
     let tail_room = widgets::TAIL_WIDTH;
     area.min.x += tail_room;
     area.max.x -= tail_room;
@@ -7131,6 +7129,15 @@ fn bubble(
             .max_rect(area)
             .layout(Layout::top_down(if own { Align::Max } else { Align::Min })),
         |ui| {
+            if super::reply_threads::dimmed(ui.ctx(), message)
+                && album.is_none_or(|items| {
+                    items
+                        .iter()
+                        .all(|item| super::reply_threads::dimmed(ui.ctx(), item))
+                })
+            {
+                ui.multiply_opacity(DIMMED);
+            }
             ui.spacing_mut().item_spacing.y = 0.0;
             if with_avatar {
                 ui.horizontal_top(|ui| {
@@ -7238,19 +7245,6 @@ fn bubble(
                     d.insert_temp(previous.with("covered-by"), covering);
                     d.insert_temp(previous.with("covered-by-shape"), (frame, silhouette));
                 });
-            }
-            // A source that lost its handle forgets its stub. The thread
-            // pane's pass leaves the chat's own handle alone.
-            for member in album.unwrap_or(std::slice::from_ref(message)) {
-                if !in_thread_pass()
-                    && (!super::reply_threads::has_replies(ui.ctx(), member)
-                        || view.selecting
-                        || matches!(member.content, Content::Revoked))
-                {
-                    ui.ctx().data_mut(|d| {
-                        d.remove::<Rect>(bubble_id(&member.chat, &member.id).with("source-stub"))
-                    });
-                }
             }
             // Every reaction belongs to its own message. Flow pills and the
             // timestamp together, wrapping rather than covering either one.
@@ -7458,48 +7452,11 @@ fn bubble(
                         .data_mut(|data| data.remove::<Rect>(footer_id(&last.chat, &last.id)));
                 }
             }
-            // A source's handle is the stub beside it, so nothing is kept
-            // free under it and a run of messages stays together (issue 3
-            // on #709). Albums add theirs per tile in album_content.
-            if album.is_none()
-                && !in_thread_pass()
-                && !view.selecting
-                && !matches!(message.content, Content::Revoked)
-                && super::reply_threads::has_replies(ui.ctx(), message)
-                && let Some(body) = &response
-            {
-                source_reply_chip(ui, view, message, body.rect);
-            }
+            // Every picture of an album keeps its own message's place, for
+            // tooltips and for jumps to it.
             if let Some(body) = &response {
-                let mut painted = body.clone();
-                painted.rect = ui
-                    .ctx()
-                    .data(|d| {
-                        d.get_temp::<Rect>(
-                            bubble_id(&message.chat, &message.id).with("painted-rect"),
-                        )
-                    })
-                    .unwrap_or(body.rect);
-                // Albums retain their ordinary single-row navigation and accessibility.
-                // Each member keeps its exact message identity for thread entry/jumps.
-                if let Some(items) = album {
-                    for item in items {
-                        super::reply_threads::row(
-                            ui,
-                            item,
-                            &painted,
-                            view.palette.accent,
-                            view.locale,
-                        );
-                    }
-                } else {
-                    super::reply_threads::row(
-                        ui,
-                        message,
-                        &painted,
-                        view.palette.accent,
-                        view.locale,
-                    );
+                for item in album.unwrap_or(std::slice::from_ref(message)) {
+                    super::reply_threads::row(ui.ctx(), item, body.rect);
                 }
             }
         },
@@ -8349,6 +8306,8 @@ struct JoinedBackdrop {
     clip: Rect,
     slot: egui::layers::ShapeIdx,
     pass: u64,
+    /// The older bubble's own: the newer one may be dimmed beside it.
+    opacity: f32,
     shape: egui::Shape,
 }
 
@@ -8368,6 +8327,7 @@ fn join_older_bubble(ui: &egui::Ui, older: egui::Id, older_rect: Rect, newer: Re
     };
     let mut painter = ui.painter().clone();
     painter.set_clip_rect(joined.clip);
+    painter.set_opacity(joined.opacity);
     painter.set(joined.slot, joined.shape.clone());
     ui.ctx()
         .data_mut(|d| d.insert_temp(older.with("backdrop-shape"), joined.shape));
@@ -8821,7 +8781,8 @@ fn bubble_frame(
         let rect = inner.response.rect;
         let side = run_side(own);
         let effects = widgets::BubbleEffects {
-            sender_shadow: Some(sender_shadow),
+            // Through a dimmed bubble its shadow would show and tint it.
+            sender_shadow: (ui.opacity() >= 1.0).then_some(sender_shadow),
             covers_older: view.covered.map(|older| older.x_range()),
             tail_tip_y: (!own && tail.is_some())
                 .then(|| {
@@ -8854,6 +8815,7 @@ fn bubble_frame(
             clip: ui.painter().clip_rect(),
             slot: backdrop,
             pass: ui.ctx().cumulative_pass_nr(),
+            opacity: ui.opacity(),
             shape: backdrop_shape(widgets::BubbleEffects {
                 joined_below: Some(side),
                 ..effects
@@ -8908,15 +8870,14 @@ fn bubble_frame(
     let paint_pass = ui.ctx().cumulative_pass_nr();
     ui.ctx()
         .data_mut(|data| data.insert_temp(bubble_id.with("paint-pass"), paint_pass));
+    let members = album.unwrap_or(std::slice::from_ref(message));
     ui.ctx().data_mut(|data| {
-        data.remove::<Rect>(bubble_id.with("quote"));
-        if let Some(items) = album {
-            for item in items {
-                data.remove::<Rect>(self::bubble_id(&item.chat, &item.id).with("quote"));
-            }
+        for member in members {
+            data.remove::<Rect>(thread_mark_id(member));
         }
     });
     if !view.selecting
+        && !in_thread_pass()
         && !matches!(message.content, Content::Revoked)
         && !view.pending_media.is_some_and(|records| {
             records
@@ -8924,39 +8885,17 @@ fn bubble_frame(
                 .any(|record| record.visible == message.id && record.job.member.matches(view.chat))
         })
     {
-        if let Some(items) = album {
-            for item in items {
-                if item.quoted.is_some()
-                    && let Some((tile, _)) = tiles.iter().find(|(_, id)| id == &item.id)
-                {
-                    // Each tile owns its chain directly above its own column.
-                    // album_content reserves one slot per quoted row.
-                    quote_chip(ui, view, item, item.quoted.as_ref(), *tile, true, actions);
-                }
+        for member in members {
+            if member.quoted.is_none() && !super::reply_threads::has_replies(ui.ctx(), member) {
+                continue;
             }
-        } else if message.quoted.is_some() {
-            quote_chip(
-                ui,
-                view,
-                message,
-                message.quoted.as_ref(),
-                inner.response.rect,
-                false,
-                actions,
-            );
+            if album.is_none() {
+                thread_mark(ui, view, member, inner.response.rect, false, actions);
+            } else if let Some((tile, _)) = tiles.iter().find(|(_, id)| id == &member.id) {
+                thread_mark(ui, view, member, *tile, true, actions);
+            }
         }
     }
-    let mut painted_with_replies = painted;
-    for member in album.unwrap_or(std::slice::from_ref(message)) {
-        if let Some(rect) = ui
-            .ctx()
-            .data(|d| d.get_temp::<Rect>(self::bubble_id(&member.chat, &member.id).with("quote")))
-        {
-            painted_with_replies = painted_with_replies.union(rect);
-        }
-    }
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(bubble_id.with("painted-rect"), painted_with_replies));
     let bubble = early.unwrap_or_else(|| ui.interact(inner.response.rect, bubble_id, Sense::CLICK));
     if view.selecting
         || view.pending_media.is_some_and(|records| {
@@ -9706,162 +9645,146 @@ fn quoted_sender_name(view: &View<'_>, quoted: &crate::model::Quoted, you: &str)
     }
 }
 
-/// The colour of a reply or source stub: the bubble it leaves, so a
-/// network-tinted bubble keeps its tint, nudged toward the text colour only
-/// when the bubble is too close to the chat background to be seen.
-fn stub_ink(view: &View<'_>, from_me: bool) -> Color32 {
-    let fill = if from_me {
-        view.palette.bubble_out
-    } else {
-        view.palette.bubble_in
-    };
-    theme::readable_on(view.chat_background, fill, view.palette.text, 1.6)
+/// The opacity of the messages outside the thread the user points out.
+const DIMMED: f32 = 0.45;
+
+/// Where a message's thread mark was drawn.
+fn thread_mark_id(message: &Message) -> egui::Id {
+    bubble_id(&message.chat, &message.id).with("thread-mark")
 }
 
-/// The colour of a reply's hover line and the solid pieces joining it to
-/// the bubbles: at least 3:1 on the wallpaper, WCAG's minimum for graphics.
-/// A light theme's raised edge is paler than its wallpaper, so the line
-/// takes the accent's darker tone, which still reaches 3:1 where the chain
-/// icons are drawn a little translucent. A dark theme keeps the bubble's
-/// raised edge, moved toward the text only as far as 3:1 needs.
-fn connector_ink(view: &View<'_>, fill: Color32) -> Color32 {
-    // The line lies on the wallpaper, not in the bubble: the conversation's
-    // colours, not the bubble's (light Messages draws white on your own).
-    let palette = view.chat_palette;
-    // A Messages wallpaper lets a little of the window through.
-    let wallpaper = palette.window.blend(view.chat_background);
-    let base = if palette.dark {
-        palette.raised_edge(fill)
-    } else {
-        palette.accent_hover
-    };
-    theme::readable_on(wallpaper, base, palette.text, 3.0)
-}
-
-/// An exact loaded source, not a reply count or a promise about unloaded history.
-/// Its handle is the stub beside its right edge: hovering the stub draws the
-/// lines to its replies, clicking it or pressing Enter on it opens the
-/// thread. Nothing is kept free under the bubble (issue 3 on #709).
-fn source_reply_chip(ui: &mut egui::Ui, view: &View<'_>, message: &Message, body: Rect) {
-    let stub = stub_ink(view, message.from_me);
-    super::reply_threads::source_stub(ui, message, body, stub);
-    let id = bubble_id(&message.chat, &message.id);
-    let label = crate::i18n::gettext(view.locale, "Open thread · known loaded replies only");
-    let stub_rect = super::reply_tail::source_stub_target(body);
-    let stub = super::reply_tail::interact(ui, stub_rect, id.with("source-stub-open-thread"))
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    tooltip(
-        ui,
-        &stub,
-        super::reply_threads::TipPlace::Beside {
-            keep_off: stub_rect,
-            body: Some((body, message.from_me)),
-        },
-        &label,
-        None,
-        view.palette.secondary,
-    );
-    stub.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_ref())
-    });
+/// The sender and the first line of a reply's original, for a reader who
+/// cannot see it from here. `None` while it is in view.
+fn unseen_original(ui: &egui::Ui, view: &View<'_>, message: &Message) -> Option<String> {
+    let quoted = message.quoted.as_ref()?;
+    let original = bubble_id(quoted.chat.as_deref().unwrap_or(&message.chat), &quoted.id);
     let pass = ui.ctx().cumulative_pass_nr();
-    let stub_focused = stub.has_focus();
-    ui.ctx().data_mut(|d| {
-        d.insert_temp(id.with("source-stub"), stub_rect);
-        d.insert_temp(id.with("source-stub-pass"), pass);
-        d.insert_temp(id.with("source-stub-focus"), stub_focused);
+    let in_view = ui.ctx().data(|data| {
+        // An original drawn after its reply still has the last pass's place.
+        data.get_temp::<u64>(original.with("paint-pass"))
+            .is_some_and(|drawn| drawn + 1 >= pass)
+            && data
+                .get_temp::<Rect>(original.with("rect"))
+                .is_some_and(|rect| rect.intersects(ui.clip_rect()))
     });
-    theme::reveal_focus(&stub);
-    theme::focus_outline(ui, stub.id, stub_rect, 6.0);
-    if stub.clicked() {
-        super::reply_threads::open_for_message(ui.ctx(), message);
+    if in_view {
+        return None;
     }
+    let sender = quoted_sender_name(view, quoted, &crate::i18n::gettext(view.locale, "You"));
+    let mentions: Vec<markup::Mention> = quoted
+        .mentions
+        .iter()
+        .map(|mention| markup::Mention {
+            user: mention.user.clone(),
+            name: (view.mention_names)(&mention.id),
+        })
+        .collect();
+    let summary = markup::plain(&quoted.summary, &mentions);
+    let line = summary.trim().lines().next().unwrap_or_default();
+    let mut short: String = line.chars().take(ORIGINAL_CHARS).collect();
+    if short.len() < line.len() {
+        short.push('…');
+    }
+    Some(format!("{sender}: {short}"))
 }
 
-/// The reply's single connected tail, outside the body. Its exact source,
-/// tooltip and accessible label retain the original quote navigation.
-fn quote_chip(
+/// How much of an original's first line its tip shows.
+const ORIGINAL_CHARS: usize = 100;
+
+/// The one sign that a message belongs to a thread: a quiet chain icon
+/// beside its bubble, or on the picture's own tile in an album. Pointing at
+/// it or focusing it dims the messages outside the thread, a click opens
+/// the thread, and a click with Cmd (Ctrl elsewhere) jumps to the original.
+fn thread_mark(
     ui: &mut egui::Ui,
     view: &View<'_>,
     message: &Message,
-    quoted: Option<&crate::model::Quoted>,
     body: Rect,
-    album_tail: bool,
+    on_picture: bool,
     actions: &mut Vec<Action>,
 ) {
-    let palette = view.palette;
-    let fill = if message.from_me {
-        palette.bubble_out
+    use super::reply_threads::Original;
+    let palette = view.chat_palette;
+    let quoted = message.quoted.as_ref();
+    let rect = if on_picture {
+        super::reply_tail::mark_on_picture(body, message.from_me)
     } else {
-        palette.bubble_in
+        super::reply_tail::mark_beside(body, message.from_me)
     };
-    // Album tiles are separated by only3pt. A normal8pt filled tail
-    // would cover the adjacent tile, so album chains connect to the tile's
-    // top edge instead. Ordinary message bubbles retain their filled tail.
-    let rect = super::reply_tail::chain_geometry(body, message.from_me);
-    let connector = connector_ink(view, fill);
-    ui.ctx().data_mut(|data| {
-        data.insert_temp(
-            bubble_id(&message.chat, &message.id).with("connector-color"),
-            connector,
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(thread_mark_id(message), rect));
+    let response = ui
+        .interact(
+            rect,
+            bubble_id(&message.chat, &message.id).with("chain-open-thread"),
+            Sense::click(),
         )
-    });
-    let quoted_own = quoted.is_some_and(|q| quotes_me(view, q));
-    let ink = if quoted_own {
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let focused = response.has_focus();
+    #[cfg(feature = "demo")]
+    let focused = focused || crate::demo::chain_hover_shot(&message.id);
+    let pointed = response.hovered();
+    if (pointed || focused) && super::reply_threads::on_mark(ui.ctx(), message, pointed) && pointed
+    {
+        // The quick actions of the bubble the pointer came across are done.
+        dismiss_hover_grid(ui.ctx());
+    }
+
+    // The target is larger than what shows of the mark.
+    let shown = Rect::from_center_size(rect.center(), Vec2::splat(super::reply_tail::MARK));
+    super::reply_threads::mark(ui.ctx(), message, shown);
+    if on_picture {
+        ui.painter().circle_filled(
+            shown.center(),
+            shown.width() / 2.0,
+            Color32::from_black_alpha(130),
+        );
+    } else if pointed || focused {
+        ui.painter().rect_filled(shown, 6.0, palette.surface_hover);
+    }
+    let ink = if on_picture {
+        Color32::WHITE
+    } else if pointed || focused {
         palette.text
     } else {
-        quoted.map_or(palette.accent, |q| {
-            palette.sender(crate::util::hue(&q.sender))
-        })
+        // A Messages wallpaper lets a little of the window through.
+        let wallpaper = palette.window.blend(view.chat_background);
+        theme::readable_on(wallpaper, palette.secondary, palette.text, 3.0)
     };
-    let ink = theme::readable_on(fill, ink, palette.text, 3.0);
-    // In a light theme the chain icons sit on the wallpaper in the line's
-    // own colour, so the line and its ends read as one thing.
-    let ink = if palette.dark { ink } else { connector };
-    ui.ctx().data_mut(|data| {
-        data.insert_temp(bubble_id(&message.chat, &message.id).with("chain-ink"), ink)
-    });
-    let in_thread = super::reply_threads::active(ui.ctx()) && in_thread_pass();
-    if in_thread {
-        // The thread has no chain glyph, connector or reserved slot. Its
-        // body rect already supplies painted bounds; no quote temp data is
-        // needed by the normal-chat route collector here.
-        return;
-    }
-    if quoted.is_some() {
-        // The stub is the bubble's own tail: it leaves in the bubble's colour.
-        super::reply_threads::reply_stub(ui, message, body, stub_ink(view, message.from_me));
-    }
-    ui.ctx().data_mut(|data| {
-        data.insert_temp(bubble_id(&view.chat.id, &message.id).with("quote"), rect);
-    });
+    theme::paint_icon(ui, Icon::Link, shown, super::reply_tail::MARK_ICON, ink);
+    theme::reveal_focus(&response);
+    theme::focus_outline(ui, response.id, shown, 6.0);
+
     let original = quoted.and_then(|_| super::reply_threads::original(ui.ctx(), message));
-    // The tooltip's name, and for a loaded original the hint under it. The
-    // reply line already shows who is quoted, so the name does not repeat it.
-    let (label, hint) = if let Some(original) = original {
-        use super::reply_threads::Original;
-        let label = crate::i18n::gettext(
+    let missing = original.map(|original| {
+        crate::i18n::gettext(
             view.locale,
             match original {
                 Original::Unloaded | Original::Loading => "Load original message",
                 Original::Unavailable => "Original message not available",
             },
-        );
-        (label.into_owned(), None)
-    } else {
-        let label = crate::i18n::gettext(view.locale, "Open thread").into_owned();
-        let hint = quoted.map(|_| {
-            super::keys::label(&crate::i18n::gettext(
-                view.locale,
-                "Ctrl+click jumps to the original message",
-            ))
-        });
-        (label, hint)
-    };
-    // The accessible name keeps who is quoted and the jump, which the
-    // visible tooltip leaves to the reply line and its hint.
-    let spoken = match quoted {
-        Some(quoted) if original.is_none() => {
+        )
+    });
+    if focused || enabled_tooltip(&response) {
+        let tip = missing
+            .as_ref()
+            .map(|label| label.clone().into_owned())
+            .or_else(|| unseen_original(ui, view, message));
+        if let Some(tip) = tip {
+            place_tooltip(
+                ui,
+                &response,
+                Some((body, message.from_me)),
+                &tip,
+                palette.secondary,
+            );
+        }
+    }
+    // What the mark does is in its name for a screen reader; on screen the
+    // dimming shows it.
+    let spoken = match (missing, quoted) {
+        (Some(label), _) => label.into_owned(),
+        (None, Some(quoted)) => {
             let sender =
                 quoted_sender_name(view, quoted, &crate::i18n::gettext(view.locale, "You"));
             crate::i18n::gettext(
@@ -9874,69 +9797,8 @@ fn quote_chip(
             )
             .replace("{sender}", &sender)
         }
-        _ => label.clone(),
+        (None, None) => crate::i18n::gettext(view.locale, "Open thread").into_owned(),
     };
-    let response = super::reply_tail::interact(
-        ui,
-        rect,
-        bubble_id(&message.chat, &message.id).with("chain-open-thread"),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand);
-    tooltip(
-        ui,
-        &response,
-        super::reply_threads::TipPlace::Chain {
-            body,
-            own: message.from_me,
-        },
-        &label,
-        hint.as_deref(),
-        palette.secondary,
-    );
-    let paint_pass = ui.ctx().cumulative_pass_nr();
-    let focused = response.has_focus();
-    #[cfg(feature = "demo")]
-    let focused = focused || crate::demo::chain_hover_shot(&message.id);
-    if response.hovered() || focused {
-        // The chain link icon appears only on hover or focus.
-        super::reply_tail::paint(ui.painter(), body, message.from_me, ink);
-    }
-    if quoted.is_some() {
-        // The solid piece joining the chain icon to the bubble: straight
-        // down from the icon onto the top edge, where the resting stub
-        // rises, so a line drawn down the stub's column runs on through the
-        // icon into the bubble (owner, #709). It is kept for
-        // `reply_threads::finish`, which paints it (with the icon) at the end
-        // of a line drawn from the parent's side too.
-        let lines: Vec<[egui::Pos2; 2]> = if album_tail {
-            vec![super::reply_tail::album_connector(body, message.from_me)]
-        } else {
-            let x = rect.center().x;
-            vec![[
-                egui::pos2(x, rect.center().y + super::reply_tail::CHAIN_ICON_HALF),
-                egui::pos2(x, body.top()),
-            ]]
-        };
-        if response.hovered() || focused {
-            for line in &lines {
-                ui.painter()
-                    .line_segment(*line, egui::Stroke::new(1.8, connector));
-            }
-        }
-        ui.ctx().data_mut(|data| {
-            data.insert_temp(
-                bubble_id(&message.chat, &message.id).with("connector-end"),
-                lines,
-            )
-        });
-    }
-    ui.ctx().data_mut(|data| {
-        let id = bubble_id(&message.chat, &message.id);
-        data.insert_temp(id.with("quote-pass"), paint_pass);
-        data.insert_temp(id.with("quote-focus"), focused);
-    });
-    theme::reveal_focus(&response);
-    theme::focus_outline(ui, response.id, rect, 6.0);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), spoken.as_str())
     });
@@ -9953,7 +9815,7 @@ fn quote_chip(
         if !source_jump && let Some(original) = original {
             // The original is not here: a click loads it, once, and says
             // nothing further when history holds no more.
-            if original == super::reply_threads::Original::Unloaded
+            if original == Original::Unloaded
                 && let Some(quoted) = quoted
             {
                 actions.push(Action::LoadOriginal {
@@ -9963,61 +9825,60 @@ fn quote_chip(
             }
             return;
         }
-        if !source_jump || quoted.is_none() {
+        let Some(quoted) = quoted.filter(|_| source_jump) else {
             super::reply_threads::open_for_message(ui.ctx(), message);
             return;
-        }
-        let quoted = quoted.unwrap();
-        let target = crate::reply_graph::Key {
-            chat: quoted.chat.clone().unwrap_or_else(|| message.chat.clone()),
-            id: quoted.id.clone(),
         };
-        // Inside an open thread that already shows the target, the jump
-        // scrolls the thread itself; otherwise leave and land on it.
-        if !super::reply_threads::jump_within_thread(ui.ctx(), &target) {
-            super::reply_threads::prepare_jump_back(
-                ui.ctx(),
-                &crate::reply_graph::Key {
-                    chat: message.chat.clone(),
-                    id: message.id.clone(),
-                },
-            );
-            if let Some(chat) = &quoted.chat {
-                actions.push(Action::OpenMessage {
-                    chat: chat.clone(),
-                    message: quoted.id.clone(),
-                });
-            } else {
-                actions.push(Action::ScrollTo(quoted.id.clone()));
-            }
-        }
+        super::reply_threads::prepare_jump_back(
+            ui.ctx(),
+            &crate::reply_graph::Key {
+                chat: message.chat.clone(),
+                id: message.id.clone(),
+            },
+        );
+        actions.push(match &quoted.chat {
+            Some(chat) => Action::OpenMessage {
+                chat: chat.clone(),
+                message: quoted.id.clone(),
+            },
+            None => Action::ScrollTo(quoted.id.clone()),
+        });
     }
 }
 
-/// A transcript widget's tooltip, off the bubbles: its name, and an
-/// optional dimmer hint line under it. It shows when egui would show a
-/// hover tooltip, after the same delay. It is placed once every row is laid
-/// out (`reply_threads::finish`), so the rows below the widget count too;
-/// outside a conversation that runs it, it is placed right away.
+/// A transcript widget's tooltip, off the bubbles. It shows when egui would
+/// show a hover tooltip, after the same delay. `body` is the bubble the
+/// widget belongs to and whether it is the user's own.
 fn tooltip(
     ui: &egui::Ui,
     response: &egui::Response,
-    place: super::reply_threads::TipPlace,
+    body: Option<(Rect, bool)>,
     label: &str,
-    hint: Option<&str>,
     dim: Color32,
 ) {
-    if !enabled_tooltip(response) {
-        return;
+    if enabled_tooltip(response) {
+        place_tooltip(ui, response, body, label, dim);
     }
+}
+
+/// Shows [`tooltip`]'s tooltip now. It is placed once every row is laid out
+/// (`reply_threads::finish`), so the rows below the widget count too;
+/// outside a conversation that runs it, it is placed right away.
+fn place_tooltip(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    body: Option<(Rect, bool)>,
+    label: &str,
+    dim: Color32,
+) {
     let tip = super::reply_threads::Tip {
         widget: response.id,
         layer: response.layer_id,
         anchor: response.rect,
-        place,
+        keep_off: response.rect,
+        body,
         viewport: ui.clip_rect(),
         label: label.to_owned(),
-        hint: hint.map(str::to_owned),
         dim,
     };
     if let Some(tip) = super::reply_threads::defer_tip(ui.ctx(), tip) {
@@ -10055,13 +9916,10 @@ pub(super) fn composer_tooltip(
         widget: response.id,
         layer: response.layer_id,
         anchor: response.rect,
-        place: super::reply_threads::TipPlace::Beside {
-            keep_off: composer,
-            body: None,
-        },
+        keep_off: composer,
+        body: None,
         viewport,
         label: label.to_owned(),
-        hint: None,
         dim,
     };
     // Placed once the transcript's bubbles are laid out, as theirs are.
@@ -10082,8 +9940,7 @@ fn enabled_tooltip(response: &egui::Response) -> bool {
 }
 
 /// Shows a transcript tooltip next to its widget, clear of `bubbles`,
-/// inside the conversation (see [`super::reply_tail::tooltip_rect`] for a
-/// chain icon and [`super::reply_tail::tooltip_beside`] for the rest).
+/// inside the conversation (see [`super::reply_tail::tooltip_beside`]).
 pub(super) fn show_tooltip(ui: &egui::Ui, tip: super::reply_threads::Tip, mut bubbles: Vec<Rect>) {
     let ctx = ui.ctx();
     let style = ctx.global_style();
@@ -10091,37 +9948,25 @@ pub(super) fn show_tooltip(ui: &egui::Ui, tip: super::reply_threads::Tip, mut bu
     // belongs to whatever text it had then. A long one (many names on a
     // reaction) wraps at egui's tooltip width.
     let wrap = style.spacing.tooltip_width;
-    let line = |text: &str, style_of: egui::TextStyle| {
-        ui.painter()
-            .layout(text.to_owned(), style_of.resolve(&style), tip.dim, wrap)
-            .size()
-    };
-    let name = line(&tip.label, egui::TextStyle::Body);
-    let lines = tip.hint.as_deref().map_or(name, |hint| {
-        let hint = line(hint, egui::TextStyle::Small);
-        vec2(
-            name.x.max(hint.x),
-            name.y + style.spacing.item_spacing.y + hint.y,
+    let lines = ui
+        .painter()
+        .layout(
+            tip.label.clone(),
+            egui::TextStyle::Body.resolve(&style),
+            tip.dim,
+            wrap,
         )
-    });
+        .size();
     let size = lines + egui::Frame::popup(&style).total_margin().sum();
-    let at = match tip.place {
-        super::reply_threads::TipPlace::Chain { body, own } => {
-            bubbles.push(body);
-            super::reply_tail::tooltip_rect(tip.anchor, body, own, size, tip.viewport, &bubbles)
-        }
-        super::reply_threads::TipPlace::Beside { keep_off, body } => {
-            bubbles.extend(body.map(|(body, _)| body));
-            super::reply_tail::tooltip_beside(
-                tip.anchor,
-                keep_off,
-                body,
-                size,
-                tip.viewport,
-                &bubbles,
-            )
-        }
-    };
+    bubbles.extend(tip.body.map(|(body, _)| body));
+    let at = super::reply_tail::tooltip_beside(
+        tip.anchor,
+        tip.keep_off,
+        tip.body,
+        size,
+        tip.viewport,
+        &bubbles,
+    );
     let mut tooltip = egui::Tooltip::always_open(
         ctx.clone(),
         tip.layer,
@@ -10141,11 +9986,6 @@ pub(super) fn show_tooltip(ui: &egui::Ui, tip: super::reply_threads::Tip, mut bu
         ui.set_min_width(lines.x);
         ui.set_max_width(wrap.max(lines.x));
         ui.add(egui::Label::new(tip.label.as_str()).wrap());
-        if let Some(hint) = &tip.hint {
-            ui.add(
-                egui::Label::new(egui::RichText::new(hint.as_str()).small().color(tip.dim)).wrap(),
-            );
-        }
     });
 }
 
@@ -11084,12 +10924,8 @@ fn reactions(
         tooltip(
             ui,
             &response,
-            super::reply_threads::TipPlace::Beside {
-                keep_off: rect,
-                body: body.map(|body| (body, message.from_me)),
-            },
+            body.map(|body| (body, message.from_me)),
             &names.join(", "),
-            None,
             palette.secondary,
         );
         if response.clicked() {
@@ -13400,30 +13236,17 @@ fn album_content(
         |boxed| boxed.y,
     );
     let layout = album_layout(&aspects, width, budget);
-    let reply_floor = messages
-        .iter()
-        .any(|m| m.quoted.is_some() || super::reply_threads::has_replies(ui.ctx(), m));
     let mut tiles = Vec::with_capacity(messages.len());
     let mut first = 0;
     for (row, (count, height)) in layout.iter().copied().enumerate() {
         let chunk = &messages[first..first + count];
-        let tile_height = if reply_floor {
-            height.max(132.0)
-        } else {
-            height
-        };
         // Every row spans the album's width: the height cap and the budget
         // set how tall a row is, never how wide.
         let widths = album_tile_widths(&aspects[first..first + count], width);
         first += count;
-        // A chain sits above its own tile. Reserve that space for each
-        // media row, so a later row cannot place it over earlier media.
-        if !in_thread_pass() && chunk.iter().any(|message| message.quoted.is_some()) {
-            ui.add_space(super::reply_tail::SLOT_HEIGHT);
-        }
         // An own bubble lays out right to left; the grid keeps reading order.
         ui.allocate_ui_with_layout(
-            vec2(width, tile_height),
+            vec2(width, height),
             Layout::left_to_right(Align::Min),
             |ui| {
                 ui.spacing_mut().item_spacing.x = gap;
@@ -13432,7 +13255,7 @@ fn album_content(
                         ui,
                         view,
                         message,
-                        vec2(widths[column], tile_height),
+                        vec2(widths[column], height),
                         row,
                         column,
                         actions,
@@ -13442,16 +13265,6 @@ fn album_content(
                 }
             },
         );
-        if !in_thread_pass() && !view.selecting {
-            for message in chunk {
-                if !matches!(message.content, Content::Revoked)
-                    && super::reply_threads::has_replies(ui.ctx(), message)
-                    && let Some((body, _)) = tiles.iter().find(|(_, id)| id == &message.id)
-                {
-                    source_reply_chip(ui, view, message, *body);
-                }
-            }
-        }
     }
 
     for message in messages {
@@ -22305,9 +22118,9 @@ mod tests {
                     let plain = bubble(ui, view, &ordinary, None, place, &mut Vec::new()).unwrap();
                     let quoted = bubble(ui, view, &reply, None, place, &mut Vec::new()).unwrap();
                     assert!((plain.rect.left() - quoted.rect.left()).abs() < 0.5);
-                    let chain = super::super::reply_tail::chain_geometry(quoted.rect, false);
-                    assert!(chain.left() >= ui.clip_rect().left());
-                    assert!(chain.bottom() <= quoted.rect.top());
+                    assert!((plain.rect.top() - ui.min_rect().top()).abs() < 1.0);
+                    let gap = quoted.rect.top() - plain.rect.bottom();
+                    assert!(gap < 40.0, "nothing is kept free above a reply: {gap}");
                 },
             );
             output.textures_delta.clear();

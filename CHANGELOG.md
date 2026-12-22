@@ -18,8 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
-- Pointing at a reply whose original is scrolled out of view shows the chain icon at the end of its line, as it does when the original is in view.
 - Voice recordings sent as m4a files from Android phones play and can be transcribed. Many of them failed with "The format of the data has not been recognized."
+- Messages that belong to a thread have one small chain icon beside them. Point at the icon to see the thread: its messages stay bright, the others dim, and lines show which message each reply answers. Click it to open the thread. The lines shown at rest and the empty space above replies are gone.
 
 ## 26.12.4
 
