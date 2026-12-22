@@ -291,12 +291,12 @@ fn the_keys_are_clear_of_the_pictures() {
             let key = text.visual_bounding_rect();
             assert!(clipped.clip_rect.contains_rect(key), "{key:?}");
             assert!(
-                key.top() >= emoji[0].y + 14.0,
+                key.top() >= emoji[0].y + 11.0,
                 "{key:?} is over the pictures at {}",
                 emoji[0].y
             );
             // Inside the bar, whose cells are 44 points in a 6-point margin.
-            assert!(key.bottom() <= emoji[0].y + 28.0, "{key:?}");
+            assert!(key.bottom() <= emoji[0].y + 26.0, "{key:?}");
             keys += 1;
         }
     }

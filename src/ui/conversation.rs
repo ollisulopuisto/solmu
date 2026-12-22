@@ -6568,7 +6568,7 @@ fn reaction_bar_focus(ctx: &egui::Context, bubble_id: egui::Id, lost_focus: bool
 /// The cell's key under its picture, clear of it.
 fn bar_hint(bar: &egui::Ui, rect: Rect, cell: usize, palette: Palette) {
     bar.painter().text(
-        rect.center_bottom(),
+        rect.center_bottom() - vec2(0., 3.),
         Align2::CENTER_CENTER,
         super::hover_actions::BAR_KEYS[cell].1,
         theme::semibold(12.),
@@ -6583,6 +6583,8 @@ fn paint_reaction_bar(ctx: &egui::Context, snapshot: &HoverSnapshot, actions: &m
     // The keys show where they are of use: with the bar opened from the
     // keyboard, or Option already held.
     let hints = snapshot.keyed || ctx.input(|i| i.modifiers.alt);
+    // The pictures make room for the keys under them.
+    let lift = vec2(0., if hints { -4. } else { 0. });
     egui::Area::new(area_id)
         .order(egui::Order::Foreground)
         .movable(false)
@@ -6642,7 +6644,11 @@ fn paint_reaction_bar(ctx: &egui::Context, snapshot: &HoverSnapshot, actions: &m
                     r.rect.width(),
                     1,
                 );
-                line.paint(bar, r.rect.center() - line.size() / 2.0, palette.text);
+                line.paint(
+                    bar,
+                    r.rect.center() - line.size() / 2.0 + lift,
+                    palette.text,
+                );
                 if hints {
                     bar_hint(bar, r.rect, index, palette);
                 }
@@ -6652,7 +6658,7 @@ fn paint_reaction_bar(ctx: &egui::Context, snapshot: &HoverSnapshot, actions: &m
             theme::paint_icon(
                 bar,
                 Icon::Smile,
-                r.rect.shrink(7.0),
+                r.rect.shrink(7.0).translate(lift),
                 r.rect.width() * 0.52,
                 palette.text,
             );

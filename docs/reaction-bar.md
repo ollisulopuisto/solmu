@@ -21,7 +21,8 @@ message.
   depend on the pointer.
 - Alt/Option+1 to 6 choose a reaction and Alt/Option+7 the picker whenever the
   bar is open, also while the composer has the focus. The digits show on the
-  bar opened from the keyboard and while Alt/Option is held.
+  bar opened from the keyboard and while Alt/Option is held, under the pictures,
+  which move up 4 pt to make room.
 - Escape, a press elsewhere, a scroll, a choice or any other key closes the
   bar. The other key still does what it always does, so typing goes on in the
   composer.
