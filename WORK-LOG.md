@@ -1,3 +1,15 @@
+## 2026-12-22: Pictures are decoded on a few threads (#581, S4)
+
+Branch `claude/picture-decode-pool` from main 0fc01f5. egui's loader starts a
+thread for each picture at once. `picture_loader::PictureLoader` is asked before
+it and decodes with the same `egui_extras` code on half the cores, one to four.
+The newest request goes first, a forgotten one is not decoded, and the threads
+end when nothing waits. Animations and SVG stay with their own loaders. JSON is
+already mapped on the lanes of S3 and the bounded history workers, so it needs
+no pool. Plain threads instead of `spawn_blocking`: the loader runs without a
+tokio runtime. Tests, red with a thread for each picture first:
+`picture_loader::tests`.
+
 ## 2026-12-22: m4a recordings with their index at the end play
 
 Branch `claude/m4a-playback` from main 7b12e90. Owner report: an audio file

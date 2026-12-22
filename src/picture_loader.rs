@@ -65,7 +65,7 @@ pub struct PictureLoader {
 
 /// Half the cores, at least one and at most [`MOST`].
 fn threads(cores: usize) -> usize {
-    cores.max(MOST)
+    (cores / 2).clamp(1, MOST)
 }
 
 impl PictureLoader {
@@ -101,7 +101,7 @@ fn serve(shared: &Shared) {
     loop {
         let job = {
             let mut state = shared.lock();
-            let Some(job) = (!state.queue.is_empty()).then(|| state.queue.remove(0)) else {
+            let Some(job) = state.queue.pop() else {
                 state.running -= 1;
                 return;
             };
@@ -167,7 +167,7 @@ impl ImageLoader for PictureLoader {
             bytes,
             ctx: ctx.clone(),
         });
-        if state.running < self.shared.threads.saturating_mul(1000) {
+        if state.running < self.shared.threads {
             state.running += 1;
             let shared = self.shared.clone();
             let spawned = std::thread::Builder::new()
