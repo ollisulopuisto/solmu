@@ -6565,10 +6565,11 @@ fn reaction_bar_focus(ctx: &egui::Context, bubble_id: egui::Id, lost_focus: bool
     let keyboard_mode = ctx.data(|d| d.get_temp::<bool>(nav_id)).unwrap_or(false);
     (keyboard_mode, keyboard)
 }
+/// The cell's key under its picture, clear of it.
 fn bar_hint(bar: &egui::Ui, rect: Rect, cell: usize, palette: Palette) {
     bar.painter().text(
-        rect.left_top() + vec2(4., 3.),
-        Align2::LEFT_TOP,
+        rect.center_bottom(),
+        Align2::CENTER_CENTER,
         super::hover_actions::BAR_KEYS[cell].1,
         theme::semibold(12.),
         palette.text,

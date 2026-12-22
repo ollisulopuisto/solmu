@@ -275,6 +275,34 @@ fn option_digits_work_whenever_the_bar_is_open() {
     assert_eq!(page.app.composer, "");
 }
 
+/// The keys are under the pictures, where both can be read.
+#[test]
+fn the_keys_are_clear_of_the_pictures() {
+    let _clock = midday_clock();
+    let mut page = Page::open("thread-marks", WINDOW);
+    page.key(Key::T, Modifiers::COMMAND, None);
+    let emoji = page.emoji();
+    assert_eq!(emoji.len(), 6);
+    let mut keys = 0;
+    for clipped in &page.shapes {
+        if let Shape::Text(text) = &clipped.shape
+            && text.galley.text().starts_with('⌥')
+        {
+            let key = text.visual_bounding_rect();
+            assert!(clipped.clip_rect.contains_rect(key), "{key:?}");
+            assert!(
+                key.top() >= emoji[0].y + 14.0,
+                "{key:?} is over the pictures at {}",
+                emoji[0].y
+            );
+            // Inside the bar, whose cells are 44 points in a 6-point margin.
+            assert!(key.bottom() <= emoji[0].y + 28.0, "{key:?}");
+            keys += 1;
+        }
+    }
+    assert_eq!(keys, 7);
+}
+
 /// Typing closes the bar and keeps the text, and the bar stays closed until
 /// the pointer moves.
 #[test]
