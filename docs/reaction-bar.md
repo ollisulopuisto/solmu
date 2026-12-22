@@ -4,7 +4,7 @@ One row on the message it belongs to: six quick reactions and the full picker.
 Reply and Star are in the message's menu; Ctrl/Cmd+R replies to the outlined
 message.
 
-- The bar lies on the message's top edge, 8 pt over it, at the end facing the
+- The bar lies on the message's top edge, 6 pt over it, at the end facing the
   middle of the chat. Without room above it is on the bottom edge. It stays
   inside the transcript, so in a narrow view it can reach past its message, and
   its cells shrink from 44 pt down to 28 pt before it is left out.

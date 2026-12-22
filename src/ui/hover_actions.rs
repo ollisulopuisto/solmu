@@ -54,8 +54,8 @@ const GAP: f32 = 4.0;
 /// Room the bar leaves round its cells.
 const PAD: f32 = 6.0;
 pub const RADIUS: f32 = 14.0;
-/// How far the bar comes over the bubble it belongs to.
-const OVERLAP: f32 = 8.0;
+/// How far the bar comes over the bubble it belongs to: short of its text.
+const OVERLAP: f32 = 6.0;
 /// How dense the bar is over the blurred messages, and where they cannot be
 /// blurred.
 const OPACITY: f32 = 0.60;

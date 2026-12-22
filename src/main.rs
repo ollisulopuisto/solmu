@@ -817,8 +817,10 @@ impl eframe::App for Shell {
         }
         // Moves the pointer only while it is elsewhere: each move restarts
         // egui's tooltip delay, so a fake pointer that kept moving in place
-        // would never show one.
+        // would never show one. It waits for the page to settle, so that it
+        // points at what the picture shows there.
         if let Some(pos) = self.hover
+            && ctx.input(|input| input.time) > 1.0
             && ctx.input(|input| input.pointer.latest_pos()) != Some(pos)
         {
             input.events.push(egui::Event::PointerMoved(pos));
