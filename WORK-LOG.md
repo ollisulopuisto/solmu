@@ -1,18 +1,14 @@
-## 2026-12-22: Choose the app for WhatsApp links in Settings (#578)
+## 2026-12-22: m4a recordings with their index at the end play
 
-Branch `claude/whatsapp-link-handler` from main 672e3b3.
-- New `src/link_handler.rs`: the state rules are plain Rust with tests; the
-  macOS half asks `NSWorkspace` on a thread of its own. `block2` was already in
-  the tree; it is now a direct macOS dependency for the completion handler.
-- The row is `whatsapp_links` in `src/ui/settings.rs`; the app reads the state
-  each time Settings opens (`tick_link_handler`), never at launch.
-- After a change Solmu reads the state back instead of trusting the answer, so
-  a declined question needs no special case.
-- The issue asked to point to macOS when the old app is gone. macOS has no
-  setting for this, so the row says that the app is gone and has no button.
-- Demo flags `links-elsewhere`, `links-here` and `links-stuck` show the row.
-- Not checked: the real question and change, which need a Mac
-  (`docs/whatsapp-handoff.md`).
+Branch `claude/m4a-playback` from main 7b12e90. Owner report: an audio file
+sent from an Android phone fails with "The format of the data has not been
+recognized." `rodio::Decoder::new` does not know the file's length, and
+symphonia's MP4 reader then cannot reach a `moov` box after `mdat`, where phone
+recorders put it. `audio::decoder` opens files with `Decoder::try_from(File)`,
+for playback and transcription. Test (red first):
+`audio::tests::an_m4a_with_its_index_at_the_end_is_decoded`, with the synthetic
+fixture `tests/fixtures/audio/synthetic-tone-aac.b64`. The owner's own file was
+not examined, only its extension. Still unsupported: AMR, FLAC, WebM audio.
 
 ## 2026-12-22: One mark per thread message, dimming on demand
 
@@ -54,6 +50,22 @@ from sketches: the hover lines, stubs and chain icons made the chat restless.
   Three demo tests pushed first on their own.
 - Decided next, in a PR of its own: one row of six reactions on the bubble's
   top edge replaces the 3x3 grid, and ⌘T opens the same row.
+
+## 2026-12-22: Choose the app for WhatsApp links in Settings (#578)
+
+Branch `claude/whatsapp-link-handler` from main 672e3b3.
+- New `src/link_handler.rs`: the state rules are plain Rust with tests; the
+  macOS half asks `NSWorkspace` on a thread of its own. `block2` was already in
+  the tree; it is now a direct macOS dependency for the completion handler.
+- The row is `whatsapp_links` in `src/ui/settings.rs`; the app reads the state
+  each time Settings opens (`tick_link_handler`), never at launch.
+- After a change Solmu reads the state back instead of trusting the answer, so
+  a declined question needs no special case.
+- The issue asked to point to macOS when the old app is gone. macOS has no
+  setting for this, so the row says that the app is gone and has no button.
+- Demo flags `links-elsewhere`, `links-here` and `links-stuck` show the row.
+- Not checked: the real question and change, which need a Mac
+  (`docs/whatsapp-handoff.md`).
 
 ## 2026-12-22: A fading reply line ends in its chain icon
 

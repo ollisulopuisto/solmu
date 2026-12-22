@@ -566,6 +566,15 @@ fn clip_length(samples: usize) -> Duration {
     Duration::from_secs_f64(samples as f64 / f64::from(voice::RATE))
 }
 
+/// The general decoder over a file. It is told the file's length: without it
+/// symphonia cannot find the index a phone recorder writes at the end of an
+/// m4a, and says it does not recognize the format.
+fn decoder(
+    file: std::fs::File,
+) -> Result<rodio::Decoder<std::io::BufReader<std::fs::File>>, String> {
+    rodio::Decoder::try_from(file).map_err(|error| format!("Could not decode the audio: {error}"))
+}
+
 /// Decodes a file to mono 48 kHz samples. OGG/Opus uses `voice`; other
 /// supported formats use rodio.
 fn decode_file(path: &Path) -> Result<Vec<f32>, String> {
@@ -578,8 +587,7 @@ fn decode_file(path: &Path) -> Result<Vec<f32>, String> {
     }
     let file =
         std::fs::File::open(path).map_err(|error| format!("Could not read the audio: {error}"))?;
-    let decoder = rodio::Decoder::new(std::io::BufReader::new(file))
-        .map_err(|error| format!("Could not decode the audio: {error}"))?;
+    let decoder = decoder(file)?;
     let channels = decoder.channels().get();
     let rate = decoder.sample_rate().get();
     let interleaved: Vec<f32> = decoder.collect();
@@ -613,8 +621,7 @@ pub fn decode_for_transcription(path: &Path) -> Result<Vec<f32>, String> {
         }
     }
     let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-    let decoder = rodio::Decoder::new(std::io::BufReader::new(file))
-        .map_err(|error| format!("Could not decode the audio: {error}"))?;
+    let decoder = decoder(file)?;
     transcription_samples(decoder)
 }
 
@@ -1106,6 +1113,31 @@ mod tests {
             .expect("Vorbis falls through Opus to the general decoder");
         assert!(!decoded.is_empty());
         assert!(decoded.len() < voice::RATE as usize);
+    }
+
+    /// Phone recorders write an m4a's index (`moov`) after its sound (`mdat`),
+    /// where it is found only by a reader that knows the file's length.
+    #[test]
+    fn an_m4a_with_its_index_at_the_end_is_decoded() {
+        use base64::Engine;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("tone.m4a");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(include_str!("../tests/fixtures/audio/synthetic-tone-aac.b64").trim())
+            .unwrap();
+        let place = |name: &[u8]| bytes.windows(4).position(|part| part == name).unwrap();
+        assert!(place(b"mdat") < place(b"moov"), "the index is at the end");
+        std::fs::write(&path, &bytes).unwrap();
+        for (what, decoded) in [
+            ("playback", decode_file(&path)),
+            ("transcription", decode_for_transcription(&path)),
+        ] {
+            let samples = decoded.unwrap_or_else(|error| panic!("{what}: {error}"));
+            let seconds = samples.len() as f32 / voice::RATE as f32;
+            assert!((0.4..0.7).contains(&seconds), "{what}: {seconds} s");
+            let loudest = samples.iter().fold(0.0f32, |most, s| most.max(s.abs()));
+            assert!(loudest > 0.05, "{what} is not silent: {loudest}");
+        }
     }
 
     #[test]
