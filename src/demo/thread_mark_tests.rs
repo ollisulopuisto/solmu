@@ -172,18 +172,66 @@ impl Page {
     }
 }
 
-/// Lines and dots of the kind that used to join replies to originals.
-fn lines(shapes: &[ClippedShape]) -> usize {
-    fn walk(shape: &Shape) -> usize {
+/// The sharp lines that join originals to their replies: open 2 pt paths in
+/// the accent colour.
+fn lines(page: &Page) -> Vec<Vec<egui::Pos2>> {
+    fn walk(shape: &Shape, accent: egui::Color32, out: &mut Vec<Vec<egui::Pos2>>) {
         match shape {
-            Shape::Vec(shapes) => shapes.iter().map(walk).sum(),
-            Shape::LineSegment { stroke, .. } => usize::from((stroke.width - 1.8).abs() < 0.01),
-            Shape::CubicBezier(curve) => usize::from((curve.stroke.width - 1.8).abs() < 0.01),
-            Shape::Circle(circle) => usize::from((circle.radius - 1.2).abs() < 0.01),
-            _ => 0,
+            Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, accent, out)),
+            Shape::LineSegment { points, stroke }
+                if stroke.width == 2.0 && stroke.color == accent =>
+            {
+                out.push(points.to_vec());
+            }
+            Shape::Path(path)
+                if !path.closed
+                    && path.stroke.width == 2.0
+                    && path.stroke.color == egui::epaint::ColorMode::Solid(accent) =>
+            {
+                out.push(path.points.clone());
+            }
+            _ => {}
         }
     }
-    shapes.iter().map(|clipped| walk(&clipped.shape)).sum()
+    let accent = page.app.conversation_palette().accent;
+    let mut out = Vec::new();
+    for clipped in &page.shapes {
+        walk(&clipped.shape, accent, &mut out);
+    }
+    // The sidebar has controls in the same colour.
+    let messages = messages_viewport(&page.app);
+    out.retain(|line| line.iter().all(|at| messages.contains(*at)));
+    out
+}
+
+/// The places of the lines gone soft: see-through meshes in the green of the
+/// accent.
+fn soft_lines(page: &Page) -> Vec<egui::Rect> {
+    fn walk(shape: &Shape, out: &mut Vec<egui::Rect>) {
+        match shape {
+            Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+            Shape::Mesh(mesh)
+                if mesh.vertices.iter().any(|vertex| vertex.color.g() > 20)
+                    && mesh.vertices.iter().all(|vertex| {
+                        let [r, g, b, a] = vertex.color.to_array();
+                        a < 80 && (a == 0 || (r == 0 && g >= b))
+                    }) =>
+            {
+                out.push(mesh.calc_bounds());
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in &page.shapes {
+        walk(&clipped.shape, &mut out);
+    }
+    out
+}
+
+/// Whether a sharp line comes up to this place.
+fn reaches(lines: &[Vec<egui::Pos2>], at: egui::Pos2) -> bool {
+    lines.iter().flatten().any(|p| p.distance(at) < 18.0)
 }
 
 #[test]
@@ -246,11 +294,11 @@ fn a_reply_keeps_no_empty_space_above_it() {
 fn pointing_at_a_bubble_does_nothing_to_its_thread() {
     let _clock = midday_clock();
     let mut page = Page::open("thread-marks", WINDOW);
-    assert_eq!(lines(&page.shapes), 0, "nothing is drawn at rest");
+    assert_eq!(lines(&page).len(), 0, "nothing is drawn at rest");
     for id in ["mark-1", "mark-4"] {
         let at = page.bubble(id).center();
         page.point_at(at, 4);
-        assert_eq!(lines(&page.shapes), 0, "no line leaves {id}");
+        assert_eq!(lines(&page).len(), 0, "no line leaves {id}");
         page.run(Vec::new(), 30);
         page.assert_bright(&PLAIN, &format!("while the pointer is on {id}"));
     }
@@ -270,13 +318,113 @@ fn resting_on_a_mark_dims_the_messages_outside_its_thread() {
         page.assert_bright(&LONG, &format!("with the pointer on {id}'s mark"));
         page.assert_dimmed(&PLAIN, &format!("with the pointer on {id}'s mark"));
         page.assert_dimmed(&SHORT, &format!("with the pointer on {id}'s mark"));
-        assert_eq!(lines(&page.shapes), 0, "no line is drawn");
         page.point_at(
             messages_viewport(&page.app).left_top() + egui::vec2(6.0, 6.0),
             3,
         );
         page.assert_all_bright("once the pointer has left");
     }
+}
+
+/// Its lines show what each reply answers. In a narrow window, where the
+/// bubbles overlap sideways, they reach the same marks.
+#[test]
+fn resting_on_a_mark_joins_each_reply_to_its_original() {
+    let _clock = midday_clock();
+    for size in [WINDOW, egui::vec2(560.0, 1000.0)] {
+        let mut page = Page::open("thread-marks", size);
+        let at = page.mark("mark-4");
+        page.point_at(at, 4);
+        assert_eq!(lines(&page).len(), 0, "none as the pointer passes");
+        page.run(Vec::new(), 16);
+        let drawn = lines(&page);
+        for id in LONG {
+            assert!(
+                reaches(&drawn, page.mark(id)),
+                "a line reaches {id}'s mark at {size:?}: {drawn:?}"
+            );
+        }
+        for id in SHORT {
+            assert!(
+                !reaches(&drawn, page.mark(id)),
+                "no line reaches {id}'s mark at {size:?}"
+            );
+        }
+        let outside = messages_viewport(&page.app).left_top() + egui::vec2(6.0, 6.0);
+        page.point_at(outside, 3);
+        assert_eq!(lines(&page).len(), 0, "none once the pointer has left");
+    }
+}
+
+/// A line stays off every message: the thread's own bubbles hide it, and
+/// under a dimmed one it is soft, so the text over it can be read.
+#[test]
+fn a_line_is_soft_under_a_dimmed_message() {
+    let _clock = midday_clock();
+    let mut page = Page::open("thread-marks", egui::vec2(560.0, 1000.0));
+    assert_eq!(soft_lines(&page).len(), 0, "none at rest");
+    let at = page.mark("mark-1");
+    page.point_at(at, 20);
+    let drawn = lines(&page);
+    assert!(!drawn.is_empty(), "the thread has lines");
+    for id in LONG.iter().chain(&SHORT).chain(&PLAIN) {
+        let body = page.bubble(id).shrink(1.0);
+        for ends in drawn.iter().flat_map(|line| line.windows(2)) {
+            let crossed = egui::Rect::from_two_pos(ends[0], ends[1]);
+            assert!(
+                !crossed.intersects(body),
+                "a sharp line {ends:?} is on {id}"
+            );
+        }
+    }
+    // The line from mark-1 down to mark-4 passes under mark-2.
+    let body = page.bubble("mark-2");
+    let soft = soft_lines(&page);
+    assert!(
+        soft.iter()
+            .any(|place| (place.top() - body.top()).abs() < 1.0
+                && (place.bottom() - body.bottom()).abs() < 1.0),
+        "a soft line crosses {body:?}: {soft:?}"
+    );
+}
+
+/// The lines are under the messages, not over them.
+#[test]
+fn the_lines_are_painted_before_the_messages() {
+    let _clock = midday_clock();
+    let mut page = Page::open("thread-marks", WINDOW);
+    let at = page.mark("mark-1");
+    page.point_at(at, 20);
+    let accent = page.app.conversation_palette().accent;
+    let messages = messages_viewport(&page.app);
+    let body = page.bubble("mark-0");
+    let line = page.shapes.iter().position(|clipped| {
+        let mut shapes = vec![&clipped.shape];
+        if !messages.contains_rect(clipped.shape.visual_bounding_rect()) {
+            return false;
+        }
+        while let Some(shape) = shapes.pop() {
+            match shape {
+                Shape::Vec(inner) => shapes.extend(inner),
+                Shape::Path(path)
+                    if path.stroke.color == egui::epaint::ColorMode::Solid(accent) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    });
+    let text = page.shapes.iter().position(|clipped| {
+        matches!(&clipped.shape, Shape::Text(_))
+            && body.contains(clipped.shape.visual_bounding_rect().center())
+    });
+    assert!(line.is_some(), "the thread has lines");
+    assert!(
+        line < text,
+        "lines at {line:?}, the first message at {text:?}"
+    );
 }
 
 /// A mark is easy to hit: its target starts at the bubble's edge, is as tall
@@ -514,7 +662,6 @@ fn the_thread_view_has_no_marks() {
         // The conversation behind the floating thread keeps its own.
         let behind = if width > 600.0 { 4 } else { 0 };
         assert_eq!(marks, behind, "at {width}");
-        assert_eq!(lines(&page.shapes), 0, "at {width}");
     }
 }
 
