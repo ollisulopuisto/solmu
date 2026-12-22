@@ -1108,6 +1108,31 @@ mod tests {
         assert!(decoded.len() < voice::RATE as usize);
     }
 
+    /// Phone recorders write an m4a's index (`moov`) after its sound (`mdat`),
+    /// where it is found only by a reader that knows the file's length.
+    #[test]
+    fn an_m4a_with_its_index_at_the_end_is_decoded() {
+        use base64::Engine;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("tone.m4a");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(include_str!("../tests/fixtures/audio/synthetic-tone-aac.b64").trim())
+            .unwrap();
+        let place = |name: &[u8]| bytes.windows(4).position(|part| part == name).unwrap();
+        assert!(place(b"mdat") < place(b"moov"), "the index is at the end");
+        std::fs::write(&path, &bytes).unwrap();
+        for (what, decoded) in [
+            ("playback", decode_file(&path)),
+            ("transcription", decode_for_transcription(&path)),
+        ] {
+            let samples = decoded.unwrap_or_else(|error| panic!("{what}: {error}"));
+            let seconds = samples.len() as f32 / voice::RATE as f32;
+            assert!((0.4..0.7).contains(&seconds), "{what}: {seconds} s");
+            let loudest = samples.iter().fold(0.0f32, |most, s| most.max(s.abs()));
+            assert!(loudest > 0.05, "{what} is not silent: {loudest}");
+        }
+    }
+
     #[test]
     fn transcription_stereo_duration_is_limited_after_resampling() {
         struct Exact {
