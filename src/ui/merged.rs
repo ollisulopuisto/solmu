@@ -637,26 +637,27 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
         ui.colored_label(warning, note);
     }
     for member in &valid {
-        if let Some(error) = app.person_history_error(&member.chat) {
-            let source = source_label(app, &valid, member);
-            ui.horizontal(|ui| {
-                ui.colored_label(
-                    egui::Color32::YELLOW,
-                    crate::i18n::gettext(
-                        app.locale,
-                        "Partial timeline: {source} history failed: {error}",
-                    )
-                    .replace("{source}", &source)
-                    .replace("{error}", &error),
-                );
-                if ui
-                    .button(crate::i18n::gettext(app.locale, "Retry history"))
-                    .clicked()
-                {
-                    app.retry_person_history(&member.chat);
-                }
-            });
+        if app.person_history_error(&member.chat).is_none() {
+            continue;
         }
+        let source = source_label(app, &valid, member);
+        let note = crate::i18n::gettext(app.locale, "Some {source} messages could not be loaded.")
+            .replace("{source}", &source);
+        // Wrapped: a row wider than the window would widen the whole chat
+        // and push the own messages out of view.
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(app.conversation_palette().warning, note);
+                    if ui
+                        .button(crate::i18n::gettext(app.locale, "Retry"))
+                        .clicked()
+                    {
+                        app.retry_person_history(&member.chat);
+                    }
+                });
+            });
     }
     if valid.len() != person.members.len() {
         ui.label(crate::i18n::gettext(
@@ -3617,6 +3618,46 @@ mod linked_header_copy_tests {
         for text in seen.all() {
             assert!(!text.contains("Beeper"), "{text:?} names a transport");
         }
+    }
+
+    #[test]
+    fn a_history_error_names_the_network_and_nothing_internal() {
+        let (_directory, mut app, ctx, chat) = app_with(2, Locale::English);
+        app.beeper_history_errors.insert(
+            "ada-telegram".into(),
+            "Search result not reached: an older-history cursor repeated.".into(),
+        );
+        let seen = header(&mut app, &ctx, &chat, Vec::new());
+        assert!(
+            seen.painted
+                .iter()
+                .any(|text| text == "Some Telegram messages could not be loaded."),
+            "{:?}",
+            seen.painted
+        );
+        for text in seen.all() {
+            for internal in ["cursor", "timeline", "Beeper", "Search result"] {
+                assert!(!text.contains(internal), "{text:?} mentions {internal:?}");
+            }
+        }
+        let retry = seen.rect_of("Retry").center();
+        let button = egui::PointerButton::Primary;
+        let modifiers = egui::Modifiers::NONE;
+        for pressed in [true, false] {
+            let press = egui::Event::PointerButton {
+                pos: retry,
+                button,
+                pressed,
+                modifiers,
+            };
+            header(
+                &mut app,
+                &ctx,
+                &chat,
+                vec![egui::Event::PointerMoved(retry), press],
+            );
+        }
+        assert!(app.beeper_history_errors.is_empty(), "Retry asks again");
     }
 
     #[test]

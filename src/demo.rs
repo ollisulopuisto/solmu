@@ -6180,6 +6180,16 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     conversation.loading_older = true;
                 }
             }
+            // One linked chat's history did not load, with a long reason.
+            "linked-history-error" => {
+                linked_sample(app);
+                app.beeper_history_errors.insert(
+                    "393331234567@signal".into(),
+                    "Search result not reached: Beeper reported no older messages. The result \
+                     may no longer be available in this chat's returned history."
+                        .into(),
+                );
+            }
             // The linked person with a chosen primary: the composer is live.
             "linked-attachments" => {
                 linked_sample(app);
@@ -24770,6 +24780,83 @@ mod tests {
         assert_eq!(app.open_chat.as_deref(), Some(SAMPLES[0].id));
         app.backend.take_demo_commands();
         (app, ctx)
+    }
+
+    /// Owner report: a long history error ran past the window's edge, made
+    /// the whole chat as wide as itself and pushed the own messages, which
+    /// sit at the right, out of view.
+    #[test]
+    fn a_long_history_error_keeps_the_own_messages_in_view() {
+        /// Texts with the rect of their glyphs, not of their line box.
+        fn ink(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    out.push((text.galley.text().to_owned(), text.visual_bounding_rect()))
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| ink(shape, out)),
+                _ => {}
+            }
+        }
+        for width in [700.0, 1180.0] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0));
+            let shown = |failed: bool| {
+                let mut app = app();
+                apply_flags(
+                    &mut app,
+                    Some(if failed {
+                        "linked-history-error"
+                    } else {
+                        "linked"
+                    }),
+                );
+                let ctx = egui::Context::default();
+                app.attach(&ctx);
+                let mut found = Vec::new();
+                for _ in 0..4 {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(screen),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let ctx = ui.ctx().clone();
+                            app.background_frame(&ctx);
+                            app.frame_ui(ui);
+                        },
+                    );
+                    output.textures_delta.clear();
+                    found.clear();
+                    for clipped in &output.shapes {
+                        ink(&clipped.shape, &mut found);
+                    }
+                }
+                found
+            };
+            // The newest own message; the chat list on the left repeats it.
+            let own = |found: &[(String, egui::Rect)]| {
+                found
+                    .iter()
+                    .find(|(text, rect)| text == "great" && rect.left() > 350.0)
+                    .map(|(_, rect)| *rect)
+            };
+            let before = own(&shown(false)).expect("the own message is in view");
+            let failed = shown(true);
+            let after = own(&failed)
+                .unwrap_or_else(|| panic!("the error pushed the own message away at {width}"));
+            assert!(
+                (after.right() - before.right()).abs() < 0.5,
+                "the error moved the own message at {width}: {before:?} to {after:?}"
+            );
+            let retry = failed
+                .iter()
+                .find(|(text, _)| text.starts_with("Retry"))
+                .unwrap_or_else(|| panic!("no Retry at {width}: {failed:?}"))
+                .1;
+            assert!(
+                retry.right() <= width,
+                "Retry is out of the window at {width}: {retry:?}"
+            );
+        }
     }
 
     /// Answers the one edit request the app sent, as the Beeper backend
