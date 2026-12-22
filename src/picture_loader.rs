@@ -4,7 +4,7 @@
 //! Opening a chat full of photos, or scrolling through one, then keeps every
 //! core busy and leaves none for the window itself. This loader is asked
 //! before that one and decodes with the same code, on at most half the cores
-//! and never more than [`MOST`]. The picture asked for last goes first: it is
+//! and never more than four threads. The picture asked for last goes first: it is
 //! the one on screen. A picture forgotten while it waits is not decoded.
 //!
 //! The threads live only while there is something to decode.
