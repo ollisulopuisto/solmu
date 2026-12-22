@@ -637,26 +637,27 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
         ui.colored_label(warning, note);
     }
     for member in &valid {
-        if let Some(error) = app.person_history_error(&member.chat) {
-            let source = source_label(app, &valid, member);
-            ui.horizontal(|ui| {
-                ui.colored_label(
-                    egui::Color32::YELLOW,
-                    crate::i18n::gettext(
-                        app.locale,
-                        "Partial timeline: {source} history failed: {error}",
-                    )
-                    .replace("{source}", &source)
-                    .replace("{error}", &error),
-                );
-                if ui
-                    .button(crate::i18n::gettext(app.locale, "Retry history"))
-                    .clicked()
-                {
-                    app.retry_person_history(&member.chat);
-                }
-            });
+        if app.person_history_error(&member.chat).is_none() {
+            continue;
         }
+        let source = source_label(app, &valid, member);
+        let note = crate::i18n::gettext(app.locale, "Some {source} messages could not be loaded.")
+            .replace("{source}", &source);
+        // Wrapped: a row wider than the window would widen the whole chat
+        // and push the own messages out of view.
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(app.conversation_palette().warning, note);
+                    if ui
+                        .button(crate::i18n::gettext(app.locale, "Retry"))
+                        .clicked()
+                    {
+                        app.retry_person_history(&member.chat);
+                    }
+                });
+            });
     }
     if valid.len() != person.members.len() {
         ui.label(crate::i18n::gettext(

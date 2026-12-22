@@ -19,6 +19,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 ## Unreleased
 
 - Pointing at a reply whose original is scrolled out of view shows the chain icon at the end of its line, as it does when the original is in view.
+- In a linked chat, the line that says some messages could not be loaded fits the window. A long one no longer pushes your own messages out of view.
 
 ## 26.12.4
 

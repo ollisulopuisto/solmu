@@ -1,3 +1,16 @@
+## 2026-12-22: A long history error no longer hides the own messages
+
+Branch `claude/partial-timeline-line` from main 7b12e90. Owner report: the
+yellow "Partial timeline..." line of a linked chat ran past the window, and the
+own bubbles disappeared. The line sat in a `ui.horizontal`, which does not
+wrap, so it widened the column and the transcript right-aligned to that width.
+It now wraps, reads "Some {source} messages could not be loaded." with Retry,
+and uses the palette's warning colour. The backend's reason goes to the log
+instead (`Event::BeeperHistoryState` in `src/app.rs`). Demo page
+`linked-history-error` shows it. Tests, red on main first:
+`demo::tests::a_long_history_error_keeps_the_own_messages_in_view` and
+`linked_header_copy_tests::a_history_error_names_the_network_and_nothing_internal`.
+
 ## 2026-12-22: A fading reply line ends in its chain icon
 
 Branch `claude/chain-icon-quick-menu` from main 499c332, PR #772. Owner
