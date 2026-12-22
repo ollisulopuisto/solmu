@@ -1970,7 +1970,37 @@ pub enum Unsent {
 /// Cross-thread window wake handle: repaints whichever window exists.
 pub use fastframe_shell::Waker;
 
+/// The rows of events one frame applies. A burst of history or a large
+/// inventory is spread over frames instead of holding one up.
+pub const FRAME_ROWS: usize = 400;
+
+/// A long queue takes larger steps: this part of it in each frame, so the
+/// frames a burst takes grow far slower than the burst.
+const BACKLOG_PART: usize = 16;
+
 impl Event {
+    /// How many rows the UI goes through to apply the event; at least one.
+    /// Counted rather than timed, so a frame's share is the same everywhere.
+    fn weight(&self) -> usize {
+        let rows = match self {
+            Event::Messages { messages, .. }
+            | Event::ChatHits { messages, .. }
+            | Event::SearchHits { messages, .. }
+            | Event::LinkedSearch { messages, .. } => messages.len(),
+            Event::Chats(chats) => chats.len(),
+            Event::Contacts(contacts) => contacts.len(),
+            Event::Snapshot(snapshot) => snapshot
+                .chats
+                .iter()
+                .map(|chat| 1 + chat.messages.len())
+                .sum(),
+            Event::ChatMedia { items, .. } => items.len(),
+            Event::StarredList(starred) => starred.len(),
+            _ => 1,
+        };
+        rows.max(1)
+    }
+
     /// A receiver that closes before polling must release media still in transit.
     pub(crate) fn discard_owned_media(self) {
         match self {
@@ -2001,6 +2031,8 @@ pub struct Backend {
     startup: Option<tokio::sync::oneshot::Sender<()>>,
     commands: mpsc::UnboundedSender<Command>,
     events: std::sync::mpsc::Receiver<Event>,
+    /// Events taken off the channel that wait for a later frame, in order.
+    backlog: std::collections::VecDeque<Event>,
     thread: Option<std::thread::JoinHandle<()>>,
     offline: bool,
     local_events: Option<(std::sync::mpsc::Sender<Event>, Waker)>,
@@ -2031,6 +2063,7 @@ impl Backend {
             startup: None,
             commands: command_tx,
             events: event_rx,
+            backlog: Default::default(),
             thread: Some(thread),
             offline: false,
             local_events,
@@ -2051,6 +2084,7 @@ impl Backend {
                 startup: None,
                 commands: command_tx,
                 events: event_rx,
+                backlog: Default::default(),
                 thread: None,
                 offline: true,
                 local_events: None,
@@ -2203,8 +2237,32 @@ impl Backend {
             })
     }
 
-    pub fn poll(&self) -> Vec<Event> {
-        self.events.try_iter().collect()
+    /// The next events, in order: as many as fit in `rows`, or all of them
+    /// without a limit. Always at least one, however large it is. Takes what
+    /// it used off `rows`; [`Self::has_backlog`] tells whether some wait.
+    pub fn poll(&mut self, rows: Option<&mut usize>) -> Vec<Event> {
+        self.backlog.extend(self.events.try_iter());
+        let Some(rows) = rows else {
+            return self.backlog.drain(..).collect();
+        };
+        let waiting: usize = self.backlog.iter().map(Event::weight).sum();
+        let mut left = (*rows).max(waiting / BACKLOG_PART);
+        let mut taken = 0;
+        while let Some(event) = self.backlog.get(taken) {
+            let weight = event.weight();
+            if taken > 0 && weight > left {
+                break;
+            }
+            left = left.saturating_sub(weight);
+            *rows = rows.saturating_sub(weight);
+            taken += 1;
+        }
+        self.backlog.drain(..taken).collect()
+    }
+
+    /// Whether events wait for the next frame.
+    pub fn has_backlog(&self) -> bool {
+        !self.backlog.is_empty()
     }
 
     /// Start database migrations only after the first window frame has been
@@ -2220,7 +2278,7 @@ impl Backend {
         // Other late workers clean their rejected event after receiver close.
         let (_, empty) = std::sync::mpsc::channel();
         let events = std::mem::replace(&mut self.events, empty);
-        for event in events.try_iter() {
+        for event in self.backlog.drain(..).chain(events.try_iter()) {
             event.discard_owned_media();
         }
         drop(events);
@@ -2353,6 +2411,7 @@ mod worker_wake_tests {
             startup: None,
             commands: command_tx,
             events: event_rx,
+            backlog: Default::default(),
             thread: Some(worker),
             offline: false,
             local_events: None,
