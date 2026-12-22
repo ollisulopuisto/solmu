@@ -38,6 +38,22 @@ pub fn chain(root: &Key, parents: &HashMap<Key, Key>) -> HashSet<Key> {
         }
     }
 }
+/// Every message joined to `from` by loaded replies, in either direction.
+pub fn connected(
+    from: &Key,
+    replies: &HashMap<Key, Vec<Key>>,
+    parents: &HashMap<Key, Key>,
+) -> HashSet<Key> {
+    let mut out = HashSet::new();
+    let mut open = vec![from];
+    while let Some(key) = open.pop() {
+        if out.insert(key.clone()) {
+            open.extend(parents.get(key));
+            open.extend(replies.get(key).into_iter().flatten());
+        }
+    }
+    out
+}
 /// Roots of every loaded thread (a message with replies and no parent),
 /// oldest first by `rank`, ties broken by id so the order is stable.
 pub fn thread_roots<R: Ord>(
@@ -94,6 +110,29 @@ mod tests {
         let (r, p) = index([(a.clone(), Some(a)), (k("a", "2"), Some(k("missing", "1")))]);
         assert!(r.is_empty());
         assert!(p.is_empty());
+    }
+    #[test]
+    fn a_thread_is_found_whole_from_any_of_its_messages() {
+        let key = |i: usize| k("a", &i.to_string());
+        // 0 <- 1 <- 3 and 0 <- 2; 4 <- 5; 6 on its own.
+        let (r, p) = index([
+            (key(0), None),
+            (key(1), Some(key(0))),
+            (key(2), Some(key(0))),
+            (key(3), Some(key(1))),
+            (key(4), None),
+            (key(5), Some(key(4))),
+            (key(6), None),
+        ]);
+        for from in 0..4 {
+            let thread = connected(&key(from), &r, &p);
+            assert_eq!(thread, (0..4).map(key).collect(), "from {from}");
+        }
+        assert_eq!(connected(&key(5), &r, &p), (4..6).map(key).collect());
+        assert_eq!(connected(&key(6), &r, &p), HashSet::from([key(6)]));
+        // Two messages that quote each other end the walk too.
+        let (r, p) = index([(key(0), Some(key(1))), (key(1), Some(key(0)))]);
+        assert_eq!(connected(&key(0), &r, &p).len(), 2);
     }
     #[test]
     fn descendants_terminate_cycles_and_exclude_unrelated() {

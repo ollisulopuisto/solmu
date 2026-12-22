@@ -1106,6 +1106,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.set_max_width(timeline.width());
+                    super::reply_threads::reserve_lines(ui);
                     let run_widths = super::conversation::linked_run_widths(
                         app,
                         ui,
