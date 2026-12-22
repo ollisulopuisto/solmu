@@ -1,3 +1,14 @@
+## 2026-12-22: A burst of events is spread over frames (#581, S2)
+
+Branch `claude/ui-event-budget` from main 672e3b3. `App::handle_events` applied
+every queued event in one frame. A frame now takes `backend::FRAME_ROWS` rows
+(400), or a sixteenth of a longer queue; the rest waits in `Backend::backlog`,
+in order, and asks for the next frame. Rows are counted (`Event::weight`), not
+timed, so tests are the same everywhere. An event is never split and at least
+one is applied. The account on screen goes first. A hidden window takes
+everything at once, and shutdown empties the backlog. Not measured on a real
+account. Tests, red on main first: `demo::event_budget_tests`.
+
 ## 2026-12-22: One mark per thread message, dimming on demand
 
 Branch `claude/thread-marks` from main 7b12e90, PR #773. The owner picked this
