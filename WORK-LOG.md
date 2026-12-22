@@ -11,6 +11,18 @@ instead (`Event::BeeperHistoryState` in `src/app.rs`). Demo page
 `demo::tests::a_long_history_error_keeps_the_own_messages_in_view` and
 `linked_header_copy_tests::a_history_error_names_the_network_and_nothing_internal`.
 
+## 2026-12-22: m4a recordings with their index at the end play
+
+Branch `claude/m4a-playback` from main 7b12e90. Owner report: an audio file
+sent from an Android phone fails with "The format of the data has not been
+recognized." `rodio::Decoder::new` does not know the file's length, and
+symphonia's MP4 reader then cannot reach a `moov` box after `mdat`, where phone
+recorders put it. `audio::decoder` opens files with `Decoder::try_from(File)`,
+for playback and transcription. Test (red first):
+`audio::tests::an_m4a_with_its_index_at_the_end_is_decoded`, with the synthetic
+fixture `tests/fixtures/audio/synthetic-tone-aac.b64`. The owner's own file was
+not examined, only its extension. Still unsupported: AMR, FLAC, WebM audio.
+
 ## 2026-12-22: One mark per thread message, dimming on demand
 
 Branch `claude/thread-marks` from main 7b12e90, PR #773. The owner picked this
