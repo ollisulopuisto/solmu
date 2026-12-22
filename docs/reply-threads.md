@@ -1,16 +1,28 @@
-# Reply chains and thread controls
+# Thread marks and thread controls
 
-The chain button opens the loaded thread containing the exact message. For a
-reply, Cmd-click on macOS or Ctrl-click on other platforms jumps to the original
-quoted message. Modified Enter on the focused button does the same. On macOS
-Ctrl-click remains a secondary click, not the source-jump gesture. The accessible
-button name includes the quoted sender.
+Each message of a loaded thread, a reply or a message with replies, has one
+chain icon: its thread mark. It sits beside the bubble on the side without the
+tail, level with the first line. A picture in an album has its mark in the top
+corner of its own tile. The mark can be hit from the bubble's edge 40 pt outwards
+and over the height of a one-line bubble, more than what shows of it. Nothing is kept free for it, and nothing else is drawn
+in the conversation for threads: no lines, stubs or reply badges.
 
-Timeline replies reserve 48 points above their bubble: room for the chain and a
-short fading continuation at rest. Inside a thread there is no chain button, connector, reserved slot or drawn
-route. Outside a thread, missing/offscreen endpoints do not invent a route.
+- Pointing at a bubble does nothing to its thread.
+- Resting the pointer on a mark (150 ms), or focusing it with the keyboard,
+  keeps every loaded message of the thread bright and dims the others to 45 %.
+  Leaving the mark brings them back.
+- When a reply's original is out of view, a tip beside the mark shows the
+  original's sender and first line.
+- Click or Enter opens the thread containing the message. Cmd-click (Ctrl-click
+  off macOS) or Cmd/Ctrl-Enter jumps to that exact original. On macOS Ctrl-click
+  remains a secondary click. The mark's accessible name says both.
+- When the original is not loaded, the click loads it; when it cannot be
+  loaded, the tip says so.
 
-The synthetic refined-thread demo page intentionally opens the modal for CI
-evidence, as does reply-thread. chain-above-outgoing retains timeline evidence.
-Only explicit --demo-page values enable this fixture, never a substring in an
-unrelated argument. No real conversations are used.
+The quick actions beside a hovered bubble open outside the mark, so the mark
+stays free to point at. The thread view itself has no marks.
+
+The demo pages `thread-marks` and `thread-marks-album` show both forms. The
+refined-thread page opens the thread view, as does reply-thread;
+chain-above-outgoing shows a focused mark. Only explicit --demo-page values
+enable these fixtures. No real conversations are used.

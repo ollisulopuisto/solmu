@@ -19,31 +19,15 @@ struct Frame {
     replies: HashMap<Key, Vec<Key>>,
     parents: HashMap<Key, Key>,
     rects: HashMap<Key, egui::Rect>,
-    hover: Option<Key>,
-    /// The hover came from a source's stub: draw its replies, not its parent.
-    hover_source: bool,
-    /// The hover came from the body of a message, not a stub: draw the line
-    /// to its parent and to every loaded reply.
-    hover_body: bool,
-    chains: HashMap<Key, egui::Rect>,
-    /// The messages that are the user's own: their tail is on the right.
-    own: HashSet<Key>,
     active: bool,
     included: HashSet<Key>,
-    /// Resting stubs, painted by `finish` once it knows which pairs a line
-    /// joins: those stubs are left out in the very frame the line appears.
-    stubs: Vec<DeferredStub>,
     /// Replies whose quoted original is not among the loaded messages.
     originals: HashMap<Key, Original>,
-    /// A tooltip in the transcript (a chain icon's, a source stub's, a
-    /// reaction chip's), placed by `finish` once every row is laid out.
+    /// A tooltip in the transcript (a thread mark's, a reaction chip's),
+    /// placed by `finish` once every row is laid out.
     tip: Option<Tip>,
     /// The pass (`Context::cumulative_pass_nr`) `begin` set this up in.
     pass: u64,
-    /// The transcript the rows are drawn in (their clip rect). `finish`
-    /// runs in the pane around it, header included, so it keeps its lines
-    /// inside this.
-    viewport: Option<egui::Rect>,
 }
 
 /// A transcript tooltip waiting for its place.
@@ -53,46 +37,23 @@ pub struct Tip {
     pub layer: egui::LayerId,
     /// The widget the tooltip belongs to.
     pub anchor: egui::Rect,
-    pub place: TipPlace,
+    /// What the tooltip stays off: the widget, or the panel it sits in.
+    pub keep_off: egui::Rect,
+    /// The bubble the widget belongs to, and whether it is the user's own.
+    pub body: Option<(egui::Rect, bool)>,
     pub viewport: egui::Rect,
     pub label: String,
-    pub hint: Option<String>,
     pub dim: egui::Color32,
 }
-/// How a tooltip is placed off the bubbles.
-#[derive(Clone, Copy, Debug)]
-pub enum TipPlace {
-    /// A reply's chain icon, over the reply's `body`
-    /// ([`super::reply_tail::tooltip_rect`]).
-    Chain { body: egui::Rect, own: bool },
-    /// Any other widget, kept off `keep_off` (the widget or its panel) and
-    /// beside `body`, its bubble and whether it is the user's own
-    /// ([`super::reply_tail::tooltip_beside`]).
-    Beside {
-        keep_off: egui::Rect,
-        body: Option<(egui::Rect, bool)>,
-    },
-}
-
 /// Where a reply's original stands when it has no loaded parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Original {
-    /// Older history may hold it; the chain icon offers to load it.
+    /// Older history may hold it; the thread mark offers to load it.
     Unloaded,
     /// Older history is on its way.
     Loading,
     /// History is complete, or the original is hidden or revoked.
     Unavailable,
-}
-/// One resting stub waiting for `finish`.
-#[derive(Clone)]
-struct DeferredStub {
-    key: Key,
-    reply: bool,
-    body: egui::Rect,
-    own: bool,
-    ink: egui::Color32,
-    clip: egui::Rect,
 }
 impl Default for Frame {
     fn default() -> Self {
@@ -103,18 +64,11 @@ impl Default for Frame {
             replies: HashMap::new(),
             parents: HashMap::new(),
             rects: HashMap::new(),
-            hover: None,
-            hover_source: false,
-            hover_body: false,
-            chains: HashMap::new(),
-            own: HashSet::new(),
             active: false,
             included: HashSet::new(),
-            stubs: Vec::new(),
             originals: HashMap::new(),
             tip: None,
             pass: 0,
-            viewport: None,
         }
     }
 }
@@ -781,91 +735,106 @@ pub fn bar(ui: &mut egui::Ui, locale: crate::i18n::Locale) -> bool {
     }
     active(ui.ctx())
 }
-/// Whether the pointer is over one of a message's stub targets, or one of
-/// them has keyboard focus.
-pub fn marker_hovered(pointer: Option<egui::Pos2>, focused: bool, targets: &[egui::Rect]) -> bool {
-    focused || pointer.is_some_and(|p| targets.iter().any(|rect| rect.contains(p)))
-}
-/// Whether the pointer is over a message body that is actually visible, not
-/// the part of it scrolled under the header or composer.
-fn body_hovered(ui: &egui::Ui, pointer: Option<egui::Pos2>, body: egui::Rect) -> bool {
-    pointer.is_some_and(|p| body.contains(p) && ui.clip_rect().contains(p))
-}
-pub fn row(
-    ui: &mut egui::Ui,
-    m: &Message,
-    response: &egui::Response,
-    _color: egui::Color32,
-    _locale: crate::i18n::Locale,
-) {
-    let key = Key::of(m);
-    let Some(shared) = frame(ui.ctx()) else {
+/// Notes where this message's bubble is.
+pub fn row(ctx: &egui::Context, m: &Message, drawn: egui::Rect) {
+    let Some(shared) = frame(ctx) else {
         return;
     };
-    let mut f = shared.lock().unwrap_or_else(|e| e.into_inner());
-    let pass = ui.ctx().cumulative_pass_nr();
-    let body = ui
-        .ctx()
+    let body = ctx
         .data(|d| {
             d.get_temp::<egui::Rect>(super::conversation::bubble_id(&m.chat, &m.id).with("rect"))
         })
-        .unwrap_or(response.rect);
-    f.rects.insert(key.clone(), body);
-    f.viewport = Some(
-        f.viewport
-            .map_or(ui.clip_rect(), |seen| seen.union(ui.clip_rect())),
-    );
-    if m.from_me {
-        f.own.insert(key.clone());
-    }
-    let pointer = ui.input(|i| i.pointer.hover_pos());
-    let (marker_active, source_active) = ui.ctx().data(|d| {
-        let id = super::conversation::bubble_id(&m.chat, &m.id);
-        let reply = d.get_temp::<u64>(id.with("quote-pass")) == Some(pass)
-            && marker_hovered(
-                pointer,
-                d.get_temp::<bool>(id.with("quote-focus")).unwrap_or(false),
-                &d.get_temp::<egui::Rect>(id.with("quote"))
-                    .into_iter()
-                    .collect::<Vec<_>>(),
-            );
-        let source = d.get_temp::<u64>(id.with("source-stub-pass")) == Some(pass)
-            && marker_hovered(
-                pointer,
-                d.get_temp::<bool>(id.with("source-stub-focus"))
-                    .unwrap_or(false),
-                &d.get_temp::<egui::Rect>(id.with("source-stub"))
-                    .into_iter()
-                    .collect::<Vec<_>>(),
-            );
-        (reply, source)
-    });
-    if let Some(chain) = ui.ctx().data(|d| {
-        let id = super::conversation::bubble_id(&m.chat, &m.id);
-        (d.get_temp::<u64>(id.with("quote-pass")) == Some(pass))
-            .then(|| d.get_temp::<egui::Rect>(id.with("quote")))
-            .flatten()
-    }) {
-        f.chains.insert(key.clone(), chain);
-    }
-    if marker_active || source_active {
-        f.hover = Some(key.clone());
-        f.hover_source = source_active && !marker_active;
-        f.hover_body = false;
-    } else if f.hover.is_none() && body_hovered(ui, pointer, body) {
-        // The line shows from either end: over the body of any message with a
-        // loaded parent or loaded replies, a stub or the chain icon not needed.
-        let linked = f.parents.contains_key(&key)
-            || f.replies
-                .get(&key)
-                .is_some_and(|replies| !replies.is_empty());
-        if linked {
-            f.hover = Some(key.clone());
-            f.hover_source = false;
-            f.hover_body = true;
-        }
+        .unwrap_or(drawn);
+    let mut f = shared.lock().unwrap_or_else(|e| e.into_inner());
+    f.rects.insert(Key::of(m), body);
+}
+
+/// The thread mark the user is on, and its whole loaded thread.
+#[derive(Clone)]
+struct Spotlight {
+    mark: Key,
+    thread: std::sync::Arc<HashSet<Key>>,
+    /// Put there by the pointer, not by keyboard focus.
+    pointer: bool,
+    since: f64,
+    /// Lit once the pointer has rested on the mark.
+    lit: bool,
+    /// The last pass (`Context::cumulative_pass_nr`) the mark was drawn in
+    /// with the user on it.
+    pass: u64,
+}
+impl Spotlight {
+    /// Rows above the mark are drawn before it, so they go by the pass
+    /// before this one.
+    fn current(&self, pass: u64) -> bool {
+        self.pass + 1 >= pass
     }
 }
+fn spotlight_id() -> egui::Id {
+    egui::Id::new("thread-spotlight")
+}
+
+/// The user is on this message's thread mark, with the pointer or by
+/// keyboard focus. Says whether its thread is lit now: at once by focus,
+/// after a short rest by the pointer, so that passing over a mark on the
+/// way elsewhere changes nothing.
+pub fn on_mark(ctx: &egui::Context, m: &Message, pointer: bool) -> bool {
+    let Some(shared) = frame(ctx) else {
+        return false;
+    };
+    let mark = Key::of(m);
+    let pass = ctx.cumulative_pass_nr();
+    let now = ctx.input(|i| i.time);
+    let old = ctx
+        .data(|d| d.get_temp::<Spotlight>(spotlight_id()))
+        .filter(|old| old.current(pass));
+    let mut spot = match old {
+        Some(old) if old.mark == mark => old,
+        // The pointer decides while it is on a mark.
+        Some(old) if old.pointer && !pointer => return false,
+        old => {
+            let f = shared.lock().unwrap_or_else(|e| e.into_inner());
+            Spotlight {
+                thread: std::sync::Arc::new(crate::reply_graph::connected(
+                    &mark, &f.replies, &f.parents,
+                )),
+                // From mark to mark of one thread it stays lit.
+                lit: old.is_some_and(|old| old.lit && old.thread.contains(&mark)),
+                mark,
+                pointer,
+                since: now,
+                pass,
+            }
+        }
+    };
+    spot.pass = pass;
+    spot.pointer = pointer;
+    if !spot.lit {
+        let left = super::hover_actions::OPEN_DELAY - (now - spot.since);
+        if !pointer || left <= 0.0 {
+            spot.lit = true;
+            ctx.request_repaint();
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
+    }
+    let lit = spot.lit;
+    ctx.data_mut(|d| d.insert_temp(spotlight_id(), spot));
+    lit
+}
+
+/// Whether this message is outside the thread whose mark the user is on.
+pub fn dimmed(ctx: &egui::Context, m: &Message) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<Spotlight>(spotlight_id()))
+        .is_some_and(|spot| {
+            spot.lit
+                && spot.current(pass)
+                && spot.thread.len() > 1
+                && !spot.thread.contains(&Key::of(m))
+        })
+}
+
 /// Keeps a transcript tooltip for `finish` to place once every row is laid
 /// out. Hands it back when no conversation frame will run `finish`.
 pub fn defer_tip(ctx: &egui::Context, tip: Tip) -> Option<Tip> {
@@ -924,72 +893,22 @@ pub fn open_for_message(ctx: &egui::Context, message: &Message) {
     }
 }
 
-/// Length over which a line to an unseen parent fades out at the edge.
-const FADE: f32 = 120.0;
-
-/// Room kept around the two ends of a line routed past the edge of the
-/// view: more than the router's clearance, so its first and last turns fit.
-const ROUTE_MARGIN: f32 = 16.0;
-
-/// A line along `points` that is solid at first and fades to nothing over
-/// its last stretch (at most `FADE` long, and never more than the second
-/// half of a short line).
-fn fade_path(painter: &egui::Painter, points: &[egui::Pos2], color: egui::Color32) {
-    let total: f32 = points.windows(2).map(|p| p[0].distance(p[1])).sum();
-    let fade = FADE.min(total / 2.0);
-    let solid = total - fade;
-    let mut walked = 0.0;
-    for pair in points.windows(2) {
-        let len = pair[0].distance(pair[1]);
-        let steps = (len / 10.0).ceil().max(1.0) as usize;
-        for step in 0..steps {
-            let near = pair[0].lerp(pair[1], step as f32 / steps as f32);
-            let far = pair[0].lerp(pair[1], (step + 1) as f32 / steps as f32);
-            let reached = walked + len * (step + 1) as f32 / steps as f32;
-            let factor = if reached <= solid {
-                1.0
-            } else {
-                (1.0 - (reached - solid) / fade).max(0.0)
-            };
-            painter.line_segment(
-                [near, far],
-                egui::Stroke::new(1.8, color.gamma_multiply(factor)),
-            );
-        }
-        walked += len;
+/// Ends the transcript's pass: places its tooltip, and lets the messages
+/// brighten again once the user has left a thread mark.
+pub fn finish(ui: &egui::Ui) {
+    let ctx = ui.ctx();
+    let pass = ctx.cumulative_pass_nr();
+    if ctx
+        .data(|d| d.get_temp::<Spotlight>(spotlight_id()))
+        .is_some_and(|spot| spot.pass != pass)
+    {
+        ctx.data_mut(|d| d.remove::<Spotlight>(spotlight_id()));
+        ctx.request_repaint();
     }
-}
-
-fn box2(r: &egui::Rect) -> crate::reply_router::Box2 {
-    crate::reply_router::Box2 {
-        l: r.left(),
-        t: r.top(),
-        r: r.right(),
-        b: r.bottom(),
-    }
-}
-
-/// The reply end of a drawn line: the chain icon in its slot and the solid
-/// piece from it down to the bubble.
-fn paint_reply_end(painter: &egui::Painter, reply: &Key, chain: egui::Rect, color: egui::Color32) {
-    let id = super::conversation::bubble_id(&reply.chat, &reply.id);
-    let (lines, ink) = painter.ctx().data(|data| {
-        (
-            data.get_temp::<Vec<[egui::Pos2; 2]>>(id.with("connector-end")),
-            data.get_temp::<egui::Color32>(id.with("chain-ink")),
-        )
-    });
-    for line in lines.into_iter().flatten() {
-        painter.line_segment(line, egui::Stroke::new(1.8, color));
-    }
-    super::reply_tail::paint_chain_in(painter, chain, ink.unwrap_or(color));
-}
-
-pub fn finish(ui: &egui::Ui, color: egui::Color32) {
-    if active(ui.ctx()) {
+    if active(ctx) {
         return;
     }
-    let Some(shared) = frame(ui.ctx()) else {
+    let Some(shared) = frame(ctx) else {
         return;
     };
     let tip = {
@@ -1000,262 +919,6 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
     };
     if let Some((tip, rects)) = tip {
         super::conversation::show_tooltip(ui, tip, rects);
-    }
-    let f = shared.lock().unwrap_or_else(|e| e.into_inner());
-    // The lines stay in the transcript: `ui` is the whole pane, and a line
-    // to a parent scrolled up under the header would otherwise be drawn
-    // over the header.
-    let clip = f
-        .viewport
-        .map_or(ui.clip_rect(), |rows| rows.intersect(ui.clip_rect()));
-    let painter = ui.painter().with_clip_rect(clip);
-    // A reply's hover draws its own line up to its parent. A source's hover
-    // (on its stub, or on a message that only has replies) draws a line to
-    // every loaded reply. Over a body, both.
-    let pairs: Vec<_> = if let Some(hover) = f.hover.as_ref() {
-        let to_parent = f.parents.get(hover).map(|parent| vec![(parent, hover)]);
-        let to_replies = || {
-            f.replies.get(hover).map(|replies| {
-                replies
-                    .iter()
-                    .map(|child| (hover, child))
-                    .collect::<Vec<_>>()
-            })
-        };
-        if f.hover_body {
-            // Over a body: the line up to its parent and down to every reply.
-            let mut both = to_parent.unwrap_or_default();
-            both.extend(to_replies().unwrap_or_default());
-            Some(both)
-        } else if f.hover_source {
-            to_replies().or(to_parent)
-        } else {
-            to_parent.or_else(to_replies)
-        }
-        .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    let mut drawn: (Vec<&Key>, Vec<&Key>) = (Vec::new(), Vec::new());
-    for (parent, child) in pairs {
-        let (Some(a), Some(b)) = (f.rects.get(parent), f.rects.get(child)) else {
-            continue;
-        };
-        if !a.intersects(clip) || !b.intersects(clip) {
-            continue;
-        }
-        let rect = box2;
-        let Some(chain) = f.chains.get(child) else {
-            continue;
-        };
-        // Both ends are in view, but either may be partly under the header
-        // or the composer: the line is routed between the whole bubbles, in
-        // the transcript's width and as tall as both ends need, and only
-        // the part in view is painted. Routed in the view alone, a bubble
-        // reaching past its edge had no route, so the pair kept its stubs
-        // in one scroll position and had its line in the next.
-        let route_area = egui::Rect::from_x_y_ranges(
-            clip.x_range(),
-            (clip.top().min(a.top()).min(chain.top()) - ROUTE_MARGIN)
-                ..=(clip.bottom().max(a.bottom()).max(b.bottom()) + ROUTE_MARGIN),
-        );
-        let obstacles: Vec<_> = f
-            .rects
-            .iter()
-            .filter(|(key, r)| {
-                *key != parent && *key != child && r.intersects(route_area.expand(ROUTE_MARGIN))
-            })
-            .map(|(_, r)| rect(r))
-            .collect();
-        // The line starts beyond the parent-end icon, right of the parent.
-        // It ends on the top of the reply's chain icon, which hangs over the
-        // reply's resting stub: the line comes down the stub's column
-        // (owner, #709).
-        let end = crate::reply_router::Point {
-            x: chain.center().x,
-            y: chain.center().y - super::reply_tail::CHAIN_ICON_HALF,
-        };
-        // An own parent's icon sits in the outer gutter beside it: the line
-        // drops from the icon down that gutter, past the rest of a run of
-        // own messages, before it turns to the reply (owner's pick for
-        // issue 3 on #709). Where the gutter is blocked, the router tries.
-        let gutter = f.own.contains(parent).then(|| {
-            let icon = super::reply_tail::parent_icon_centre(*a);
-            crate::reply_router::route_down_gutter(
-                crate::reply_router::Point {
-                    x: icon.x,
-                    y: icon.y + super::reply_tail::CHAIN_ICON_HALF,
-                },
-                end,
-                &obstacles,
-                rect(&route_area),
-            )
-        });
-        let mut start = rect(a);
-        start.r += super::reply_tail::PARENT_ICON_REACH;
-        let Some(points) = gutter.flatten().or_else(|| {
-            crate::reply_router::route_to_tip(
-                start,
-                false,
-                rect(b),
-                end,
-                &obstacles,
-                rect(&route_area),
-            )
-        }) else {
-            continue;
-        };
-        drawn.0.push(parent);
-        drawn.1.push(child);
-        let points: Vec<_> = points.iter().map(|p| egui::pos2(p.x, p.y)).collect();
-        let color = ui
-            .ctx()
-            .data(|data| {
-                data.get_temp::<egui::Color32>(
-                    super::conversation::bubble_id(&child.chat, &child.id).with("connector-color"),
-                )
-            })
-            .unwrap_or(color);
-        let stroke = egui::Stroke::new(1.8, color);
-        let mut previous = points[0];
-        for i in 1..points.len() - 1 {
-            let a = points[i - 1];
-            let corner = points[i];
-            let b = points[i + 1];
-            let radius = 4.0_f32
-                .min(a.distance(corner) / 2.0)
-                .min(b.distance(corner) / 2.0);
-            let before = corner + (a - corner).normalized() * radius;
-            let after = corner + (b - corner).normalized() * radius;
-            painter.line_segment([previous, before], stroke);
-            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
-                [
-                    before,
-                    before + (corner - before) * 0.66,
-                    after + (corner - after) * 0.66,
-                    after,
-                ],
-                false,
-                egui::Color32::TRANSPARENT,
-                stroke,
-            ));
-            previous = after;
-        }
-        painter.line_segment([previous, *points.last().unwrap()], stroke);
-        // The parent end carries the same chain icon as the reply end.
-        let ink = ui
-            .ctx()
-            .data(|data| {
-                data.get_temp::<egui::Color32>(
-                    super::conversation::bubble_id(&child.chat, &child.id).with("chain-ink"),
-                )
-            })
-            .unwrap_or(color);
-        super::reply_tail::paint_parent_icon(&painter, *a, ink, color);
-        // Over the icon itself the bubble has painted its end already.
-        if !(f.hover.as_ref() == Some(child) && !f.hover_source && !f.hover_body) {
-            paint_reply_end(&painter, child, *chain, color);
-        }
-    }
-    // A reply hovered while its parent is not loaded or not in view: the
-    // line runs straight up to the edge of the view and fades out.
-    if let Some(hover) = f.hover.as_ref().filter(|_| !f.hover_source)
-        && (f.parents.contains_key(hover) || f.originals.contains_key(hover))
-        && !drawn.1.contains(&hover)
-        && let Some(chain) = f.chains.get(hover)
-        && chain.top() - clip.top() > 12.0
-        && chain.bottom() < clip.bottom()
-    {
-        let color = ui
-            .ctx()
-            .data(|data| {
-                data.get_temp::<egui::Color32>(
-                    super::conversation::bubble_id(&hover.chat, &hover.id).with("connector-color"),
-                )
-            })
-            .unwrap_or(color);
-        // Up the free gutter, never across another bubble.
-        let obstacles: Vec<_> = f
-            .rects
-            .iter()
-            .filter(|(key, _)| *key != hover)
-            .map(|(_, r)| box2(r))
-            .collect();
-        if let Some(path) = crate::reply_router::route_to_edge(box2(chain), &obstacles, box2(&clip))
-        {
-            let path: Vec<_> = path.iter().map(|p| egui::pos2(p.x, p.y)).collect();
-            fade_path(&painter, &path, color);
-            // The path starts at the top of the chain's slot; the icon
-            // hangs a little lower.
-            let x = chain.center().x;
-            painter.line_segment(
-                [
-                    egui::pos2(x, chain.top()),
-                    egui::pos2(x, chain.center().y - super::reply_tail::CHAIN_ICON_HALF),
-                ],
-                egui::Stroke::new(1.8, color),
-            );
-            // Over the icon itself the bubble has painted its end already.
-            if f.hover_body {
-                paint_reply_end(&painter, hover, *chain, color);
-            }
-            drawn.1.push(hover);
-        }
-    }
-    // The resting stubs: every one except the ends of a line just drawn.
-    for stub in &f.stubs {
-        let hidden = if stub.reply {
-            drawn.1.contains(&&stub.key)
-        } else {
-            drawn.0.contains(&&stub.key)
-        };
-        if hidden {
-            continue;
-        }
-        let painter = painter.with_clip_rect(stub.clip);
-        if stub.reply {
-            super::reply_tail::paint_resting_stub(&painter, stub.body, stub.own, stub.ink);
-        } else {
-            super::reply_tail::paint_source_stub(&painter, stub.body, stub.ink);
-        }
-    }
-}
-
-/// A reply's resting stub. The thread view has none, and a line drawn to the
-/// reply's chain icon starts there with nothing beside it, so the stub waits
-/// for `finish` instead of painting at once.
-pub fn reply_stub(ui: &egui::Ui, m: &Message, body: egui::Rect, ink: egui::Color32) {
-    defer_stub(ui, m, true, body, m.from_me, ink);
-}
-
-/// A source's resting stub, under the same rules.
-pub fn source_stub(ui: &egui::Ui, m: &Message, body: egui::Rect, ink: egui::Color32) {
-    defer_stub(ui, m, false, body, m.from_me, ink);
-}
-
-fn defer_stub(
-    ui: &egui::Ui,
-    m: &Message,
-    reply: bool,
-    body: egui::Rect,
-    own: bool,
-    ink: egui::Color32,
-) {
-    match frame(ui.ctx()) {
-        Some(shared) => shared
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .stubs
-            .push(DeferredStub {
-                key: Key::of(m),
-                reply,
-                body,
-                own,
-                ink,
-                clip: ui.clip_rect(),
-            }),
-        None if reply => super::reply_tail::paint_resting_stub(ui.painter(), body, own, ink),
-        None => super::reply_tail::paint_source_stub(ui.painter(), body, ink),
     }
 }
 pub fn ordinary(app: &mut App, ui: &mut egui::Ui, chat: &crate::model::Chat) -> bool {
@@ -1315,13 +978,11 @@ fn thread_scroll(app: &mut App, ui: &mut egui::Ui, chat: &crate::model::Chat, ro
         .auto_shrink([false, false])
         .show(ui, |ui| {
             super::conversation::with_bubble_ns(super::conversation::THREAD_BUBBLE_NS, || {
-                // The modal follows a full timeline pass. Never route using
-                // stale background coordinates, especially for virtualized rows.
+                // The modal follows a full timeline pass: its tooltips keep
+                // off its own rows, not the timeline's behind it.
                 if let Some(shared) = frame(ui.ctx()) {
                     let mut f = shared.lock().unwrap_or_else(|e| e.into_inner());
                     f.rects.clear();
-                    f.chains.clear();
-                    f.hover = None;
                 }
                 ui.set_min_width(ui.available_width());
                 if rows.is_empty() {
@@ -2020,159 +1681,6 @@ mod tests {
             labels.iter().any(|l| l == "Back to full chat"),
             "{labels:?}"
         );
-    }
-    #[test]
-    fn thread_has_no_routes_even_for_non_root_replies_and_hover() {
-        let ctx = egui::Context::default();
-        let scope = egui::Id::new("thread-route-test-scope");
-        let mut f = Frame {
-            scope,
-            active: true,
-            ..Default::default()
-        };
-        let parent = Key {
-            chat: "chat".into(),
-            id: "parent".into(),
-        };
-        let child = Key {
-            chat: "chat".into(),
-            id: "child".into(),
-        };
-        f.parents.insert(child.clone(), parent.clone());
-        f.parents.insert(
-            parent.clone(),
-            Key {
-                chat: "chat".into(),
-                id: "root".into(),
-            },
-        );
-        f.hover = Some(child.clone());
-        f.rects.insert(
-            parent.clone(),
-            egui::Rect::from_min_size(egui::pos2(50., 50.), egui::vec2(150., 50.)),
-        );
-        f.rects.insert(
-            child.clone(),
-            egui::Rect::from_min_size(egui::pos2(50., 220.), egui::vec2(150., 50.)),
-        );
-        f.chains.insert(
-            child.clone(),
-            egui::Rect::from_min_size(egui::pos2(65., 220.), egui::Vec2::ZERO),
-        );
-        ctx.data_mut(|d| d.insert_temp(frame_id(), std::sync::Arc::new(std::sync::Mutex::new(f))));
-        ctx.data_mut(|data| {
-            data.insert_temp(
-                scope,
-                Key {
-                    chat: "chat".into(),
-                    id: "root".into(),
-                },
-            )
-        });
-        assert!(active(&ctx), "the fixture opens an actual scoped thread");
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(500., 400.),
-            )),
-            ..Default::default()
-        };
-        let mut output = ctx.run_ui(input.clone(), |ui| finish(ui, egui::Color32::WHITE));
-        output.textures_delta.clear();
-        assert!(
-            !output.shapes.iter().any(|shape| matches!(
-                shape.shape,
-                egui::Shape::LineSegment { .. } | egui::Shape::CubicBezier(_)
-            )),
-            "thread routes must not paint, including non-root replies and hover"
-        );
-        ctx.data_mut(|data| data.remove::<Key>(scope));
-        frame(&ctx).unwrap().lock().unwrap().active = false;
-        assert!(!active(&ctx), "normal chat has no scoped thread");
-        let mut normal = ctx.run_ui(input, |ui| {
-            finish(ui, egui::Color32::WHITE);
-        });
-        normal.textures_delta.clear();
-        assert!(
-            normal
-                .shapes
-                .iter()
-                .any(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. })),
-            "normal chat hover route remains"
-        );
-    }
-    #[test]
-    fn a_source_hover_draws_a_line_to_every_loaded_reply_and_a_reply_hover_only_its_own() {
-        let key = |id: &str| Key {
-            chat: "chat".into(),
-            id: id.into(),
-        };
-        let draw = |replies: &[&str], hover: &str| {
-            let ctx = egui::Context::default();
-            let mut f = Frame::default();
-            f.rects.insert(
-                key("parent"),
-                egui::Rect::from_min_size(egui::pos2(50., 40.), egui::vec2(150., 50.)),
-            );
-            for (i, id) in replies.iter().enumerate() {
-                let top = 160. + 160. * i as f32;
-                f.rects.insert(
-                    key(id),
-                    egui::Rect::from_min_size(egui::pos2(250., top), egui::vec2(150., 50.)),
-                );
-                f.chains.insert(
-                    key(id),
-                    egui::Rect::from_min_size(egui::pos2(370., top - 36.), egui::vec2(30., 30.)),
-                );
-                f.parents.insert(key(id), key("parent"));
-            }
-            f.replies
-                .insert(key("parent"), replies.iter().map(|id| key(id)).collect());
-            f.hover = Some(key(hover));
-            ctx.data_mut(|d| {
-                d.insert_temp(frame_id(), std::sync::Arc::new(std::sync::Mutex::new(f)))
-            });
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(500., 600.),
-                )),
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| finish(ui, egui::Color32::WHITE));
-            out.textures_delta.clear();
-            out.shapes
-                .iter()
-                .filter(|s| {
-                    matches!(
-                        s.shape,
-                        egui::Shape::LineSegment { .. } | egui::Shape::CubicBezier(_)
-                    )
-                })
-                .count()
-        };
-        let one = draw(&["a"], "parent");
-        let two_from_parent = draw(&["a", "b"], "parent");
-        let two_from_reply = draw(&["a", "b"], "a");
-        assert!(one > 0, "a source with one reply draws its line");
-        assert!(
-            two_from_parent > one,
-            "two replies draw more than one: {two_from_parent} vs {one}"
-        );
-        assert_eq!(two_from_reply, one, "a reply draws only its own line");
-    }
-
-    #[test]
-    fn the_pointer_or_focus_on_any_stub_target_counts_as_a_hover() {
-        let target = egui::Rect::from_min_size(egui::pos2(100., 100.), egui::vec2(24., 16.));
-        let other = egui::Rect::from_min_size(egui::pos2(300., 300.), egui::vec2(24., 16.));
-        let inside = Some(egui::pos2(110., 108.));
-        let outside = Some(egui::pos2(200., 200.));
-        assert!(marker_hovered(inside, false, &[other, target]));
-        assert!(!marker_hovered(outside, false, &[other, target]));
-        assert!(!marker_hovered(None, false, &[target]));
-        assert!(marker_hovered(None, true, &[target]), "keyboard focus");
-        assert!(!marker_hovered(inside, false, &[]));
     }
     #[test]
     fn explicit_quote_search_and_selection_actions_leave_thread_without_scroll_restore() {

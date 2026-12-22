@@ -813,6 +813,15 @@ fn a_lone_name_centres_on_the_avatar() {
         let mut bench = Bench::new(1180.0, true, true);
         bench.use_palette(name, palette);
         let open = bench.open();
+        // The Messages look scrolls the messages behind the header's glass;
+        // only the header's own text counts here.
+        bench
+            .app
+            .conversations
+            .get_mut(&open)
+            .expect("the open chat")
+            .messages
+            .clear();
         // No presence, and a saved contact shows no number either.
         bench.app.presence.remove(&open);
         bench.app.contacts.insert(

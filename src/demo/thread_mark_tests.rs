@@ -2,7 +2,7 @@
 //! at the mark, or focusing it, keeps the thread bright and dims the other
 //! messages; pointing at the bubble does nothing to the thread.
 
-use super::tests::{app, connector_clock, frame_labels_sized, messages_viewport, rect_of};
+use super::tests::{app, frame_labels_sized, messages_viewport, midday_clock, rect_of};
 use super::*;
 use egui::epaint::{ClippedShape, Shape};
 
@@ -74,23 +74,18 @@ impl Page {
             .collect()
     }
 
-    /// The controls that open a thread nearest to this message: level with
-    /// its bubble, or in the space over it.
+    /// The controls that open a thread, level with this message's bubble.
     fn marks_of(&self, id: &str) -> Vec<egui::Pos2> {
-        let body = self.bubble(id);
-        self.marks()
-            .into_iter()
-            .filter(|at| at.y > body.top() - 48.0 && at.y < body.bottom())
-            .collect()
+        let body = self.bubble(id).y_range();
+        let level = |at: &egui::Pos2| body.contains(at.y);
+        self.marks().into_iter().filter(level).collect()
     }
 
-    /// The message's own mark: the one level with its bubble.
     fn mark(&self, id: &str) -> egui::Pos2 {
-        let body = self.bubble(id);
-        self.marks()
-            .into_iter()
-            .find(|at| body.y_range().contains(at.y))
-            .unwrap_or_else(|| panic!("{id} has a mark level with its bubble {body:?}"))
+        let marks = self.marks_of(id);
+        *marks
+            .first()
+            .unwrap_or_else(|| panic!("{id} has a mark level with its bubble"))
     }
 
     /// The most opaque text painted in this message's bubble, 0 to 1.
@@ -144,6 +139,18 @@ impl Page {
         }
     }
 
+    /// Where the tooltips now shown are.
+    fn tip_rects(&self) -> Vec<egui::Rect> {
+        self.ctx.memory(|m| {
+            m.areas()
+                .visible_layer_ids()
+                .into_iter()
+                .filter(|layer| layer.order == egui::Order::Tooltip)
+                .filter_map(|layer| m.area_rect(layer.id))
+                .collect()
+        })
+    }
+
     /// The text of the tooltips now shown.
     fn tips(&self) -> Vec<String> {
         fn walk(shape: &Shape, tip: egui::Rect, out: &mut Vec<String>) {
@@ -155,16 +162,8 @@ impl Page {
                 _ => {}
             }
         }
-        let tips: Vec<egui::Rect> = self.ctx.memory(|m| {
-            m.areas()
-                .visible_layer_ids()
-                .into_iter()
-                .filter(|layer| layer.order == egui::Order::Tooltip)
-                .filter_map(|layer| m.area_rect(layer.id))
-                .collect()
-        });
         let mut out = Vec::new();
-        for tip in tips {
+        for tip in self.tip_rects() {
             for clipped in &self.shapes {
                 walk(&clipped.shape, tip, &mut out);
             }
@@ -189,7 +188,7 @@ fn lines(shapes: &[ClippedShape]) -> usize {
 
 #[test]
 fn each_thread_message_has_one_mark_beside_its_first_line() {
-    let _clock = connector_clock();
+    let _clock = midday_clock();
     for size in [WINDOW, egui::vec2(560.0, 1000.0)] {
         let page = Page::open("thread-marks", size);
         for id in LONG.iter().chain(&SHORT) {
@@ -222,11 +221,7 @@ fn each_thread_message_has_one_mark_beside_its_first_line() {
         }
         for id in PLAIN {
             let marks = page.marks_of(id);
-            let body = page.bubble(id);
-            assert!(
-                !marks.iter().any(|at| body.y_range().contains(at.y)),
-                "{id} is in no thread: {marks:?}"
-            );
+            assert!(marks.is_empty(), "{id} is in no thread: {marks:?}");
         }
         assert_eq!(page.marks().len(), LONG.len() + SHORT.len());
     }
@@ -234,7 +229,7 @@ fn each_thread_message_has_one_mark_beside_its_first_line() {
 
 #[test]
 fn a_reply_keeps_no_empty_space_above_it() {
-    let _clock = connector_clock();
+    let _clock = midday_clock();
     let page = Page::open("thread-marks", WINDOW);
     let gap = |above: &str, below: &str| page.bubble(below).top() - page.bubble(above).bottom();
     let plain = gap("mark-2", "mark-3");
@@ -249,7 +244,7 @@ fn a_reply_keeps_no_empty_space_above_it() {
 
 #[test]
 fn pointing_at_a_bubble_does_nothing_to_its_thread() {
-    let _clock = connector_clock();
+    let _clock = midday_clock();
     let mut page = Page::open("thread-marks", WINDOW);
     assert_eq!(lines(&page.shapes), 0, "nothing is drawn at rest");
     for id in ["mark-1", "mark-4"] {
@@ -263,7 +258,7 @@ fn pointing_at_a_bubble_does_nothing_to_its_thread() {
 
 #[test]
 fn resting_on_a_mark_dims_the_messages_outside_its_thread() {
-    let _clock = connector_clock();
+    let _clock = midday_clock();
     let mut page = Page::open("thread-marks", WINDOW);
     page.assert_all_bright("at rest");
     // From the middle of the thread, both ends of it are found.
@@ -284,9 +279,34 @@ fn resting_on_a_mark_dims_the_messages_outside_its_thread() {
     }
 }
 
+/// A mark is easy to hit: its target starts at the bubble's edge, is as tall
+/// as a one-line bubble, and never takes the next message of the run.
+#[test]
+fn a_mark_can_be_hit_from_the_bubbles_edge_outwards() {
+    let _clock = midday_clock();
+    let mut page = Page::open("thread-marks", WINDOW);
+    for (id, own) in [("mark-4", false), ("mark-6", true)] {
+        let body = page.bubble(id);
+        for out in [1.0, 38.0] {
+            for y in [body.top() + 1.0, body.bottom() - 1.0] {
+                let x = if own {
+                    body.left() - out
+                } else {
+                    body.right() + out
+                };
+                page.point_at(egui::pos2(x, y), 20);
+                let place = format!("{out} pt beside {id}, at y {y} of {body:?}");
+                page.assert_bright(&LONG, &place);
+                page.assert_dimmed(&SHORT, &place);
+                page.assert_dimmed(&PLAIN, &place);
+            }
+        }
+    }
+}
+
 #[test]
 fn focusing_a_mark_dims_the_messages_outside_its_thread() {
-    let _clock = connector_clock();
+    let _clock = midday_clock();
     let mut page = Page::open("thread-marks", WINDOW);
     let mark = crate::ui::conversation::bubble_id(&page.chat, "mark-9").with("chain-open-thread");
     page.ctx.memory_mut(|m| m.request_focus(mark));
@@ -297,6 +317,24 @@ fn focusing_a_mark_dims_the_messages_outside_its_thread() {
     page.ctx.memory_mut(|m| m.surrender_focus(mark));
     page.run(Vec::new(), 4);
     page.assert_all_bright("once the focus has left");
+
+    page.ctx.memory_mut(|m| m.request_focus(mark));
+    page.run(Vec::new(), 2);
+    page.run(
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        1,
+    );
+    let scope = crate::ui::reply_threads::scope(&page.app, std::slice::from_ref(&page.chat));
+    let open = page
+        .ctx
+        .data(|d| d.get_temp::<crate::ui::reply_threads::Key>(scope));
+    assert!(open.is_some(), "Enter on a focused mark opens its thread");
 }
 
 /// Where a run's newer bubble meets the older one, the older one is painted
@@ -315,7 +353,7 @@ fn the_bubbles_of_a_run_dim_one_by_one() {
             _ => {}
         }
     }
-    let _clock = connector_clock();
+    let _clock = midday_clock();
     let mut page = Page::open("run-reply-other", WINDOW);
     let fill = |page: &Page, id: &str| {
         let mut out = Vec::new();
@@ -341,7 +379,7 @@ fn the_bubbles_of_a_run_dim_one_by_one() {
 /// A mark on a picture opens the thread, not the picture.
 #[test]
 fn a_click_on_a_pictures_mark_opens_its_thread() {
-    let _clock = connector_clock();
+    let _clock = midday_clock();
     let mut page = Page::open("thread-marks-album", WINDOW);
     let tile = crate::ui::conversation::album_tile_id(&page.chat, "album-0");
     let tile = page.ctx.read_response(tile).unwrap().rect;
@@ -367,48 +405,124 @@ fn a_click_on_a_pictures_mark_opens_its_thread() {
     assert_eq!(open.map(|key| key.id).as_deref(), Some("album-0"));
 }
 
-/// The tip says what the thread view cannot show from here: the original
+/// The tip says what the dimmed conversation cannot show: the original
 /// that is scrolled out of view. With the original in view there is none.
 #[test]
 fn a_mark_names_the_original_only_when_it_is_out_of_view() {
-    let _clock = connector_clock();
-    let mut page = Page::open("thread-marks", egui::vec2(1180.0, 440.0));
-    let view = messages_viewport(&page.app);
-    let rows = page.app.conversations[&page.chat].messages.clone();
-    let seen = |page: &Page, id: &str| {
-        rect_of(&page.ctx, &page.chat, id, "rect").is_some_and(|rect| rect.intersects(view))
-    };
-    let reply = rows
-        .iter()
-        .find(|row| {
-            row.quoted
-                .as_ref()
-                .is_some_and(|quote| !seen(&page, &quote.id))
-                && rect_of(&page.ctx, &page.chat, &row.id, "rect")
-                    .is_some_and(|rect| view.contains_rect(rect))
-        })
-        .expect("a reply is in view and its original is not");
-    let at = page.mark(&reply.id);
-    page.point_at(at, 40);
-    let tips = page.tips();
-    let original = reply.quoted.as_ref().unwrap();
-    assert!(
-        tips.len() == 1 && tips[0].contains(&original.summary) && tips[0].contains(": "),
-        "the tip names the sender and the first line of {:?}: {tips:?}",
-        original.summary
-    );
+    let _clock = midday_clock();
+    let mut own = std::collections::HashSet::new();
+    for size in [
+        egui::vec2(1180.0, 440.0),
+        egui::vec2(1180.0, 520.0),
+        egui::vec2(560.0, 440.0),
+    ] {
+        for index in 0..10 {
+            let id = format!("mark-{index}");
+            let mut page = Page::open("thread-marks", size);
+            let view = messages_viewport(&page.app);
+            let place = |page: &Page, id: &str| rect_of(&page.ctx, &page.chat, id, "rect");
+            let row = page.app.conversations[&page.chat]
+                .message(&id)
+                .unwrap()
+                .clone();
+            let Some(original) = &row.quoted else {
+                continue;
+            };
+            if place(&page, &original.id).is_some_and(|rect| rect.intersects(view))
+                || !place(&page, &id).is_some_and(|rect| view.contains_rect(rect))
+            {
+                continue;
+            }
+            own.insert(row.from_me);
+            page.point_at(page.mark(&id), 40);
+            let tips = page.tips();
+            assert!(
+                tips.len() == 1 && tips[0].ends_with(&format!(": {}", original.summary)),
+                "the tip of {id} names the sender and the first line of {:?}: {tips:?}",
+                original.summary
+            );
+            let tip = page.tip_rects()[0];
+            assert!(view.contains_rect(tip), "{tip:?} stays in {view:?}");
+            if size.x < 600.0 {
+                // The tip is wider than the space beside the bubbles.
+                continue;
+            }
+            for row in &page.app.conversations[&page.chat].messages {
+                if let Some(bubble) = place(&page, &row.id).filter(|b| b.intersects(view)) {
+                    assert!(
+                        !tip.intersects(bubble),
+                        "the tip {tip:?} of {id} covers {} {bubble:?} at {size:?}",
+                        row.id
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(own.len(), 2, "an own reply and an incoming one were read");
 
     let mut page = Page::open("thread-marks", WINDOW);
-    let at = page.mark("mark-4");
-    page.point_at(at, 40);
+    page.point_at(page.mark("mark-4"), 40);
     assert_eq!(page.tips(), Vec::<String>::new(), "the original is in view");
+}
+
+/// A run of own messages keeps its spacing when a message in its middle
+/// has a reply (issue 3 on #709).
+#[test]
+fn a_run_stays_together_when_its_middle_message_has_a_reply() {
+    let _clock = midday_clock();
+    for name in ["run-reply-other", "run-reply-own"] {
+        for width in [1180.0, 700.0] {
+            let page = Page::open(name, egui::vec2(width, 1000.0));
+            let [one, two, three] = ["run-1", "run-2", "run-3"].map(|id| page.bubble(id));
+            let above = two.top() - one.bottom();
+            let below = three.top() - two.bottom();
+            assert!(
+                (below - above).abs() < 1.0,
+                "{name} at {width}: {above} pt above the middle message, {below} pt below it"
+            );
+        }
+    }
+}
+
+/// The thread view shows the thread itself: it has no marks, whether it
+/// fills a narrow window or floats over a wide one's conversation.
+#[test]
+fn the_thread_view_has_no_marks() {
+    let _clock = midday_clock();
+    for width in [540.0, 1180.0] {
+        let mut page = Page::open("thread-marks", egui::vec2(width, 1000.0));
+        let at = page.mark("mark-1");
+        page.point_at(at, 2);
+        for pressed in [true, false] {
+            page.run(
+                vec![egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                1,
+            );
+        }
+        page.run(Vec::new(), 6);
+        assert!(crate::ui::reply_threads::active(&page.ctx), "it is open");
+        let marks = page
+            .labels
+            .iter()
+            .filter(|(label, _)| label.starts_with("Open thread replying to"))
+            .count();
+        // The conversation behind the floating thread keeps its own.
+        let behind = if width > 600.0 { 4 } else { 0 };
+        assert_eq!(marks, behind, "at {width}");
+        assert_eq!(lines(&page.shapes), 0, "at {width}");
+    }
 }
 
 /// The grid of quick reactions opens beside the bubble, where the mark is:
 /// it leaves the mark visible and free to point at.
 #[test]
 fn the_quick_actions_leave_the_mark_free() {
-    let _clock = connector_clock();
+    let _clock = midday_clock();
     for id in ["mark-0", "mark-4", "mark-1", "mark-9"] {
         let mut page = Page::open("thread-marks", WINDOW);
         let at = page.mark(id);
@@ -429,7 +543,7 @@ fn the_quick_actions_leave_the_mark_free() {
 
 #[test]
 fn a_picture_of_an_album_has_its_mark_on_its_own_tile() {
-    let _clock = connector_clock();
+    let _clock = midday_clock();
     let page = Page::open("thread-marks-album", egui::vec2(1180.0, 1000.0));
     let marks = page.marks();
     // The pictures, and the text messages at the other ends.

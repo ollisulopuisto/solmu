@@ -1,3 +1,34 @@
+## 2026-12-22: One mark per thread message, dimming on demand
+
+Branch `claude/thread-marks` from main 7b12e90, PR #773. The owner picked this
+from sketches: the hover lines, stubs and chain icons made the chat restless.
+- `conversation::thread_mark` draws one `Icon::Link` beside each bubble of a
+  loaded thread (`reply_tail::mark_beside`), or on an album picture's own tile
+  (`mark_on_picture`). It replaces `quote_chip` and `source_reply_chip`; the
+  rect key is `thread-mark`, the widget id is still `chain-open-thread`.
+- `reply_threads::on_mark` lights the whole thread (`reply_graph::connected`)
+  after 150 ms, at once by keyboard focus; `bubble` paints messages outside it
+  at `DIMMED` (45 %). A bubble repainted under the next one of its run keeps
+  its own opacity (`JoinedBackdrop::opacity`).
+- The mark's target is 40 x 33 pt from the bubble's edge (`reply_tail`), larger
+  than the 28 pt that shows; 26 pt was hard to hit (owner). Bubbles of a run are
+  a point apart, so it cannot be taller. 36 pt in a picture's corner.
+- The 3x3 quick actions opened over the place of the mark; they now open
+  outside it.
+- Removed: `src/reply_router.rs`, all line, stub and slot code, the 48 pt above
+  replies and the 132 pt floor of album rows with replies. Their tests went
+  with them (connector, stub, line-clip, line-scroll and chain-tooltip place
+  tests), including #772's. Tests that still describe behaviour were kept and
+  read the new mark. `test-ci-scope.py` uses `message_info.rs` as its example
+  of a module with few scenes, because the router was the old one.
+- New tests: `src/demo/thread_mark_tests.rs`, pushed first on their own.
+- `a_lone_name_centres_on_the_avatar` empties its chat: the shorter transcript
+  put an emoji message behind the Messages header, and the test counted it.
+- Seen, not fixed: `selecting_leaves_the_transcript_still` fails now and then
+  on a loaded machine ("frame 7 asked to be drawn again at once"). Eight copies
+  at a time on four cores: 17 of 80 without this change, 12 of 80 with it.
+- Not decided: whether ⌘T should open the 3x3 grid instead of hover.
+
 ## 2026-12-22: A fading reply line ends in its chain icon
 
 Branch `claude/chain-icon-quick-menu` from main 499c332, PR #772. Owner

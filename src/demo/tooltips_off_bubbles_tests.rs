@@ -1,7 +1,7 @@
-//! Hover tooltips in the transcript open off the bubbles: the source
-//! stub's, the hover grid's Reply, Star and React buttons' and the
-//! reaction chips'. Like the chain icon's (#741), none may cover a bubble
-//! the user is reading, and each stays inside the conversation.
+//! Hover tooltips in the transcript open off the bubbles: the hover grid's
+//! Reply, Star and React buttons' and the reaction chips'. Like a thread
+//! mark's (`thread_mark_tests`), none may cover a bubble the user is
+//! reading, and each stays inside the conversation.
 
 use super::tests::{app, frame_labels_sized, messages_viewport, rect_of};
 use super::*;
@@ -74,55 +74,11 @@ fn assert_clear(app: &App, ctx: &egui::Context, tooltip: egui::Rect, what: &str)
     );
 }
 
-/// Hovering a source's stub ("Open thread") shows its tooltip off every
-/// bubble: own and incoming sources.
-#[test]
-fn the_source_stub_tooltip_covers_no_bubble() {
-    let _clock = super::tests::connector_clock();
-    for own in [true, false] {
-        // An own original replied to by the other side, or theirs by you.
-        let (mut app, ctx) = page_app(if own {
-            "regular-tail-incoming"
-        } else {
-            "regular-tail-outgoing"
-        });
-        let chat = app.open_chat.clone().unwrap();
-        let viewport = messages_viewport(&app);
-        let source = app.conversations[&chat]
-            .messages
-            .iter()
-            .filter(|row| row.from_me == own)
-            .find_map(|row| {
-                let stub = rect_of(&ctx, &chat, &row.id, "source-stub")?;
-                viewport
-                    .shrink2(egui::vec2(0.0, 40.0))
-                    .contains_rect(stub)
-                    .then(|| (row.id.clone(), stub))
-            });
-        let Some((source, stub)) = source else {
-            panic!(
-                "an {} source with a stub in view",
-                if own { "own" } else { "incoming" }
-            );
-        };
-        let tooltip = rest_on(&mut app, &ctx, stub.center(), 40);
-        assert_clear(
-            &app,
-            &ctx,
-            tooltip,
-            &format!(
-                "source stub ({} source {source})",
-                if own { "own" } else { "incoming" }
-            ),
-        );
-    }
-}
-
 /// Hovering a reaction chip under a bubble shows who reacted off every
 /// bubble, the one the chip belongs to included.
 #[test]
 fn a_reaction_chip_tooltip_covers_no_bubble() {
-    let _clock = super::tests::connector_clock();
+    let _clock = super::tests::midday_clock();
     let (mut app, ctx) = page_app("reaction-clearance");
     let chat = app.open_chat.clone().unwrap();
     let viewport = messages_viewport(&app);
@@ -165,7 +121,7 @@ fn rest_on_nothing(app: &mut App, ctx: &egui::Context) {
 /// each one's tooltip covers no bubble and none of the grid's cells.
 #[test]
 fn the_hover_grid_button_tooltips_cover_no_bubble() {
-    let _clock = super::tests::connector_clock();
+    let _clock = super::tests::midday_clock();
     // Star first: its tooltip lies over the next bubble's text on main.
     for index in [1, 0, 2] {
         let (mut app, ctx) = page_app("hover-actions");

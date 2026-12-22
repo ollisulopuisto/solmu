@@ -1423,7 +1423,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 })
         })
         .inner;
-    super::reply_threads::finish(ui, app.conversation_palette().accent);
+    super::reply_threads::finish(ui);
     // The linked timeline shows the thread in place, so it never gets the
     // modal; the jump chips still apply, and a way back into another chat
     // becomes plain navigation.

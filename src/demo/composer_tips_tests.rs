@@ -60,7 +60,7 @@ fn rest_on(app: &mut App, ctx: &egui::Context, at: egui::Pos2) -> egui::Rect {
 /// the line: off the text field, the line's own cancel cross and the row of
 /// buttons, and inside the window.
 fn assert_top_line_tip_clear(page: &str, strip: egui::Id) {
-    let _clock = super::tests::connector_clock();
+    let _clock = super::tests::midday_clock();
     let (mut app, ctx) = page_app(page);
     let line = recorded(&ctx, strip, "the composer's top line");
     let pill = recorded(&ctx, composer_pill_id(), "the composer");
@@ -156,7 +156,7 @@ fn sweep(
 /// the field.
 #[test]
 fn no_composer_control_tooltip_covers_the_text_field() {
-    let _clock = super::tests::connector_clock();
+    let _clock = super::tests::midday_clock();
     // Empty (the microphone) and with a draft (Send).
     for draft in ["", "Synthetic draft about the walk"] {
         let (mut app, ctx) = page_app("reply-long");
