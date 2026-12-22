@@ -24832,11 +24832,17 @@ mod tests {
         for width in [700.0, 1180.0] {
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0));
             let shown = |failed: bool| {
-                let (mut app, ctx) = linked_edit_app();
-                if failed {
-                    apply_flags(&mut app, Some("linked-history-error"));
-                }
-                app.scroll_to_bottom = true;
+                let mut app = app();
+                apply_flags(
+                    &mut app,
+                    Some(if failed {
+                        "linked-history-error"
+                    } else {
+                        "linked"
+                    }),
+                );
+                let ctx = egui::Context::default();
+                app.attach(&ctx);
                 let mut found = Vec::new();
                 for _ in 0..4 {
                     let mut output = ctx.run_ui(
