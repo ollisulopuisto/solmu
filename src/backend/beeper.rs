@@ -12620,6 +12620,8 @@ mod tests {
         struct SlowBeeper {
             url: String,
             requests: Arc<Mutex<Vec<(String, String)>>>,
+            /// The path and body of each request that changes something.
+            changes: Arc<Mutex<Vec<(String, String)>>>,
             release: Arc<AtomicBool>,
             stop: Arc<AtomicBool>,
             held_most: Arc<std::sync::atomic::AtomicUsize>,
@@ -12665,6 +12667,8 @@ mod tests {
                 listener.set_nonblocking(true).unwrap();
                 let url = format!("http://{}", listener.local_addr().unwrap());
                 let requests = Arc::new(Mutex::new(Vec::new()));
+                let changes = Arc::new(Mutex::new(Vec::new()));
+                let writes = changes.clone();
                 let release = Arc::new(AtomicBool::new(false));
                 let stop = Arc::new(AtomicBool::new(false));
                 let held_now = Arc::new(AtomicUsize::new(0));
@@ -12682,6 +12686,7 @@ mod tests {
                             std::thread::sleep(Duration::from_millis(5));
                             continue;
                         };
+                        let writes = writes.clone();
                         let (log, released, now, most, held) = (
                             log.clone(),
                             released.clone(),
@@ -12725,6 +12730,15 @@ mod tests {
                             let method = parts.next().unwrap_or("").to_string();
                             let path = decode(parts.next().unwrap_or(""));
                             log.lock().unwrap().push((method.clone(), path.clone()));
+                            if method != "GET" {
+                                let body = String::from_utf8_lossy(
+                                    &request[header_end..(header_end + length).min(request.len())],
+                                );
+                                writes
+                                    .lock()
+                                    .unwrap()
+                                    .push((path.clone(), body.into_owned()));
+                            }
                             if held(&method, &path) {
                                 let count = now.fetch_add(1, Ordering::SeqCst) + 1;
                                 most.fetch_max(count, Ordering::SeqCst);
@@ -12771,6 +12785,7 @@ mod tests {
                 Self {
                     url,
                     requests,
+                    changes,
                     release,
                     stop,
                     held_most,
@@ -12924,6 +12939,167 @@ mod tests {
                         if chat == FAM && message == "m2" && quoted.id == "q1"
                 )),
                 "the quoted original must arrive while the read mark is still unanswered"
+            );
+        }
+
+        /// Holds the requests `held` picks from the moment the switch is on.
+        fn once_on(held: fn(&str, &str) -> bool) -> (Arc<AtomicBool>, Held) {
+            let on = Arc::new(AtomicBool::new(false));
+            let switch = on.clone();
+            (
+                on,
+                Arc::new(move |method, path| switch.load(Ordering::SeqCst) && held(method, path)),
+            )
+        }
+
+        /// The chat list, not one chat.
+        fn is_chat_list(method: &str, path: &str) -> bool {
+            method == "GET" && path.split('?').next() == Some("/v1/chats")
+        }
+
+        fn chat_lists(beeper: &SlowBeeper) -> usize {
+            let lists = beeper.requests();
+            lists.iter().filter(|(m, p)| is_chat_list(m, p)).count()
+        }
+
+        fn text(chat: &str, text: &str) -> Command {
+            Command::SendText {
+                draft: None,
+                chat: chat.into(),
+                text: text.into(),
+                quoting: None,
+                mentions: Vec::new(),
+            }
+        }
+
+        /// The texts Beeper was asked to send, in order, once there are
+        /// `count` of them or `within` has passed.
+        fn sent(beeper: &SlowBeeper, count: usize, within: Duration) -> Vec<String> {
+            let start = Instant::now();
+            loop {
+                let texts: Vec<String> = beeper
+                    .changes
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(path, _)| path.ends_with("/messages"))
+                    .filter_map(|(_, body)| {
+                        let body: serde_json::Value = serde_json::from_str(body).ok()?;
+                        Some(body.get("text")?.as_str()?.to_owned())
+                    })
+                    .collect();
+                if texts.len() >= count || start.elapsed() > within {
+                    return texts;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        #[test]
+        fn a_slow_chat_list_does_not_hold_up_sends_or_their_order() {
+            let (on, held) = once_on(is_chat_list);
+            let beeper = SlowBeeper::start(held, usize::MAX);
+            let (tx, _events, worker, _dir) = beeper.connect();
+            let before = chat_lists(&beeper);
+            on.store(true, Ordering::SeqCst);
+            tx.send(Command::Resumed).unwrap();
+            let start = Instant::now();
+            while chat_lists(&beeper) == before && start.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(chat_lists(&beeper) > before, "the chat list is asked for");
+            for n in 0..5 {
+                tx.send(text(FAM, &format!("note {n}"))).unwrap();
+            }
+            let sent = sent(&beeper, 5, Duration::from_secs(3));
+            beeper.release();
+            shut_down(tx, worker);
+            assert_eq!(
+                sent,
+                ["note 0", "note 1", "note 2", "note 3", "note 4"],
+                "every text leaves in order while the chat list is unanswered"
+            );
+        }
+
+        #[test]
+        fn a_slow_poll_of_the_open_chat_does_not_hold_up_a_send_in_it() {
+            fn is_poll(method: &str, path: &str) -> bool {
+                is_history(method, path) && path.contains("direction=after")
+            }
+            let (on, held) = once_on(is_poll);
+            let beeper = SlowBeeper::start(held, usize::MAX);
+            let (tx, events, worker, _dir) = beeper.connect();
+            tx.send(load(FAM, None)).unwrap();
+            let opened = collect_until(&events, Duration::from_secs(5), &first_page(FAM));
+            assert!(opened.iter().any(first_page(FAM)));
+            let polls = |beeper: &SlowBeeper| {
+                let requests = beeper.requests();
+                requests.iter().filter(|(m, p)| is_poll(m, p)).count()
+            };
+            let before = polls(&beeper);
+            on.store(true, Ordering::SeqCst);
+            tx.send(Command::Resumed).unwrap();
+            let start = Instant::now();
+            while polls(&beeper) == before && start.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(polls(&beeper) > before, "the open chat is polled");
+            tx.send(text(FAM, "first")).unwrap();
+            tx.send(text(FAM, "second")).unwrap();
+            let sent = sent(&beeper, 2, Duration::from_secs(3));
+            let polled = polls(&beeper);
+            beeper.release();
+            // The poll on the way may have missed the texts: another follows.
+            let start = Instant::now();
+            while polls(&beeper) == polled && start.elapsed() < Duration::from_secs(2) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let polled_again = polls(&beeper) > polled;
+            shut_down(tx, worker);
+            assert_eq!(
+                sent,
+                ["first", "second"],
+                "sent while the poll is unanswered"
+            );
+            assert!(polled_again, "the sent texts are asked for right after");
+        }
+
+        /// A chat list asked for before a change can still say what was true
+        /// before it, so it is asked for again instead of being shown.
+        #[test]
+        fn a_chat_list_from_before_a_change_is_not_shown() {
+            let (on, held) = once_on(is_chat_list);
+            let beeper = SlowBeeper::start(held, usize::MAX);
+            let (tx, events, worker, _dir) = beeper.connect();
+            let before = chat_lists(&beeper);
+            on.store(true, Ordering::SeqCst);
+            tx.send(Command::Resumed).unwrap();
+            let start = Instant::now();
+            while chat_lists(&beeper) == before && start.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let on_the_way = chat_lists(&beeper);
+            assert!(on_the_way > before, "the chat list is asked for");
+            tx.send(Command::MarkRead {
+                chat: ALICE.into(),
+                receipts: true,
+            })
+            .unwrap();
+            let marked = beeper.wait_for(|m, p| m == "POST" && p.ends_with("/read"));
+            // The answer to the read mark is in before the list is.
+            std::thread::sleep(Duration::from_millis(200));
+            while events.try_recv().is_ok() {}
+            beeper.release();
+            let shown = collect_until(&events, Duration::from_secs(5), &|event| {
+                matches!(event, Event::Chats(_))
+            });
+            let asked = chat_lists(&beeper);
+            shut_down(tx, worker);
+            assert!(marked, "the read mark leaves while the list is unanswered");
+            assert!(shown.iter().any(|event| matches!(event, Event::Chats(_))));
+            assert!(
+                asked > on_the_way,
+                "the list shown was asked for after the change"
             );
         }
 
