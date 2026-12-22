@@ -153,8 +153,8 @@ pub(crate) fn connection_status(app: &App, ui: &mut egui::Ui, chats: &[&str]) {
     });
 }
 
-/// Does a modifier gesture end the hover grid? Holding Ctrl or Cmd alone is the
-/// start of a grid shortcut, so only a modified click ends it.
+/// Does a modifier gesture end the reaction bar? Holding Ctrl or Cmd alone is
+/// the start of a shortcut, so only a modified click ends it.
 fn modifier_gesture_dismisses_grid(modifier_held: bool, primary_pressed: bool) -> bool {
     modifier_held && primary_pressed
 }
@@ -169,14 +169,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         )
     });
     if modifier_gesture_dismisses_grid(held, pressed) {
-        if hover_grid_open(ui.ctx())
+        if reaction_bar_open(ui.ctx())
             && pressed
             && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
         {
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::new("grid-modified-press"), pos));
         }
-        dismiss_hover_grid(ui.ctx());
+        dismiss_reaction_bar(ui.ctx());
     }
     ui.ctx().data_mut(|d| {
         d.insert_temp(
@@ -190,13 +190,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             app.settings.reduce_motion,
         )
     });
+    bar_pointer(ui.ctx());
     show_inner(app, ui);
     let mut actions = Vec::new();
     let snapshot = ui
         .ctx()
         .data(|d| d.get_temp::<HoverSnapshot>(hover_snapshot_id()));
     if let Some(mut snapshot) = snapshot {
-        if snapshot.counts.is_empty() {
+        if snapshot.open && snapshot.counts.is_empty() {
             snapshot.counts = std::sync::Arc::new(
                 app.conversations
                     .iter()
@@ -221,21 +222,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     && chat.backend_account == snapshot.chat.backend_account
             });
         if valid && !egui::Popup::is_any_open(ui.ctx()) {
-            finish_hover_grid(ui.ctx(), &mut actions);
-            for action in actions {
-                if let Action::Reply(id) = action {
-                    if !super::merged::reply_to_hover_target(app, ui.ctx(), &snapshot.chat, &id) {
-                        app.actions.push(Action::Reply(id));
-                    }
-                } else {
-                    app.actions.push(action);
-                }
-            }
+            finish_reaction_bar(ui.ctx(), &mut actions);
+            app.actions.extend(actions);
         } else {
-            dismiss_hover_grid(ui.ctx());
+            dismiss_reaction_bar(ui.ctx());
         }
     }
-    paint_grid_feedback(ui.ctx());
+    paint_bar_feedback(ui.ctx());
     if ui.input(|i| !i.pointer.primary_down()) {
         ui.ctx()
             .data_mut(|d| d.remove::<egui::Pos2>(egui::Id::new("grid-modified-press")));
@@ -4273,7 +4266,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let mut reveal = std::mem::take(&mut app.reveal_cursor);
     // Check out the conversation while drawing rows and collecting actions.
     let mut conversation = app.conversations.remove(&chat.id).unwrap_or_default();
-    let hover_hold = hover_grid_open(ui.ctx());
+    let hover_hold = reaction_bar_open(ui.ctx());
     let mut appended_messages = Vec::new();
     let message_order: HashMap<String, usize> = if hover_hold {
         conversation
@@ -5972,6 +5965,7 @@ fn reaction_button_label(from_me: bool, sender: &str) -> String {
     }
 }
 
+/// The message the user points at, or opened the reaction bar on.
 #[derive(Clone)]
 struct HoverSnapshot {
     area_id: egui::Id,
@@ -5981,6 +5975,10 @@ struct HoverSnapshot {
     bubble_id: egui::Id,
     chat: Chat,
     message: Message,
+    /// The bar shows. Before that the message only has a quiet outline.
+    open: bool,
+    /// Opened by its shortcut: the bar stays when the pointer is elsewhere.
+    keyed: bool,
     geometry: super::hover_actions::Geometry,
     bounds: Rect,
     bubble_rect: Rect,
@@ -5992,14 +5990,9 @@ struct HoverSnapshot {
     locale: crate::i18n::Locale,
     quick: Vec<String>,
     mine: Option<String>,
-    starred: bool,
-    can_reply: bool,
-    can_star: bool,
     label: String,
     from_thread: bool,
     frame: u64,
-    pointer: Option<egui::Pos2>,
-    transit_origin: egui::Pos2,
     exit: super::hover_actions::ExitGrace,
     last_focus: Option<egui::Id>,
     visited_grid: bool,
@@ -6007,173 +6000,267 @@ struct HoverSnapshot {
 fn hover_snapshot_id() -> egui::Id {
     egui::Id::new("message-actions-snapshot")
 }
-fn dismiss_hover_grid(ctx: &egui::Context) {
-    ctx.data_mut(|d| {
-        if let Some(snapshot) = d.get_temp::<HoverSnapshot>(hover_snapshot_id()) {
-            d.remove::<u64>(snapshot.area_id);
-        }
-        d.remove::<HoverSnapshot>(hover_snapshot_id());
-    });
+fn hover_snapshot(ctx: &egui::Context) -> Option<HoverSnapshot> {
+    ctx.data(|d| d.get_temp::<HoverSnapshot>(hover_snapshot_id()))
 }
+fn dismiss_reaction_bar(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<HoverSnapshot>(hover_snapshot_id()));
+}
+
+/// What the pointer does in the messages, read once a frame.
+#[derive(Clone, Copy, Default)]
+struct BarPointer {
+    frame: Option<u64>,
+    rest: super::hover_actions::Rest,
+    at: Option<egui::Pos2>,
+    /// It moved in this frame.
+    moved: bool,
+    /// The bubble it last moved over. One that slides under a still pointer
+    /// is not pointed at.
+    over: Option<egui::Id>,
+}
+fn bar_pointer_id() -> egui::Id {
+    egui::Id::new("reaction-bar-pointer")
+}
+fn bar_pointer(ctx: &egui::Context) -> BarPointer {
+    let mut pointer = ctx
+        .data(|d| d.get_temp::<BarPointer>(bar_pointer_id()))
+        .unwrap_or_default();
+    let frame = ctx.cumulative_frame_nr();
+    if pointer.frame == Some(frame) {
+        return pointer;
+    }
+    pointer.frame = Some(frame);
+    pointer.moved = false;
+    ctx.input(|i| {
+        for event in &i.raw.events {
+            match event {
+                egui::Event::PointerMoved(at) if pointer.at != Some(*at) => {
+                    pointer.at = Some(*at);
+                    pointer.moved = true;
+                    pointer.over = None;
+                    pointer.rest.moved(*at, i.time);
+                }
+                egui::Event::PointerGone => {
+                    pointer.at = None;
+                    pointer.over = None;
+                    pointer.rest.stop();
+                }
+                egui::Event::PointerButton { pressed: true, .. }
+                | egui::Event::MouseWheel { .. }
+                | egui::Event::Text(_)
+                | egui::Event::Paste(_) => pointer.rest.stop(),
+                egui::Event::Key {
+                    key, pressed: true, ..
+                } if !super::hover_actions::is_modifier_key(*key) => pointer.rest.stop(),
+                _ => {}
+            }
+        }
+    });
+    ctx.data_mut(|d| d.insert_temp(bar_pointer_id(), pointer));
+    pointer
+}
+
+/// The message the shortcut asked the bar for, until that message is in view.
+#[derive(Clone)]
+struct BarRequest {
+    chat: String,
+    message: String,
+    since: f64,
+}
+fn bar_request_id() -> egui::Id {
+    egui::Id::new("reaction-bar-request")
+}
+/// Whether the whole message showed in the last frame.
+pub(crate) fn in_full_view(ctx: &egui::Context, message: &Message) -> bool {
+    let viewport = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new("message-actions-viewport")));
+    super::reply_threads::bubble_rect(ctx, message)
+        .zip(viewport)
+        .is_some_and(|(bubble, view)| {
+            view.top() <= bubble.top() && bubble.bottom() <= view.bottom()
+        })
+}
+/// Opens the bar on this message as soon as it is drawn.
+pub(crate) fn request_reaction_bar(ctx: &egui::Context, chat: String, message: String) {
+    let since = ctx.input(|i| i.time);
+    dismiss_reaction_bar(ctx);
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            bar_request_id(),
+            BarRequest {
+                chat,
+                message,
+                since,
+            },
+        )
+    });
+    ctx.request_repaint();
+}
+pub(crate) fn reaction_bar_requested(ctx: &egui::Context, chat: &str, message: &str) -> bool {
+    /// A message that has not come into view by then is not going to.
+    const PATIENCE: f64 = 2.0;
+    ctx.data(|d| d.get_temp::<BarRequest>(bar_request_id()))
+        .is_some_and(|request| {
+            request.chat == chat
+                && request.message == message
+                && ctx.input(|i| i.time) - request.since < PATIENCE
+        })
+}
+/// Opens the bar at once on the message with the outline, if there is one.
+pub(crate) fn open_bar_on_highlight(app: &App, ctx: &egui::Context) -> bool {
+    let Some(mut snapshot) = reply_highlight(app, ctx) else {
+        return false;
+    };
+    snapshot.open = true;
+    snapshot.keyed = true;
+    ctx.data_mut(|d| d.insert_temp(hover_snapshot_id(), snapshot));
+    ctx.request_repaint();
+    true
+}
+
+/// A quiet line on the bar and on a message the bar is not open on yet.
+fn quiet_line(palette: &Palette) -> Color32 {
+    theme::blend(palette.surface_active, palette.secondary, 0.4)
+}
+
 /// Independent of virtualized rows: a missing target removes only its outline.
-fn finish_hover_grid(ctx: &egui::Context, actions: &mut Vec<Action>) {
+fn finish_reaction_bar(ctx: &egui::Context, actions: &mut Vec<Action>) {
     use super::hover_actions;
-    let Some(mut snapshot) = ctx.data(|d| d.get_temp::<HoverSnapshot>(hover_snapshot_id())) else {
+    let Some(mut snapshot) = hover_snapshot(ctx) else {
         return;
     };
-    let frame = ctx.cumulative_frame_nr();
-    let rendered = snapshot.frame == frame;
-    let input = ctx.input(|i| {
-        let moved = i
-            .raw
-            .events
-            .iter()
-            .rev()
-            .find_map(|event| {
-                if let egui::Event::PointerMoved(pos) = event {
-                    Some(*pos)
-                } else {
-                    None
-                }
-            })
-            .filter(|pos| Some(*pos) != snapshot.pointer);
-        let pointer = i.pointer.interact_pos();
-        let reach = pointer.is_some_and(|p| {
-            snapshot
-                .geometry
-                .padded_bounds(snapshot.bubble_rect)
-                .contains(p)
-                || (rendered
-                    && (snapshot.bubble_rect.contains(p)
-                        || snapshot.geometry.bridge(snapshot.bubble_rect).contains(p)))
-        });
-        let transit = pointer.is_some_and(|p| {
-            moved.is_some_and(|_| {
-                snapshot.pointer.is_some_and(|previous| {
-                    snapshot
-                        .geometry
-                        .safe_triangle(snapshot.transit_origin, previous, p)
-                })
-            })
-        });
-        let dismiss = (i.pointer.any_pressed()
-            && !snapshot
-                .geometry
-                .bounds()
-                .contains(pointer.unwrap_or(pos2(f32::INFINITY, f32::INFINITY))))
-            || i.key_pressed(egui::Key::Escape)
-            || i.raw
-                .events
-                .iter()
-                .any(|event| matches!(event, egui::Event::PointerGone))
-            || i.raw
-                .events
-                .iter()
-                .any(|event| matches!(event, egui::Event::MouseWheel { .. }))
-            || (i.pointer.any_pressed() && !reach);
-        (moved, reach, transit, dismiss, i.time)
-    });
-    if let Some(pos) = input.0 {
-        if rendered && snapshot.bubble_rect.contains(pos) {
-            snapshot.transit_origin = pos;
+    let pointer = bar_pointer(ctx);
+    let rendered = snapshot.frame == ctx.cumulative_frame_nr();
+    let at = ctx.input(|i| i.pointer.interact_pos());
+    let on_bubble = rendered && at.is_some_and(|at| snapshot.bubble_rect.contains(at));
+    if !snapshot.open {
+        if on_bubble && pointer.rest.pointing() {
+            outline_target(ctx, &snapshot);
+        } else {
+            dismiss_reaction_bar(ctx);
         }
-        snapshot.pointer = Some(pos);
-    }
-    if snapshot
-        .exit
-        .update_transit(input.0.is_some(), input.1, input.2, input.3, input.4)
-    {
-        dismiss_hover_grid(ctx);
         return;
     }
-    if input.2 {
-        // Motion-only transit must be checked again even when input stops.
-        ctx.request_repaint_after(Duration::from_millis(16));
+    let dismissed = ctx.input(|i| {
+        let on_bar = at.is_some_and(|at| snapshot.geometry.bounds().contains(at));
+        (i.pointer.any_pressed() && !on_bar)
+            || i.key_pressed(egui::Key::Escape)
+            || i.raw.events.iter().any(|event| match event {
+                egui::Event::PointerGone => !snapshot.keyed,
+                egui::Event::MouseWheel { .. } => true,
+                _ => false,
+            })
+    });
+    let reach =
+        snapshot.keyed || on_bubble || at.is_some_and(|at| snapshot.geometry.reach().contains(at));
+    if dismissed
+        || (snapshot.keyed && !rendered)
+        || snapshot
+            .exit
+            .update(pointer.moved, reach, ctx.input(|i| i.time))
+    {
+        dismiss_reaction_bar(ctx);
+        return;
     }
     if snapshot.exit.since.is_some() {
         ctx.request_repaint_after(Duration::from_secs_f64(hover_actions::CLOSE_DELAY));
     }
     if rendered {
-        let outline = snapshot.bubble_rect.expand(2.0);
-        let silhouette = widgets::bubble_outline_points(
-            &snapshot.palette,
-            snapshot.bubble_rect.expand(1.0),
-            snapshot.tail,
-            snapshot.tail_tip_y,
-        );
-        let stroke = Stroke::new(
-            2.0 * HOVER_OUTLINE_HALF_WIDTH,
-            theme::readable_on(
-                snapshot.palette.bubble_in,
-                snapshot.palette.accent,
-                snapshot.palette.text,
-                3.0,
-            ),
-        );
-        // A reaction chip rides the bubble's edge. The outline stops short of
-        // it instead of running through it, so the stroke is drawn through
-        // clip pieces that leave the chip's zone open.
-        let bubble_key = bubble_id(&snapshot.message.chat, &snapshot.message.id);
-        let chips: Vec<Rect> = snapshot
-            .message
-            .reactions
-            .iter()
-            .filter_map(|reaction| {
-                ctx.data(|data| {
-                    data.get_temp::<Rect>(bubble_key.with(("reaction", &reaction.emoji)))
-                })
-            })
-            .collect();
-        // The outline stays on its foreground layer, above later rows, but a
-        // newer bubble lying over the target hides the edge it covers: those
-        // parts of the stroke are left out (#683).
-        let cover = ctx
-            .data(|d| {
-                d.get_temp::<(u64, Vec<egui::Pos2>)>(snapshot.bubble_id.with("covered-by-shape"))
-            })
-            .filter(|(painted, _)| *painted == frame)
-            .and_then(|(_, cover)| uncovered_runs(&silhouette, &cover));
-        let lines = match cover {
-            Some(runs) => runs
-                .into_iter()
-                .map(|run| egui::Shape::line(run, stroke))
-                .collect(),
-            None => vec![egui::Shape::closed_line(silhouette, stroke)],
-        };
-        let painter = ctx.layer_painter(hover_actions::target_outline_layer(snapshot.bubble_id));
-        for piece in outline_clip_pieces(snapshot.bounds, outline, &chips) {
-            let painter = painter.with_clip_rect(piece);
-            for line in &lines {
-                painter.add(line.clone());
-            }
-        }
+        outline_target(ctx, &snapshot);
     }
     let before = actions.len();
-    paint_hover_grid(ctx, &snapshot, actions);
+    paint_reaction_bar(ctx, &snapshot, actions);
     snapshot.last_focus = ctx.memory(|m| m.focused());
     snapshot.visited_grid |= snapshot.last_focus.is_some_and(|id| {
-        super::hover_actions::focus_order(snapshot.bubble_id, snapshot.can_reply, snapshot.can_star)
-            .into_iter()
-            .any(|candidate| {
-                candidate == id
-                    && id != snapshot.bubble_id
-                    && id != snapshot.bubble_id.with("react-keyboard")
-            })
+        hover_actions::focus_order(snapshot.bubble_id).contains(&id)
+            && id != snapshot.bubble_id
+            && id != snapshot.bubble_id.with("react-keyboard")
     });
     if actions.len() > before {
-        dismiss_hover_grid(ctx);
+        dismiss_reaction_bar(ctx);
     } else {
         ctx.data_mut(|d| d.insert_temp(hover_snapshot_id(), snapshot));
     }
 }
+/// The line round the message: quiet while it is only pointed at, the accent
+/// colour once the bar is open on it.
+fn outline_target(ctx: &egui::Context, snapshot: &HoverSnapshot) {
+    let half = if snapshot.open {
+        HOVER_OUTLINE_HALF_WIDTH
+    } else {
+        HOVER_OUTLINE_HALF_WIDTH / 2.0
+    };
+    let color = if snapshot.open {
+        theme::readable_on(
+            snapshot.palette.bubble_in,
+            snapshot.palette.accent,
+            snapshot.palette.text,
+            3.0,
+        )
+    } else {
+        quiet_line(&snapshot.palette)
+    };
+    let outline = snapshot.bubble_rect.expand(2.0 * half);
+    let silhouette = widgets::bubble_outline_points(
+        &snapshot.palette,
+        snapshot.bubble_rect.expand(half),
+        snapshot.tail,
+        snapshot.tail_tip_y,
+    );
+    let stroke = Stroke::new(2.0 * half, color);
+    // A reaction chip rides the bubble's edge. The outline stops short of
+    // it instead of running through it, so the stroke is drawn through
+    // clip pieces that leave the chip's zone open.
+    let bubble_key = bubble_id(&snapshot.message.chat, &snapshot.message.id);
+    let chips: Vec<Rect> = snapshot
+        .message
+        .reactions
+        .iter()
+        .filter_map(|reaction| {
+            ctx.data(|data| data.get_temp::<Rect>(bubble_key.with(("reaction", &reaction.emoji))))
+        })
+        .collect();
+    // The outline stays on its foreground layer, above later rows, but a
+    // newer bubble lying over the target hides the edge it covers: those
+    // parts of the stroke are left out (#683).
+    let cover = ctx
+        .data(|d| d.get_temp::<(u64, Vec<egui::Pos2>)>(snapshot.bubble_id.with("covered-by-shape")))
+        .filter(|(painted, _)| *painted == ctx.cumulative_frame_nr())
+        .and_then(|(_, cover)| uncovered_runs(&silhouette, &cover));
+    let lines = match cover {
+        Some(runs) => runs
+            .into_iter()
+            .map(|run| egui::Shape::line(run, stroke))
+            .collect(),
+        None => vec![egui::Shape::closed_line(silhouette, stroke)],
+    };
+    let painter = ctx.layer_painter(super::hover_actions::target_outline_layer(
+        snapshot.bubble_id,
+    ));
+    // The bar lies over the edge it belongs to.
+    let bar = snapshot.open.then(|| snapshot.geometry.bounds());
+    let pieces = outline_clip_pieces(snapshot.bounds, outline, &chips)
+        .into_iter()
+        .flat_map(|piece| match bar {
+            Some(bar) => subtract_rect(piece, bar),
+            None => vec![piece],
+        });
+    for piece in pieces {
+        let painter = painter.with_clip_rect(piece);
+        for line in &lines {
+            painter.add(line.clone());
+        }
+    }
+}
 pub(crate) fn hover_keeps_message(ctx: &egui::Context, chat: &str, message: &str) -> bool {
-    ctx.data(|d| d.get_temp::<HoverSnapshot>(hover_snapshot_id()))
-        .is_none_or(|snapshot| {
-            snapshot
+    hover_snapshot(ctx).is_none_or(|snapshot| {
+        // Counted at the end of the frame the bar opens in.
+        snapshot.counts.is_empty()
+            || snapshot
                 .counts
                 .get(chat)
                 .is_some_and(|ids| ids.contains(message))
-        })
+    })
 }
 /// The retained outline is an explicit target, not a request for the newest message.
 fn reply_highlight(app: &App, ctx: &egui::Context) -> Option<HoverSnapshot> {
@@ -6235,24 +6322,24 @@ pub(crate) fn reply_to_highlight(app: &mut App, ctx: &egui::Context) -> bool {
             app.actions.push(Action::Reply(snapshot.message.id));
         }
     }
-    dismiss_hover_grid(ctx);
+    dismiss_reaction_bar(ctx);
     true
 }
-pub(crate) fn hover_grid_open(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<HoverSnapshot>(hover_snapshot_id()).is_some())
+pub(crate) fn reaction_bar_open(ctx: &egui::Context) -> bool {
+    hover_snapshot(ctx).is_some_and(|snapshot| snapshot.open)
 }
 #[derive(Clone)]
-struct GridFeedback {
+struct BarFeedback {
     rect: Rect,
     palette: Palette,
     started: f64,
     reduced: bool,
 }
-fn start_grid_feedback(ctx: &egui::Context, snapshot: &HoverSnapshot, cell: usize) {
+fn start_bar_feedback(ctx: &egui::Context, snapshot: &HoverSnapshot, cell: usize) {
     if cell > 5 {
         return;
     }
-    let feedback = GridFeedback {
+    let feedback = BarFeedback {
         rect: snapshot.geometry.cell(cell),
         palette: snapshot.palette,
         started: ctx.input(|i| i.time),
@@ -6262,14 +6349,14 @@ fn start_grid_feedback(ctx: &egui::Context, snapshot: &HoverSnapshot, cell: usiz
     };
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("hover-grid-feedback"), feedback));
 }
-fn paint_grid_feedback(ctx: &egui::Context) {
+fn paint_bar_feedback(ctx: &egui::Context) {
     let key = egui::Id::new("hover-grid-feedback");
-    let Some(feedback) = ctx.data(|d| d.get_temp::<GridFeedback>(key)) else {
+    let Some(feedback) = ctx.data(|d| d.get_temp::<BarFeedback>(key)) else {
         return;
     };
     let age = ctx.input(|i| i.time) - feedback.started;
     if age >= 0.16 {
-        ctx.data_mut(|d| d.remove::<GridFeedback>(key));
+        ctx.data_mut(|d| d.remove::<BarFeedback>(key));
         return;
     }
     let strength = super::hover_actions::click_feedback(age, feedback.reduced);
@@ -6287,184 +6374,111 @@ fn paint_grid_feedback(ctx: &egui::Context) {
     );
 }
 fn hover_action(snapshot: &HoverSnapshot, cell: usize) -> Option<Action> {
-    match cell {
-        0..=5 => snapshot.quick.get(cell).map(|emoji| Action::React {
-            chat: snapshot.chat.id.clone(),
-            message: snapshot.message.id.clone(),
-            emoji: reaction_choice(snapshot.mine.as_deref(), emoji),
-        }),
-        6 => Some(Action::OpenReactionPicker {
+    if cell == super::hover_actions::PICKER {
+        return Some(Action::OpenReactionPicker {
             chat: snapshot.chat.id.clone(),
             message: snapshot.message.id.clone(),
             beside_menu: false,
             from_thread: snapshot.from_thread,
-        }),
-        7 if snapshot.can_reply => Some(Action::Reply(snapshot.message.id.clone())),
-        8 if snapshot.can_star => Some(Action::SetStar {
-            chat: snapshot.chat.id.clone(),
-            message: snapshot.message.id.clone(),
-            starred: !snapshot.starred,
-        }),
-        _ => None,
+        });
     }
+    snapshot.quick.get(cell).map(|emoji| Action::React {
+        chat: snapshot.chat.id.clone(),
+        message: snapshot.message.id.clone(),
+        emoji: reaction_choice(snapshot.mine.as_deref(), emoji),
+    })
 }
-/// Own keyboard input before the composer/global shortcuts see it.
-pub(crate) fn hover_grid_keyboard(app: &mut App, ctx: &egui::Context) -> bool {
-    let Some(snapshot) = ctx.data(|d| d.get_temp::<HoverSnapshot>(hover_snapshot_id())) else {
+/// The bar's own keys, before the composer and the global shortcuts see them:
+/// Option+digit, Escape and, with the keyboard focus on the bar, the keys that
+/// press its buttons. Any other key closes the bar and does what it always
+/// does.
+pub(crate) fn reaction_bar_keyboard(app: &mut App, ctx: &egui::Context) -> bool {
+    use super::hover_actions;
+    let Some(snapshot) = hover_snapshot(ctx) else {
         return false;
     };
-    if app.open_chat != snapshot.open_chat
-        || app.account().id.0 != snapshot.account
-        || app.app_lock.is_locked()
-        || app.dialog.is_some()
-    {
-        dismiss_hover_grid(ctx);
-        return false;
-    }
-    // Only explicit grid chords override a focused editor. Hovering must not
-    // steal plain digits or native application/system shortcuts.
-    let grid_chord = ctx.input(|i| {
-        i.events.iter().any(|event| {
-            matches!(event,
-        egui::Event::Key { key, pressed: true, modifiers, .. }
-            if super::hover_actions::grid_key(*key, *modifiers).is_some())
-        })
-    });
-    if !grid_chord
-        && ctx.text_edit_focused()
-        && ctx.input(|i| {
-            i.events.iter().any(|event| {
-                matches!(
-                    event,
-                    egui::Event::Text(_)
-                        | egui::Event::Paste(_)
-                        | egui::Event::Copy
-                        | egui::Event::Cut
-                ) || matches!(event, egui::Event::Key { key, pressed: true, .. }
-                        if !super::hover_actions::is_modifier_key(*key))
-            })
-        })
-    {
-        dismiss_hover_grid(ctx);
-        return false;
-    }
-    // Selection/copy and modified application commands retain their native
-    // meaning. A pointer-open grid must never eat the reader's clipboard.
-    let native_command = ctx.input(|i| {
-        i.modifiers.command
-            || i.modifiers.ctrl
-            || i.events
-                .iter()
-                .any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut))
-    });
-    // Holding Ctrl or Cmd alone is the start of a grid chord, so only a
-    // command that actually acts ends the grid.
-    let command_acts = ctx.input(|i| {
-        i.pointer.primary_pressed()
-            || i.events.iter().any(|e| {
-                matches!(
-                    e,
-                    egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)
-                ) || matches!(e, egui::Event::Key { key, pressed: true, .. }
-                        if !super::hover_actions::is_modifier_key(*key))
-            })
-    });
-    if native_command && !grid_chord && command_acts {
-        if ctx.input(|i| i.pointer.primary_pressed())
-            && let Some(pos) = ctx.input(|i| i.pointer.interact_pos())
-        {
-            ctx.data_mut(|d| d.insert_temp(egui::Id::new("grid-modified-press"), pos));
-        }
-        dismiss_hover_grid(ctx);
-        return false;
-    }
-    let navigation_scroll = ctx.input(|i| {
-        i.events.iter().any(|event| {
-            matches!(
-                event,
-                egui::Event::Key {
-                    key: Key::PageUp | Key::PageDown | Key::Home | Key::End,
-                    pressed: true,
-                    ..
-                }
-            )
-        })
-    });
-    if navigation_scroll {
-        dismiss_hover_grid(ctx);
+    let live = reply_highlight(app, ctx).is_some()
+        && app.dialog.is_none()
+        && app
+            .conversations
+            .get(&snapshot.chat.id)
+            .and_then(|c| c.message(&snapshot.message.id))
+            .is_some_and(|m| !matches!(m.content, Content::Revoked));
+    if !live {
+        dismiss_reaction_bar(ctx);
         return false;
     }
     let focused = ctx.memory(|memory| memory.focused());
-    let owns_focus = super::hover_actions::focus_order(
-        snapshot.bubble_id,
-        snapshot.can_reply,
-        snapshot.can_star,
-    )
-    .iter()
-    .any(|id| Some(*id) == focused);
-    if !owns_focus && ctx.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space)) {
-        dismiss_hover_grid(ctx);
-        return false;
-    }
-    let mut selected = None;
-    let mut escape = false;
-    ctx.input_mut(|input| {
-        input.events.retain(|event| match event {
-            egui::Event::Key {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            } => {
-                if *key == Key::Tab {
-                    return true;
-                }
-                if matches!(key, Key::Enter | Key::Space) {
-                    return owns_focus;
-                }
-                if *key == Key::Escape {
-                    escape = true;
-                }
-                selected = super::hover_actions::grid_key(*key, *modifiers).or(selected);
-                false
-            }
-            egui::Event::Key { .. }
-            | egui::Event::Text(_)
-            | egui::Event::Paste(_)
-            | egui::Event::Cut
-            | egui::Event::Copy => false,
-            _ => true,
-        })
+    let owns_focus = focused.is_some_and(|id| {
+        snapshot.open && hover_actions::focus_order(snapshot.bubble_id).contains(&id)
     });
-    if let Some(cell) = selected {
-        start_grid_feedback(ctx, &snapshot, cell);
-        if let Some(action) = hover_action(&snapshot, cell) {
-            if let Action::Reply(id) = action {
-                if !super::merged::reply_to_hover_target(app, ctx, &snapshot.chat, &id) {
-                    app.actions.push(Action::Reply(id));
+    let mut chosen = None;
+    let mut escape = false;
+    let mut other = false;
+    let mut reopen = false;
+    ctx.input(|i| {
+        for event in &i.events {
+            match event {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
+                    if let Some(cell) =
+                        hover_actions::bar_key(*key, *modifiers).filter(|_| snapshot.open)
+                    {
+                        chosen = Some(cell);
+                    } else if super::keys::opens_reaction_bar(*key, *modifiers) {
+                        reopen = true;
+                    } else if *key == Key::Escape {
+                        escape = true;
+                    } else if !(hover_actions::is_modifier_key(*key)
+                        || *key == Key::Tab
+                        || (owns_focus && matches!(key, Key::Enter | Key::Space)))
+                    {
+                        other = true;
+                    }
                 }
-            } else {
-                app.actions.push(action);
+                egui::Event::Text(_)
+                | egui::Event::Paste(_)
+                | egui::Event::Copy
+                | egui::Event::Cut => other = !owns_focus || other,
+                _ => {}
             }
         }
+    });
+    if let Some(cell) = chosen {
+        // The chord's own character does not reach a text field.
+        ctx.input_mut(|i| {
+            i.events
+                .retain(|event| !matches!(event, egui::Event::Key { .. } | egui::Event::Text(_)));
+        });
+        start_bar_feedback(ctx, &snapshot, cell);
+        app.actions.extend(hover_action(&snapshot, cell));
+        dismiss_reaction_bar(ctx);
+        return true;
     }
-    if escape || selected.is_some() {
-        dismiss_hover_grid(ctx);
+    if reopen {
+        return false;
     }
-    true
+    if other || (escape && !snapshot.open) {
+        dismiss_reaction_bar(ctx);
+        return false;
+    }
+    if escape {
+        ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+        dismiss_reaction_bar(ctx);
+        return true;
+    }
+    snapshot.open
 }
-fn hover_grid_focus(
-    ctx: &egui::Context,
-    bubble_id: egui::Id,
-    lost_focus: bool,
-    can_reply: bool,
-    can_star: bool,
-) -> (bool, bool) {
+fn reaction_bar_focus(ctx: &egui::Context, bubble_id: egui::Id, lost_focus: bool) -> (bool, bool) {
     use super::hover_actions;
     let area_id = bubble_id.with("hover-actions");
     // Foreground Areas form separate native focus scopes. Explicitly join
     // this message's controls into one sequential order across those Areas.
-    let order = hover_actions::focus_order(bubble_id, can_reply, can_star);
+    let order = hover_actions::focus_order(bubble_id);
     // Key-event modifiers are authoritative for this Tab. Synthetic input and
     // some integrations need not emit a separate ModifiersChanged event.
     let shift = ctx.input(|i| {
@@ -6532,7 +6546,7 @@ fn hover_grid_focus(
     let keyboard = ctx.memory(|memory| {
         memory.has_focus(bubble_id.with("react-keyboard"))
             || (0_usize..6).any(|i| memory.has_focus(area_id.with(("emoji", i))))
-            || (0_usize..3).any(|i| memory.has_focus(area_id.with(("action", i))))
+            || memory.has_focus(area_id.with("picker"))
     });
     let nav_id = egui::Id::new("message-actions-keyboard-mode");
     if ctx.input(|i| i.key_pressed(egui::Key::Tab)) {
@@ -6544,398 +6558,269 @@ fn hover_grid_focus(
     let keyboard_mode = ctx.data(|d| d.get_temp::<bool>(nav_id)).unwrap_or(false);
     (keyboard_mode, keyboard)
 }
-fn grid_hint(bar: &egui::Ui, rect: Rect, cell: usize, palette: Palette) {
+fn bar_hint(bar: &egui::Ui, rect: Rect, cell: usize, palette: Palette) {
     bar.painter().text(
         rect.left_top() + vec2(4., 3.),
         Align2::LEFT_TOP,
-        super::hover_actions::GRID_KEYS[cell].1,
+        super::hover_actions::BAR_KEYS[cell].1,
         theme::semibold(10.),
         palette.text,
     );
 }
-fn paint_hover_grid(ctx: &egui::Context, snapshot: &HoverSnapshot, actions: &mut Vec<Action>) {
+fn paint_reaction_bar(ctx: &egui::Context, snapshot: &HoverSnapshot, actions: &mut Vec<Action>) {
     use super::hover_actions;
     let area_id = snapshot.area_id;
     let g = snapshot.geometry;
-    let bounds = snapshot.bounds;
-    let quick = &snapshot.quick;
-    let can_reply = snapshot.can_reply;
+    let palette = snapshot.palette;
+    // The keys show where they are of use: with the bar opened from the
+    // keyboard, or Option already held.
+    let hints = snapshot.keyed || ctx.input(|i| i.modifiers.alt);
     egui::Area::new(area_id)
         .order(egui::Order::Foreground)
         .movable(false)
+        .fade_in(false)
         .sense(Sense::hover())
-        .fixed_pos(g.reactions.min)
+        .fixed_pos(g.bounds().min)
         .show(ctx, |bar| {
-            bar.set_clip_rect(bounds);
-            bar.set_min_size(g.reactions.size());
+            bar.set_clip_rect(snapshot.bounds);
+            bar.set_min_size(g.bounds().size());
             hover_actions::paint(
                 bar.painter(),
                 g,
-                snapshot.palette.overlay,
-                snapshot.palette.surface_active,
-                snapshot.palette.outline,
+                palette.surface_active,
+                quiet_line(&palette),
             );
-            for (index, emoji) in quick.iter().enumerate() {
+            let mut cell = |bar: &mut egui::Ui, index: usize, id: egui::Id, label: &str| {
                 let rect = g.cell(index);
-                let r = bar.interact(rect, area_id.with(("emoji", index)), Sense::click());
-                r.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        egui::WidgetType::Button,
-                        true,
-                        format!("{} {emoji}", snapshot.label.clone()),
-                    )
-                });
+                let r = bar.interact(rect, id, Sense::click());
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
                 theme::focus_outline(bar, r.id, rect, 8.0);
                 if r.hovered() {
                     hover_actions::paint_hover(
                         bar.painter(),
                         rect,
-                        snapshot.palette.surface_hover,
+                        palette.surface_hover,
                         theme::readable_on(
-                            snapshot.palette.surface_hover,
-                            snapshot.palette.accent,
-                            snapshot.palette.text,
+                            palette.surface_hover,
+                            palette.accent,
+                            palette.text,
                             3.0,
                         ),
                     );
-                } else if snapshot.mine.as_deref() == Some(emoji.as_str()) {
+                }
+                if r.clicked()
+                    && let Some(action) = hover_action(snapshot, index)
+                {
+                    start_bar_feedback(ctx, snapshot, index);
+                    actions.push(action);
+                }
+                r
+            };
+            for (index, emoji) in snapshot.quick.iter().enumerate() {
+                let label = format!("{} {emoji}", snapshot.label);
+                let r = cell(bar, index, area_id.with(("emoji", index)), &label);
+                if !r.hovered() && snapshot.mine.as_deref() == Some(emoji.as_str()) {
                     bar.painter().circle_filled(
-                        rect.center(),
-                        16.0,
-                        snapshot.palette.surface_hover,
+                        r.rect.center(),
+                        r.rect.width() * 0.45,
+                        palette.surface_hover,
                     );
                 }
                 let line = widgets::line(
                     bar,
                     emoji,
-                    theme::regular(32.0),
-                    snapshot.palette.text,
-                    40.0,
+                    theme::regular(r.rect.width() * 0.66),
+                    palette.text,
+                    r.rect.width(),
                     1,
                 );
-                line.paint(
-                    bar,
-                    rect.center() - line.size() / 2.0,
-                    snapshot.palette.text,
-                );
-                grid_hint(bar, rect, index, snapshot.palette);
-                if r.clicked()
-                    && let Some(action) = hover_action(snapshot, index)
-                {
-                    start_grid_feedback(ctx, snapshot, index);
-                    actions.push(action);
+                line.paint(bar, r.rect.center() - line.size() / 2.0, palette.text);
+                if hints {
+                    bar_hint(bar, r.rect, index, palette);
                 }
             }
+            let label = crate::i18n::gettext(snapshot.locale, "React");
+            let r = cell(bar, hover_actions::PICKER, area_id.with("picker"), &label);
+            theme::paint_icon(
+                bar,
+                Icon::Smile,
+                r.rect.shrink(7.0),
+                r.rect.width() * 0.52,
+                palette.text,
+            );
+            if hints {
+                bar_hint(bar, r.rect, hover_actions::PICKER, palette);
+            }
+            // Off the bubbles and off the bar, not under the button where
+            // egui would put it, over the next rows' text.
+            if enabled_tooltip(&r) {
+                show_tooltip(
+                    bar,
+                    super::reply_threads::Tip {
+                        widget: r.id,
+                        layer: r.layer_id,
+                        anchor: r.rect,
+                        keep_off: g.bounds(),
+                        body: None,
+                        viewport: snapshot.bounds,
+                        label: label.clone().into_owned(),
+                        dim: palette.secondary,
+                    },
+                    super::reply_threads::bubble_rects(ctx),
+                );
+            }
         });
-    let controls = [
-        (g.reply, Icon::Reply, "Reply", can_reply),
-        (
-            g.star,
-            Icon::Star,
-            if snapshot.starred { "Unstar" } else { "Star" },
-            snapshot.can_star,
-        ),
-        (g.cell(quick.len()), Icon::Smile, "React", true),
-    ];
-    for (index, (rect, icon, label, enabled)) in controls.into_iter().enumerate() {
-        let label = crate::i18n::gettext(snapshot.locale, label);
-        let control_id = match index {
-            0 => area_id.with("reply"),
-            1 => area_id.with("star"),
-            _ => area_id.with("picker"),
-        };
-        egui::Area::new(control_id)
-            .order(egui::Order::Foreground)
-            .movable(false)
-            .sense(Sense::hover())
-            .fixed_pos(rect.min)
-            .show(ctx, |bar| {
-                bar.set_clip_rect(bounds);
-                bar.set_min_size(rect.size());
-                let r = bar.interact(
-                    rect,
-                    area_id.with(("action", index)),
-                    if enabled {
-                        Sense::click()
-                    } else {
-                        Sense::hover()
-                    },
-                );
-                r.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, &label)
-                });
-                theme::focus_outline(bar, r.id, rect, 8.0);
-                if r.hovered() && enabled {
-                    hover_actions::paint_hover(
-                        bar.painter(),
-                        rect,
-                        snapshot.palette.surface_hover,
-                        theme::readable_on(
-                            snapshot.palette.surface_hover,
-                            snapshot.palette.accent,
-                            snapshot.palette.text,
-                            3.0,
-                        ),
-                    );
-                }
-                theme::paint_icon(
-                    bar,
-                    icon,
-                    rect.shrink(7.0),
-                    23.0,
-                    if enabled {
-                        snapshot.palette.text
-                    } else {
-                        snapshot.palette.dim
-                    },
-                );
-                grid_hint(
-                    bar,
-                    rect,
-                    match index {
-                        0 => 7,
-                        1 => 8,
-                        _ => 6,
-                    },
-                    snapshot.palette,
-                );
-                // Off the bubbles and off the grid, not under the button
-                // where egui would put it, over the next rows' text.
-                if enabled_tooltip(&r) {
-                    show_tooltip(
-                        bar,
-                        super::reply_threads::Tip {
-                            widget: r.id,
-                            layer: r.layer_id,
-                            anchor: rect,
-                            keep_off: g.bounds(),
-                            body: None,
-                            viewport: bounds,
-                            label: label.clone().into_owned(),
-                            dim: snapshot.palette.secondary,
-                        },
-                        super::reply_threads::bubble_rects(ctx),
-                    );
-                }
-                if r.clicked() && enabled {
-                    let cell = match index {
-                        0 => 7,
-                        1 => 8,
-                        _ => 6,
-                    };
-                    if let Some(action) = hover_action(snapshot, cell) {
-                        actions.push(action);
-                    }
-                }
-            });
-    }
 }
-/// All toolbar actions stay bound to this one hovered message, even when
-/// the foreground bar crosses the visual space of a neighbouring bubble.
+/// Outlines the message under the pointer and opens the reaction bar on it:
+/// once the pointer has rested, at once for the shortcut, and with the
+/// keyboard focus. The bar stays bound to this one message, even where it
+/// crosses a neighbouring bubble.
 fn grouped_hover_actions(
     ui: &mut egui::Ui,
     view: &View<'_>,
     message: &Message,
     bubble: &egui::Response,
-    _actions: &mut Vec<Action>,
 ) -> bool {
     use super::hover_actions::{self, Geometry};
     // A context menu owns foreground input. Its Reply must not compete with
-    // a still-held hover grid bound to the album row's first member.
-    if !ui.is_enabled()
-        || egui::Popup::is_any_open(ui.ctx())
-        || view.selecting
-        || ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift)
-    {
+    // a still-held bar bound to the album row's first member.
+    if !ui.is_enabled() || egui::Popup::is_any_open(ui.ctx()) || view.selecting {
         return false;
     }
-    let existing = ui
-        .ctx()
-        .data(|d| d.get_temp::<HoverSnapshot>(hover_snapshot_id()));
+    let existing = hover_snapshot(ui.ctx());
+    let at = ui.input(|i| i.pointer.interact_pos());
     if ui.input(|i| i.pointer.any_down())
         && !existing.as_ref().is_some_and(|snapshot| {
-            ui.input(|i| {
-                i.pointer
-                    .interact_pos()
-                    .is_some_and(|pos| snapshot.geometry.bounds().contains(pos))
-            })
+            snapshot.open && at.is_some_and(|at| snapshot.geometry.bounds().contains(at))
         })
     {
-        dismiss_hover_grid(ui.ctx());
+        dismiss_reaction_bar(ui.ctx());
         return false;
     }
-    if let Some(mut snapshot) = existing {
-        if snapshot.bubble_id == bubble.id && snapshot.from_thread == in_thread_pass() {
-            let entry_id = snapshot.area_id.with("pointer-entry");
-            let current_pointer = ui.input(|i| i.pointer.interact_pos());
-            ui.ctx().data_mut(|d| {
-                let mut entry = d
-                    .get_temp::<hover_actions::EntryAnchor>(entry_id)
-                    .unwrap_or_default();
-                entry.update(bubble.rect, current_pointer);
-                d.insert_temp(entry_id, entry);
-            });
-            // The fallback precedes the foreground Areas in native widget
-            // registration. Do not register the grid again on its exit Tab,
-            // or native focus loops into the first emoji instead of leaving.
-            if snapshot.visited_grid
-                && snapshot.last_focus == Some(bubble.id.with("react-keyboard"))
-                && ui.input(|i| i.key_pressed(Key::Tab) && !i.modifiers.shift)
-            {
-                dismiss_hover_grid(ui.ctx());
-                return false;
-            }
-            hover_grid_focus(
-                ui.ctx(),
-                bubble.id,
-                bubble.lost_focus(),
-                snapshot.can_reply,
-                snapshot.can_star,
-            );
-            snapshot.bubble_rect = bubble.rect;
-            if bubble.rect.intersects(ui.clip_rect()) {
-                snapshot.frame = ui.ctx().cumulative_frame_nr();
-            }
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(hover_snapshot_id(), snapshot));
-        }
-        return true;
-    }
-    let quick = quick_reactions(message, view.reaction_emoji, view.pinned_reactions);
-    // The bar has six quick choices plus the full picker. A custom
-    // current reaction stays available in the full picker/context menu.
-    let quick = &quick[..quick.len().min(QUICK_REACTIONS.len())];
     let bounds = ui
         .ctx()
         .data(|d| d.get_temp::<Rect>(egui::Id::new("message-actions-viewport")))
         .map_or(ui.clip_rect(), |viewport| {
             viewport.intersect(ui.clip_rect())
         })
-        .shrink(2.0);
-    let pointer = ui.input(|i| i.pointer.interact_pos());
-    #[cfg(feature = "demo")]
-    let pointer = if crate::demo::hover_actions_shot(&message.id) {
-        Some(bubble.rect.center())
-    } else {
-        pointer
-    };
-    let keyboard_open = ui
-        .ctx()
-        .data(|d| d.get_temp::<bool>(egui::Id::new("message-actions-keyboard-mode")))
-        .unwrap_or(false)
-        || ui.input(|i| i.key_pressed(egui::Key::Tab));
-    let area_id = bubble.id.with("hover-actions");
-    let entry_id = area_id.with("pointer-entry");
-    let entry = ui.ctx().data_mut(|d| {
-        let mut entry = d
-            .get_temp::<hover_actions::EntryAnchor>(entry_id)
-            .unwrap_or_default();
-        entry.update(bubble.rect, pointer);
-        d.insert_temp(entry_id, entry);
-        entry
-    });
-    // The mark is beside the bubble too, and stays free to point at.
-    let beside = ui
+        .shrink2(vec2(12.0, 2.0));
+    let mark = ui
         .ctx()
         .data(|d| d.get_temp::<Rect>(thread_mark_id(message)))
-        .map_or(bubble.rect, |mark| bubble.rect.union(mark));
-    let place = |anchor| {
-        Geometry::beside_pointer(beside, bounds, quick.len() + 1, anchor)
-            .or_else(|| Geometry::beside_pointer(bubble.rect, bounds, quick.len() + 1, anchor))
-    };
-    if let Some(g) = place(bubble.rect.center()) {
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(bubble.id.with("react-rect"), g.cell(quick.len())));
-    }
-    let anchor = if keyboard_open {
-        hover_actions::opening_anchor(bubble.rect, None, true)
-    } else if let Some(anchor) = entry.anchor() {
-        anchor
-    } else {
+        .filter(|mark| mark.y_range().intersects(bubble.rect.y_range()));
+    let Some(geometry) = Geometry::place(bubble.rect, bounds, message.from_me, mark) else {
         return false;
     };
-    let frame = ui.ctx().cumulative_frame_nr();
-    let Some(g) = place(anchor) else {
-        return false;
-    };
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(bubble.id.with("react-rect"), g.cell(quick.len())));
-    let layers = [
-        area_id,
-        area_id.with("reply"),
-        area_id.with("star"),
-        area_id.with("picker"),
-    ]
-    .map(|id| egui::LayerId::new(egui::Order::Foreground, id));
-    let over = pointer.is_some_and(|p| bubble.rect.intersect(bounds).contains(p));
-    let uncovered = pointer.is_some_and(|p| {
-        ui.ctx()
-            .layer_id_at(p)
-            .is_none_or(|id| id == bubble.layer_id || layers.contains(&id))
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(
+            bubble.id.with("react-rect"),
+            geometry.cell(hover_actions::PICKER),
+        )
     });
-    // Keep only the facing-edge corridor alive. It owns no
-    // hit targets, so links/media in the bubble remain usable.
+    // The whole message, or as much of a tall one as fits.
+    let in_view = bubble.rect.intersect(bounds).height()
+        >= bubble.rect.height().min(bounds.height() / 2.0) - 1.0;
+    let requested = in_view
+        && !in_thread_pass()
+        && reaction_bar_requested(ui.ctx(), &message.chat, &message.id);
+    #[cfg(feature = "demo")]
+    let shot = crate::demo::hover_actions_shot(&message.id);
+    #[cfg(not(feature = "demo"))]
+    let shot = false;
 
-    let can_reply = view.chat.can_send()
-        && !matches!(
-            message.content,
-            Content::Revoked | Content::PhoneOnly { .. }
-        );
-    let can_star = !matches!(message.content, Content::Revoked);
+    let layers = egui::LayerId::new(egui::Order::Foreground, bubble.id.with("hover-actions"));
+    let mut pointer = bar_pointer(ui.ctx());
+    let scrolling = ui.input(|i| i.smooth_scroll_delta.length_sq() > 0.0);
+    let over = !scrolling
+        && at.is_some_and(|at| {
+            bubble.rect.intersect(bounds).contains(at)
+                && ui
+                    .ctx()
+                    .layer_id_at(at)
+                    .is_none_or(|id| id == bubble.layer_id || id == layers)
+        });
+    if over && pointer.moved {
+        pointer.over = Some(bubble.id);
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(bar_pointer_id(), pointer));
+    }
+    let pointed = over && pointer.over == Some(bubble.id) && pointer.rest.pointing();
+    let rested = pointed
+        && pointer.rest.left(ui.input(|i| i.time)).is_some_and(|left| {
+            if left > 0.0 {
+                ui.ctx()
+                    .request_repaint_after(Duration::from_secs_f64(left));
+            }
+            left <= 0.0
+        });
+
+    if let Some(mut snapshot) = existing.filter(|_| !requested) {
+        if snapshot.bubble_id == bubble.id && snapshot.from_thread == in_thread_pass() {
+            if snapshot.open {
+                // The fallback precedes the foreground Areas in native widget
+                // registration. Do not register the bar again on its exit Tab,
+                // or native focus loops into the first emoji instead of leaving.
+                if snapshot.visited_grid
+                    && snapshot.last_focus == Some(bubble.id.with("react-keyboard"))
+                    && ui.input(|i| i.key_pressed(Key::Tab) && !i.modifiers.shift)
+                {
+                    dismiss_reaction_bar(ui.ctx());
+                    return false;
+                }
+                reaction_bar_focus(ui.ctx(), bubble.id, bubble.lost_focus());
+            }
+            // Under the pointer the bar stays where it opened.
+            if !snapshot.open || snapshot.keyed {
+                snapshot.geometry = geometry;
+                snapshot.bounds = bounds;
+            }
+            snapshot.open |= rested;
+            snapshot.bubble_rect = bubble.rect;
+            if bubble.rect.intersects(ui.clip_rect()) {
+                snapshot.frame = ui.ctx().cumulative_frame_nr();
+            }
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(hover_snapshot_id(), snapshot));
+            return true;
+        }
+        if snapshot.open {
+            return true;
+        }
+    }
     let (keyboard_mode, keyboard) = if bubble.gained_focus() {
         (true, false)
     } else {
-        hover_grid_focus(
-            ui.ctx(),
-            bubble.id,
-            bubble.lost_focus(),
-            can_reply,
-            can_star,
-        )
+        reaction_bar_focus(ui.ctx(), bubble.id, bubble.lost_focus())
     };
-    let scrolling = ui.input(|i| {
-        i.smooth_scroll_delta.length_sq() > 0.0
-            || i.raw
-                .events
-                .iter()
-                .any(|event| matches!(event, egui::Event::MouseWheel { .. }))
-    });
-    let now = ui.input(|i| i.time);
-    let intent_id = area_id.with("open-intent");
-    let (pointer_ready, intent_left) = ui.ctx().data_mut(|data| {
-        let mut intent = data
-            .get_temp::<hover_actions::OpenIntent>(intent_id)
-            .unwrap_or_default();
-        let ready = intent.update(entry.fresh(), over && uncovered && !scrolling, now);
-        let remaining = intent.remaining(now);
-        data.insert_temp(intent_id, intent);
-        (ready, remaining)
-    });
-    if let Some(left) = intent_left {
+    let focused = keyboard_mode && (bubble.has_focus() || keyboard) && !scrolling;
+    // A held Cmd, Ctrl or Shift is the start of selecting or of a shortcut.
+    let modified = ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift);
+    if !(requested || shot || (!modified && (pointed || focused))) {
+        return false;
+    }
+    if requested {
         ui.ctx()
-            .request_repaint_after(Duration::from_secs_f64(left));
+            .data_mut(|d| d.remove::<BarRequest>(bar_request_id()));
     }
-    let active = hover_actions::show_grid(
-        scrolling,
-        pointer_ready,
-        keyboard_mode && (bubble.has_focus() || keyboard),
-    );
-    if !active {
-        return true;
-    }
+    // Six quick choices plus the full picker. A custom current reaction
+    // stays available in the full picker and the context menu.
+    let mut quick = quick_reactions(message, view.reaction_emoji, view.pinned_reactions);
+    quick.truncate(hover_actions::PICKER);
     let (open_chat, account) = ui.ctx().data(|d| {
         d.get_temp::<(Option<String>, String)>(egui::Id::new("hover-grid-scope"))
             .unwrap_or_default()
     });
     let snapshot = HoverSnapshot {
-        area_id,
+        area_id: bubble.id.with("hover-actions"),
         open_chat,
         account,
         counts: Default::default(),
         bubble_id: bubble.id,
         chat: view.chat.clone(),
         message: message.clone(),
-        geometry: g,
+        open: requested || shot || focused || rested,
+        keyed: requested,
+        geometry,
         bounds,
         bubble_rect: bubble.rect,
         tail: ui
@@ -6947,32 +6832,24 @@ fn grouped_hover_actions(
             .data(|d| d.get_temp::<f32>(bubble.id.with("avatar-tail-y"))),
         palette: view.palette,
         locale: view.locale,
-        quick: quick.iter().map(|emoji| (*emoji).to_owned()).collect(),
+        quick: quick.into_iter().map(str::to_owned).collect(),
         mine: own_reaction(message).map(str::to_owned),
-        starred: view.starred.is_some_and(|ids| ids.contains(&message.id)),
-        can_reply,
-        can_star,
         label: reaction_button_label(
             message.from_me,
             &(view.names_or)(&message.sender, message.sender_name.as_deref()),
         ),
         from_thread: in_thread_pass(),
-        frame,
-        pointer,
-        transit_origin: pointer
-            .filter(|p| bubble.rect.contains(*p))
-            .unwrap_or(anchor),
+        frame: ui.ctx().cumulative_frame_nr(),
         exit: super::hover_actions::ExitGrace::default(),
         last_focus: ui.memory(|m| m.focused()),
         visited_grid: false,
     };
     ui.ctx()
-        .data_mut(|d| d.insert_temp(hover_snapshot_id(), snapshot.clone()));
-
+        .data_mut(|d| d.insert_temp(hover_snapshot_id(), snapshot));
     true
 }
 
-/// Draws a Smile control beside a hovered message and opens the existing picker.
+/// The reaction bar of a message, and its fallback for the keyboard.
 fn reaction_affordance(
     ui: &mut egui::Ui,
     view: &View<'_>,
@@ -6983,10 +6860,10 @@ fn reaction_affordance(
     if matches!(message.content, Content::Call { .. }) {
         return;
     }
-    grouped_hover_actions(ui, view, message, bubble, actions);
+    grouped_hover_actions(ui, view, message, bubble);
     {
         // Labelled keyboard-only fallback, never a side pointer control.
-        // It also retains visible keyboard focus when the grid cannot fit.
+        // It also retains visible keyboard focus when the bar cannot fit.
         let r = ui.interact(
             bubble.rect,
             bubble.id.with("react-keyboard"),
@@ -9727,7 +9604,7 @@ fn thread_mark(
     if (pointed || focused) && super::reply_threads::on_mark(ui.ctx(), message, pointed) && pointed
     {
         // The quick actions of the bubble the pointer came across are done.
-        dismiss_hover_grid(ui.ctx());
+        dismiss_reaction_bar(ui.ctx());
     }
 
     // The target is larger than what shows of the mark.
@@ -17069,6 +16946,15 @@ mod tests {
     }
 
     use super::*;
+    /// The bar is only for a message the app has.
+    fn hold(app: &mut App, view: &View<'_>, message: &Message) {
+        app.chats.push(view.chat.clone());
+        app.conversations
+            .entry(view.chat.id.clone())
+            .or_default()
+            .messages
+            .push(message.clone());
+    }
     #[test]
     fn holding_the_grid_modifiers_alone_does_not_dismiss_the_grid() {
         // Ctrl and Cmd are held for a moment before the digit arrives.
@@ -17091,6 +16977,7 @@ mod tests {
             let editor = egui::Id::new("composer-text");
             let mut text = String::new();
             let message = crate::archive::tests::message(&view.chat.id, "typing-grid", 0, false);
+            hold(&mut app, view, &message);
             for step in 0..4 {
                 let events = if step == 3 {
                     vec![
@@ -17118,18 +17005,18 @@ mod tests {
                     },
                     |ui| {
                         if step == 3 {
-                            assert!(hover_grid_open(&ctx));
+                            assert!(reaction_bar_open(&ctx));
                             assert!(ctx.text_edit_focused());
-                            assert!(hover_grid_keyboard(&mut app, &ctx));
-                            assert!(!hover_grid_open(&ctx));
+                            assert!(reaction_bar_keyboard(&mut app, &ctx));
+                            assert!(!reaction_bar_open(&ctx));
                         } else {
                             let bubble = ui.interact(
                                 Rect::from_min_size(pos2(80., 80.), vec2(160., 70.)),
                                 id,
                                 Sense::click(),
                             );
-                            grouped_hover_actions(ui, view, &message, &bubble, &mut Vec::new());
-                            finish_hover_grid(&ctx, &mut Vec::new());
+                            grouped_hover_actions(ui, view, &message, &bubble);
+                            finish_reaction_bar(&ctx, &mut Vec::new());
                             ctx.data_mut(|d| {
                                 if let Some(mut snap) =
                                     d.get_temp::<HoverSnapshot>(hover_snapshot_id())
@@ -17167,6 +17054,7 @@ mod tests {
             let editor = egui::Id::new("composer-text");
             let mut text = String::new();
             let message = crate::archive::tests::message(&view.chat.id, "lone-modifier", 0, false);
+            hold(&mut app, view, &message);
             for step in 0..5 {
                 let events = match step {
                     3 => vec![
@@ -17201,14 +17089,14 @@ mod tests {
                     },
                     |ui| {
                         if step >= 3 {
-                            assert!(hover_grid_open(&ctx), "open at step {step} before keys");
+                            assert!(reaction_bar_open(&ctx), "open at step {step} before keys");
                             assert!(ctx.text_edit_focused());
                             assert!(
-                                hover_grid_keyboard(&mut app, &ctx),
+                                reaction_bar_keyboard(&mut app, &ctx),
                                 "the grid still owns the keys at step {step}"
                             );
                             assert_eq!(
-                                hover_grid_open(&ctx),
+                                reaction_bar_open(&ctx),
                                 step < 4,
                                 "a lone modifier keeps the grid, the digit ends it"
                             );
@@ -17218,8 +17106,8 @@ mod tests {
                                 id,
                                 Sense::click(),
                             );
-                            grouped_hover_actions(ui, view, &message, &bubble, &mut Vec::new());
-                            finish_hover_grid(&ctx, &mut Vec::new());
+                            grouped_hover_actions(ui, view, &message, &bubble);
+                            finish_reaction_bar(&ctx, &mut Vec::new());
                             ctx.data_mut(|d| {
                                 if let Some(mut snap) =
                                     d.get_temp::<HoverSnapshot>(hover_snapshot_id())
@@ -17273,6 +17161,7 @@ mod tests {
             theme::install(&ctx);
             let id = egui::Id::new("modifier-grid");
             let message = crate::archive::tests::message(&view.chat.id, "modifier-grid", 0, false);
+            hold(&mut app, view, &message);
             let chord = egui::Modifiers {
                 alt: true,
                 ..egui::Modifiers::NONE
@@ -17301,18 +17190,18 @@ mod tests {
                     |ui| {
                         if step >= 3 {
                             assert!(
-                                hover_grid_open(&ctx),
+                                reaction_bar_open(&ctx),
                                 "the grid is still open at step {step}"
                             );
-                            hover_grid_keyboard(&mut app, &ctx);
+                            reaction_bar_keyboard(&mut app, &ctx);
                         } else {
                             let bubble = ui.interact(
                                 Rect::from_min_size(pos2(80., 80.), vec2(160., 70.)),
                                 id,
                                 Sense::click(),
                             );
-                            grouped_hover_actions(ui, view, &message, &bubble, &mut Vec::new());
-                            finish_hover_grid(&ctx, &mut Vec::new());
+                            grouped_hover_actions(ui, view, &message, &bubble);
+                            finish_reaction_bar(&ctx, &mut Vec::new());
                             ctx.data_mut(|d| {
                                 if let Some(mut snap) =
                                     d.get_temp::<HoverSnapshot>(hover_snapshot_id())
@@ -17345,6 +17234,7 @@ mod tests {
             let editor = egui::Id::new("composer-text");
             let mut text = String::new();
             let message = crate::archive::tests::message(&view.chat.id, "typing-grid", 0, false);
+            hold(&mut app, view, &message);
             for step in 0..4 {
                 let events = if step == 3 {
                     vec![
@@ -17369,19 +17259,19 @@ mod tests {
                     },
                     |ui| {
                         if step == 3 {
-                            assert!(hover_grid_open(&ctx));
+                            assert!(reaction_bar_open(&ctx));
                             let before = ctx.input(|i| i.events.clone());
-                            assert!(!hover_grid_keyboard(&mut app, &ctx));
+                            assert!(!reaction_bar_keyboard(&mut app, &ctx));
                             assert_eq!(ctx.input(|i| i.events.clone()), before);
-                            assert!(!hover_grid_open(&ctx));
+                            assert!(!reaction_bar_open(&ctx));
                         } else {
                             let bubble = ui.interact(
                                 Rect::from_min_size(pos2(80., 80.), vec2(160., 70.)),
                                 id,
                                 Sense::click(),
                             );
-                            grouped_hover_actions(ui, view, &message, &bubble, &mut Vec::new());
-                            finish_hover_grid(&ctx, &mut Vec::new());
+                            grouped_hover_actions(ui, view, &message, &bubble);
+                            finish_reaction_bar(&ctx, &mut Vec::new());
                             ctx.data_mut(|d| {
                                 if let Some(mut snap) =
                                     d.get_temp::<HoverSnapshot>(hover_snapshot_id())
@@ -17457,7 +17347,7 @@ mod tests {
                 ..Default::default()
             },
             |_ui| {
-                hover_grid_focus(&ctx, id, false, true, true);
+                reaction_bar_focus(&ctx, id, false);
             },
         );
         output.textures_delta.clear();
@@ -17498,15 +17388,17 @@ mod tests {
                                 egui::Id::new("original-grid-target"),
                                 Sense::hover(),
                             );
-                            grouped_hover_actions(ui, view, &message, &bubble, &mut actions);
+                            grouped_hover_actions(ui, view, &message, &bubble);
                         }
-                        finish_hover_grid(ui.ctx(), &mut actions);
+                        finish_reaction_bar(ui.ctx(), &mut actions);
                     },
                 );
                 output.textures_delta.clear();
             };
             draw(pos2(100., 150.), Some(120.), None);
-            assert!(!hover_grid_open(&ctx), "pointer opening waits for intent");
+            assert!(!reaction_bar_open(&ctx), "pointer opening waits for intent");
+            draw(pos2(100., 150.), Some(120.), None);
+            assert!(!reaction_bar_open(&ctx), "0.2 s is not a rest");
             draw(pos2(100., 150.), Some(120.), None);
             let original = ctx
                 .data(|d| d.get_temp::<HoverSnapshot>(hover_snapshot_id()))
@@ -17519,15 +17411,15 @@ mod tests {
             assert_eq!(shifted.geometry.bounds(), original.geometry.bounds());
             draw(pos2(100., 150.), None, None);
             assert!(
-                hover_grid_open(&ctx),
+                reaction_bar_open(&ctx),
                 "virtualization/removal must keep the grid"
             );
-            let reply = original.geometry.reply.center();
-            draw(reply, None, None);
-            draw(reply, None, Some(true));
-            draw(reply, None, Some(false));
+            let first = original.geometry.cell(0).center();
+            draw(first, None, None);
+            draw(first, None, Some(true));
+            draw(first, None, Some(false));
             assert!(
-                matches!(actions.last(), Some(Action::Reply(id)) if id == "original-grid-target")
+                matches!(actions.last(), Some(Action::React { message, .. }) if message == "original-grid-target")
             );
         });
     }
@@ -18947,8 +18839,8 @@ mod tests {
                         if bubble.clicked() {
                             clicks += 1;
                         }
-                        grouped_hover_actions(ui, view, &message, &bubble, &mut Vec::new());
-                        finish_hover_grid(ui.ctx(), &mut Vec::new());
+                        grouped_hover_actions(ui, view, &message, &bubble);
+                        finish_reaction_bar(ui.ctx(), &mut Vec::new());
                     },
                 );
                 output.textures_delta.clear();
@@ -19003,8 +18895,8 @@ mod tests {
                         if bubble.clicked() {
                             clicks += 1;
                         }
-                        grouped_hover_actions(ui, view, &message, &bubble, &mut Vec::new());
-                        finish_hover_grid(ui.ctx(), &mut Vec::new());
+                        grouped_hover_actions(ui, view, &message, &bubble);
+                        finish_reaction_bar(ui.ctx(), &mut Vec::new());
                     },
                 );
                 output.textures_delta.clear();
@@ -19108,7 +19000,7 @@ mod tests {
                             Sense::click(),
                         );
                         reaction_affordance(ui, view, &message, &bubble, &mut Vec::new());
-                        finish_hover_grid(ui.ctx(), &mut Vec::new());
+                        finish_reaction_bar(ui.ctx(), &mut Vec::new());
                         ui.interact(
                             Rect::from_min_size(pos2(80., 500.), vec2(90., 30.)),
                             id.with("out"),
@@ -19128,12 +19020,7 @@ mod tests {
                     "emoji {i}: {seen:?}"
                 );
             }
-            for i in 0_usize..3 {
-                assert!(
-                    seen.contains(&area.with(("action", i))),
-                    "action {i}: {seen:?}"
-                );
-            }
+            assert!(seen.contains(&area.with("picker")), "picker: {seen:?}");
             assert!(
                 seen.contains(&id.with("react-keyboard")),
                 "fallback: {seen:?}"
@@ -19181,12 +19068,9 @@ mod tests {
                             id,
                             Sense::click(),
                         );
-                        grouped_hover_actions(ui, view, &message, &bubble, &mut Vec::new());
-                        finish_hover_grid(ui.ctx(), &mut Vec::new());
-                        active = ui
-                            .ctx()
-                            .data(|d| d.get_temp::<u64>(id.with("hover-actions")))
-                            .is_some();
+                        grouped_hover_actions(ui, view, &message, &bubble);
+                        finish_reaction_bar(ui.ctx(), &mut Vec::new());
+                        active = reaction_bar_open(ui.ctx());
                     },
                 );
                 out.textures_delta.clear();
@@ -19275,11 +19159,11 @@ mod tests {
                         bubble_id: egui::Id::new("test-bubble"),
                         chat: chat.clone(),
                         message: message.clone(),
-                        geometry: super::super::hover_actions::Geometry::beside_pointer(
+                        geometry: super::super::hover_actions::Geometry::place(
                             rect,
                             Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0)),
-                            7,
-                            rect.center(),
+                            false,
+                            None,
                         )
                         .unwrap(),
                         bounds: Rect::EVERYTHING,
@@ -19290,21 +19174,18 @@ mod tests {
                         locale: app.locale,
                         quick: vec![],
                         mine: None,
-                        starred: false,
-                        can_reply: true,
-                        can_star: true,
                         label: String::new(),
                         from_thread: false,
+                        open: true,
+                        keyed: false,
                         frame: ui.ctx().cumulative_frame_nr(),
-                        pointer: None,
-                        transit_origin: rect.center(),
                         exit: Default::default(),
                         last_focus: None,
                         visited_grid: false,
                     };
                     ui.ctx()
                         .data_mut(|d| d.insert_temp(hover_snapshot_id(), snapshot));
-                    finish_hover_grid(ui.ctx(), &mut actions);
+                    finish_reaction_bar(ui.ctx(), &mut actions);
                 },
             );
             output.textures_delta.clear();
@@ -19366,11 +19247,11 @@ mod tests {
                 bubble_id: egui::Id::new("test-bubble"),
                 chat: chat.clone(),
                 message: message.clone(),
-                geometry: super::super::hover_actions::Geometry::beside_pointer(
+                geometry: super::super::hover_actions::Geometry::place(
                     rect,
                     Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0)),
-                    7,
-                    rect.center(),
+                    false,
+                    None,
                 )
                 .unwrap(),
                 bounds: Rect::EVERYTHING,
@@ -19381,14 +19262,11 @@ mod tests {
                 locale: app.locale,
                 quick: vec![],
                 mine: None,
-                starred: false,
-                can_reply: true,
-                can_star: true,
                 label: String::new(),
                 from_thread: false,
+                open: true,
+                keyed: false,
                 frame: 0,
-                pointer: None,
-                transit_origin: rect.center(),
                 exit: Default::default(),
                 last_focus: None,
                 visited_grid: false,
@@ -19420,7 +19298,7 @@ mod tests {
             } else {
                 assert_eq!(app.actions, [Action::Reply(message.id)]);
             }
-            assert!(!hover_grid_open(&ctx));
+            assert!(!reaction_bar_open(&ctx));
         }
     }
 
@@ -19428,7 +19306,10 @@ mod tests {
     fn grouped_toolbar_routes_each_control_to_one_hovered_message() {
         with_still_view(|view| {
             let message = crate::archive::tests::message(&view.chat.id, "toolbar-owner", 0, false);
-            for control in 0..4 {
+            for (control, cell) in [0, super::super::hover_actions::PICKER]
+                .into_iter()
+                .enumerate()
+            {
                 let ctx = egui::Context::default();
                 theme::install(&ctx);
                 let mut actions = Vec::new();
@@ -19463,8 +19344,8 @@ mod tests {
                             let rect = Rect::from_min_size(pos2(18.0, 48.0), vec2(250.0, 55.0));
                             let bubble =
                                 ui.interact(rect, egui::Id::new("toolbar-message"), Sense::hover());
-                            grouped_hover_actions(ui, view, &message, &bubble, &mut actions);
-                            finish_hover_grid(ui.ctx(), &mut actions);
+                            grouped_hover_actions(ui, view, &message, &bubble);
+                            finish_reaction_bar(ui.ctx(), &mut actions);
                         },
                     );
                     output.textures_delta.clear();
@@ -19474,19 +19355,14 @@ mod tests {
                 }
                 // Geometry is deterministic for this exact viewport. Do not
                 // borrow the drawing closure's captured output across calls.
-                let g = super::super::hover_actions::Geometry::beside_pointer(
+                let g = super::super::hover_actions::Geometry::place(
                     Rect::from_min_size(pos2(18.0, 48.0), vec2(250.0, 55.0)),
-                    Rect::from_min_max(pos2(2.0, 2.0), pos2(418.0, 338.0)),
-                    7,
-                    pos2(100.0, 70.0),
+                    Rect::from_min_max(pos2(12.0, 2.0), pos2(408.0, 338.0)),
+                    false,
+                    None,
                 )
                 .unwrap();
-                let rect = match control {
-                    0 => g.reply,
-                    1 => g.star,
-                    2 => g.cell(0),
-                    _ => g.cell(6),
-                };
+                let rect = g.cell(cell);
                 draw(rect.center(), Some(true));
                 draw(rect.center(), Some(false));
                 assert_eq!(
@@ -19495,31 +19371,17 @@ mod tests {
                     "exactly one action per click: {actions:?}"
                 );
                 match &actions[0] {
-                    Action::Reply(id) => {
-                        assert_eq!(control, 0);
-                        assert_eq!(id, &message.id);
-                    }
-                    Action::SetStar {
-                        chat,
-                        message: id,
-                        starred,
-                    } => {
-                        assert_eq!(control, 1);
-                        assert_eq!(chat, &view.chat.id);
-                        assert_eq!(id, &message.id);
-                        assert!(*starred);
-                    }
                     Action::React {
                         chat, message: id, ..
                     } => {
-                        assert_eq!(control, 2);
+                        assert_eq!(control, 0);
                         assert_eq!(chat, &view.chat.id);
                         assert_eq!(id, &message.id);
                     }
                     Action::OpenReactionPicker {
                         chat, message: id, ..
                     } => {
-                        assert_eq!(control, 3);
+                        assert_eq!(control, 1);
                         assert_eq!(chat, &view.chat.id);
                         assert_eq!(id, &message.id);
                     }

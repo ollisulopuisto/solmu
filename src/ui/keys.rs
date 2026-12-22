@@ -76,7 +76,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         super::conversation::reply_to_highlight(app, ctx);
         return;
     }
-    if super::conversation::hover_grid_keyboard(app, ctx) {
+    if super::conversation::reaction_bar_keyboard(app, ctx) {
         return;
     }
     if super::message_key_menu::keyboard(app, ctx) {
@@ -361,7 +361,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         for (binding, templates) in [(&MESSAGE_REACT_MENU, false), (&MESSAGE_TEMPLATE_MENU, true)] {
             let (modifiers, key) = binding.keys[0];
             if take_exact(ctx, modifiers, key) {
-                super::message_key_menu::open(app, ctx, templates);
+                if templates {
+                    super::message_key_menu::open(app, ctx, true);
+                } else {
+                    super::message_key_menu::react(app, ctx);
+                }
             }
         }
         let ordinary_reply = latest_incoming_action(app);
@@ -1184,6 +1188,14 @@ pub(crate) fn take_exact(ctx: &egui::Context, modifiers: Modifiers, key: Key) ->
     })
 }
 
+/// Whether this is the shortcut of the reaction bar.
+pub(crate) fn opens_reaction_bar(key: Key, modifiers: Modifiers) -> bool {
+    MESSAGE_REACT_MENU
+        .keys
+        .iter()
+        .any(|(with, of)| *of == key && modifiers.matches_exact(*with))
+}
+
 fn message_shortcuts_allowed(app: &App, ctx: &egui::Context) -> bool {
     app.chat_view()
         && app.current_chat().is_some()
@@ -1478,10 +1490,10 @@ const MESSAGE_REACT_MENU: Shortcut = Shortcut {
     id: "message-react-menu",
     keys: &[(Modifiers::COMMAND, Key::T)],
     label: Some("Ctrl+T"),
-    description: Some("React to latest incoming message, then 1-6"),
+    description: Some("React to the message you point at, or the latest incoming, then Alt+1 to 6"),
     menu: Some(MenuItem {
         id: "chat-react-menu",
-        text: "React to Latest Incoming Message",
+        text: "React to Message",
         accelerator: "Super+KeyT",
     }),
 };
@@ -2378,7 +2390,10 @@ mod tests {
                 "Ctrl+R",
                 "Quote-reply to the latest incoming message (on its source in linked chats)",
             ),
-            ("Ctrl+T", "React to latest incoming message, then 1-6"),
+            (
+                "Ctrl+T",
+                "React to the message you point at, or the latest incoming, then Alt+1 to 6",
+            ),
             ("Ctrl+Y", "Quick Reply to latest incoming message, then 1-3"),
             ("Ctrl+L", "Forward selected messages, or the latest message"),
             ("Ctrl+Alt+S", "Star or unstar the context-menu message"),
@@ -3206,7 +3221,7 @@ mod tests {
         assert_eq!(app.composer, "draft");
     }
     #[test]
-    fn message_key_menu_snapshots_target_and_reaction_order() {
+    fn message_key_menu_snapshots_its_target() {
         let (_root, mut app, ids) = app_with_chats(1);
         let chat = ids[0].clone();
         app.open_chat = Some(chat.clone());
@@ -3222,7 +3237,7 @@ mod tests {
             },
         );
         let ctx = egui::Context::default();
-        assert!(!press(&mut app, &ctx, Key::T, Modifiers::COMMAND));
+        assert!(!press(&mut app, &ctx, Key::Y, Modifiers::COMMAND));
         assert!(super::super::message_key_menu::is_open(&ctx));
         app.conversations
             .get_mut(&chat)
@@ -3231,13 +3246,13 @@ mod tests {
             .push(shortcut_message(&chat, "arrived-after-open", true, 30));
         assert!(!press(&mut app, &ctx, Key::Num1, Modifiers::NONE));
         assert!(
-            matches!(app.actions.as_slice(),[Action::React{chat:target,message,..}] if target==&chat&&message=="incoming")
+            matches!(app.actions.as_slice(),[Action::SendQuickReply{message,..}] if message=="incoming")
         );
         assert_eq!(app.composer, "keep draft");
         assert!(!super::super::message_key_menu::is_open(&ctx));
     }
     #[test]
-    fn discovery_icon_clicks_open_both_numbered_docks() {
+    fn discovery_icons_open_the_bar_and_the_dock() {
         for templates in [false, true] {
             let (_root, mut app, ids) = app_with_chats(1);
             let chat = ids[0].clone();
@@ -3283,13 +3298,11 @@ mod tests {
                     },
                 ]);
             }
-            assert!(super::super::message_key_menu::is_open(&ctx));
-            press(&mut app, &ctx, Key::Num1, Modifiers::NONE);
-            assert!(app.actions.iter().any(|a| if templates {
-                matches!(a, Action::SendQuickReply { .. })
-            } else {
-                matches!(a, Action::React { .. })
-            }));
+            assert_eq!(super::super::message_key_menu::is_open(&ctx), templates);
+            assert_eq!(
+                super::super::conversation::reaction_bar_requested(&ctx, &chat, "incoming"),
+                !templates
+            );
         }
     }
     #[test]
@@ -3312,7 +3325,7 @@ mod tests {
             Action::OpenMessageKeyMenu {
                 chat: chat.clone(),
                 message: "older".into(),
-                templates: false,
+                templates: true,
             },
             &ctx,
         );
@@ -3328,7 +3341,9 @@ mod tests {
             &ctx, &chat, "older"
         ));
         press(&mut app, &ctx, Key::Num1, Modifiers::NONE);
-        assert!(matches!(app.actions.as_slice(),[Action::React{message,..}] if message=="older"));
+        assert!(
+            matches!(app.actions.as_slice(),[Action::SendQuickReply{message,..}] if message=="older")
+        );
     }
     #[test]
     fn invalidated_message_dock_consumes_digit_and_text_in_that_frame() {
@@ -3343,7 +3358,7 @@ mod tests {
             },
         );
         let ctx = egui::Context::default();
-        super::super::message_key_menu::open(&mut app, &ctx, false);
+        super::super::message_key_menu::open(&mut app, &ctx, true);
         app.open_chat = Some(ids[1].clone());
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -3380,7 +3395,7 @@ mod tests {
             },
         );
         let ctx = egui::Context::default();
-        press(&mut app, &ctx, Key::T, Modifiers::COMMAND);
+        press(&mut app, &ctx, Key::Y, Modifiers::COMMAND);
         app.open_chat = Some(ids[1].clone());
         press(&mut app, &ctx, Key::Num1, Modifiers::NONE);
         assert!(app.actions.is_empty());
@@ -3440,7 +3455,7 @@ mod tests {
                 },
             );
             let ctx = egui::Context::default();
-            press(&mut app, &ctx, Key::T, Modifiers::COMMAND);
+            press(&mut app, &ctx, Key::Y, Modifiers::COMMAND);
             if replace {
                 app.chats[0].backend_account = Some("after".into());
             } else {

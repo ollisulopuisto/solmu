@@ -1,3 +1,21 @@
+## 2026-12-22: One row of reactions on the message
+
+Branch `claude/reaction-bar` from #773. The owner chose it from
+sketches: the 3x3 grid beside the bubble and the ⌘T dock above the composer were
+two menus for one thing. Behaviour: `docs/reaction-bar.md`.
+- `hover_actions::Geometry::place` and `Rest` replace `beside_pointer`,
+  `OpenIntent`, `EntryAnchor` and the safe triangle: the bar overlaps its
+  message, so there is no gap to cross.
+- `HoverSnapshot` exists from the first movement over a message (`open` false,
+  grey outline), so ⌘R and ⌘T have a target before the bar opens. `keyed` marks
+  a bar opened by ⌘T.
+- `message_key_menu` is Quick Replies only. `react` opens the bar on the
+  outlined message, else `request_reaction_bar` waits for the newest incoming
+  one to be in view.
+- `glass::pane` blurs within rounded corners. The headless tests have no GL, so
+  only screenshots cover the blur.
+- Tests pushed first on their own: `src/demo/reaction_bar_tests.rs`.
+
 ## 2026-12-22: One mark per thread message, dimming on demand
 
 Branch `claude/thread-marks` from main 7b12e90, PR #773. The owner picked this

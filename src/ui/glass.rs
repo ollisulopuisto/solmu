@@ -1,7 +1,7 @@
-//! Frosted glass under a vibrant header: what egui has already drawn beneath
-//! a rectangle is blurred in place, as macOS blurs content scrolling under a
-//! toolbar. egui has no blur of its own, so this is an OpenGL paint callback
-//! that runs just before the header is drawn over it.
+//! Frosted glass under a vibrant header and the reaction bar: what egui has
+//! already drawn beneath a rectangle is blurred in place, as macOS blurs
+//! content scrolling under a toolbar. egui has no blur of its own, so this is an OpenGL paint callback
+//! that runs just before the header or the bar is drawn over it.
 //!
 //! The region is copied twice: sharp at full size, and at half of it,
 //! where separable Gaussian passes blur it lightly, as macOS does: the
@@ -18,7 +18,10 @@ use eframe::glow::{self, HasContext};
 /// How much smaller the blurred copy is than the region.
 const DOWNSCALE: i32 = 2;
 /// Horizontal and vertical passes over the small copy. Each widens the blur.
-const PASSES: usize = 1;
+const HEADER_PASSES: usize = 1;
+/// The bar has emoji of its own over it, so what is under it blurs more: a
+/// Gaussian of about 4 points on a 2x screen.
+const PANE_PASSES: usize = 5;
 /// How much more saturated the blur is than what it covers, as glass that
 /// gathers the colours behind it.
 const SATURATION: f32 = 1.3;
@@ -26,6 +29,23 @@ const SATURATION: f32 = 1.3;
 /// A paint callback that frosts `rect`, the bottom `fade` points easing from
 /// blurred to sharp.
 pub fn shape(rect: egui::Rect, fade: f32) -> egui::Shape {
+    frosted(rect, fade, 0.0, HEADER_PASSES)
+}
+
+/// A paint callback that frosts `rect` evenly, within its rounded corners.
+pub fn pane(rect: egui::Rect, radius: f32) -> egui::Shape {
+    frosted(rect, 0.0, radius, PANE_PASSES)
+}
+
+/// Whether this window can frost. Until the first try it is taken to.
+pub fn available() -> bool {
+    !matches!(
+        *GLASS.lock().unwrap_or_else(|p| p.into_inner()),
+        Some((_, None))
+    )
+}
+
+fn frosted(rect: egui::Rect, fade: f32, radius: f32, passes: usize) -> egui::Shape {
     egui::Shape::Callback(egui::PaintCallback {
         rect,
         callback: Arc::new(egui_glow::CallbackFn::new(move |info, painter| {
@@ -44,7 +64,7 @@ pub fn shape(rect: egui::Rect, fade: f32) -> egui::Shape {
             }
             if let Some((_, Some(glass))) = glass.as_mut() {
                 // SAFETY: as above.
-                unsafe { glass.frost(gl, &info, fade) };
+                unsafe { glass.frost(gl, &info, fade, radius * info.pixels_per_point, passes) };
             }
         })),
     })
@@ -98,6 +118,8 @@ uniform sampler2D u_sharp;
 uniform sampler2D u_blur;
 uniform float u_fade;
 uniform float u_saturation;
+uniform float u_radius;
+uniform vec2 u_size;
 in vec2 v_uv;
 out vec4 o_color;
 void main() {
@@ -106,6 +128,9 @@ void main() {
     // Colours are premultiplied, so they stay within their alpha.
     blur.rgb = clamp(mix(vec3(luma), blur.rgb, u_saturation), 0.0, blur.a);
     float frost = u_fade > 0.0 ? smoothstep(0.0, u_fade, v_uv.y) : 1.0;
+    vec2 corner = abs(v_uv - 0.5) * u_size - 0.5 * u_size + u_radius;
+    float outside = length(max(corner, 0.0)) - u_radius;
+    frost *= u_radius > 0.0 ? 1.0 - smoothstep(-0.5, 0.5, outside) : 1.0;
     o_color = mix(texture(u_sharp, v_uv), blur, frost);
 }
 ";
@@ -116,7 +141,7 @@ impl Glass {
     unsafe fn new(gl: &glow::Context) -> Option<Self> {
         let version = egui_glow::ShaderVersion::get(gl);
         if !version.is_new_shader_interface() {
-            log::info!("frosted header unavailable: {version:?} shaders");
+            log::info!("frosted glass unavailable: {version:?} shaders");
             return None;
         }
         let header = version.version_declaration();
@@ -135,7 +160,14 @@ impl Glass {
     }
 
     /// Blurs the region of the bound framebuffer under `info`'s rectangle.
-    unsafe fn frost(&mut self, gl: &glow::Context, info: &egui::PaintCallbackInfo, fade: i32) {
+    unsafe fn frost(
+        &mut self,
+        gl: &glow::Context,
+        info: &egui::PaintCallbackInfo,
+        fade: i32,
+        radius: f32,
+        passes: usize,
+    ) {
         let region = info.viewport_in_pixels();
         let clip = info.clip_rect_in_pixels();
         let (x, y, w, h) = (
@@ -179,7 +211,7 @@ impl Glass {
             gl.uniform_1_i32(gl.get_uniform_location(self.blur, "u_texture").as_ref(), 0);
             let step = gl.get_uniform_location(self.blur, "u_step");
             gl.viewport(0, 0, small.0, small.1);
-            for _ in 0..PASSES {
+            for _ in 0..passes {
                 for (from, to, direction) in [(0, 1, (1.0, 0.0)), (1, 0, (0.0, 1.0))] {
                     gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(self.small[to].framebuffer));
                     gl.bind_texture(glow::TEXTURE_2D, Some(self.small[from].texture));
@@ -211,6 +243,8 @@ impl Glass {
             gl.uniform_1_i32(uniform("u_blur").as_ref(), 1);
             gl.uniform_1_f32(uniform("u_fade").as_ref(), fade as f32 / h as f32);
             gl.uniform_1_f32(uniform("u_saturation").as_ref(), SATURATION);
+            gl.uniform_1_f32(uniform("u_radius").as_ref(), radius);
+            gl.uniform_2_f32(uniform("u_size").as_ref(), w as f32, h as f32);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.bind_texture(glow::TEXTURE_2D, None);
             gl.active_texture(glow::TEXTURE0);

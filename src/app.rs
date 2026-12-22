@@ -14316,8 +14316,12 @@ impl App {
                     });
                     return;
                 }
-                if matches!(id.as_str(), "chat-react-menu" | "chat-template-menu") {
-                    crate::ui::message_key_menu::open(self, ctx, id == "chat-template-menu");
+                if id == "chat-react-menu" {
+                    crate::ui::message_key_menu::react(self, ctx);
+                    return;
+                }
+                if id == "chat-template-menu" {
+                    crate::ui::message_key_menu::open(self, ctx, true);
                     return;
                 }
                 if crate::ui::message_key_menu::is_open(ctx) {

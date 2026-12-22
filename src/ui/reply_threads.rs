@@ -810,6 +810,10 @@ fn paint_lines(f: &Frame, thread: &HashSet<Key>, color: egui::Color32) {
     );
 }
 
+/// How long the pointer is on a mark before its thread lights up: a pointer
+/// passing over it changes nothing.
+const LIGHT_DELAY: f64 = 0.15;
+
 /// The thread mark the user is on, and its whole loaded thread.
 #[derive(Clone)]
 struct Spotlight {
@@ -871,7 +875,7 @@ pub fn on_mark(ctx: &egui::Context, m: &Message, pointer: bool) -> bool {
     spot.pass = pass;
     spot.pointer = pointer;
     if !spot.lit {
-        let left = super::hover_actions::OPEN_DELAY - (now - spot.since);
+        let left = LIGHT_DELAY - (now - spot.since);
         if !pointer || left <= 0.0 {
             spot.lit = true;
             ctx.request_repaint();
@@ -919,6 +923,13 @@ pub fn bubble_rects(ctx: &egui::Context) -> Vec<egui::Rect> {
             .copied()
             .collect()
     })
+}
+
+/// Where this message was drawn last, if it was drawn in the last frame.
+pub fn bubble_rect(ctx: &egui::Context, m: &Message) -> Option<egui::Rect> {
+    let shared = frame(ctx)?;
+    let rects = &shared.lock().unwrap_or_else(|e| e.into_inner()).rects;
+    rects.get(&Key::of(m)).copied()
 }
 
 /// Loaded history determines whether thread navigation is available, never a count label.

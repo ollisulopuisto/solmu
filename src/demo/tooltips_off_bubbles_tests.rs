@@ -117,60 +117,41 @@ fn rest_on_nothing(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-/// The hover grid's Reply, Star and React buttons (actions 0, 1 and 2):
-/// each one's tooltip covers no bubble and none of the grid's cells.
+/// The picker's tooltip covers no bubble and none of the bar's cells.
 #[test]
-fn the_hover_grid_button_tooltips_cover_no_bubble() {
+fn the_reaction_bar_tooltip_covers_no_bubble() {
     let _clock = super::tests::midday_clock();
-    // Star first: its tooltip lies over the next bubble's text on main.
-    for index in [1, 0, 2] {
-        let (mut app, ctx) = page_app("hover-actions");
-        let chat = app.open_chat.clone().unwrap();
-        let target = "hover-actions-target";
-        let bubble = rect_of(&ctx, &chat, target, "rect").expect("the target bubble");
-        frame_labels_sized(
-            &mut app,
-            &ctx,
-            WINDOW,
-            vec![egui::Event::PointerMoved(bubble.center())],
-        );
-        for _ in 0..30 {
-            frame_labels_sized(&mut app, &ctx, WINDOW, Vec::new());
-        }
-        assert!(
-            crate::ui::conversation::hover_grid_open(&ctx),
-            "hovering the target opens its grid"
-        );
-        let button = crate::ui::conversation::bubble_id(&chat, target)
-            .with("hover-actions")
-            .with(("action", index));
-        let rect = ctx
-            .read_response(button)
+    let (mut app, ctx) = page_app("hover-actions");
+    let chat = app.open_chat.clone().unwrap();
+    let target = "hover-actions-target";
+    let bubble = rect_of(&ctx, &chat, target, "rect").expect("the target bubble");
+    for i in 0..30 {
+        let moved = egui::Event::PointerMoved(bubble.center());
+        let events = if i == 0 { vec![moved] } else { Vec::new() };
+        frame_labels_sized(&mut app, &ctx, WINDOW, events);
+    }
+    assert!(
+        crate::ui::conversation::reaction_bar_open(&ctx),
+        "resting on the target opens its bar"
+    );
+    let area = crate::ui::conversation::bubble_id(&chat, target).with("hover-actions");
+    let cell = |id| {
+        ctx.read_response(id)
             .map(|response| response.rect)
-            .expect("the grid's button is drawn");
-        let tooltip = rest_on(&mut app, &ctx, rect.center(), 40);
+            .expect("the bar's cell is drawn")
+    };
+    let picker = cell(area.with("picker"));
+    let tooltip = rest_on(&mut app, &ctx, picker.center(), 40);
+    assert!(
+        crate::ui::conversation::reaction_bar_open(&ctx),
+        "the bar stays open under the pointer"
+    );
+    assert_clear(&app, &ctx, tooltip, "the picker");
+    for i in 0..6 {
+        let cell = cell(area.with(("emoji", i)));
         assert!(
-            crate::ui::conversation::hover_grid_open(&ctx),
-            "the grid stays open under the pointer"
+            !tooltip.intersects(cell),
+            "the tooltip {tooltip:?} covers the bar's cell {cell:?}"
         );
-        assert_clear(&app, &ctx, tooltip, &format!("grid button {index}"));
-        // Nor does it cover the grid's other buttons, where the pointer
-        // goes next.
-        let area = crate::ui::conversation::bubble_id(&chat, target).with("hover-actions");
-        let cells = (0..6).map(|cell| area.with(("emoji", cell))).chain(
-            (0..3)
-                .filter(|i| *i != index)
-                .map(|i| area.with(("action", i))),
-        );
-        for cell in cells {
-            let cell = ctx
-                .read_response(cell)
-                .map(|response| response.rect)
-                .expect("the grid's cell is drawn");
-            assert!(
-                !tooltip.intersects(cell),
-                "the grid button {index} tooltip {tooltip:?} covers the grid's cell {cell:?}"
-            );
-        }
     }
 }

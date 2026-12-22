@@ -1,4 +1,6 @@
-//! Two-stage keyboard menus. Targets and choices are snapshots, never positions.
+//! Quick Replies from the keyboard, in a dock above the composer, and the
+//! shortcut's way to the reaction bar. Targets and choices are snapshots,
+//! never positions.
 use crate::{
     app::App,
     model::{Action, Content},
@@ -11,7 +13,6 @@ struct Menu {
     source_identity: Option<crate::merged::Member>,
     chat: String,
     message: String,
-    templates: bool,
     choices: Vec<String>,
     reveal: bool,
 }
@@ -37,7 +38,7 @@ fn target(app: &App) -> Option<(String, String)> {
         .max_by_key(|m| (m.timestamp, &m.chat, m.history_order, &m.id))
         .map(|m| (m.chat.clone(), m.id.clone()))
 }
-fn valid(app: &App, menu: &Menu) -> bool {
+fn valid(app: &App, menu: &Menu, own: bool) -> bool {
     app.account().id.0 == menu.account
         && app.open_chat.as_deref() == Some(menu.owner.as_str())
         && app.chat_view()
@@ -63,7 +64,7 @@ fn valid(app: &App, menu: &Menu) -> bool {
             .get(&menu.chat)
             .and_then(|c| c.message(&menu.message))
             .is_some_and(|m| {
-                !m.from_me && !matches!(m.content, Content::Revoked | Content::Call { .. })
+                (own || !m.from_me) && !matches!(m.content, Content::Revoked | Content::Call { .. })
             })
         && app.current_chat().is_some_and(|chat| {
             chat.id == menu.chat
@@ -74,15 +75,26 @@ fn valid(app: &App, menu: &Menu) -> bool {
                 })
         })
 }
+fn may_open(app: &App, ctx: &egui::Context) -> bool {
+    app.chat_view()
+        && !app.show_update
+        && app.reaction_target.is_none()
+        && app.selection.is_none()
+        && !super::keys::window_owned(app)
+        && !app.app_lock.is_locked()
+        && !egui::Popup::is_any_open(ctx)
+}
+/// The reaction bar for the message with the outline, else for the newest one
+/// from someone else.
+pub(crate) fn react(app: &mut App, ctx: &egui::Context) {
+    if may_open(app, ctx) && !super::conversation::open_bar_on_highlight(app, ctx) {
+        open(app, ctx, false);
+    }
+}
+/// The reaction bar, or Quick Replies, for the newest message from someone
+/// else.
 pub fn open(app: &mut App, ctx: &egui::Context, templates: bool) {
-    if !app.chat_view()
-        || app.show_update
-        || app.reaction_target.is_some()
-        || app.selection.is_some()
-        || super::keys::window_owned(app)
-        || app.app_lock.is_locked()
-        || egui::Popup::is_any_open(ctx)
-    {
+    if !may_open(app, ctx) {
         return;
     }
     let Some((chat, message)) = target(app) else {
@@ -108,22 +120,10 @@ pub(crate) fn open_target(
     let Some(owner) = app.open_chat.clone() else {
         return;
     };
-    let choices = if templates {
-        ["Yes", "No", "Later"]
-            .iter()
-            .map(|s| crate::i18n::gettext(app.locale, s).into_owned())
-            .collect()
-    } else {
-        super::conversation::quick_reactions(
-            app.conversations[&chat].message(&message).unwrap(),
-            &app.settings.reaction_emoji,
-            &app.settings.pinned_reactions,
-        )
-        .into_iter()
-        .take(6)
-        .map(str::to_owned)
-        .collect()
-    };
+    let choices = ["Yes", "No", "Later"]
+        .iter()
+        .map(|s| crate::i18n::gettext(app.locale, s).into_owned())
+        .collect();
     let source_identity = app.chat(&chat).and_then(crate::merged::Member::of);
     let menu = Menu {
         source_identity,
@@ -131,47 +131,51 @@ pub(crate) fn open_target(
         owner,
         chat,
         message,
-        templates,
         choices,
         reveal: true,
     };
-    if valid(app, &menu) {
+    if !valid(app, &menu, !templates) {
+        return;
+    }
+    let shown = app
+        .conversations
+        .get(&menu.chat)
+        .and_then(|c| c.message(&menu.message))
+        .is_some_and(|m| super::conversation::in_full_view(ctx, m));
+    if templates || !shown {
         app.scroll_to_bottom = false;
         app.scroll_anchor = Some(menu.message.clone());
+    }
+    if templates {
         ctx.data_mut(|d| d.insert_temp(id(), menu));
+    } else {
+        ctx.data_mut(|d| d.remove::<Menu>(id()));
+        super::conversation::request_reaction_bar(ctx, menu.chat, menu.message);
     }
 }
 fn choose(app: &mut App, ctx: &egui::Context, menu: &Menu, index: usize) {
     ctx.data_mut(|d| d.remove::<Menu>(id()));
-    if !valid(app, menu) {
+    if !valid(app, menu, false) {
         return;
     }
     let Some(text) = menu.choices.get(index) else {
         return;
     };
-    if menu.templates {
-        let Some(chat) = app.chat(&menu.chat) else {
-            return;
-        };
-        app.actions.push(Action::SendQuickReply {
-            member: super::flat_groups::member(app, chat),
-            message: menu.message.clone(),
-            text: text.clone(),
-        });
-    } else {
-        app.actions.push(Action::React {
-            chat: menu.chat.clone(),
-            message: menu.message.clone(),
-            emoji: text.clone(),
-        });
-    }
+    let Some(chat) = app.chat(&menu.chat) else {
+        return;
+    };
+    app.actions.push(Action::SendQuickReply {
+        member: super::flat_groups::member(app, chat),
+        message: menu.message.clone(),
+        text: text.clone(),
+    });
 }
 /// Runs before background fields. Bare digits cannot leak into the draft.
 pub(crate) fn keyboard(app: &mut App, ctx: &egui::Context) -> bool {
     let Some(menu) = ctx.data(|d| d.get_temp::<Menu>(id())) else {
         return false;
     };
-    if !valid(app, &menu) {
+    if !valid(app, &menu, false) {
         ctx.data_mut(|d| d.remove::<Menu>(id()));
         ctx.input_mut(|input| {
             input.events.retain(|event| {
@@ -203,16 +207,9 @@ pub(crate) fn keyboard(app: &mut App, ctx: &egui::Context) -> bool {
                 if *key == Key::Escape {
                     close = true;
                 }
-                if let Some(n) = [
-                    Key::Num1,
-                    Key::Num2,
-                    Key::Num3,
-                    Key::Num4,
-                    Key::Num5,
-                    Key::Num6,
-                ]
-                .iter()
-                .position(|k| k == key)
+                if let Some(n) = [Key::Num1, Key::Num2, Key::Num3]
+                    .iter()
+                    .position(|k| k == key)
                 {
                     choice = Some(n);
                 }
@@ -235,17 +232,13 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let Some(menu) = ctx.data(|d| d.get_temp::<Menu>(id())) else {
         return;
     };
-    if !valid(app, &menu) {
+    if !valid(app, &menu, false) {
         ctx.data_mut(|d| d.remove::<Menu>(id()));
         return;
     }
     let mut chosen = None;
     ui.horizontal(|ui| {
-        let icon = if menu.templates {
-            crate::theme::Icon::MessageCircle
-        } else {
-            crate::theme::Icon::Smile
-        };
+        let icon = crate::theme::Icon::MessageCircle;
         let rect = ui
             .allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover())
             .0;

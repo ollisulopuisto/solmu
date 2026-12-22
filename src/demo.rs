@@ -20622,11 +20622,11 @@ mod tests {
             .data(|data| data.get_temp::<egui::Rect>(id.with("rect")))
             .expect("the bubble publishes its rect");
 
-        // The control sits beside the bubble, never over its text or link, so
+        // The control is on the bubble's edge, never over its text or link, so
         // it cannot swallow link clicks or text selection.
         assert!(
-            !affordance.intersects(bubble),
-            "the control {affordance:?} overlaps the bubble {bubble:?}"
+            affordance.intersect(bubble).height() <= 4.0,
+            "the control {affordance:?} covers the bubble {bubble:?}"
         );
         let body = ctx.data(|data| data.get_temp::<egui::Rect>(id.with("body")));
         assert!(
@@ -20643,9 +20643,9 @@ mod tests {
             vec![egui::Event::PointerMoved(bubble.center())],
             entered,
         );
-        assert!(!crate::ui::conversation::hover_grid_open(&ctx));
-        frame_at(&mut app, &ctx, Vec::new(), entered + 0.2);
-        assert!(crate::ui::conversation::hover_grid_open(&ctx));
+        assert!(!crate::ui::conversation::reaction_bar_open(&ctx));
+        frame_at(&mut app, &ctx, Vec::new(), entered + 0.35);
+        assert!(crate::ui::conversation::reaction_bar_open(&ctx));
         // Settle the foreground hit registration without changing intent.
         for _ in 0..3 {
             frame_with(
@@ -34541,7 +34541,7 @@ mod bubble_layer_tests {
             frame(app, ctx, vec![]);
         }
         assert!(
-            crate::ui::conversation::hover_grid_open(ctx),
+            crate::ui::conversation::reaction_bar_open(ctx),
             "hovering {id} opens its target"
         );
         frame(app, ctx, vec![])

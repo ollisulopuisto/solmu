@@ -2002,7 +2002,7 @@ mod tests {
                 tour.next,
                 app.selection,
                 tour.pointer,
-                crate::ui::conversation::hover_grid_open(&ctx),
+                crate::ui::conversation::reaction_bar_open(&ctx),
             );
         }
         let missing: Vec<_> = features
