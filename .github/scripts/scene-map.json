@@ -1014,7 +1014,7 @@
     "src/backend/beeper/send_later.rs": "2b21f03daf03174e15767afc4b8973b00be1f216b2d014622d7ee101320b7eb0",
     "src/backend/beeper/shared.rs": "9e037642da7d152a5998463afa02b8349ccc0a68721c7acaeae1aacb11a05c6c",
     "src/backend/beeper/ws.rs": "966f62fc7d4a18f54681139b0d44db4e21269c89c8234f36d7642ee5da26b16f",
-    "src/backend/beeper.rs": "6a8f4f520bcf9b02a58e8fbe0e5464e1f8a9f06f1d9dff76f9c8a7f5209b3c19",
+    "src/backend/beeper.rs": "9b5004e00eb731793447864cdc8b5daa0757dc0712d8c7f94281e32029af777e",
     "src/backend/linked_media.rs": "a53056ab2038b3445d23df5d10353fd81f4558ec4185444c4e0ef025be86bf94",
     "src/backend/local_ai.rs": "613afcc6926c639022c01eb2b674426cc7cbd4d6c42b08cc45f2dd1bfaf010df",
     "src/backend/local_files.rs": "6c5d72b8720d503bac24fb767adb0e0473f913db52852917578f524aee5fabf1",

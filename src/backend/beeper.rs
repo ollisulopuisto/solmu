@@ -6486,8 +6486,16 @@ fn refresh_inventory(api: &Api, accounts: &mut Vec<BeeperAccount>, emit: &dyn Fn
         }
         Err(error) => Some(error),
     };
-    match api.settled(polls::RETRIES, || api.list_chats()) {
-        Ok(page) => {
+    // Building the rows can ask for preview messages, so it counts as part of
+    // the read: a change answered meanwhile must not be shown undone.
+    let read = || {
+        let page = api.list_chats()?;
+        let label = network_labeller(&page.items, accounts);
+        let chats = page.items.iter().map(|c| api.map_chat(c, &label)).collect();
+        Ok::<_, String>(chats)
+    };
+    match api.settled(polls::RETRIES, read) {
+        Ok(chats) => {
             let connected = account_error.is_none();
             if let Some(error) = account_error {
                 emit(Event::Link(LinkStatus::Disconnected {
@@ -6498,10 +6506,7 @@ fn refresh_inventory(api: &Api, accounts: &mut Vec<BeeperAccount>, emit: &dyn Fn
             } else {
                 emit(Event::Link(LinkStatus::Connected));
             }
-            let label = network_labeller(&page.items, accounts);
-            emit(Event::Chats(
-                page.items.iter().map(|c| api.map_chat(c, &label)).collect(),
-            ));
+            emit(Event::Chats(chats));
             connected
         }
         Err(error) => {
