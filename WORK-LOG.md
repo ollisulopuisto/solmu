@@ -1,13 +1,14 @@
-## 2026-12-22: A burst of events is spread over frames (#581, S2)
+## 2026-12-22: m4a recordings with their index at the end play
 
-Branch `claude/ui-event-budget` from main 672e3b3. `App::handle_events` applied
-every queued event in one frame. A frame now takes `backend::FRAME_ROWS` rows
-(400), or a sixteenth of a longer queue; the rest waits in `Backend::backlog`,
-in order, and asks for the next frame. Rows are counted (`Event::weight`), not
-timed, so tests are the same everywhere. An event is never split and at least
-one is applied. The account on screen goes first. A hidden window takes
-everything at once, and shutdown empties the backlog. Not measured on a real
-account. Tests, red on main first: `demo::event_budget_tests`.
+Branch `claude/m4a-playback` from main 7b12e90. Owner report: an audio file
+sent from an Android phone fails with "The format of the data has not been
+recognized." `rodio::Decoder::new` does not know the file's length, and
+symphonia's MP4 reader then cannot reach a `moov` box after `mdat`, where phone
+recorders put it. `audio::decoder` opens files with `Decoder::try_from(File)`,
+for playback and transcription. Test (red first):
+`audio::tests::an_m4a_with_its_index_at_the_end_is_decoded`, with the synthetic
+fixture `tests/fixtures/audio/synthetic-tone-aac.b64`. The owner's own file was
+not examined, only its extension. Still unsupported: AMR, FLAC, WebM audio.
 
 ## 2026-12-22: One mark per thread message, dimming on demand
 
@@ -72,6 +73,17 @@ entry go from 26.12.3 to 26.12.4, and the Unreleased note (Check for updates
 by hand, #770) moves under `## 26.12.4`. No code change. After merge the
 owner's build makes the `v26.12.4` prerelease. 26.12.3 was promoted to the
 latest release on 2026-12-20 (`promote.yml`, `since=26.11.18`).
+
+## 2026-12-22: A burst of events is spread over frames (#581, S2)
+
+Branch `claude/ui-event-budget` from main 672e3b3. `App::handle_events` applied
+every queued event in one frame. A frame now takes `backend::FRAME_ROWS` rows
+(400), or a sixteenth of a longer queue; the rest waits in `Backend::backlog`,
+in order, and asks for the next frame. Rows are counted (`Event::weight`), not
+timed, so tests are the same everywhere. An event is never split and at least
+one is applied. The account on screen goes first. A hidden window takes
+everything at once, and shutdown empties the backlog. Not measured on a real
+account. Tests, red on main first: `demo::event_budget_tests`.
 
 ## 2026-12-20: Check for updates by hand
 
