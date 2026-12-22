@@ -26755,6 +26755,68 @@ mod tests {
         );
     }
 
+    /// The same line drawn from the reply's bubble, which also opens the
+    /// quick actions, ends like one to an original in view: in the chain
+    /// icon, joined to the line above it and to the bubble below (owner
+    /// report, 2026-12-22: the line ended in nothing).
+    #[test]
+    fn a_fading_line_from_a_hovered_bubble_ends_in_its_chain_icon() {
+        let mut t = Unloaded::new();
+        let chain = t.chain();
+        let body = t
+            .ctx
+            .data(|d| {
+                d.get_temp::<egui::Rect>(
+                    crate::ui::conversation::bubble_id(&t.chat, &t.reply).with("rect"),
+                )
+            })
+            .unwrap();
+        let mut shapes = Vec::new();
+        for i in 0..4 {
+            let events = if i == 0 {
+                vec![egui::Event::PointerMoved(body.center())]
+            } else {
+                Vec::new()
+            };
+            shapes = frame_labels(&mut t.app, &t.ctx, events).0;
+        }
+        let pieces = connector_pieces(&shapes);
+        assert!(
+            pieces.iter().any(|(points, _)| points
+                .iter()
+                .any(|p| (p.y - chain.top()).abs() < 0.6 && (p.x - chain.center().x).abs() < 0.6)),
+            "hovering the bubble draws the line up from the chain slot"
+        );
+        let glyphs = chain_glyphs(&shapes);
+        assert_eq!(
+            glyphs
+                .iter()
+                .filter(|g| g.distance(chain.center()) < 6.0)
+                .count(),
+            1,
+            "the line ends in one chain icon at {:?}: {glyphs:?}",
+            chain.center()
+        );
+        let x = chain.center().x;
+        let half = crate::ui::reply_tail::CHAIN_ICON_HALF;
+        for (from, to, what) in [
+            (chain.top(), chain.center().y - half, "the line to the icon"),
+            (
+                chain.center().y + half,
+                body.top(),
+                "the icon to the bubble",
+            ),
+        ] {
+            assert!(
+                pieces.iter().any(|(points, _)| {
+                    points[0].distance(egui::pos2(x, from)) < 0.6
+                        && points[1].distance(egui::pos2(x, to)) < 0.6
+                }),
+                "a solid piece joins {what}"
+            );
+        }
+    }
+
     /// One frame of a window of this size.
     fn frame_box(
         app: &mut App,
