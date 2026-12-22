@@ -111,6 +111,12 @@ impl Inner {
         self.ready.notify_all();
     }
 
+    /// Whether the control worker has ended. The lock is let go before this
+    /// returns, so no request is ever made while it is held.
+    fn closed(&self) -> bool {
+        locked(&self.state).closed
+    }
+
     fn with_applied<R>(&self, chat: &ChatId, f: impl FnOnce(&mut HashSet<String>) -> R) -> R {
         let mut own = locked(&self.applied).remove(chat).unwrap_or_default();
         let result = f(&mut own);
@@ -153,7 +159,8 @@ impl Polls {
             .name("beeper-polls".into())
             .spawn(move || {
                 let emit = |event: Event| {
-                    if events.send(event).is_ok() {
+                    // An answer that comes after the end is nobody's.
+                    if !own.closed() && events.send(event).is_ok() {
                         waker.wake();
                     }
                 };
@@ -331,9 +338,7 @@ fn serve(inner: &Inner, api: &Api, lanes: &Lanes, emit: &dyn Fn(Event)) {
                         pending.push(new);
                     }
                 }
-                pending.retain(|send| {
-                    !locked(&inner.state).closed && keeps_following(api, send, emit)
-                });
+                pending.retain(|send| !inner.closed() && keeps_following(api, send, emit));
             }
             Due::Chats => {
                 let _span = crate::perf::timer("poll:inventory");
