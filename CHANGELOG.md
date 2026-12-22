@@ -18,7 +18,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
-- Messages that belong to a thread have one small chain icon beside them. Point at the icon to see the thread: its messages stay bright and the others dim. Click it to open the thread. The lines and the empty space above replies are gone.
+- Messages that belong to a thread have one small chain icon beside them. Point at the icon to see the thread: its messages stay bright, the others dim, and lines show which message each reply answers. Click it to open the thread. The lines shown at rest and the empty space above replies are gone.
 
 ## 26.12.4
 

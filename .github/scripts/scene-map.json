@@ -969,6 +969,10 @@
     "src/demo/composer_tips_tests.rs": {
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
+    },
+    "src/ui/thread_lines.rs": {
+      "coverage": "full",
+      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     }
   },
   "contracts": {
@@ -1157,7 +1161,8 @@
     "src/ui/settings_grid.rs": "15abd8634ca36f0072d7f81a87fcdeb06356ed0b0b71a2add3c963707694905e",
     "src/backend/beeper/linked_search.rs": "50e75e635c3f4506fad98c208b62d18065a2f08e0680cc4b0dc50196938a02b9",
     "src/proofread.rs": "842d62f40c3df29c02bf56299069cbb9364fd929995c9f1f35a8e5f080ac6862",
-    "src/ui/proofread.rs": "2dd42212bf3ca475a9dc67e4ddac77df1ea3be10a6eae6113eec6ab55f704840"
+    "src/ui/proofread.rs": "2dd42212bf3ca475a9dc67e4ddac77df1ea3be10a6eae6113eec6ab55f704840",
+    "src/ui/thread_lines.rs": "8b350f35599e5286351fb56627e8fec0e5c613db01a9083fb98e5b6c8b3a9809"
   },
   "scene_reviews": {
     "translation-review,dark": {

@@ -26,6 +26,10 @@ struct Frame {
     /// A tooltip in the transcript (a thread mark's, a reaction chip's),
     /// placed by `finish` once every row is laid out.
     tip: Option<Tip>,
+    /// Where the thread marks are.
+    marks: HashMap<Key, egui::Rect>,
+    /// The place under the bubbles kept for the lines `finish` draws.
+    lines: Option<(egui::Painter, egui::layers::ShapeIdx)>,
     /// The pass (`Context::cumulative_pass_nr`) `begin` set this up in.
     pass: u64,
 }
@@ -68,6 +72,8 @@ impl Default for Frame {
             included: HashSet::new(),
             originals: HashMap::new(),
             tip: None,
+            marks: HashMap::new(),
+            lines: None,
             pass: 0,
         }
     }
@@ -749,6 +755,61 @@ pub fn row(ctx: &egui::Context, m: &Message, drawn: egui::Rect) {
     f.rects.insert(Key::of(m), body);
 }
 
+/// Keeps a place for the lines of a lit thread under every bubble. Called
+/// before the first row is laid out.
+pub fn reserve_lines(ui: &egui::Ui) {
+    if let Some(shared) = frame(ui.ctx()) {
+        let painter = ui.painter().clone();
+        let place = painter.add(egui::Shape::Noop);
+        shared.lock().unwrap_or_else(|e| e.into_inner()).lines = Some((painter, place));
+    }
+}
+
+/// Notes where what shows of this message's thread mark is.
+pub fn mark(ctx: &egui::Context, m: &Message, shown: egui::Rect) {
+    if let Some(shared) = frame(ctx) {
+        let mut f = shared.lock().unwrap_or_else(|e| e.into_inner());
+        f.marks.insert(Key::of(m), shown);
+    }
+}
+
+/// Draws the lit thread's lines, from each original to its reply, between
+/// the marks laid out in this pass.
+fn paint_lines(f: &Frame, thread: &HashSet<Key>, color: egui::Color32) {
+    let Some((painter, place)) = &f.lines else {
+        return;
+    };
+    let stop = |key: &Key| {
+        Some(super::thread_lines::Stop {
+            mark: f.marks.get(key)?.center(),
+            body: *f.rects.get(key)?,
+        })
+    };
+    let mut pairs: Vec<_> = thread
+        .iter()
+        .filter_map(|key| Some((stop(f.parents.get(key)?)?, stop(key)?)))
+        .collect();
+    pairs.sort_by(|a, b| a.1.mark.y.total_cmp(&b.1.mark.y));
+    let (mut hidden, mut soft) = (Vec::new(), Vec::new());
+    for (key, rect) in &f.rects {
+        if thread.contains(key) {
+            hidden.push(*rect);
+        } else {
+            soft.push(*rect);
+        }
+    }
+    hidden.extend(
+        f.marks
+            .iter()
+            .filter(|(key, _)| thread.contains(*key))
+            .map(|(_, rect)| *rect),
+    );
+    painter.set(
+        *place,
+        super::thread_lines::shape(&pairs, &hidden, &soft, color),
+    );
+}
+
 /// The thread mark the user is on, and its whole loaded thread.
 #[derive(Clone)]
 struct Spotlight {
@@ -893,15 +954,14 @@ pub fn open_for_message(ctx: &egui::Context, message: &Message) {
     }
 }
 
-/// Ends the transcript's pass: places its tooltip, and lets the messages
-/// brighten again once the user has left a thread mark.
-pub fn finish(ui: &egui::Ui) {
+/// Ends the transcript's pass: places its tooltip, draws the lines of a lit
+/// thread in `line`, and lets the messages brighten again once the user has
+/// left a thread mark.
+pub fn finish(ui: &egui::Ui, line: egui::Color32) {
     let ctx = ui.ctx();
     let pass = ctx.cumulative_pass_nr();
-    if ctx
-        .data(|d| d.get_temp::<Spotlight>(spotlight_id()))
-        .is_some_and(|spot| spot.pass != pass)
-    {
+    let spot = ctx.data(|d| d.get_temp::<Spotlight>(spotlight_id()));
+    if spot.as_ref().is_some_and(|spot| spot.pass != pass) {
         ctx.data_mut(|d| d.remove::<Spotlight>(spotlight_id()));
         ctx.request_repaint();
     }
@@ -913,6 +973,9 @@ pub fn finish(ui: &egui::Ui) {
     };
     let tip = {
         let mut f = shared.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(spot) = spot.filter(|spot| spot.lit && spot.pass == pass) {
+            paint_lines(&f, &spot.thread, line);
+        }
         f.tip
             .take()
             .map(|tip| (tip, f.rects.values().copied().collect::<Vec<_>>()))

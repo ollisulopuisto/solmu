@@ -27,7 +27,17 @@ from sketches: the hover lines, stubs and chain icons made the chat restless.
 - Seen, not fixed: `selecting_leaves_the_transcript_still` fails now and then
   on a loaded machine ("frame 7 asked to be drawn again at once"). Eight copies
   at a time on four cores: 17 of 80 without this change, 12 of 80 with it.
-- Not decided: whether ⌘T should open the 3x3 grid instead of hover.
+- Lines on demand (owner, after trying the sketch): a lit thread also draws a
+  line from each original's mark to its replies' (`ui/thread_lines.rs`).
+  `reply_threads::reserve_lines` keeps a shape slot under the bubbles before
+  the first row; `finish` fills it from the marks and bubbles of this pass. The
+  thread's own bubbles hide a line; under a dimmed one it is a blurred strip (a
+  mesh). It takes the first of three ways round that crosses neither message:
+  down then across, across then down, or a turn 4 pt above the reply. The last
+  one makes it work in a narrow window. This is not the old routed-line code.
+  Three demo tests pushed first on their own.
+- Decided next, in a PR of its own: one row of six reactions on the bubble's
+  top edge replaces the 3x3 grid, and ⌘T opens the same row.
 
 ## 2026-12-22: A fading reply line ends in its chain icon
 

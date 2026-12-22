@@ -1105,6 +1105,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.set_max_width(timeline.width());
+                    super::reply_threads::reserve_lines(ui);
                     let run_widths = super::conversation::linked_run_widths(
                         app,
                         ui,
@@ -1423,7 +1424,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 })
         })
         .inner;
-    super::reply_threads::finish(ui);
+    super::reply_threads::finish(ui, app.conversation_palette().accent);
     // The linked timeline shows the thread in place, so it never gets the
     // modal; the jump chips still apply, and a way back into another chat
     // becomes plain navigation.

@@ -39,6 +39,7 @@ pub(crate) mod send_later;
 pub mod settings;
 pub(crate) mod settings_grid;
 pub mod switcher;
+mod thread_lines;
 mod transcript_text;
 pub mod update;
 pub mod widgets;

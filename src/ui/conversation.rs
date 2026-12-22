@@ -4653,6 +4653,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                     egui::style::ScrollAnimation::none(),
                 );
             }
+            super::reply_threads::reserve_lines(ui);
             // Keep ordinary conversation-space clicks useful: after reading,
             // the next keystroke should go straight to the composer. Register
             // this before the message controls so text, links, media, and
@@ -5547,7 +5548,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                     .interact_pos()
                     .is_some_and(|pos| bar.contains(pos)))
     });
-    super::reply_threads::finish(ui);
+    super::reply_threads::finish(ui, palette.accent);
     // A way back whose origin sits in another chat arrives as a navigation
     // request the chips cannot perform themselves.
     if let Some(key) = super::reply_threads::paint_jump_chips(ui, app.locale) {
@@ -9731,6 +9732,7 @@ fn thread_mark(
 
     // The target is larger than what shows of the mark.
     let shown = Rect::from_center_size(rect.center(), Vec2::splat(super::reply_tail::MARK));
+    super::reply_threads::mark(ui.ctx(), message, shown);
     if on_picture {
         ui.painter().circle_filled(
             shown.center(),
