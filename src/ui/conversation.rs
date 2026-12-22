@@ -6570,7 +6570,7 @@ fn bar_hint(bar: &egui::Ui, rect: Rect, cell: usize, palette: Palette) {
         rect.left_top() + vec2(4., 3.),
         Align2::LEFT_TOP,
         super::hover_actions::BAR_KEYS[cell].1,
-        theme::semibold(10.),
+        theme::semibold(12.),
         palette.text,
     );
 }
@@ -6601,7 +6601,7 @@ fn paint_reaction_bar(ctx: &egui::Context, snapshot: &HoverSnapshot, actions: &m
                 let rect = g.cell(index);
                 let r = bar.interact(rect, id, Sense::click());
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-                theme::focus_outline(bar, r.id, rect, 8.0);
+                theme::focus_outline(bar, r.id, rect, hover_actions::CELL_RADIUS);
                 if r.hovered() {
                     hover_actions::paint_hover(
                         bar.painter(),

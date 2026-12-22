@@ -53,7 +53,9 @@ const MIN_CELL: f32 = 28.0;
 const GAP: f32 = 4.0;
 /// Room the bar leaves round its cells.
 const PAD: f32 = 6.0;
-pub const RADIUS: f32 = 14.0;
+/// As a dialog's corner; a cell inside takes the step below.
+pub const RADIUS: f32 = (crate::theme::RADIUS + 2) as f32;
+pub const CELL_RADIUS: f32 = (crate::theme::RADIUS_SMALL + 2) as f32;
 /// How far the bar comes over the bubble it belongs to: short of its text.
 const OVERLAP: f32 = 6.0;
 /// How dense the bar is over the blurred messages, and where they cannot be
@@ -210,7 +212,7 @@ pub fn paint(p: &egui::Painter, g: Geometry, fill: Color32, outline: Color32) {
 pub fn paint_hover(painter: &egui::Painter, rect: Rect, fill: Color32, accent: Color32) {
     painter.rect(
         rect.shrink(3.0),
-        8.0,
+        CELL_RADIUS,
         fill,
         Stroke::new(2.0, accent),
         egui::StrokeKind::Inside,
