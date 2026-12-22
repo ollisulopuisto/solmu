@@ -6252,6 +6252,13 @@ fn outline_target(ctx: &egui::Context, snapshot: &HoverSnapshot) {
         }
     }
 }
+/// Where the open reaction bar lies.
+#[cfg(test)]
+pub(crate) fn open_reaction_bar(ctx: &egui::Context) -> Option<Rect> {
+    hover_snapshot(ctx)
+        .filter(|snapshot| snapshot.open)
+        .map(|snapshot| snapshot.geometry.bounds())
+}
 pub(crate) fn hover_keeps_message(ctx: &egui::Context, chat: &str, message: &str) -> bool {
     hover_snapshot(ctx).is_none_or(|snapshot| {
         // Counted at the end of the frame the bar opens in.
