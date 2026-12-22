@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Pointing at a reply whose original is scrolled out of view shows the chain icon at the end of its line, as it does when the original is in view.
+
 ## 26.12.4
 
 - Check for updates whenever you like: Check Now in Settings > General, Check for Updates in the Solmu menu on macOS, or Check for updates in the command palette. Solmu says when it is up to date or could not check.

@@ -969,6 +969,22 @@ fn box2(r: &egui::Rect) -> crate::reply_router::Box2 {
     }
 }
 
+/// The reply end of a drawn line: the chain icon in its slot and the solid
+/// piece from it down to the bubble.
+fn paint_reply_end(painter: &egui::Painter, reply: &Key, chain: egui::Rect, color: egui::Color32) {
+    let id = super::conversation::bubble_id(&reply.chat, &reply.id);
+    let (lines, ink) = painter.ctx().data(|data| {
+        (
+            data.get_temp::<Vec<[egui::Pos2; 2]>>(id.with("connector-end")),
+            data.get_temp::<egui::Color32>(id.with("chain-ink")),
+        )
+    });
+    for line in lines.into_iter().flatten() {
+        painter.line_segment(line, egui::Stroke::new(1.8, color));
+    }
+    super::reply_tail::paint_chain_in(painter, chain, ink.unwrap_or(color));
+}
+
 pub fn finish(ui: &egui::Ui, color: egui::Color32) {
     if active(ui.ctx()) {
         return;
@@ -1136,18 +1152,9 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
             })
             .unwrap_or(color);
         super::reply_tail::paint_parent_icon(&painter, *a, ink, color);
-        // The reply end: the chain icon and the solid piece down to the
-        // bubble. Over the icon itself the bubble has painted them already.
+        // Over the icon itself the bubble has painted its end already.
         if !(f.hover.as_ref() == Some(child) && !f.hover_source && !f.hover_body) {
-            let lines = ui.ctx().data(|data| {
-                data.get_temp::<Vec<[egui::Pos2; 2]>>(
-                    super::conversation::bubble_id(&child.chat, &child.id).with("connector-end"),
-                )
-            });
-            for line in lines.into_iter().flatten() {
-                painter.line_segment(line, stroke);
-            }
-            super::reply_tail::paint_chain_in(&painter, *chain, ink);
+            paint_reply_end(&painter, child, *chain, color);
         }
     }
     // A reply hovered while its parent is not loaded or not in view: the
@@ -1178,6 +1185,20 @@ pub fn finish(ui: &egui::Ui, color: egui::Color32) {
         {
             let path: Vec<_> = path.iter().map(|p| egui::pos2(p.x, p.y)).collect();
             fade_path(&painter, &path, color);
+            // The path starts at the top of the chain's slot; the icon
+            // hangs a little lower.
+            let x = chain.center().x;
+            painter.line_segment(
+                [
+                    egui::pos2(x, chain.top()),
+                    egui::pos2(x, chain.center().y - super::reply_tail::CHAIN_ICON_HALF),
+                ],
+                egui::Stroke::new(1.8, color),
+            );
+            // Over the icon itself the bubble has painted its end already.
+            if f.hover_body {
+                paint_reply_end(&painter, hover, *chain, color);
+            }
             drawn.1.push(hover);
         }
     }

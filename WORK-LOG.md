@@ -1,3 +1,17 @@
+## 2026-12-22: A fading reply line ends in its chain icon
+
+Branch `claude/chain-icon-quick-menu` from main 499c332, PR #772. Owner
+report: no chain icon when the 3x3 quick actions are open. The menu was not
+the cause; the same hover on the bubble opens both. With the original in
+view, `reply_threads::finish` painted the line, the icon and the piece down
+to the bubble. With it out of view or not loaded, the line that fades out at
+the edge hid the resting stub but painted neither, except when the pointer
+was on the icon itself. Both cases now use `paint_reply_end`, and a short
+piece joins the fading line to the icon. Test (red on main first):
+`demo::tests::a_fading_line_from_a_hovered_bubble_ends_in_its_chain_icon`.
+Owner is also weighing a calmer hover (quick actions on request, fewer
+resting stubs); nothing of that is decided or changed here.
+
 ## 2026-12-20: Version 26.12.4
 
 Branch `claude/bump-26.12.4` from main 1ca0603. Ran
