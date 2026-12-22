@@ -153,6 +153,8 @@ mod proofread_tests;
 // Gated to the demo feature so a red first commit fails only the native
 // all-features suites, on their own assertions.
 #[cfg(all(test, feature = "demo"))]
+mod reaction_bar_tests;
+#[cfg(all(test, feature = "demo"))]
 mod search_more_tests;
 #[cfg(all(test, feature = "demo"))]
 mod select_bounce_tests;

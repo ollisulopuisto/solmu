@@ -1,0 +1,311 @@
+//! One row of quick reactions on the top edge of the message it belongs to.
+//! It opens for the pointed-at message once the pointer has rested there, or
+//! at once with Cmd/Ctrl+T, and Option+1 to 7 work whenever it is open.
+
+use super::tests::{app, frame_labels_sized, messages_viewport, midday_clock, rect_of};
+use super::*;
+use egui::epaint::{ClippedShape, ColorMode, Shape};
+use egui::{Event, Key, Modifiers};
+
+const WINDOW: egui::Vec2 = egui::vec2(1180.0, 1000.0);
+/// The newest message of the `thread-marks` page that is not the user's.
+const NEWEST_INCOMING: &str = "mark-8";
+
+struct Page {
+    app: App,
+    ctx: egui::Context,
+    chat: String,
+    size: egui::Vec2,
+    shapes: Vec<ClippedShape>,
+    labels: Vec<(String, egui::Pos2)>,
+}
+
+impl Page {
+    fn open(page: &str, size: egui::Vec2) -> Self {
+        let mut app = app();
+        app.backend.record_demo_commands();
+        apply_flags(&mut app, Some(page));
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        let chat = app.open_chat.clone().unwrap();
+        let mut page = Self {
+            app,
+            ctx,
+            chat,
+            size,
+            shapes: Vec::new(),
+            labels: Vec::new(),
+        };
+        page.run(Vec::new(), 8);
+        page
+    }
+
+    /// `frames` frames of 1/60 s, the first with `events`.
+    fn run(&mut self, mut events: Vec<Event>, frames: usize) {
+        for _ in 0..frames {
+            (self.shapes, self.labels) = frame_labels_sized(
+                &mut self.app,
+                &self.ctx,
+                self.size,
+                std::mem::take(&mut events),
+            );
+        }
+    }
+
+    fn point_at(&mut self, at: egui::Pos2, frames: usize) {
+        self.run(vec![Event::PointerMoved(at)], frames);
+    }
+
+    fn key(&mut self, key: Key, modifiers: Modifiers, text: Option<&str>) {
+        let mut events = vec![Event::ModifiersChanged(modifiers)];
+        for pressed in [true, false] {
+            events.push(Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            });
+        }
+        events.extend(text.map(|text| Event::Text(text.to_owned())));
+        self.run(events, 1);
+        self.run(vec![Event::ModifiersChanged(Modifiers::NONE)], 2);
+    }
+
+    fn bubble(&self, id: &str) -> egui::Rect {
+        rect_of(&self.ctx, &self.chat, id, "rect").unwrap_or_else(|| panic!("{id} is drawn"))
+    }
+
+    /// The centres of the bar's emoji, left to right.
+    fn emoji(&self) -> Vec<egui::Pos2> {
+        let mut found: Vec<_> = self
+            .labels
+            .iter()
+            .filter(|(label, _)| {
+                label.starts_with("React to ")
+                    && label
+                        .chars()
+                        .last()
+                        .is_some_and(|last| !last.is_ascii() && last != '’')
+            })
+            .map(|(_, at)| *at)
+            .collect();
+        found.sort_by(|a: &egui::Pos2, b| a.x.total_cmp(&b.x));
+        found
+    }
+
+    /// The bar's middle is on the top edge of this message's bubble.
+    fn assert_bar_on(&self, id: &str, what: &str) {
+        let emoji = self.emoji();
+        assert_eq!(emoji.len(), 6, "{what}: six emoji: {emoji:?}");
+        let body = self.bubble(id);
+        for at in &emoji {
+            assert!(
+                (at.y - (body.top() - 20.0)).abs() < 1.0,
+                "{what}: the bar is on {id}'s top edge {body:?}: {emoji:?}"
+            );
+        }
+        for pair in emoji.windows(2) {
+            assert!(
+                (pair[1].x - pair[0].x - 48.0).abs() < 0.5,
+                "{what}: one row of 44-point cells: {emoji:?}"
+            );
+        }
+    }
+
+    /// The width and colour of the lines traced round this message.
+    fn outline(&self, id: &str) -> Vec<(f32, egui::Color32)> {
+        let near = self.bubble(id).expand(8.0);
+        let body = self.bubble(id);
+        let mut found = Vec::new();
+        for clipped in &self.shapes {
+            if let Shape::Path(path) = &clipped.shape
+                && path.fill == egui::Color32::TRANSPARENT
+                && let ColorMode::Solid(color) = path.stroke.color
+                && path.points.iter().all(|point| near.contains(*point))
+                && egui::Rect::from_points(&path.points).width() > body.width() * 0.9
+            {
+                found.push((path.stroke.width, color));
+            }
+        }
+        found
+    }
+
+    fn reactions(&mut self) -> Vec<(String, String)> {
+        self.app
+            .backend
+            .take_demo_commands()
+            .into_iter()
+            .filter_map(|command| match command {
+                crate::backend::Command::React { message, emoji, .. } => Some((message, emoji)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn quick(&self, id: &str) -> Vec<String> {
+        crate::ui::conversation::quick_reactions(
+            self.app.conversations[&self.chat].message(id).unwrap(),
+            &self.app.settings.reaction_emoji,
+            &self.app.settings.pinned_reactions,
+        )
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+    }
+}
+
+/// The bar waits for the pointer to rest: not while it moves inside the
+/// message, and not before 0.3 s.
+#[test]
+fn the_bar_opens_once_the_pointer_rests_on_a_message() {
+    let _clock = midday_clock();
+    let mut page = Page::open("thread-marks", WINDOW);
+    let at = page.bubble("mark-2").center();
+    for step in 0..30 {
+        let side = if step % 2 == 0 { -20.0 } else { 20.0 };
+        page.point_at(at + egui::vec2(side, 0.0), 1);
+    }
+    assert_eq!(page.emoji().len(), 0, "none while the pointer moves");
+    page.point_at(at, 15);
+    assert_eq!(page.emoji().len(), 0, "none after 0.25 s");
+    page.run(Vec::new(), 8);
+    page.assert_bar_on("mark-2", "after a rest");
+}
+
+/// On either side, and in a narrow window, the bar is on its own message and
+/// inside the messages.
+#[test]
+fn the_bar_is_on_the_top_edge_of_its_own_message() {
+    let _clock = midday_clock();
+    for size in [WINDOW, egui::vec2(560.0, 1000.0)] {
+        for id in ["mark-2", "mark-3", "mark-5", "mark-8"] {
+            let mut page = Page::open("thread-marks", size);
+            let at = page.bubble(id).center();
+            page.point_at(at, 30);
+            page.assert_bar_on(id, &format!("{size:?}"));
+            let messages = messages_viewport(&page.app);
+            for at in page.emoji() {
+                let cell = egui::Rect::from_center_size(at, egui::Vec2::splat(44.0));
+                assert!(messages.contains_rect(cell), "{id} at {size:?}: {cell:?}");
+            }
+        }
+    }
+}
+
+/// The pointed-at message has a thin quiet outline at once, and the accent
+/// one with the bar.
+#[test]
+fn the_outline_is_quiet_until_the_bar_opens() {
+    let _clock = midday_clock();
+    let mut page = Page::open("thread-marks", WINDOW);
+    assert_eq!(page.outline("mark-2"), [], "none at rest");
+    let at = page.bubble("mark-2").center();
+    page.point_at(at, 2);
+    let palette = page.app.conversation_palette();
+    let accent = crate::theme::readable_on(palette.bubble_in, palette.accent, palette.text, 3.0);
+    let quiet = page.outline("mark-2");
+    assert!(
+        quiet.len() == 1 && quiet[0].0 <= 1.0 && quiet[0].1 != accent,
+        "a thin quiet line at once: {quiet:?}"
+    );
+    page.run(Vec::new(), 30);
+    assert_eq!(page.outline("mark-2"), [(2.0, accent)], "with the bar");
+    let outside = messages_viewport(&page.app).left_top() + egui::vec2(6.0, 6.0);
+    page.point_at(outside, 30);
+    assert_eq!(page.outline("mark-2"), [], "none once the pointer has left");
+    assert_eq!(page.emoji().len(), 0);
+}
+
+/// Cmd/Ctrl+T opens the same bar, at once, for the outlined message, and
+/// Option+digit picks the same emoji there as in the pointed-at bar.
+#[test]
+fn command_t_opens_the_bar_on_the_pointed_at_message() {
+    let _clock = midday_clock();
+    let mut page = Page::open("thread-marks", WINDOW);
+    let at = page.bubble("mark-3").center();
+    page.point_at(at, 2);
+    page.key(Key::T, Modifiers::COMMAND, None);
+    page.assert_bar_on("mark-3", "Cmd+T");
+    let second = page.quick("mark-3")[1].clone();
+    page.key(Key::Num2, Modifiers::ALT, Some("@"));
+    assert_eq!(page.reactions(), [("mark-3".to_owned(), second)]);
+    assert_eq!(page.app.composer, "", "the chord types nothing");
+    assert_eq!(page.emoji().len(), 0, "the choice closes the bar");
+}
+
+/// With nothing pointed at, Cmd/Ctrl+T is for the newest message from
+/// someone else, and the bar is on that message, not over the composer.
+#[test]
+fn command_t_without_a_pointer_opens_the_bar_on_the_newest_incoming() {
+    let _clock = midday_clock();
+    let mut page = Page::open("thread-marks", WINDOW);
+    page.key(Key::T, Modifiers::COMMAND, None);
+    page.assert_bar_on(NEWEST_INCOMING, "Cmd+T");
+    page.run(Vec::new(), 60);
+    page.assert_bar_on(NEWEST_INCOMING, "it stays open");
+    page.key(Key::Escape, Modifiers::NONE, None);
+    assert_eq!(page.emoji().len(), 0, "Escape closes it");
+    assert_eq!(page.reactions(), []);
+}
+
+/// Option+digit reacts in the pointed-at bar too, and does not before it is
+/// open: until then the keys type.
+#[test]
+fn option_digits_work_whenever_the_bar_is_open() {
+    let _clock = midday_clock();
+    let mut page = Page::open("thread-marks", WINDOW);
+    page.app.focus_composer = true;
+    page.run(Vec::new(), 2);
+    let at = page.bubble("mark-2").center();
+    page.point_at(at, 6);
+    page.key(Key::Num2, Modifiers::ALT, Some("@"));
+    assert_eq!(page.reactions(), [], "no bar yet");
+    assert_eq!(page.app.composer, "@");
+    page.app.composer.clear();
+    page.point_at(at + egui::vec2(12.0, 0.0), 30);
+    page.assert_bar_on("mark-2", "the pointer moved and rested");
+    let second = page.quick("mark-2")[1].clone();
+    page.key(Key::Num2, Modifiers::ALT, Some("@"));
+    assert_eq!(page.reactions(), [("mark-2".to_owned(), second)]);
+    assert_eq!(page.app.composer, "");
+}
+
+/// Typing closes the bar and keeps the text, and the bar stays closed until
+/// the pointer moves.
+#[test]
+fn typing_closes_the_bar() {
+    let _clock = midday_clock();
+    for command_t in [false, true] {
+        let mut page = Page::open("thread-marks", WINDOW);
+        page.app.focus_composer = true;
+        page.run(Vec::new(), 2);
+        if command_t {
+            page.key(Key::T, Modifiers::COMMAND, None);
+        } else {
+            let at = page.bubble("mark-2").center();
+            page.point_at(at, 30);
+        }
+        assert_eq!(page.emoji().len(), 6, "open, Cmd+T: {command_t}");
+        page.key(Key::H, Modifiers::NONE, Some("h"));
+        page.run(Vec::new(), 60);
+        assert_eq!(page.emoji().len(), 0, "closed, Cmd+T: {command_t}");
+        assert_eq!(page.app.composer, "h");
+        assert_eq!(page.reactions(), []);
+    }
+}
+
+/// The bar holds the six emoji and the picker. Reply and Star are in the
+/// message's menu.
+#[test]
+fn the_bar_has_no_reply_or_star() {
+    let _clock = midday_clock();
+    let mut page = Page::open("thread-marks", WINDOW);
+    let count = |page: &Page, name: &str| page.labels.iter().filter(|(l, _)| l == name).count();
+    let before = ["Reply", "Star", "React"].map(|name| count(&page, name));
+    let at = page.bubble("mark-2").center();
+    page.point_at(at, 30);
+    let after = ["Reply", "Star", "React"].map(|name| count(&page, name));
+    assert_eq!(after, [before[0], before[1], before[2] + 1]);
+}
