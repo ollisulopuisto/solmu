@@ -7569,6 +7569,8 @@ impl App {
             }
             Event::BeeperHistoryState { chat, error } => {
                 if let Some(error) = error {
+                    // The chat only says that messages are missing.
+                    log::warn!("history of chat {chat} did not load: {error}");
                     self.beeper_history_errors.insert(chat.clone(), error);
                     if let Some(history) = self.conversations.get_mut(&chat) {
                         history.requested = false;
@@ -35686,7 +35688,7 @@ mod person_tests {
         output.textures_delta.clear();
         fn retry_drawn(shape: &egui::Shape) -> bool {
             match shape {
-                egui::Shape::Text(text) => text.galley.text() == "Retry history",
+                egui::Shape::Text(text) => text.galley.text() == "Retry",
                 egui::Shape::Vec(shapes) => shapes.iter().any(retry_drawn),
                 _ => false,
             }
