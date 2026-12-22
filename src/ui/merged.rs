@@ -3619,6 +3619,46 @@ mod linked_header_copy_tests {
     }
 
     #[test]
+    fn a_history_error_names_the_network_and_nothing_internal() {
+        let (_directory, mut app, ctx, chat) = app_with(2, Locale::English);
+        app.beeper_history_errors.insert(
+            "ada-telegram".into(),
+            "Search result not reached: an older-history cursor repeated.".into(),
+        );
+        let seen = header(&mut app, &ctx, &chat, Vec::new());
+        assert!(
+            seen.painted
+                .iter()
+                .any(|text| text == "Some Telegram messages could not be loaded."),
+            "{:?}",
+            seen.painted
+        );
+        for text in seen.all() {
+            for internal in ["cursor", "timeline", "Beeper", "Search result"] {
+                assert!(!text.contains(internal), "{text:?} mentions {internal:?}");
+            }
+        }
+        let retry = seen.rect_of("Retry").center();
+        let button = egui::PointerButton::Primary;
+        let modifiers = egui::Modifiers::NONE;
+        for pressed in [true, false] {
+            let press = egui::Event::PointerButton {
+                pos: retry,
+                button,
+                pressed,
+                modifiers,
+            };
+            header(
+                &mut app,
+                &ctx,
+                &chat,
+                vec![egui::Event::PointerMoved(retry), press],
+            );
+        }
+        assert!(app.beeper_history_errors.is_empty(), "Retry asks again");
+    }
+
+    #[test]
     fn the_load_older_tooltip_states_the_loaded_count_and_nothing_internal() {
         let (_directory, mut app, ctx, chat) = app_with(2, Locale::English);
         let seen = hovered_header(&mut app, &ctx, &chat, "Load older messages");
