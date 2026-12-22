@@ -624,6 +624,9 @@ pub struct Settings {
     /// Proxy for media and update downloads, such as
     /// `socks5h://127.0.0.1:9050`. Empty follows `ALL_PROXY` / `HTTPS_PROXY`.
     pub proxy: String,
+    /// The app that opened WhatsApp links before Solmu did, to give them back
+    /// to. Only set while Solmu opens them.
+    pub whatsapp_links_before: Option<crate::link_handler::Handler>,
     /// Ask GitHub once a day whether a newer release exists.
     pub check_for_updates: bool,
     /// Download verified updates in the background; restarting remains explicit.
@@ -794,6 +797,7 @@ impl Default for Settings {
             keep_chats_archived: true,
             settings_pane: SettingsPane::General,
             proxy: String::new(),
+            whatsapp_links_before: None,
             check_for_updates: true,
             download_updates_automatically: false,
             save_contacts_to_phone: true,

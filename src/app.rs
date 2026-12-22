@@ -973,6 +973,8 @@ pub struct App {
     pub start_with_system: Option<bool>,
     /// The read or change of the login item running on its thread.
     login_item: crate::autostart::LoginItem,
+    /// Which app opens WhatsApp links, read each time Settings opens.
+    pub link_handler: crate::link_handler::LinkHandler,
     /// Cross-thread window repaint handle.
     waker: Waker,
     tray: Option<fastframe_tray::Tray>,
@@ -1949,6 +1951,7 @@ impl App {
             wants_attention: false,
             start_with_system: None,
             login_item: Default::default(),
+            link_handler: Default::default(),
             waker,
             tray: None,
             power: fastframe_power::Power::fixed(Default::default()),
@@ -15239,6 +15242,7 @@ impl App {
                 let waker = self.waker.clone();
                 self.login_item.set(enabled, move || waker.wake());
             }
+            Action::SetWhatsappLinks(_) => {}
             Action::ZoomBy(delta) => {
                 self.settings.zoom = (self.settings.zoom + delta).clamp(0.6, 2.0);
                 self.zoom_applied = false;
@@ -15954,6 +15958,9 @@ impl App {
             }
         }
     }
+
+    /// Shows how a read or change of the app for WhatsApp links ended.
+    pub fn finish_link_handler(&mut self, _outcome: crate::link_handler::Outcome) {}
 
     /// Collects a finished password check, and locks once Solmu has gone
     /// unused for the chosen time. Inactivity counts while the window is

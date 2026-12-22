@@ -412,6 +412,10 @@
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
+    "src/link_handler.rs": {
+      "coverage": "full",
+      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
+    },
     "src/link_policy.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
@@ -950,6 +954,10 @@
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
     },
+    "src/demo/whatsapp_links_tests.rs": {
+      "coverage": [],
+      "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
+    },
     "src/demo/thread_mark_tests.rs": {
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
@@ -1046,6 +1054,7 @@
     "src/image_cache.rs": "16942cf9c16af65e8a49343f2a00aefa649d2b8b17f3fa2f1440ed0c4ce11fc5",
     "src/image_preview.rs": "f5cfd54b2aeef252b77271127729a7d66a84423b40c07c3dc5adf2cceb536e2d",
     "src/lib.rs": "072fc7eb4c90382adf4de086f5360a94bb6eb88c2a06094f3348098549733419",
+    "src/link_handler.rs": "4654dc554424c31a55f8f8f2f3277c494e96bdf48e2339052ad711da6f2a9615",
     "src/link_policy.rs": "6f0a2ebaf914923819dc534f9c43bd309c67b6de7020b76cb489a0e1c44cdc6a",
     "src/link_preview.rs": "82d64cb170f0868361d5ea6bc46ed0ceed4ce0e972bc6d4da4f8d3d01d94ed0c",
     "src/linked_read.rs": "a349c4765fee397359a274b69649e6067b504b292f1885217fd14cbfef4ad970",
