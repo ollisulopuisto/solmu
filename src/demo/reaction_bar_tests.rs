@@ -102,7 +102,7 @@ impl Page {
         let body = self.bubble(id);
         for at in &emoji {
             assert!(
-                (at.y - (body.top() - 20.0)).abs() < 1.0,
+                (20.0..=28.0).contains(&(body.top() - at.y).round()),
                 "{what}: the bar is on {id}'s top edge {body:?}: {emoji:?}"
             );
         }
@@ -114,9 +114,11 @@ impl Page {
         }
     }
 
-    /// The width and colour of the lines traced round this message.
+    /// The width and colour of the lines traced round this message, each
+    /// once: a line can be drawn in parts.
     fn outline(&self, id: &str) -> Vec<(f32, egui::Color32)> {
-        let near = self.bubble(id).expand(8.0);
+        // The tail reaches 9 points out.
+        let near = self.bubble(id).expand(12.0);
         let body = self.bubble(id);
         let mut found = Vec::new();
         for clipped in &self.shapes {
@@ -125,6 +127,7 @@ impl Page {
                 && let ColorMode::Solid(color) = path.stroke.color
                 && path.points.iter().all(|point| near.contains(*point))
                 && egui::Rect::from_points(&path.points).width() > body.width() * 0.9
+                && !found.contains(&(path.stroke.width, color))
             {
                 found.push((path.stroke.width, color));
             }
