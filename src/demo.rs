@@ -162,6 +162,8 @@ mod select_bounce_tests;
 mod settings_panes_tests;
 #[cfg(test)]
 mod thread_line_scroll_tests;
+#[cfg(all(test, feature = "demo"))]
+mod thread_mark_tests;
 #[cfg(test)]
 mod tooltips_off_bubbles_tests;
 #[cfg(test)]
@@ -1544,6 +1546,83 @@ fn run_reply_sample(app: &mut App, own_reply: bool) {
     app.chats.insert(0, chat);
     app.conversations.entry(id.into()).or_default().messages = rows;
     app.open_chat = Some(id.into());
+}
+
+/// One thread of four messages and one of two, with messages that belong to
+/// neither between them.
+fn thread_marks_sample(app: &mut App) {
+    let id = SAMPLES[0].id;
+    // (own, text, the row it replies to)
+    let rows: [(bool, &str, Option<usize>); 10] = [
+        (false, "Which trail are we doing on Saturday?", None),
+        (true, "The north loop, it is shorter", Some(0)),
+        (
+            false,
+            "Did you see the forecast? Dry until the evening",
+            None,
+        ),
+        (true, "Good, then I leave the rain gear at home", None),
+        (false, "Works for me. The lake is on the way", Some(1)),
+        (false, "Should I bring the small stove?", None),
+        (true, "Lunch at the lake it is", Some(4)),
+        (true, "I can drive, pick-up at eight", None),
+        (false, "Perfect", None),
+        (true, "Yes please, and the pot", Some(5)),
+    ];
+    let start = sample_now() - 3060;
+    let mut messages: Vec<Message> = Vec::new();
+    for (i, (own, text, parent)) in rows.into_iter().enumerate() {
+        let mut row = message(
+            id,
+            &format!("mark-{i}"),
+            own,
+            start + 300 * i as i64,
+            Content::text(text),
+        );
+        row.quoted = parent.map(|parent| quote_of(&messages[parent]));
+        messages.push(row);
+    }
+    app.conversations.entry(id.into()).or_default().messages = messages;
+    app.open_chat = Some(id.into());
+    app.scroll_to_bottom = true;
+}
+
+/// An album whose first picture has a reply and whose last one is a reply.
+fn thread_marks_album_sample(app: &mut App) {
+    media_album_sample(app, true);
+    let id = SAMPLES[0].id;
+    let rows = &mut app.conversations.get_mut(id).unwrap().messages;
+    let at = rows[0].timestamp;
+    let ask = message(
+        id,
+        "album-ask",
+        true,
+        at - 120,
+        Content::text("Do you still have the one from the pier?"),
+    );
+    rows[3].quoted = Some(quote_of(&ask));
+    let mut answer = message(
+        id,
+        "album-answer",
+        true,
+        at + 60,
+        Content::text("This one for the cover"),
+    );
+    answer.quoted = Some(quote_of(&rows[0]));
+    rows.insert(0, ask);
+    rows.push(answer);
+}
+
+fn quote_of(message: &Message) -> Quoted {
+    Quoted {
+        labelled: None,
+        chat: None,
+        id: message.id.clone(),
+        sender: message.sender.clone(),
+        sender_name: message.sender_name.clone(),
+        summary: message.summary(),
+        mentions: Vec::new(),
+    }
 }
 
 /// A one-to-one chat taking turns, with replies both ways
@@ -4257,6 +4336,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "run-reply-other" => run_reply_sample(app, false),
             "run-reply-own" => run_reply_sample(app, true),
             "reply-threads" => reply_threads_sample(app),
+            "thread-marks" => thread_marks_sample(app),
+            "thread-marks-album" => thread_marks_album_sample(app),
             "bubble-joints" => bubble_joints_sample(app),
             "locked" => {
                 app.chats[0].locked = true;
