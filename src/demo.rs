@@ -164,6 +164,8 @@ mod thread_mark_tests;
 mod tooltips_off_bubbles_tests;
 #[cfg(test)]
 mod user_copy_tests;
+#[cfg(all(test, feature = "demo"))]
+mod whatsapp_links_tests;
 
 use std::collections::HashMap;
 
@@ -4787,6 +4789,28 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.settings.pinned_reactions = vec!["❤️".to_owned(), "👍".to_owned()];
             }
             "settings" => app.page = Page::Settings,
+            // General with WhatsApp links in another app, in Solmu, or in
+            // Solmu with the other app gone.
+            "links-elsewhere" | "links-here" | "links-stuck" => {
+                use crate::link_handler::{Found, Handler};
+                let handler = |id: &str, name: &str| Handler {
+                    id: id.into(),
+                    name: name.into(),
+                };
+                let ours = part != "links-elsewhere";
+                let other = handler("net.whatsapp.WhatsApp", "WhatsApp");
+                app.settings.whatsapp_links_before = ours.then(|| other.clone());
+                app.link_handler.found = Some(Found {
+                    current: Some(if ours {
+                        handler("fi.example.solmu", "Solmu")
+                    } else {
+                        other
+                    }),
+                    ours,
+                    before_installed: part != "links-stuck",
+                });
+                app.page = Page::Settings;
+            }
             // One pane of Settings by its English name, as
             // `settings-pane=appearance`.
             choice if choice.starts_with("settings-pane=") => {

@@ -973,6 +973,8 @@ pub struct App {
     pub start_with_system: Option<bool>,
     /// The read or change of the login item running on its thread.
     login_item: crate::autostart::LoginItem,
+    /// Which app opens WhatsApp links, read each time Settings opens.
+    pub link_handler: crate::link_handler::LinkHandler,
     /// Cross-thread window repaint handle.
     waker: Waker,
     tray: Option<fastframe_tray::Tray>,
@@ -1949,6 +1951,7 @@ impl App {
             wants_attention: false,
             start_with_system: None,
             login_item: Default::default(),
+            link_handler: Default::default(),
             waker,
             tray: None,
             power: fastframe_power::Power::fixed(Default::default()),
@@ -15241,6 +15244,20 @@ impl App {
                 let waker = self.waker.clone();
                 self.login_item.set(enabled, move || waker.wake());
             }
+            Action::SetWhatsappLinks(ours) => {
+                use crate::link_handler::{Wish, remember};
+                if ours {
+                    remember(
+                        self.link_handler.found.as_ref(),
+                        &mut self.settings.whatsapp_links_before,
+                    );
+                    self.mark_settings_dirty();
+                }
+                let wish = if ours { Wish::Take } else { Wish::Restore };
+                let before = self.settings.whatsapp_links_before.clone();
+                let waker = self.waker.clone();
+                self.link_handler.start(wish, before, move || waker.wake());
+            }
             Action::ZoomBy(delta) => {
                 self.settings.zoom = (self.settings.zoom + delta).clamp(0.6, 2.0);
                 self.zoom_applied = false;
@@ -15828,6 +15845,7 @@ impl App {
         }
         self.tick_app_lock(ctx);
         self.tick_login_item();
+        self.tick_link_handler();
         self.maybe_save_snapshot(Instant::now(), crate::util::now(), false);
         // Nobody reads behind the lock screen: messages stay unread, the
         // phone keeps notifying, and notifications here say nothing.
@@ -15955,6 +15973,49 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Reads which app opens WhatsApp links when Settings opens, never at
+    /// launch, and collects a finished read or change.
+    fn tick_link_handler(&mut self) {
+        let shown = self.page == Page::Settings;
+        if shown && !self.link_handler.shown {
+            let before = self.settings.whatsapp_links_before.clone();
+            let waker = self.waker.clone();
+            self.link_handler
+                .start(crate::link_handler::Wish::Read, before, move || {
+                    waker.wake()
+                });
+        }
+        self.link_handler.shown = shown;
+        if let Some(outcome) = self.link_handler.poll() {
+            self.finish_link_handler(outcome);
+        }
+    }
+
+    /// Shows how a read or change of the app for WhatsApp links ended.
+    pub fn finish_link_handler(&mut self, outcome: crate::link_handler::Outcome) {
+        let stored = self.settings.whatsapp_links_before.clone();
+        let kept = crate::link_handler::finish(&outcome, &mut self.settings.whatsapp_links_before);
+        if self.settings.whatsapp_links_before != stored {
+            self.mark_settings_dirty();
+        }
+        let Some(found) = outcome.found else {
+            return;
+        };
+        if kept {
+            // Often the person's own answer to macOS, so not an error.
+            let text = match &found.current {
+                Some(app) => {
+                    crate::i18n::gettext(self.locale, "WhatsApp links still open in {app}.")
+                        .replace("{app}", &app.name)
+                }
+                None => crate::i18n::gettext(self.locale, "No app opens WhatsApp links yet.")
+                    .into_owned(),
+            };
+            self.toast(text);
+        }
+        self.link_handler.found = Some(found);
     }
 
     /// Collects a finished password check, and locks once Solmu has gone
