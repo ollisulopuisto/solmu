@@ -3668,17 +3668,17 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     {
         app.actions.push(Action::MarkUnread(chat.id.clone()));
     }
-    // Needs me marks messages, not chats: the menu only clears an older chat
-    // mark, it never sets one. A linked row counts every linked chat's mark.
-    if app.deal_later_marked(chat)
-        && widgets::menu_item(
-            ui,
-            palette,
-            Some(Icon::Clock),
-            &crate::i18n::gettext(locale, "Clear deal with later"),
-        )
-    {
-        app.actions.push(Action::ToggleDealLater(chat.id.clone()));
+    // Needs me is a mark on a message: from here it goes on the latest one.
+    // A linked row counts, and clears, every linked chat's marks.
+    let marked = app.needs_me_marked(chat);
+    let needs_me = if marked {
+        crate::i18n::gettext(locale, "Clear Needs me")
+    } else {
+        crate::i18n::gettext(locale, "Needs me")
+    };
+    if widgets::menu_item(ui, palette, Some(Icon::Bookmark), &needs_me) {
+        app.actions
+            .push(Action::SetNeedsMe(chat.id.clone(), !marked));
     }
     // Channels cannot be favorites, as on the phone. A Beeper chat's mark
     // lives here only: no phone knows its network's chats to sync it to.
@@ -6135,45 +6135,181 @@ mod context_menu_key_tests {
         assert!(!pinned_now(&ctx));
     }
 
-    /// Needs me belongs to messages, so the chat menu offers no way to mark
-    /// a whole chat; a chat that already carries an older mark can still
-    /// be cleared.
-    #[test]
-    fn the_chat_menu_marks_nothing_but_clears_an_older_mark() {
-        let root = tempfile::tempdir().unwrap();
-        let (mut app, _) = App::headless(
-            crate::paths::AppDirs::under(root.path()),
-            crate::settings::Settings::default(),
-        );
-        crate::demo::populate(&mut app);
-        let chat = app.chats[0].clone();
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
+    /// Clicks the chat menu's row that reads `label`. Whether it was there.
+    fn click_in_menu(app: &mut App, ctx: &egui::Context, chat: &Chat, label: &str) -> bool {
         let palette = app.palette;
-        let menu = |app: &mut App| {
+        let mut frame = |events: Vec<egui::Event>| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 1400.0))),
+                    events,
                     ..Default::default()
                 },
-                |ui| context_menu(app, ui, &chat, &palette),
+                |ui| context_menu(app, ui, chat, &palette),
             );
             output.textures_delta.clear();
-            painted_texts(&output.shapes)
+            output.shapes.iter().find_map(|clipped| {
+                let egui::epaint::Shape::Text(text) = &clipped.shape else {
+                    return None;
+                };
+                (text.galley.text() == label).then(|| text.visual_bounding_rect().center())
+            })
         };
-        let before = menu(&mut app);
+        frame(Vec::new());
+        let Some(at) = frame(Vec::new()) else {
+            return false;
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(at)]);
+        frame(vec![button(true)]);
+        frame(vec![button(false)]);
+        for action in std::mem::take(&mut app.actions) {
+            app.apply(action, ctx);
+        }
+        true
+    }
+
+    fn message_at(chat: &str, id: &str, timestamp: i64) -> crate::model::Message {
+        crate::model::Message {
+            id: id.into(),
+            chat: chat.into(),
+            sender: chat.into(),
+            sender_name: None,
+            from_me: false,
+            timestamp,
+            content: crate::model::Content::text(id),
+            status: crate::model::Delivery::None,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            history_order: None,
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+            refused: false,
+        }
+    }
+
+    /// The ids of the messages marked Needs me.
+    fn marked(app: &App) -> Vec<&str> {
+        let saved = &app.settings.beeper.saved;
+        saved.iter().map(|entry| entry.message.as_str()).collect()
+    }
+
+    /// The chat menu marks the chat's latest message, as that message's own
+    /// menu would, and then offers to clear the chat's marks.
+    #[test]
+    fn needs_me_in_the_chat_menu_marks_the_latest_message() {
+        let (_root, mut app, ctx) = linked_pair();
+        app.settings.beeper.people.clear();
+        let chat = app.chats[0].clone();
+        let loaded = app.conversations.entry("a".into()).or_default();
+        loaded.messages = vec![message_at("a", "older", 90), message_at("a", "latest", 100)];
         assert!(
-            !before.iter().any(|text| text.contains("eal with later")),
-            "an unmarked chat offers no chat-level mark: {before:?}"
+            click_in_menu(&mut app, &ctx, &chat, "Needs me"),
+            "the chat menu offers Needs me"
         );
-        app.apply(Action::ToggleDealLater(chat.id.clone()), &ctx);
-        let after = menu(&mut app);
-        assert!(
-            after
+        assert_eq!(marked(&app), ["latest"]);
+        let texts = row_menu_texts(&mut app, &ctx, &chat);
+        assert!(!texts.iter().any(|text| text == "Needs me"), "{texts:?}");
+
+        // An older chat-level mark goes with the messages' marks.
+        let member = crate::merged::Member::of(&chat).unwrap();
+        app.settings.beeper.reply_later.push(member);
+        assert!(click_in_menu(&mut app, &ctx, &chat, "Clear Needs me"));
+        assert!(marked(&app).is_empty());
+        assert!(!app.deal_later_marked(&chat));
+    }
+
+    /// A chat not opened yet, or one with something newer than what is
+    /// loaded, is marked when its latest messages arrive, and only once.
+    #[test]
+    fn needs_me_waits_for_the_latest_message_of_a_chat_not_loaded() {
+        for loaded in [None, Some(message_at("a", "older", 90))] {
+            let (_root, mut app, ctx) = linked_pair();
+            app.settings.beeper.people.clear();
+            let chat = app.chats[0].clone();
+            if let Some(message) = loaded {
+                app.conversations.entry("a".into()).or_default().messages = vec![message];
+            }
+            assert!(
+                click_in_menu(&mut app, &ctx, &chat, "Needs me"),
+                "the chat menu offers Needs me"
+            );
+            assert!(marked(&app).is_empty(), "nothing older is marked");
+            for (id, timestamp) in [("latest", 100), ("next", 110)] {
+                app.apply_backend_event(
+                    crate::backend::Event::Messages {
+                        chat: "a".into(),
+                        messages: vec![message_at("a", id, timestamp)],
+                        older: false,
+                        complete: true,
+                    },
+                    true,
+                );
+                assert_eq!(marked(&app), ["latest"]);
+            }
+        }
+    }
+
+    /// When the latest messages do not load, nothing is marked, then or
+    /// when the chat loads later, and the reader hears of it.
+    #[test]
+    fn needs_me_that_could_not_load_the_chat_says_so() {
+        let (_root, mut app, ctx) = linked_pair();
+        app.settings.beeper.people.clear();
+        let chat = app.chats[0].clone();
+        assert!(click_in_menu(&mut app, &ctx, &chat, "Needs me"));
+        app.apply_backend_event(
+            crate::backend::Event::BeeperHistoryState {
+                chat: "a".into(),
+                error: Some("Synthetic failure".into()),
+            },
+            true,
+        );
+        let told = |app: &App| {
+            app.toasts
                 .iter()
-                .any(|text| text.contains("Clear deal with later")),
-            "an older mark can be cleared: {after:?}"
+                .any(|toast| toast.message == "Could not mark the chat. Try again.")
+        };
+        assert!(told(&app));
+        app.apply_backend_event(
+            crate::backend::Event::Messages {
+                chat: "a".into(),
+                messages: vec![message_at("a", "latest", 100)],
+                older: false,
+                complete: true,
+            },
+            true,
         );
+        assert!(marked(&app).is_empty());
+    }
+
+    /// A linked person's row marks the newest message across the linked
+    /// chats, and clears the marks on all of them.
+    #[test]
+    fn needs_me_on_a_linked_row_follows_the_newest_linked_chat() {
+        let (_root, mut app, ctx) = linked_pair();
+        app.chats[1].last_activity = 200;
+        for (chat, at) in [("a", 100), ("b", 200)] {
+            let loaded = app.conversations.entry(chat.into()).or_default();
+            loaded.messages = vec![message_at(chat, &format!("{chat}1"), at)];
+        }
+        let row = app.chats[0].clone();
+        assert!(
+            click_in_menu(&mut app, &ctx, &row, "Needs me"),
+            "the chat menu offers Needs me"
+        );
+        assert_eq!(marked(&app), ["b1"]);
+        assert!(click_in_menu(&mut app, &ctx, &row, "Clear Needs me"));
+        assert!(marked(&app).is_empty());
     }
 
     /// One person linked across two networks: `a` and `b`, equally recent
@@ -6240,7 +6376,7 @@ mod context_menu_key_tests {
     fn a_linked_row_offers_to_clear_an_older_mark_on_its_other_chat() {
         let (_root, mut app, ctx) = linked_pair();
         let a = crate::merged::Member::of(&app.chats[0]).unwrap();
-        app.settings.beeper.saved.push(crate::saved::SavedMessage {
+        let saved = crate::saved::SavedMessage {
             member: a,
             message: "m1".into(),
             chat_title: "Linked person".into(),
@@ -6248,9 +6384,10 @@ mod context_menu_key_tests {
             preview: "Synthetic message".into(),
             timestamp: 100,
             from_me: false,
-        });
+        };
         for (reply, read) in [(true, false), (false, true)] {
             let b = crate::merged::Member::of(&app.chats[1]).unwrap();
+            app.settings.beeper.saved = vec![saved.clone()];
             app.settings.beeper.reply_later.clear();
             app.settings.beeper.read_later.clear();
             if reply {
@@ -6261,11 +6398,11 @@ mod context_menu_key_tests {
             }
             let row = linked_row(&app).expect("the person is in Needs me");
             assert_eq!(row.id, "a", "the row carries the unmarked chat");
+            // Only the older mark is left to clear.
+            app.settings.beeper.saved.clear();
             let texts = row_menu_texts(&mut app, &ctx, &row);
             assert!(
-                texts
-                    .iter()
-                    .any(|text| text.contains("Clear deal with later")),
+                texts.iter().any(|text| text == "Clear Needs me"),
                 "reply later {reply}, read later {read}: the linked row offers to clear \
                  its other chat's mark: {texts:?}"
             );
@@ -6282,7 +6419,10 @@ mod context_menu_key_tests {
         app.settings.beeper.reply_later.push(a);
         app.settings.beeper.read_later.push(b);
         let row = linked_row(&app).expect("the person is in Needs me");
-        app.apply(Action::ToggleDealLater(row.id.clone()), &ctx);
+        assert!(
+            click_in_menu(&mut app, &ctx, &row, "Clear Needs me"),
+            "the linked row offers to clear the marks"
+        );
         for chat in app.chats.clone() {
             assert!(
                 !app.reply_later_contains(&chat) && !app.read_later_contains(&chat),
@@ -6300,7 +6440,7 @@ mod context_menu_key_tests {
         let row = linked_row_in_recent(&mut app);
         let texts = row_menu_texts(&mut app, &ctx, &row);
         assert!(
-            !texts.iter().any(|text| text.contains("eal with later")),
+            !texts.iter().any(|text| text == "Clear Needs me"),
             "nothing is left to clear: {texts:?}"
         );
     }
@@ -6316,7 +6456,7 @@ mod context_menu_key_tests {
         let row = linked_row_in_recent(&mut app);
         let texts = row_menu_texts(&mut app, &ctx, &row);
         assert!(
-            !texts.iter().any(|text| text.contains("eal with later")),
+            !texts.iter().any(|text| text == "Clear Needs me"),
             "no linked chat carries a mark: {texts:?}"
         );
     }

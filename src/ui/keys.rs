@@ -2372,7 +2372,7 @@ mod tests {
             assert!(
                 !app.actions
                     .iter()
-                    .any(|action| matches!(action, Action::ToggleDealLater(_))),
+                    .any(|action| matches!(action, Action::SetNeedsMe(..))),
                 "{key:?} must not queue the chat: {:?}",
                 app.actions
             );

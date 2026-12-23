@@ -395,6 +395,8 @@ pub enum Command {
         chat: ChatId,
         before: Option<PageKey>,
     },
+    /// A chat's newest page, without making it the open chat.
+    LoadLatest(ChatId),
     /// Fresh initial history for a restored source, with an opaque request token.
     LoadRestoredChat {
         chat: ChatId,

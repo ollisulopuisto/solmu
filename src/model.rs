@@ -3418,9 +3418,11 @@ pub enum Action {
         chat: ChatId,
         name: String,
     },
+    /// Marks a chat's latest message Needs me, or clears every such mark in
+    /// the chat. A linked person's row covers all the linked chats.
+    SetNeedsMe(ChatId, bool),
     /// Flags a chat to reply to later, or clears the flag. Local only:
     /// person-level, persisted in settings, never sent anywhere.
-    ToggleDealLater(ChatId),
     ToggleReplyLater(ChatId),
     /// Flags a chat to read later, or clears the flag. Local only:
     /// person-level, persisted in settings, never sent anywhere.

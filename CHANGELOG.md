@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Needs me is in a chat's menu too: it marks the chat's latest message.
+
 ## 26.12.6
 
 - The time beside a reaction is below the bubble again, not on its edge.
