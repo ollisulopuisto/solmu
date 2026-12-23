@@ -133,6 +133,17 @@ by hand, #770) moves under `## 26.12.4`. No code change. After merge the
 owner's build makes the `v26.12.4` prerelease. 26.12.3 was promoted to the
 latest release on 2026-12-20 (`promote.yml`, `since=26.11.18`).
 
+## 2026-12-22: A burst of events is spread over frames (#581, S2)
+
+Branch `claude/ui-event-budget` from main 672e3b3. `App::handle_events` applied
+every queued event in one frame. A frame now takes `backend::FRAME_ROWS` rows
+(400), or a sixteenth of a longer queue; the rest waits in `Backend::backlog`,
+in order, and asks for the next frame. Rows are counted (`Event::weight`), not
+timed, so tests are the same everywhere. An event is never split and at least
+one is applied. The account on screen goes first. A hidden window takes
+everything at once, and shutdown empties the backlog. Not measured on a real
+account. Tests, red on main first: `demo::event_budget_tests`.
+
 ## 2026-12-20: Check for updates by hand
 
 Branch `claude/check-updates-now` from main 62955d9, PR #770 (owner request).
