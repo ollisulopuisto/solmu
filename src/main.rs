@@ -930,7 +930,7 @@ impl Shell {
             .collect();
         if let Some(receipt) = self.update_receipt.take() {
             std::thread::spawn(move || {
-                if let Err(error) = receipt.acknowledge() {
+                if let Err(error) = solmu::updates::acknowledge(&receipt) {
                     log::warn!("could not acknowledge the update: {error:#}");
                     return;
                 }
