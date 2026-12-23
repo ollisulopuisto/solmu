@@ -7228,31 +7228,18 @@ fn bubble(
                             width -= clock_width(ui, view.locale, last);
                         }
                         let width = width.max(1.0);
-                        let chip = members.iter().find_map(|row| {
-                            row.reactions.first().and_then(|reaction| {
-                                ui.ctx().data(|d| {
-                                    d.get_temp::<Rect>(
-                                        bubble_id(&row.chat, &row.id)
-                                            .with(("reaction", &reaction.emoji)),
-                                    )
-                                })
-                            })
-                        });
-                        if let Some(chip) = chip
-                            && overlay.left() - left >= width + REACTION_FOOTER_GAP
-                        {
-                            footer_beside = Some(Rect::from_center_size(
-                                pos2(left + width / 2.0, chip.center().y),
-                                vec2(width, 15.0),
-                            ));
+                        if overlay.left() - left >= width + REACTION_FOOTER_GAP {
+                            let mut slot = group_footer_rect(body.rect, width, false);
+                            slot = slot.translate(vec2(left - slot.left(), 0.0));
+                            footer_beside = Some(slot);
                         }
                     }
                     // Wrapped rows still occupy space below the body. Both the
                     // footer and next bubble must follow the whole reaction block,
                     // including the bottom row's outside-stroked ring.
-                    let overhang = (reaction_ui.min_rect().bottom() + GIVEN_REACTION_RING
-                        - ui.cursor().top())
-                    .max(0.0);
+                    let below = (reaction_ui.min_rect().bottom() + GIVEN_REACTION_RING)
+                        .max(footer_beside.map_or(f32::NEG_INFINITY, |slot| slot.bottom()));
+                    let overhang = (below - ui.cursor().top()).max(0.0);
                     if overhang > 0.0 {
                         ui.add_space(overhang);
                     }

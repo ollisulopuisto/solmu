@@ -1,3 +1,10 @@
+## 2026-12-23: The clock beside a reaction stays below the bubble
+
+Branch `claude/clock-below-bubble`. Owner's screenshot: the clock of a received
+message with a reaction was drawn over the bubble's bottom edge. #559 centred it
+on the chips, which ride that edge. It is still beside them, but as far below the
+bubble as without a reaction (`group_footer_rect`).
+
 ## 2026-12-23: The still-transcript test waits for its pictures
 
 Branch `claude/still-transcript-test`, test code only.
