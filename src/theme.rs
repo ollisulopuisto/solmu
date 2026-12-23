@@ -106,6 +106,11 @@ pub struct Palette {
     /// WhatsApp's: only the built-in Messages palettes choose another.
     #[serde(skip)]
     pub bubbles: BubbleStyle,
+    /// The system asks for reduced transparency: nothing in the window is
+    /// see-through or blurs what is under it. Never saved, as it is the
+    /// system's choice.
+    #[serde(skip)]
+    pub solid: bool,
 }
 
 /// The shape of message bubbles.
@@ -148,6 +153,7 @@ impl Palette {
             link: Color32::from_rgb(0x53, 0xbd, 0xeb),
             read: Color32::from_rgb(0x53, 0xbd, 0xeb),
             bubbles: BubbleStyle::WhatsApp,
+            solid: false,
         }
     }
 
@@ -182,6 +188,7 @@ impl Palette {
             link: Color32::from_rgb(0x64, 0xd2, 0xff),
             read: Color32::from_rgb(0x64, 0xd2, 0xff),
             bubbles: BubbleStyle::Messages,
+            solid: false,
         }
     }
 
@@ -214,6 +221,7 @@ impl Palette {
             link: Color32::from_rgb(0x00, 0x66, 0xcc),
             read: Color32::from_rgb(0x00, 0x66, 0xcc),
             bubbles: BubbleStyle::Messages,
+            solid: false,
         }
     }
 
@@ -247,6 +255,7 @@ impl Palette {
             // The lighter blue vanished on the green outgoing bubble.
             read: Color32::from_rgb(0x02, 0x7e, 0xb5),
             bubbles: BubbleStyle::WhatsApp,
+            solid: false,
         }
     }
 

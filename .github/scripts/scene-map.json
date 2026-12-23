@@ -970,6 +970,10 @@
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
     },
+    "src/demo/reduce_transparency_tests.rs": {
+      "coverage": [],
+      "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
+    },
     "src/demo/whatsapp_links_tests.rs": {
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
@@ -1004,7 +1008,7 @@
     "src/account.rs": "7587c2fe115ed17f9dbea3c7793e130daf41dde504c2e637ccaec99732dd68c4",
     "src/animation.rs": "14986812fc012a243c51693d7eaaf97e27f25ade14e424f20514c472a6b09cbf",
     "src/announcer.rs": "944409c311daae137df93987a966dd8dd55f057c9afe3da722729c269a7dba5c",
-    "src/app.rs": "29665772e6ebcf4ba9eccfd655d3c6fe757849b74321e17b9194757b8d95d33c",
+    "src/app.rs": "a7af5dc2962bf78a67118d65bd5c59d0fdd8f902f5f7a78a41747c2cc3cdf149",
     "src/app_lock.rs": "a440c5386aa62c7fcb02cdbfc3fd33070d74b81f2b8e3b346fadfc6eb45311bc",
     "src/appearance.rs": "cd41099dffe17762fb8cbd77e1d782ebf74e7ac2a751d4be82d45a33329775f4",
     "src/archive/calls.rs": "08f0fd8e1fd85928b6a7356f1de1f9b08a715a2d7e2de21e08a77f52329f66b7",
@@ -1027,7 +1031,7 @@
     "src/automation_client.rs": "9cf2f071023394c5b2f50a436e191e556e52f223598a683e9be347abfe256c62",
     "src/automation_mcp.rs": "11971c888cbfdf4708146deff947181b7a26687dc01e637d228e5a3d7c06e3bf",
     "src/autostart.rs": "5ae20c397b1cd00adf8c16f93f8c95999fd774fa8a729f5bd3a9e327a7c078cc",
-    "src/backdrop.rs": "45e75d4ae48da6de8af3ae86662790166aeec45c02d3d013545f911212efa05e",
+    "src/backdrop.rs": "f6f5ad05b1d8c0158e90db2d29b8ab88fd166359caec55e485973c23e5a2fa5d",
     "src/backend/beeper/gallery.rs": "ba5950685785ba8ba79e543d279b88012099a606ad7a0ebe5ffabb0c3c5fe39b",
     "src/backend/beeper/history.rs": "f2684208a3fa1d187d3d0aa92b9e02f25f775b134e36c3926a74d006783213bf",
     "src/backend/beeper/polls.rs": "0bd66a866b1ea2b4952c03d0da24a9478392bc7476d0334557374b9a7631a0f6",
@@ -1055,7 +1059,7 @@
     "src/demo/tour/session.rs": "ffecb151160017b2932801a060d63d43cfe67f70aca3fdd8fbbd164bb54fd5a2",
     "src/demo/tour/whats_new.rs": "c29ecd55fd19ce4799f0fcd78aa0a862cdacaaa285516b39ed01ecb64cadae1a",
     "src/demo/tour.rs": "62d5c3326856bb899de7c4b2b1b6ce4e5f6ba9f63b8b33afba5803ab8f20153b",
-    "src/demo.rs": "d1af94c18d98a81f3f1012a665bca9269a7febcc2d958875bdda45aab360854d",
+    "src/demo.rs": "208c9aa7f5a35880e2fd0534cc32d68c49f9519a6f957492cc336104da1a1eed",
     "src/draft_state.rs": "4115f69f2b454e7fac6c0676612f42d29c8bc87666974cd8f64f22bb06d93197",
     "src/emoji.rs": "6395b4be787b193f1ed5e45e2b5cb40f4e3d7686e4b08204440a3fab64426708",
     "src/energy.rs": "0005662a59cb22447b470c6dc5792c9e8784a4f73f4a04eeae1352f24a5bbc9a",
@@ -1123,7 +1127,7 @@
     "src/suggest.rs": "afeff99b6c935061826f023473170982a44e1af65e331ebd3d9ab77849a65602",
     "src/target.rs": "7566ca46c0f0300667631333fb770d2196b05d572003b38c8cd516d1158ca7bb",
     "src/text_replace.rs": "f1c47dce28d8fb5e7508c0cfbf669509af7075ce616ea0defd5cdbeae5af4b33",
-    "src/theme.rs": "677bfe1e216000b8b8de2ab7757a40c62d2659d744710754378f9a6ba697fc31",
+    "src/theme.rs": "27adcf7cbeb8df375308b2a557783c7420030b4d9e1e173d32ef9d5d8d6ff0d5",
     "src/timestretch.rs": "901b619be8cc74f075336ec54ea4af0709946737fec995ea5dc3a809db1cfe84",
     "src/transcribe_worker.rs": "a9fb012a2d5071143e122af6ec1a43a4aef3de67fc925392f8b47134e3a878b2",
     "src/transcriber/encrypted.rs": "16b83b9ce1b57aee9010a5636a8ce861d83f1ea652e66590d54a9a03c09aa18a",

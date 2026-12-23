@@ -56,8 +56,13 @@ pub fn clear_color(window: egui::Color32) -> egui::Color32 {
 /// Gives the window its material while `palette` wants one, takes it away
 /// otherwise, and records which for [`active`]. Cheap to call every frame.
 pub fn apply(frame: &eframe::Frame, palette: &crate::theme::Palette, transparent: bool) {
-    let wanted = palette.vibrant() && transparent;
+    let wanted = wanted(palette, transparent);
     ACTIVE.store(platform::apply(frame, palette, wanted), Ordering::Relaxed);
+}
+
+/// Whether the desktop may show through a window made `transparent`.
+pub(crate) fn wanted(palette: &crate::theme::Palette, transparent: bool) -> bool {
+    palette.vibrant() && transparent
 }
 
 #[cfg(target_os = "macos")]

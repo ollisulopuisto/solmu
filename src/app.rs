@@ -517,6 +517,9 @@ pub struct App {
     /// Whether the account switcher under our own avatar is open.
     pub account_menu: bool,
     pub palette: Palette,
+    /// The system asks for reduced transparency. The window sets it each
+    /// frame on macOS.
+    pub reduce_transparency: bool,
     pub custom_themes: theme::Catalog,
     applied_dark: Option<bool>,
     /// Reveals a new palette from the middle of the window outwards.
@@ -1725,6 +1728,7 @@ impl App {
             palette,
             custom_themes: theme::Catalog::default(),
             applied_dark: None,
+            reduce_transparency: false,
             theme_transition: fastframe_theme::Transition::default(),
             reveal_theme_changes: !cfg!(test),
             zoom_applied: false,
