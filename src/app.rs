@@ -5384,8 +5384,16 @@ impl App {
         let mut removed = Vec::new();
         let mut deferred = Vec::new();
         let real_active = self.active;
-        for index in 0..self.accounts.len() {
-            let events = self.accounts[index].backend.poll();
+        // The account on screen has the first claim on the frame. A hidden
+        // window draws none, so nothing there needs to wait.
+        let mut rows = (!self.window_hidden).then_some(crate::backend::FRAME_ROWS);
+        let others = (0..self.accounts.len()).filter(|index| *index != real_active);
+        let order: Vec<usize> = std::iter::once(real_active)
+            .filter(|index| *index < self.accounts.len())
+            .chain(others)
+            .collect();
+        for index in order {
+            let events = self.accounts[index].backend.poll(rows.as_mut());
             if events.is_empty() {
                 continue;
             }
@@ -5408,6 +5416,7 @@ impl App {
             self.active = real_active;
         }
         self.deferred_account_actions.extend(deferred);
+        removed.sort_unstable();
         for index in removed.into_iter().rev() {
             self.finish_removed(index);
         }
@@ -15872,6 +15881,14 @@ impl App {
         self.wallpaper_image.sync(wallpaper.as_deref(), &self.waker);
         self.handle_notification_opens();
         self.handle_events();
+        // Without input egui draws no next frame, which the rest waits for.
+        if self
+            .accounts
+            .iter()
+            .any(|account| account.backend.has_backlog())
+        {
+            ctx.request_repaint();
+        }
         #[cfg(target_os = "macos")]
         for request in crate::macos::drain_whatsapp() {
             self.actions.push(Action::ShowWindow);
