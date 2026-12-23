@@ -314,6 +314,63 @@ pub fn default_reply(
     })
 }
 
+/// What an open thread allows a keyboard reply to quote.
+pub struct ThreadReplies {
+    included: HashSet<Key>,
+    newest: Option<Key>,
+}
+impl ThreadReplies {
+    pub fn includes(&self, message: &Message) -> bool {
+        self.included.contains(&Key::of(message))
+    }
+    /// The chat and ID of the newest incoming message, or of the newest one
+    /// when every message is the user's own.
+    pub fn newest(&self) -> Option<(&str, &str)> {
+        self.newest
+            .as_ref()
+            .map(|key| (key.chat.as_str(), key.id.as_str()))
+    }
+}
+/// The open thread, read from the loaded messages as `default_reply` does.
+/// `None` when no thread is open.
+pub fn open_replies(app: &App, ctx: &egui::Context) -> Option<ThreadReplies> {
+    if !owns(app, ctx) {
+        return None;
+    }
+    let root = current(ctx)?;
+    let ids = frame(ctx)?
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .ids
+        .clone();
+    let messages: Vec<_> = ids
+        .iter()
+        .filter_map(|id| app.conversations.get(id))
+        .flat_map(|conversation| &conversation.messages)
+        .collect();
+    let (_, parents) = index(&messages);
+    let included = chain(&root, &parents);
+    let newest = messages
+        .into_iter()
+        .filter(|m| {
+            included.contains(&Key::of(m))
+                && !hidden(app, &m.chat, &m.id)
+                && !matches!(
+                    m.content,
+                    crate::model::Content::Revoked
+                        | crate::model::Content::Call { .. }
+                        | crate::model::Content::PhoneOnly { .. }
+                )
+                && !app
+                    .pending_media
+                    .values()
+                    .any(|p| p.visible == m.id && p.job.member.chat == m.chat)
+        })
+        .max_by_key(|m| (!m.from_me, m.timestamp, m.history_order, &m.id))
+        .map(Key::of);
+    Some(ThreadReplies { included, newest })
+}
+
 /// Explicit navigation and selection take over the full transcript, without restoring an old offset over the jump.
 pub fn leave_for_navigation(ctx: &egui::Context) {
     if let Some(shared) = frame(ctx) {

@@ -186,11 +186,17 @@ mod tests {
         assert!(app.actions.is_empty());
         // "go-bookmarks" is a real menu command: blocked during the preview,
         // back once it closes.
-        assert!(super::super::keys::menu_actions(&app, "go-bookmarks").is_empty());
+        assert!(
+            super::super::keys::menu_actions(&app, &egui::Context::default(), "go-bookmarks")
+                .is_empty()
+        );
         app.pending.clear();
         show(&mut app, &ctx);
         assert!(app.pending_picture_preview.is_none());
-        assert!(!super::super::keys::menu_actions(&app, "go-bookmarks").is_empty());
+        assert!(
+            !super::super::keys::menu_actions(&app, &egui::Context::default(), "go-bookmarks")
+                .is_empty()
+        );
     }
     #[test]
     fn native_menu_actions_stay_out_of_an_owned_window() {

@@ -368,7 +368,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 }
             }
         }
-        let ordinary_reply = latest_incoming_action(app);
+        let ordinary_reply = latest_incoming_action(app, ctx);
         if let Some(ordinary_reply) = ordinary_reply
             && take_exact(ctx, Modifiers::COMMAND, Key::R)
         {
@@ -1234,13 +1234,16 @@ fn linked_person<'a>(app: &'a App, chat: &Chat) -> Option<&'a crate::merged::Per
     super::merged::person_for_view(app, chat)
 }
 
-fn latest_incoming_action(app: &App) -> Option<Action> {
+/// The message Cmd+R quotes when none is pointed at. An open thread shows only
+/// its own messages, so only they can be quoted.
+fn latest_incoming_action(app: &App, ctx: &egui::Context) -> Option<Action> {
     let chat = app.current_chat()?;
     // Preserve the linked view's exact-source reply state and routing.
     if linked_person(app, chat).is_some() {
         return None;
     }
     let conversation = app.conversations.get(&chat.id)?;
+    let thread = super::reply_threads::open_replies(app, ctx);
     if app.messages_focused
         && let Some(message) = app.message_cursor.get(&chat.id).and_then(|id| {
             conversation
@@ -1248,6 +1251,9 @@ fn latest_incoming_action(app: &App) -> Option<Action> {
                 .iter()
                 .find(|m| &m.id == id && m.chat == chat.id)
         })
+        && thread
+            .as_ref()
+            .is_none_or(|thread| thread.includes(message))
     {
         // A highlighted outgoing bubble is just as intentional as an incoming one.
         // Do not silently reply elsewhere when the highlighted row cannot be quoted.
@@ -1258,6 +1264,9 @@ fn latest_incoming_action(app: &App) -> Option<Action> {
                 | crate::model::Content::PhoneOnly { .. }
         ))
         .then(|| Action::Reply(message.id.clone()));
+    }
+    if let Some(thread) = thread {
+        return thread.newest().map(|(_, id)| Action::Reply(id.into()));
     }
     conversation
         .messages
@@ -2088,7 +2097,7 @@ pub(crate) fn guard_native_menu(app: &App, actions: Vec<Action>) -> Vec<Action> 
         .collect()
 }
 
-pub fn menu_actions(app: &App, id: &str) -> Vec<Action> {
+pub fn menu_actions(app: &App, ctx: &egui::Context, id: &str) -> Vec<Action> {
     use super::rail::Destination;
     use crate::model::ListMode;
     if window_owned(app) {
@@ -2117,7 +2126,7 @@ pub fn menu_actions(app: &App, id: &str) -> Vec<Action> {
         "chat-quote-reply" => {
             // As Cmd+R: leave selection mode first, or the toolbar hides the composer.
             let mut actions = Vec::new();
-            if let Some(reply) = latest_incoming_action(app) {
+            if let Some(reply) = latest_incoming_action(app, ctx) {
                 if app.selection.is_some() {
                     actions.push(Action::CancelSelection);
                 }
@@ -2686,10 +2695,13 @@ mod tests {
     fn menu_commands_do_nothing_while_a_dialog_is_open() {
         let (_root, mut app, ids) = app_with_chats(1);
         app.open_chat = Some(ids[0].clone());
-        assert!(!menu_actions(&app, "chat-favorite").is_empty());
+        assert!(!menu_actions(&app, &egui::Context::default(), "chat-favorite").is_empty());
         app.dialog = Some(Dialog::Palette);
         for id in ["chat-favorite", "chat-clear", "chat-leave", "go-jump"] {
-            assert!(menu_actions(&app, id).is_empty(), "{id}");
+            assert!(
+                menu_actions(&app, &egui::Context::default(), id).is_empty(),
+                "{id}"
+            );
         }
     }
 
@@ -2709,12 +2721,12 @@ mod tests {
             },
         );
         assert_eq!(
-            menu_actions(&app, "chat-quote-reply"),
+            menu_actions(&app, &egui::Context::default(), "chat-quote-reply"),
             [Action::Reply("latest-incoming".into())]
         );
         app.selection = Some((chat, vec!["older".into()]));
         assert_eq!(
-            menu_actions(&app, "chat-quote-reply"),
+            menu_actions(&app, &egui::Context::default(), "chat-quote-reply"),
             [
                 Action::CancelSelection,
                 Action::Reply("latest-incoming".into())
@@ -2725,34 +2737,37 @@ mod tests {
     #[test]
     fn menu_commands_queue_what_their_keys_queue() {
         let (_root, mut app, ids) = app_with_chats(2);
-        assert_eq!(menu_actions(&app, "go-bookmarks"), [Action::ToggleSaved]);
         assert_eq!(
-            menu_actions(&app, "view-mode-unread"),
+            menu_actions(&app, &egui::Context::default(), "go-bookmarks"),
+            [Action::ToggleSaved]
+        );
+        assert_eq!(
+            menu_actions(&app, &egui::Context::default(), "view-mode-unread"),
             [Action::SetListMode(crate::model::ListMode::Unread)]
         );
         assert_eq!(
-            menu_actions(&app, "view-mode-next"),
+            menu_actions(&app, &egui::Context::default(), "view-mode-next"),
             [Action::SetListMode(app.list_mode.next())]
         );
         assert_eq!(
-            menu_actions(&app, "go-palette"),
+            menu_actions(&app, &egui::Context::default(), "go-palette"),
             [Action::ShowDialog(Dialog::Palette)]
         );
         // Chat commands need an open chat, as the keys do.
-        assert!(menu_actions(&app, "chat-archive").is_empty());
-        assert!(menu_actions(&app, "chat-favorite").is_empty());
+        assert!(menu_actions(&app, &egui::Context::default(), "chat-archive").is_empty());
+        assert!(menu_actions(&app, &egui::Context::default(), "chat-favorite").is_empty());
         app.open_chat = Some(ids[0].clone());
         assert_eq!(
-            menu_actions(&app, "chat-archive"),
+            menu_actions(&app, &egui::Context::default(), "chat-archive"),
             [Action::SetArchived(ids[0].clone(), true)]
         );
         assert_eq!(
-            menu_actions(&app, "chat-favorite"),
+            menu_actions(&app, &egui::Context::default(), "chat-favorite"),
             [Action::SetFavorite(ids[0].clone(), true)]
         );
-        assert!(menu_actions(&app, "no-such-command").is_empty());
+        assert!(menu_actions(&app, &egui::Context::default(), "no-such-command").is_empty());
         for id in MENU_COMMANDS {
-            menu_actions(&app, id);
+            menu_actions(&app, &egui::Context::default(), id);
         }
     }
 
@@ -3515,7 +3530,7 @@ mod tests {
         press(&mut app, &ctx, Key::R, Modifiers::COMMAND);
         assert_eq!(app.actions, [Action::Reply("highlighted".into())]);
         assert_eq!(
-            menu_actions(&app, "chat-quote-reply"),
+            menu_actions(&app, &egui::Context::default(), "chat-quote-reply"),
             [Action::Reply("highlighted".into())]
         );
     }
@@ -3538,19 +3553,22 @@ mod tests {
         app.message_cursor.insert(chat.clone(), "missing".into());
         app.messages_focused = true;
         assert_eq!(
-            latest_incoming_action(&app),
+            latest_incoming_action(&app, &egui::Context::default()),
             Some(Action::Reply("latest".into()))
         );
         app.message_cursor.insert(chat.clone(), "older".into());
         app.messages_focused = false;
         assert_eq!(
-            latest_incoming_action(&app),
+            latest_incoming_action(&app, &egui::Context::default()),
             Some(Action::Reply("latest".into()))
         );
         app.messages_focused = true;
         app.conversations.get_mut(&chat).unwrap().messages[0].content =
             crate::model::Content::Revoked;
-        assert_eq!(latest_incoming_action(&app), None);
+        assert_eq!(
+            latest_incoming_action(&app, &egui::Context::default()),
+            None
+        );
     }
 
     #[test]
@@ -3627,19 +3645,20 @@ mod tests {
             },
         );
         assert!(
-            latest_incoming_action(&app) == Some(Action::Reply("incoming".into())),
+            latest_incoming_action(&app, &egui::Context::default())
+                == Some(Action::Reply("incoming".into())),
             "the ordinary chat owns reply when the linked view cannot render"
         );
         let duplicate = app.chats[0].clone();
         app.chats.push(duplicate);
         assert_eq!(
-            latest_incoming_action(&app),
+            latest_incoming_action(&app, &egui::Context::default()),
             Some(Action::Reply("incoming".into()))
         );
         app.chats.pop();
         app.chats[0].kind = crate::model::ChatKind::Group;
         assert_eq!(
-            latest_incoming_action(&app),
+            latest_incoming_action(&app, &egui::Context::default()),
             Some(Action::Reply("incoming".into()))
         );
     }
@@ -4564,19 +4583,19 @@ mod tests {
         let (_root, mut app, ids) = app_with_chats(1);
         app.open_chat = Some(ids[0].clone());
         assert_eq!(
-            menu_actions(&app, "view-next-group"),
+            menu_actions(&app, &egui::Context::default(), "view-next-group"),
             [Action::JumpGroup(true)]
         );
         assert_eq!(
-            menu_actions(&app, "view-previous-group"),
+            menu_actions(&app, &egui::Context::default(), "view-previous-group"),
             [Action::JumpGroup(false)]
         );
         // The flat list has no groups to jump between.
         let ctx = egui::Context::default();
         app.apply(Action::ToggleListLayout, &ctx);
         assert!(app.list_is_flat());
-        assert!(menu_actions(&app, "view-next-group").is_empty());
-        assert!(menu_actions(&app, "view-previous-group").is_empty());
+        assert!(menu_actions(&app, &egui::Context::default(), "view-next-group").is_empty());
+        assert!(menu_actions(&app, &egui::Context::default(), "view-previous-group").is_empty());
     }
 
     #[test]
@@ -4604,11 +4623,11 @@ mod tests {
         let survived = press(&mut app, &ctx, Key::Tab, Modifiers::ALT);
         assert!(survived, "search results own the sidebar");
         assert_eq!(app.flat_group_ui.jump, None);
-        assert!(menu_actions(&app, "view-next-group").is_empty());
+        assert!(menu_actions(&app, &egui::Context::default(), "view-next-group").is_empty());
         // Back on the grouped list, both routes queue again.
         app.search.clear();
         assert_eq!(
-            menu_actions(&app, "view-next-group"),
+            menu_actions(&app, &egui::Context::default(), "view-next-group"),
             [Action::JumpGroup(true)]
         );
         let survived = press(&mut app, &ctx, Key::Tab, Modifiers::ALT);

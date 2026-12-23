@@ -14426,7 +14426,7 @@ impl App {
                 {
                     return;
                 }
-                let actions = crate::ui::keys::menu_actions(self, &id);
+                let actions = crate::ui::keys::menu_actions(self, ctx, &id);
                 if id == "chat-quote-reply" && crate::ui::keys::linked_view(self) {
                     let message =
                         crate::i18n::gettext(self.locale, "In a linked chat, reply with Cmd+R");

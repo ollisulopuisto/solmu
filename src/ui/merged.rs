@@ -733,7 +733,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
         if app.editing.is_some() || state.reply.is_some() || !app.pending.is_empty() {
             app.toast(crate::i18n::gettext(app.locale,
                 "Finish or cancel the current reply, edit or attachment before changing bridges").as_ref());
-        } else if let Some((member, id)) = incoming_reply(app, &valid) {
+        } else if let Some((member, id)) = match super::reply_threads::open_replies(app, ui.ctx()) {
+            // Only the open thread's messages are on show.
+            Some(thread) => thread.newest().and_then(|(chat, id)| {
+                let member = valid.iter().find(|member| member.chat == chat)?;
+                Some((member.clone(), id.to_owned()))
+            }),
+            None => incoming_reply(app, &valid),
+        } {
             state.reply = Some((member.clone(), id.clone()));
             state.destination = Some(member.clone());
             state.explicit = false;

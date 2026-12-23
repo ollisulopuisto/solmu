@@ -7,6 +7,18 @@ by its place otherwise. `keys::digit_key` reads the digit from the key's place;
 the reaction bar, the network digits and the filter digits use it. Presses in
 tests had no `physical_key`, so the difference did not show.
 
+## 2026-12-23: Cmd+R answers the open thread
+
+Owner report: with the thread view open, Cmd+R quoted someone whose message is
+not in the thread. `latest_incoming_action` (keys.rs) and `incoming_reply`
+(merged.rs) looked at the whole chat; only a plain send (`default_reply`) knew
+the thread. Now both ask `reply_threads::open_replies` first: the thread's
+newest incoming message, or its newest one when all are the user's own. A
+keyboard cursor outside the thread is ignored. `menu_actions` takes the
+context for the Chat menu's reply command. The pointed-at message
+(`reply_to_highlight`) still comes first. Cmd+L is unchanged and not checked
+for the same fault.
+
 ## 2026-12-23: A sender has one colour, on the name
 
 Branch `claude/one-sender-colour`. The owner agreed to drop the sender-coloured
