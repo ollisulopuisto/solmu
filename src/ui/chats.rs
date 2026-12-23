@@ -3668,17 +3668,17 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     {
         app.actions.push(Action::MarkUnread(chat.id.clone()));
     }
-    // Needs me marks messages, not chats: the menu only clears an older chat
-    // mark, it never sets one. A linked row counts every linked chat's mark.
-    if app.deal_later_marked(chat)
-        && widgets::menu_item(
-            ui,
-            palette,
-            Some(Icon::Clock),
-            &crate::i18n::gettext(locale, "Clear deal with later"),
-        )
-    {
-        app.actions.push(Action::ToggleDealLater(chat.id.clone()));
+    // Needs me is a mark on a message: from here it goes on the latest one.
+    // A linked row counts, and clears, every linked chat's marks.
+    let marked = app.needs_me_marked(chat);
+    let needs_me = if marked {
+        crate::i18n::gettext(locale, "Clear Needs me")
+    } else {
+        crate::i18n::gettext(locale, "Needs me")
+    };
+    if widgets::menu_item(ui, palette, Some(Icon::Bookmark), &needs_me) {
+        app.actions
+            .push(Action::SetNeedsMe(chat.id.clone(), !marked));
     }
     // Channels cannot be favorites, as on the phone. A Beeper chat's mark
     // lives here only: no phone knows its network's chats to sync it to.
@@ -6259,6 +6259,39 @@ mod context_menu_key_tests {
         }
     }
 
+    /// When the latest messages do not load, nothing is marked, then or
+    /// when the chat loads later, and the reader hears of it.
+    #[test]
+    fn needs_me_that_could_not_load_the_chat_says_so() {
+        let (_root, mut app, ctx) = linked_pair();
+        app.settings.beeper.people.clear();
+        let chat = app.chats[0].clone();
+        assert!(click_in_menu(&mut app, &ctx, &chat, "Needs me"));
+        app.apply_backend_event(
+            crate::backend::Event::BeeperHistoryState {
+                chat: "a".into(),
+                error: Some("Synthetic failure".into()),
+            },
+            true,
+        );
+        let told = |app: &App| {
+            app.toasts
+                .iter()
+                .any(|toast| toast.message == "Could not mark the chat. Try again.")
+        };
+        assert!(told(&app));
+        app.apply_backend_event(
+            crate::backend::Event::Messages {
+                chat: "a".into(),
+                messages: vec![message_at("a", "latest", 100)],
+                older: false,
+                complete: true,
+            },
+            true,
+        );
+        assert!(marked(&app).is_empty());
+    }
+
     /// A linked person's row marks the newest message across the linked
     /// chats, and clears the marks on all of them.
     #[test]
@@ -6407,7 +6440,7 @@ mod context_menu_key_tests {
         let row = linked_row_in_recent(&mut app);
         let texts = row_menu_texts(&mut app, &ctx, &row);
         assert!(
-            !texts.iter().any(|text| text.contains("eal with later")),
+            !texts.iter().any(|text| text == "Clear Needs me"),
             "nothing is left to clear: {texts:?}"
         );
     }
@@ -6423,7 +6456,7 @@ mod context_menu_key_tests {
         let row = linked_row_in_recent(&mut app);
         let texts = row_menu_texts(&mut app, &ctx, &row);
         assert!(
-            !texts.iter().any(|text| text.contains("eal with later")),
+            !texts.iter().any(|text| text == "Clear Needs me"),
             "no linked chat carries a mark: {texts:?}"
         );
     }

@@ -4,7 +4,7 @@
 //! costs at least a round trip. On the control worker, opening a chat waited
 //! behind read marks, sends and the timed polls, and the chats of a linked
 //! person loaded one after another. Now a router takes the app's history
-//! commands (`LoadChat`, `LoadRestoredChat`, `LoadUntil`, `FetchOlder`,
+//! commands (`LoadChat`, `LoadLatest`, `LoadRestoredChat`, `LoadUntil`, `FetchOlder`,
 //! `ResolveQuotes`) off the command queue before the control worker sees it
 //! and runs them here, on a few threads, with the same Events and waker. The
 //! control worker still hears every `LoadChat`, so the chat the app opened is
@@ -230,6 +230,14 @@ impl Inner {
                     tokens: vec![token],
                 });
                 Some(Command::LoadChat { chat, before: None })
+            }
+            Command::LoadLatest(chat) => {
+                self.submit(Job::Page {
+                    chat,
+                    before: None,
+                    tokens: Vec::new(),
+                });
+                None
             }
             Command::LoadUntil { chat, id, before } => {
                 self.submit(Job::Until { chat, id, before });
