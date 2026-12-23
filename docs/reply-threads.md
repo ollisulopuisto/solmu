@@ -26,8 +26,8 @@ threads: no lines, stubs or reply badges.
 - When the original is not loaded, the click loads it; when it cannot be
   loaded, the tip says so.
 
-The quick actions beside a hovered bubble open outside the mark, so the mark
-stays free to point at. The thread view itself has no marks.
+The reaction bar of a message is on the bubble's top edge, away from the mark.
+Pointing at the mark closes it. The thread view itself has no marks.
 
 The demo pages `thread-marks` and `thread-marks-album` show both forms. The
 refined-thread page opens the thread view, as does reply-thread;

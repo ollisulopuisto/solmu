@@ -153,6 +153,8 @@ mod proofread_tests;
 // Gated to the demo feature so a red first commit fails only the native
 // all-features suites, on their own assertions.
 #[cfg(all(test, feature = "demo"))]
+mod reaction_bar_tests;
+#[cfg(all(test, feature = "demo"))]
 mod search_more_tests;
 #[cfg(all(test, feature = "demo"))]
 mod select_bounce_tests;
@@ -20654,11 +20656,11 @@ mod tests {
             .data(|data| data.get_temp::<egui::Rect>(id.with("rect")))
             .expect("the bubble publishes its rect");
 
-        // The control sits beside the bubble, never over its text or link, so
+        // The control is on the bubble's edge, never over its text or link, so
         // it cannot swallow link clicks or text selection.
         assert!(
-            !affordance.intersects(bubble),
-            "the control {affordance:?} overlaps the bubble {bubble:?}"
+            affordance.intersect(bubble).height() <= 4.0,
+            "the control {affordance:?} covers the bubble {bubble:?}"
         );
         let body = ctx.data(|data| data.get_temp::<egui::Rect>(id.with("body")));
         assert!(
@@ -20675,9 +20677,9 @@ mod tests {
             vec![egui::Event::PointerMoved(bubble.center())],
             entered,
         );
-        assert!(!crate::ui::conversation::hover_grid_open(&ctx));
-        frame_at(&mut app, &ctx, Vec::new(), entered + 0.2);
-        assert!(crate::ui::conversation::hover_grid_open(&ctx));
+        assert!(!crate::ui::conversation::reaction_bar_open(&ctx));
+        frame_at(&mut app, &ctx, Vec::new(), entered + 0.35);
+        assert!(crate::ui::conversation::reaction_bar_open(&ctx));
         // Settle the foreground hit registration without changing intent.
         for _ in 0..3 {
             frame_with(
@@ -34650,7 +34652,7 @@ mod bubble_layer_tests {
             frame(app, ctx, vec![]);
         }
         assert!(
-            crate::ui::conversation::hover_grid_open(ctx),
+            crate::ui::conversation::reaction_bar_open(ctx),
             "hovering {id} opens its target"
         );
         frame(app, ctx, vec![])
@@ -34771,15 +34773,28 @@ mod bubble_layer_tests {
                 covered.len(),
                 covered.first()
             );
-            // The visible edge keeps its outline: the top, both sides, and
-            // both sides just above the newer bubble.
+            // The reaction bar lies over the top edge, which the outline
+            // leaves out there.
+            let bar = crate::ui::conversation::open_reaction_bar(&ctx).expect("the bar is open");
+            assert!(
+                samples
+                    .iter()
+                    .all(|(_, centre, _)| !bar.shrink(0.5).contains(*centre)),
+                "{theme:?}: {middle}'s outline runs over the bar ({bar:?})"
+            );
+            // The visible edge keeps its outline: just under the bar, both
+            // sides, and both sides just above the newer bubble.
             let near = |target: egui::Pos2| {
                 samples
                     .iter()
                     .any(|(_, centre, _)| (*centre - target).length() < 1.5)
             };
+            assert!(bar.bottom() > hovered.top() && bar.bottom() < hovered.center().y);
             for (what, target) in [
-                ("top", egui::pos2(hovered.center().x, hovered.top() - 1.0)),
+                (
+                    "left side under the bar",
+                    egui::pos2(hovered.left() - 1.0, bar.bottom() + 1.0),
+                ),
                 (
                     "left side",
                     egui::pos2(hovered.left() - 1.0, hovered.center().y),
@@ -34864,7 +34879,15 @@ mod bubble_layer_tests {
                     .all(|(_, centre, _)| chips.iter().all(|chip| !chip.contains(*centre))),
                 "{theme:?}: the outline stops short of {id}'s chips"
             );
-            // Away from the chips the whole silhouette is outlined.
+            // Away from the chips and the reaction bar the whole silhouette
+            // is outlined.
+            let bar = crate::ui::conversation::open_reaction_bar(&ctx).expect("the bar is open");
+            assert!(
+                samples
+                    .iter()
+                    .all(|(_, centre, _)| !bar.shrink(0.5).contains(*centre)),
+                "{theme:?}: {id}'s outline runs over the bar ({bar:?})"
+            );
             let outline = silhouette(&app, &ctx, chat, id, hovered.expand(1.0));
             let points = outline
                 .iter()
@@ -34874,7 +34897,9 @@ mod bubble_layer_tests {
                     (0..steps).map(move |step| *a + (*b - *a) * (step as f32 / steps as f32))
                 });
             for point in points {
-                if chips.iter().any(|chip| chip.expand(12.0).contains(point)) {
+                if chips.iter().any(|chip| chip.expand(12.0).contains(point))
+                    || bar.expand(1.0).contains(point)
+                {
                     continue;
                 }
                 assert!(

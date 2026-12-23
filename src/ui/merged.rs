@@ -890,7 +890,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
     // timeline owns its scroll area, and the single-chat message list never
     // runs while this view is up.
     let pending_scroll = app.scroll_page.take();
-    let hover_hold = super::conversation::hover_grid_open(ui.ctx());
+    let hover_hold = super::conversation::reaction_bar_open(ui.ctx());
     let forced_bottom = std::mem::take(&mut app.scroll_to_bottom_forced);
 
     // Caching the merged timeline order avoids collecting and sorting O(N log N)
@@ -1150,6 +1150,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                             ui.ctx(),
                             &original_message.chat,
                             &original_message.id,
+                        ) || super::conversation::reaction_bar_requested(
+                            ui.ctx(),
+                            &original_message.chat,
+                            &original_message.id,
                         );
                         if !keyboard_target
                             && !crate::merged::row_near_view(
@@ -1333,11 +1337,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                                 .inner;
                             if keyboard_target
                                 && let Some(rect) = bubble_rect
-                                && super::message_key_menu::take_reveal(
+                                && (super::message_key_menu::take_reveal(
                                     ui.ctx(),
                                     &message.chat,
                                     &message.id,
-                                )
+                                ) || super::conversation::reaction_bar_requested(
+                                    ui.ctx(),
+                                    &message.chat,
+                                    &message.id,
+                                ))
                             {
                                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
                             }

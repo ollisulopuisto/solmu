@@ -942,6 +942,10 @@
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
     },
+    "src/demo/reaction_bar_tests.rs": {
+      "coverage": [],
+      "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
+    },
     "src/demo/search_more_tests.rs": {
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
@@ -1117,7 +1121,7 @@
     "src/ui/batch_actions.rs": "025eda92d140e00f7b083d8aecc423fea3336fb3949825b06159cd22d3411b79",
     "src/ui/call_log.rs": "55d19b34f4b8478f1345d98a118e740a1400d4aaa7cf2097a14869926cb3badc",
     "src/ui/chats.rs": "b7338293c1cfbb3d11d39f6d2807632bd4ed9fabf15cc9786d92f75b6ed7cd0a",
-    "src/ui/conversation.rs": "17f13479d91161f9e496e1aa2a6b38d322ebda356543d8efee2f3de39dbae4a7",
+    "src/ui/conversation.rs": "e971a3a27eda99792255371abff5445c6446a1b55fb89324c7c838aa9f37e105",
     "src/ui/dialogs.rs": "c4824518000199917c2edd834175e77043672db635a9d1fe6e7b8adaa6ad92b8",
     "src/ui/flat_groups.rs": "644c4cadd4ff40dc2916975cee12725d79e4efe483bcf6a17ca8b649d1d8086f",
     "src/ui/focus.rs": "a357d478c8eddfeeef69359a233b1b517d39a5c50850d0060ad135711d30283c",
