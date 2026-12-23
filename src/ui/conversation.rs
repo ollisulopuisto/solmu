@@ -221,7 +221,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     && chat.backend_origin == snapshot.chat.backend_origin
                     && chat.backend_account == snapshot.chat.backend_account
             });
-        if valid && !egui::Popup::is_any_open(ui.ctx()) {
+        if valid && !messages_covered(app) && !egui::Popup::is_any_open(ui.ctx()) {
             finish_reaction_bar(ui.ctx(), &mut actions);
             app.actions.extend(actions);
         } else {
@@ -6131,6 +6131,19 @@ pub(crate) fn open_bar_on_highlight(app: &App, ctx: &egui::Context) -> bool {
 /// A quiet line on the bar and on a message the bar is not open on yet.
 fn quiet_line(palette: &Palette) -> Color32 {
     theme::blend(palette.surface_active, palette.secondary, 0.4)
+}
+
+/// Whether something lies over the messages. The outline and the bar are drawn
+/// above everything in the window, so they would show on top of it.
+fn messages_covered(app: &App) -> bool {
+    app.show_update
+        || app.dialog.is_some()
+        || app.local_avatar_editor.is_some()
+        || app.pending_picture_preview.is_some()
+        || app.picture_edit.is_some()
+        || app.image_preview.is_some()
+        || app.sticker_view.is_some()
+        || app.picker.is_some()
 }
 
 /// Independent of virtualized rows: a missing target removes only its outline.
