@@ -58,11 +58,22 @@ impl Page {
     }
 
     fn key(&mut self, key: Key, modifiers: Modifiers, text: Option<&str>) {
+        self.key_at(key, None, modifiers, text);
+    }
+
+    /// The key at `physical_key`, on a layout that calls it `key`.
+    fn key_at(
+        &mut self,
+        key: Key,
+        physical_key: Option<Key>,
+        modifiers: Modifiers,
+        text: Option<&str>,
+    ) {
         let mut events = vec![Event::ModifiersChanged(modifiers)];
         for pressed in [true, false] {
             events.push(Event::Key {
                 key,
-                physical_key: None,
+                physical_key,
                 pressed,
                 repeat: false,
                 modifiers,
@@ -273,6 +284,35 @@ fn option_digits_work_whenever_the_bar_is_open() {
     page.key(Key::Num2, Modifiers::ALT, Some("@"));
     assert_eq!(page.reactions(), [("mark-2".to_owned(), second)]);
     assert_eq!(page.app.composer, "");
+}
+
+/// Option+7 types `|` on a Finnish Mac, a key with a name of its own. It opens
+/// the picker all the same and leaves nothing in the message.
+#[test]
+fn option_7_opens_the_picker_where_it_types_a_pipe() {
+    let _clock = midday_clock();
+    for command_t in [true, false] {
+        let mut page = Page::open("thread-marks", WINDOW);
+        page.app.focus_composer = true;
+        page.run(Vec::new(), 2);
+        let id = if command_t {
+            page.key(Key::T, Modifiers::COMMAND, None);
+            NEWEST_INCOMING
+        } else {
+            let at = page.bubble("mark-2").center();
+            page.point_at(at, 30);
+            "mark-2"
+        };
+        page.assert_bar_on(id, "open");
+        page.key_at(Key::Pipe, Some(Key::Num7), Modifiers::ALT, Some("|"));
+        assert_eq!(page.app.composer, "", "nothing typed, Cmd+T: {command_t}");
+        assert_eq!(
+            page.app.reaction_target,
+            Some((page.chat.clone(), id.to_owned())),
+            "the picker is open, Cmd+T: {command_t}"
+        );
+        assert_eq!(page.reactions(), []);
+    }
 }
 
 /// The keys are under the pictures, where both can be read.

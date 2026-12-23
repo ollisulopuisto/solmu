@@ -734,6 +734,16 @@ fn is_copy_event(event: &egui::Event) -> bool {
             && !modifiers.alt && !modifiers.shift)
 }
 
+/// The digit of a press with Option/Alt held, which types a symbol on most
+/// layouts. A symbol with a key name of its own, such as the `|` of Option+7
+/// on a Finnish Mac, hides the digit, so it is read from the key's place.
+pub(crate) fn digit_key(key: Key, physical_key: Option<Key>) -> Key {
+    let digit = |key: Key| key.name().parse::<u8>().is_ok();
+    physical_key
+        .filter(|physical| !digit(key) && digit(*physical))
+        .unwrap_or(key)
+}
+
 /// Takes an exact Command/Ctrl+1..0 press, leaving modified number keys alone.
 fn take_chat_number(input: &mut egui::InputState) -> Option<usize> {
     let keys = [
@@ -787,12 +797,15 @@ fn take_filter_number(input: &mut egui::InputState) -> Option<usize> {
         if number.is_none()
             && let egui::Event::Key {
                 key,
+                physical_key,
                 pressed: true,
                 modifiers,
                 ..
             } = event
             && modifiers.matches_exact(Modifiers::COMMAND | Modifiers::ALT)
-            && let Some(index) = keys.iter().position(|candidate| candidate == key)
+            && let Some(index) = keys
+                .iter()
+                .position(|candidate| *candidate == digit_key(*key, *physical_key))
         {
             number = Some(index);
             return false;
@@ -822,12 +835,15 @@ fn take_network_number(input: &mut egui::InputState) -> Option<usize> {
         if number.is_none()
             && let egui::Event::Key {
                 key,
+                physical_key,
                 pressed: true,
                 modifiers,
                 ..
             } = event
             && modifiers.matches_exact(Modifiers::ALT)
-            && let Some(index) = keys.iter().position(|candidate| candidate == key)
+            && let Some(index) = keys
+                .iter()
+                .position(|candidate| *candidate == digit_key(*key, *physical_key))
         {
             number = Some(index);
             return false;
@@ -3092,12 +3108,23 @@ mod tests {
     /// Runs `handle` on one key press and reports whether the press was left
     /// for the views, as every press that is not a shortcut must be.
     fn press(app: &mut App, ctx: &egui::Context, key: Key, modifiers: Modifiers) -> bool {
+        press_at(app, ctx, key, None, modifiers)
+    }
+
+    /// `press` of the key at `physical`, on a layout that calls it `key`.
+    fn press_at(
+        app: &mut App,
+        ctx: &egui::Context,
+        key: Key,
+        physical_key: Option<Key>,
+        modifiers: Modifiers,
+    ) -> bool {
         let mut survived = false;
         let mut output = ctx.run_ui(
             egui::RawInput {
                 events: vec![egui::Event::Key {
                     key,
-                    physical_key: None,
+                    physical_key,
                     pressed: true,
                     repeat: false,
                     modifiers,
@@ -4035,6 +4062,57 @@ mod tests {
             Modifiers::COMMAND | Modifiers::ALT | Modifiers::SHIFT,
         );
         assert!(!app.actions.contains(&Action::OpenChat(ids[1].clone())));
+    }
+
+    /// Option+7 is `|` on a Finnish Mac and Option+8 and 9 are brackets, keys
+    /// with names of their own: the network is still picked by the digit.
+    #[test]
+    fn option_digits_pick_networks_on_layouts_that_type_symbols_with_them() {
+        let (_root, mut app, _) = app_with_chats(9);
+        for (index, chat) in app.chats.iter_mut().enumerate() {
+            chat.backend_network = Some(format!("network-{}", index + 1));
+        }
+        let ctx = egui::Context::default();
+        for (key, digit, place) in [
+            (Key::Pipe, Key::Num7, 7),
+            (Key::OpenBracket, Key::Num8, 8),
+            (Key::CloseBracket, Key::Num9, 9),
+        ] {
+            press_at(&mut app, &ctx, key, Some(digit), Modifiers::ALT);
+            assert_eq!(
+                app.beeper_network_filter,
+                Some(format!("network-{place}")),
+                "Option+{place}, which types {key:?}"
+            );
+            app.beeper_network_filter = None;
+        }
+        // The same symbol from another key is no digit.
+        press_at(
+            &mut app,
+            &ctx,
+            Key::Pipe,
+            Some(Key::Backslash),
+            Modifiers::ALT,
+        );
+        assert_eq!(app.beeper_network_filter, None);
+    }
+
+    /// The sidebar's filters by the same digits, with Command held too.
+    #[test]
+    fn filter_digits_work_on_layouts_that_type_symbols_with_them() {
+        let (_root, mut app, _) = app_with_chats(1);
+        let ctx = egui::Context::default();
+        press_at(
+            &mut app,
+            &ctx,
+            Key::Pipe,
+            Some(Key::Num7),
+            Modifiers::COMMAND | Modifiers::ALT,
+        );
+        assert_eq!(
+            app.actions,
+            [Action::SetChatFilter(crate::model::ChatFilter::EVERY[6])]
+        );
     }
 
     /// Ctrl+Shift+1 (Cmd on macOS) leads to the rail's Chats by where the

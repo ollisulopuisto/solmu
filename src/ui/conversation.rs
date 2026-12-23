@@ -6440,12 +6440,16 @@ pub(crate) fn reaction_bar_keyboard(app: &mut App, ctx: &egui::Context) -> bool 
             match event {
                 egui::Event::Key {
                     key,
+                    physical_key,
                     pressed: true,
                     modifiers,
                     ..
                 } => {
-                    if let Some(cell) =
-                        hover_actions::bar_key(*key, *modifiers).filter(|_| snapshot.open)
+                    if let Some(cell) = hover_actions::bar_key(
+                        super::keys::digit_key(*key, *physical_key),
+                        *modifiers,
+                    )
+                    .filter(|_| snapshot.open)
                     {
                         chosen = Some(cell);
                     } else if super::keys::opens_reaction_bar(*key, *modifiers) {
