@@ -1,3 +1,10 @@
+## 2026-12-23: Version 26.12.5
+
+Branch `claude/bump-26.12.5` from main 09f5c21 with #778, #779 and #780 merged
+in, so its checks cover them together; it is merged after them. Added their
+three CHANGELOG notes and ran `.github/scripts/bump-version.py`: Cargo.toml and
+the Cargo.lock `solmu` entry go from 26.12.4 to 26.12.5. No other code change.
+
 ## 2026-12-22: A long history error no longer hides the own messages
 
 Branch `claude/partial-timeline-line` from main 7b12e90. Owner report: the
