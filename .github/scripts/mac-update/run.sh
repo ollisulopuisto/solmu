@@ -80,7 +80,7 @@ client() { pgrep -x solmu-client | head -1; }
             done
             ls -la "$folder" > "$keep/listing.txt" 2>/dev/null
         done
-        now="$(ps -axo pid,ppid,command | grep -i '[s]olmu\|[h]diutil\|[d]itto\|[s]pctl\|[c]odesign' | grep -v 'mac-update/run.sh\|/press ' | cut -c1-230)"
+        now="$(ps -axo pid,ppid,command | grep -i '[s]olmu\|[h]diutil\|[d]itto\|[s]pctl\|[c]odesign' | grep -v 'mac-update/run.sh\|/press \|CodeSigningHelper' | cut -c1-230)"
         if [ "$now" != "$last" ]; then
             { echo "== $(stamp)"; echo "$now"; } >> "$out/programs.txt"
             last="$now"
@@ -109,7 +109,8 @@ wait_press() { # name, seconds
     return 1
 }
 result=1
-if wait_press Update 60; then
+wait_press "Skip for now" 30
+if wait_press "Check for Updates…" 30; then
     sleep 2
     screencapture -x "$out/2-dialog.png"
     if wait_press "Restart to update" 120; then
