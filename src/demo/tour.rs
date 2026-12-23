@@ -1894,6 +1894,9 @@ mod tests {
 
     #[test]
     fn the_whats_new_tour_reaches_every_feature_through_real_input() {
+        // The day calendar looks for the newest result's day, which must not
+        // end in the middle of the tour.
+        let _clock = super::super::tests::midday_clock();
         let mut app = super::super::tests::app();
         Script::WhatsNew.prepare(&mut app);
         let ctx = egui::Context::default();

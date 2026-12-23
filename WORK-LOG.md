@@ -1,3 +1,14 @@
+## 2026-12-24: Tests that failed at odd hours
+
+Branch `claude/tests-any-day`. The whole suite was run in other time zones,
+across midnight and New Year, on daylight saving and leap days, on a Finnish
+system and on a busy machine. Three tests failed. The "what's new" tour looked
+for a day that ended while it ran, and now has a fixed clock. The proofreading
+test took a slow frame for an early check. The album test found "Yesterday" in
+the chat list, not over the messages, so it did not check the divider; it now
+looks at the messages only. `.github/workflows/odd-hours.yml` repeats midnight,
+Finnish and busy weekly on main.
+
 ## 2026-12-23: A Mac update stays when the Server does not answer
 
 Branch `claude/update-keeps-offline`. The owner's update from 26.12.5 to 26.12.6
