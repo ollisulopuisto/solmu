@@ -60,8 +60,33 @@ pub fn acknowledge(receipt: &fastframe_update::Receipt) -> anyhow::Result<()> {
     receipt.acknowledge()
 }
 
+/// The two programs of the Mac app: the launcher opens the connection and
+/// starts the client, which has the window.
+const LAUNCHER: &str = "solmu";
+const CLIENT: &str = "solmu-client";
+
 /// Makes the job name `running` when it names the launcher in the same folder.
-fn name_client(_job: &Path, _running: &Path) -> anyhow::Result<()> {
+/// The helper read the job before it started the app, so it does not notice.
+fn name_client(job: &Path, running: &Path) -> anyhow::Result<()> {
+    if running.file_name() != Some(OsStr::new(CLIENT)) {
+        return Ok(());
+    }
+    let mut handoff: serde_json::Value = serde_json::from_slice(&std::fs::read(job)?)?;
+    let Some(named) = handoff.pointer_mut("/prepared/installation/executable") else {
+        return Ok(());
+    };
+    let launcher = running.with_file_name(LAUNCHER);
+    // The same file under two spellings, such as `/tmp` and `/private/tmp`.
+    let same = named.as_str().map(Path::new).is_some_and(|named| {
+        named == launcher
+            || named
+                .canonicalize()
+                .is_ok_and(|named| launcher.canonicalize().is_ok_and(|own| own == named))
+    });
+    if same {
+        *named = serde_json::to_value(running)?;
+        std::fs::write(job, serde_json::to_vec(&handoff)?)?;
+    }
     Ok(())
 }
 
@@ -70,12 +95,34 @@ fn name_client(_job: &Path, _running: &Path) -> anyhow::Result<()> {
 ///
 /// `launcher` is [`LAUNCHER_PID`] from the environment. It is inherited by
 /// later helpers too, so it counts only while it names the `parent`.
-pub fn missing_launcher(
-    _running: &Path,
-    _parent: u32,
-    _launcher: Option<&OsStr>,
-) -> Option<PathBuf> {
-    None
+pub fn missing_launcher(running: &Path, parent: u32, launcher: Option<&OsStr>) -> Option<PathBuf> {
+    if running.file_name() != Some(OsStr::new(CLIENT))
+        || launcher == Some(OsStr::new(&parent.to_string()))
+    {
+        return None;
+    }
+    Some(running.with_file_name(LAUNCHER)).filter(|launcher| launcher.is_file())
+}
+
+/// Becomes the launcher when the helper put the previous version back and
+/// started its client alone. Returns when there is nothing to become.
+#[cfg(target_os = "macos")]
+pub fn become_launcher() {
+    use std::os::unix::process::CommandExt;
+    let Some(launcher) = std::env::current_exe().ok().and_then(|running| {
+        missing_launcher(
+            &running,
+            std::os::unix::process::parent_id(),
+            std::env::var_os(LAUNCHER_PID).as_deref(),
+        )
+    }) else {
+        return;
+    };
+    let error = std::process::Command::new(launcher)
+        .args(std::env::args_os().skip(1))
+        .env(LAUNCHER_PID, std::process::id().to_string())
+        .exec();
+    eprintln!("Solmu could not open its connection again: {error}");
 }
 
 /// Set for a launcher that a client became: its own process.
