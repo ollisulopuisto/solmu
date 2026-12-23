@@ -7051,11 +7051,10 @@ mod tests {
         output.textures_delta.clear();
     }
 
+    /// Settings say that there is no engine to download exactly where there is
+    /// none. Every platform checks its own half.
     #[test]
-    fn unconfigured_local_runtime_is_explained_in_settings() {
-        if crate::whisper_runtime::artifact().is_some() {
-            return;
-        }
+    fn settings_say_when_no_local_engine_can_be_downloaded() {
         let mut app = app();
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
@@ -7063,9 +7062,21 @@ mod tests {
         apply_flags(&mut app, Some("whisper-setup"));
         render(&mut app, &ctx);
         let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
-        assert!(nodes.iter().any(|(label, _, _)| label.contains(
-            "A verified runtime download is not available in this draft yet. No engine is bundled with Solmu."
-        )), "unavailable runtime must not fail silently: {nodes:?}");
+        assert!(
+            nodes
+                .iter()
+                .any(|(label, _, _)| label.contains("Model installed")
+                    || label.contains("Checking downloaded model")
+                    || label == "Download"),
+            "the engine's row is drawn: {nodes:?}"
+        );
+        assert_eq!(
+            nodes
+                .iter()
+                .any(|(label, _, _)| label.contains("A verified runtime download is not available")),
+            crate::whisper_runtime::artifact().is_none(),
+            "{nodes:?}"
+        );
     }
 
     #[test]
@@ -9433,16 +9444,65 @@ mod tests {
 
     #[test]
     fn long_message_source_names_wrap_in_a_narrow_dialog() {
+        fn texts(shape: &egui::Shape, out: &mut Vec<(String, usize, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(text) => out.push((
+                    text.galley.text().to_owned(),
+                    text.galley.rows.len(),
+                    text.visual_bounding_rect(),
+                )),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        let account = "A long account name with several words that must wrap ".repeat(2);
+        let sender = "A long original sender display name that must remain readable ".repeat(2);
         let mut app = app();
         message_info_source_sample(&mut app, true, false);
-        app.beeper_accounts.get_mut("demo-source").unwrap()[0].name =
-            "A long account name with several words that must wrap".repeat(2);
-        app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0].sender_name =
-            Some("A long original sender display name that must remain readable".repeat(2));
+        app.beeper_accounts.get_mut("demo-source").unwrap()[0].name = account.clone();
+        app.conversations
+            .get_mut(SAMPLES[0].id)
+            .unwrap()
+            .messages
+            .iter_mut()
+            .find(|message| message.id == "source-info")
+            .expect("the message the dialog is about")
+            .sender_name = Some(sender.clone());
         let ctx = egui::Context::default();
         app.attach(&ctx);
+        let mut shapes = Vec::new();
         for _ in 0..3 {
-            render_sized(&mut app, &ctx, egui::vec2(390.0, 760.0));
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(390.0, 760.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        let mut drawn = Vec::new();
+        for clipped in &shapes {
+            texts(&clipped.shape, &mut drawn);
+        }
+        for name in [&account, &sender] {
+            let (_, rows, rect) = drawn
+                .iter()
+                .find(|(text, _, _)| text.trim() == name.trim())
+                .unwrap_or_else(|| panic!("{name:?} is not drawn whole: {drawn:?}"));
+            assert!(*rows > 1, "{name:?} wraps");
+            assert!(
+                rect.left() >= 0.0 && rect.right() <= 390.0,
+                "{name:?} stays in the window: {rect:?}"
+            );
         }
     }
 
@@ -21078,72 +21138,59 @@ mod tests {
     #[test]
     fn a_second_click_on_the_settings_button_closes_settings() {
         use crate::ui::focus::Stop;
-        let mut app = app();
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        render(&mut app, &ctx);
-        let chat = app.open_chat.clone().expect("a chat is open to start");
-        // The macOS header carries neither the avatar nor the gear: Settings
-        // lives in the menu bar there, and a headless test draws no menu bar.
-        // The toggle is the same action everywhere, so macOS drives it through
-        // the action and the clicks are exercised where the buttons exist.
-        if crate::theme::macos_chrome(&ctx) {
-            for expected in [crate::model::Page::Settings, crate::model::Page::Chats] {
-                app.actions.push(crate::model::Action::ToggleSettings);
-                frame_sized(&mut app, &ctx, 780.0, Vec::new());
-                assert_eq!(app.page, expected, "the action toggles the page");
-            }
+        // The Mac header everywhere, and this platform's own.
+        for mac in [true, false] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            ctx.data_mut(|data| data.insert_temp(egui::Id::new("macos-preview"), mac));
+            app.attach(&ctx);
+            render(&mut app, &ctx);
+            let chat = app.open_chat.clone().expect("a chat is open to start");
+            let gear = |ctx: &egui::Context| {
+                let id = crate::ui::focus::stops(ctx)
+                    .into_iter()
+                    .find(|(stop, _)| *stop == Stop::Settings)
+                    .map(|(_, id)| id)
+                    .expect("the settings button is drawn");
+                ctx.read_response(id).expect("it publishes its rect").rect
+            };
+            let click = |app: &mut App, ctx: &egui::Context, rect: egui::Rect| {
+                let pos = rect.center();
+                for pressed in [true, false] {
+                    frame_sized(
+                        app,
+                        ctx,
+                        780.0,
+                        vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                        ],
+                    );
+                }
+            };
+            click(&mut app, &ctx, gear(&ctx));
+            assert_eq!(
+                app.page,
+                crate::model::Page::Settings,
+                "the first click opens settings"
+            );
+            click(&mut app, &ctx, gear(&ctx));
+            assert_eq!(
+                app.page,
+                crate::model::Page::Chats,
+                "the second click closes settings"
+            );
             assert_eq!(
                 app.open_chat.as_deref(),
                 Some(chat.as_str()),
                 "closing settings lands back on the chat that was open"
             );
-            return;
         }
-        let gear = |ctx: &egui::Context| {
-            let id = crate::ui::focus::stops(ctx)
-                .into_iter()
-                .find(|(stop, _)| *stop == Stop::Settings)
-                .map(|(_, id)| id)
-                .expect("the settings button is drawn");
-            ctx.read_response(id).expect("it publishes its rect").rect
-        };
-        let click = |app: &mut App, ctx: &egui::Context, rect: egui::Rect| {
-            let pos = rect.center();
-            for pressed in [true, false] {
-                frame_sized(
-                    app,
-                    ctx,
-                    780.0,
-                    vec![
-                        egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: egui::Modifiers::NONE,
-                        },
-                    ],
-                );
-            }
-        };
-        click(&mut app, &ctx, gear(&ctx));
-        assert_eq!(
-            app.page,
-            crate::model::Page::Settings,
-            "the first click opens settings"
-        );
-        click(&mut app, &ctx, gear(&ctx));
-        assert_eq!(
-            app.page,
-            crate::model::Page::Chats,
-            "the second click closes settings"
-        );
-        assert_eq!(
-            app.open_chat.as_deref(),
-            Some(chat.as_str()),
-            "closing settings lands back on the chat that was open"
-        );
     }
 
     /// While Settings are showing, the gear says what a click does now: a
@@ -21151,59 +21198,60 @@ mod tests {
     /// switching accounts.
     #[test]
     fn the_settings_button_says_it_closes_settings() {
-        let mut app = app();
-        let ctx = egui::Context::default();
-        // The macOS header has no settings button: the app menu holds them.
-        if crate::theme::macos_chrome(&ctx) {
-            return;
+        // The Mac header everywhere, and this platform's own.
+        for mac in [true, false] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            ctx.data_mut(|data| data.insert_temp(egui::Id::new("macos-preview"), mac));
+            ctx.enable_accesskit();
+            app.attach(&ctx);
+            let labels = |app: &mut App, ctx: &egui::Context| -> Vec<String> {
+                let mut labels = Vec::new();
+                for _ in 0..3 {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(1180.0, 780.0),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let ctx = ui.ctx().clone();
+                            app.background_frame(&ctx);
+                            app.frame_ui(ui);
+                        },
+                    );
+                    output.textures_delta.clear();
+                    labels = output
+                        .platform_output
+                        .accesskit_update
+                        .expect("accessibility tree")
+                        .nodes
+                        .iter()
+                        .filter_map(|(_, node)| node.label().map(str::to_owned))
+                        .collect();
+                }
+                labels
+            };
+            let closed = labels(&mut app, &ctx);
+            assert!(
+                closed.contains(&"Switch account".to_owned()),
+                "the avatar opens the account switcher: {closed:?}"
+            );
+            assert!(
+                closed.iter().any(|label| label.starts_with("Settings (")),
+                "the gear opens settings: {closed:?}"
+            );
+            app.actions
+                .push(crate::model::Action::Open(crate::model::Page::Settings));
+            let open = labels(&mut app, &ctx);
+            assert!(
+                open.iter()
+                    .any(|label| label.starts_with("Close settings (")),
+                "the gear says it closes settings: {open:?}"
+            );
         }
-        ctx.enable_accesskit();
-        app.attach(&ctx);
-        let labels = |app: &mut App, ctx: &egui::Context| -> Vec<String> {
-            let mut labels = Vec::new();
-            for _ in 0..3 {
-                let mut output = ctx.run_ui(
-                    egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            egui::vec2(1180.0, 780.0),
-                        )),
-                        ..Default::default()
-                    },
-                    |ui| {
-                        let ctx = ui.ctx().clone();
-                        app.background_frame(&ctx);
-                        app.frame_ui(ui);
-                    },
-                );
-                output.textures_delta.clear();
-                labels = output
-                    .platform_output
-                    .accesskit_update
-                    .expect("accessibility tree")
-                    .nodes
-                    .iter()
-                    .filter_map(|(_, node)| node.label().map(str::to_owned))
-                    .collect();
-            }
-            labels
-        };
-        let closed = labels(&mut app, &ctx);
-        assert!(
-            closed.contains(&"Switch account".to_owned()),
-            "the avatar opens the account switcher: {closed:?}"
-        );
-        assert!(
-            closed.contains(&"Settings (Ctrl+,)".to_owned()),
-            "the gear opens settings: {closed:?}"
-        );
-        app.actions
-            .push(crate::model::Action::Open(crate::model::Page::Settings));
-        let open = labels(&mut app, &ctx);
-        assert!(
-            open.contains(&"Close settings (Ctrl+,)".to_owned()),
-            "the gear says it closes settings: {open:?}"
-        );
     }
 
     /// Our avatar opens the accounts and "Add account", nothing else: the
@@ -23230,56 +23278,6 @@ mod tests {
         );
         assert!((rect("text-c").width() - text.width()).abs() < 1.);
         assert!(photo.width() > 200., "the photo keeps its frame: {photo:?}");
-    }
-
-    #[test]
-    fn widths_probe() {
-        let mut app = app();
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        render(&mut app, &ctx);
-        render(&mut app, &ctx);
-        let chat = sample_ids()[0].to_owned();
-        for id in ["ada-doc", "you-voice", "ada-reply", "ada-link", "ada-photo"] {
-            let key = crate::ui::conversation::bubble_id(&chat, id).with("rect");
-            if let Some(rect) = ctx.data(|data| data.get_temp::<egui::Rect>(key)) {
-                eprintln!(
-                    "{id}: {:.0} wide, {:.0}..{:.0}",
-                    rect.width(),
-                    rect.left(),
-                    rect.right()
-                );
-            }
-            let card = crate::ui::conversation::bubble_id(&chat, id).with("card");
-            if let Some(rect) = ctx.data(|data| data.get_temp::<egui::Rect>(card)) {
-                eprintln!(
-                    "  card: {:.0} wide, {:.0}..{:.0}",
-                    rect.width(),
-                    rect.left(),
-                    rect.right()
-                );
-            }
-            for kind in ["quote", "preview"] {
-                let key = crate::ui::conversation::bubble_id(&chat, id).with(kind);
-                if let Some(rect) = ctx.data(|data| data.get_temp::<egui::Rect>(key)) {
-                    eprintln!(
-                        "  {kind}: {:.0} wide, {:.0}..{:.0}",
-                        rect.width(),
-                        rect.left(),
-                        rect.right()
-                    );
-                }
-            }
-            let body = crate::ui::conversation::bubble_id(&chat, id).with("body");
-            if let Some(rect) = ctx.data(|data| data.get_temp::<egui::Rect>(body)) {
-                eprintln!(
-                    "  body: {:.0} wide, {:.0}..{:.0}",
-                    rect.width(),
-                    rect.left(),
-                    rect.right()
-                );
-            }
-        }
     }
 
     /// Message text can be selected and copied.

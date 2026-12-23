@@ -11,6 +11,26 @@ a minute before its message box. Failed updates and downloads are in the log.
 a made-up Server that answers or does not; run it on a prerelease before
 promoting it.
 
+## 2026-12-23: Tests that could not fail
+
+Branch `claude/honest-tests`; test code, CI and CONTRIBUTING only. The owner
+asked that every test test the right thing. Found by a scan and by reading:
+- `the_settings_button_says_it_closes_settings` and
+  `a_second_click_on_the_settings_button_closes_settings` left out the gear on a
+  Mac because "the macOS header has no settings button". The rail has had one
+  since it was added. Both now use it in both layouts.
+- `every_setting_of_the_long_page_is_in_exactly_one_pane_and_fits` replaced its
+  first list of problems before reading it. No problem was hidden.
+- `long_message_source_names_wrap_in_a_narrow_dialog` asserted nothing itself,
+  and gave the long sender name to a message the dialog does not show.
+- `an_mp4_made_by_ffmpeg_decodes_in_process` passed without ffmpeg. It is now
+  `an_mp4_decodes_in_process_and_keeps_its_timing`, on the clip in the tree.
+- `unconfigured_local_runtime_is_explained_in_settings` never ran on a platform
+  with an engine to download. Each platform now checks its own half.
+- `widths_probe` only printed. Removed.
+`.github/scripts/check-tests.py` (policy job) refuses these patterns. It reads
+text: a test can still assert the wrong thing.
+
 ## 2026-12-23: Version 26.12.7
 
 Carries #789 (Needs me in the chat menu), #790 (a sender's colour), #791

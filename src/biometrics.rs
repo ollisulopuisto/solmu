@@ -224,10 +224,9 @@ mod imp {
 #[cfg(test)]
 mod tests {
     #[test]
+    #[cfg_attr(target_os = "macos", ignore = "would ask for Touch ID")]
     fn unsupported_platforms_fail_the_prompt_at_once() {
-        if super::supported() {
-            return;
-        }
+        assert!(!super::supported());
         assert_eq!(super::evaluate("unlock").recv().unwrap(), None);
     }
 }

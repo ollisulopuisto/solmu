@@ -31,6 +31,9 @@ jobs:
       - name: No review evidence in the tree
         if: ${{ !cancelled() }}
         run: python3 .github/scripts/check-review-evidence.py
+      - name: Every Rust test can fail
+        if: ${{ !cancelled() }}
+        run: python3 .github/scripts/check-tests.py
       - name: Policy check regressions
         if: ${{ !cancelled() }}
         run: python3 .github/scripts/test-policy-checks.py
