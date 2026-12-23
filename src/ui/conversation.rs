@@ -10394,7 +10394,7 @@ pub(crate) fn last_minute_in_run(message: &Message, next: Option<&Message>) -> b
     })
 }
 
-#[cfg(test)]
+/// Where the clock/status strip lies below its bubble.
 fn group_footer_rect(bubble: Rect, width: f32, own: bool) -> Rect {
     let x = if own {
         bubble.right() - width
