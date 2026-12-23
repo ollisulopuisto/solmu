@@ -21724,13 +21724,16 @@ mod tests {
                 from_me: false,
                 emoji: "❤️".into(),
             });
+            let mut body = Rect::NOTHING;
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0))),
                     ..Default::default()
                 },
                 |ui| {
-                    bubble(ui, view, &message, None, place, &mut Vec::new()).unwrap();
+                    body = bubble(ui, view, &message, None, place, &mut Vec::new())
+                        .unwrap()
+                        .rect;
                 },
             );
             output.textures_delta.clear();
@@ -21748,9 +21751,16 @@ mod tests {
                 footer.right() + REACTION_FOOTER_GAP <= chip.left() + 0.5,
                 "room: the footer shares the row left of the chips: {footer:?} vs {chip:?}"
             );
+            // The owner's screenshot: centred on the chips, which ride the
+            // bubble's edge, the clock was drawn over that edge.
+            assert_eq!(
+                footer.top(),
+                group_footer_rect(body, 1.0, false).top(),
+                "room: as far below its bubble as without a reaction: {footer:?} vs {body:?}"
+            );
             assert!(
-                (footer.center().y - chip.center().y).abs() < 2.0,
-                "room: same row: {footer:?} vs {chip:?}"
+                footer.top() < chip.bottom(),
+                "room: beside the chips, not below them: {footer:?} vs {chip:?}"
             );
 
             let mut crowded = crate::archive::tests::message(&view.chat.id, "crowded", 0, false);
