@@ -18,6 +18,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- On a Mac, scheduling a message no longer fails now and then for no reason.
 - In a linked chat, the line that says some messages could not be loaded fits the window. A long one no longer pushes your own messages out of view.
 - Voice recordings sent as m4a files from Android phones play and can be transcribed. Many of them failed with "The format of the data has not been recognized."
 - Quick reactions are in one row on the message they belong to, instead of the grid beside it. Point at a message to outline it, and rest there for a moment to open the row. Cmd/Ctrl+T opens the same row at once, on the message you point at or else the latest incoming one, and Alt+1 to 6 choose the reaction either way. Reply and Star are in the message's menu.
