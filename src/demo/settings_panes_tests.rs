@@ -435,7 +435,6 @@ fn every_setting_of_the_long_page_is_in_exactly_one_pane_and_fits() {
             }
         }
     }
-    let mut problems = Vec::new();
     for (source, text, pane) in inventory() {
         let found: Vec<&str> = panes
             .iter()

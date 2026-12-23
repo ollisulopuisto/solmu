@@ -15,6 +15,7 @@ def load(name):
 
 sources = load("check-dependency-sources")
 evidence = load("check-review-evidence")
+rust_tests = load("check-tests")
 
 LOCK = """
 version = 4
@@ -199,6 +200,37 @@ class ReviewEvidenceTest(unittest.TestCase):
         files = asset_files(**{name: b"\0" for name in names})
         files["docs/_guide/glow.md"] = b"![Afterglow](/assets/images/afterglow.png)\n"
         self.assertEqual(evidence.problems(files), [])
+
+
+class RustTestsTest(unittest.TestCase):
+    def messages(self, source):
+        return [message for _where, message in rust_tests.problems({"src/a.rs": source})]
+
+    def test_a_test_that_asserts_passes(self):
+        self.assertEqual(self.messages("#[test]\nfn adds() {\n    assert_eq!(1 + 1, 2);\n}\n"), [])
+
+    def test_a_helper_of_the_file_may_assert(self):
+        source = "#[test]\nfn adds() {\n    outer(2);\n}\n\nfn outer(n: u8) {\n    check(n);\n}\n\nfn check(n: u8) {\n    assert_eq!(n, 2);\n}\n"
+        self.assertEqual(self.messages(source), [])
+
+    def test_a_test_that_only_prints_or_unwraps_fails(self):
+        source = "#[test]\nfn probe() {\n    // assert!(true)\n    println!(\"{}\", width().unwrap());\n}\n"
+        self.assertEqual(self.messages(source), ["probe asserts nothing"])
+
+    def test_a_silent_skip_fails_and_an_ignored_test_passes(self):
+        skip = "fn plays() {\n    if !can_play() {\n        return;\n    }\n    assert!(played());\n}\n"
+        self.assertEqual(self.messages("#[test]\n" + skip), ["plays can return before its first assertion"])
+        self.assertEqual(self.messages('#[test]\n#[ignore = "makes a sound"]\n' + skip), [])
+
+    def test_a_return_after_an_assertion_passes(self):
+        source = "#[test]\nfn plays() {\n    assert!(ready());\n    if !can_play() {\n        return;\n    }\n    assert!(played());\n}\n"
+        self.assertEqual(self.messages(source), [])
+
+    def test_a_list_replaced_before_it_is_read_fails(self):
+        first = "#[test]\nfn fits() {\n    let mut problems = Vec::new();\n    problems.push(1);\n"
+        second = "    let mut problems = Vec::new();\n    problems.push(2);\n    assert!(problems.is_empty());\n}\n"
+        self.assertEqual(self.messages(first + second), ["fits replaces its list `problems` before reading it"])
+        self.assertEqual(self.messages(first + "    assert!(problems.is_empty());\n" + second), [])
 
 
 if __name__ == "__main__":

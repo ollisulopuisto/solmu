@@ -94,7 +94,9 @@ understand every line and answer review comments with specific reasoning.
 
 Code changes should include tests for behaviour that can regress. User-visible
 behaviour, settings, files, or network access must be documented in the same
-pull request.
+pull request. A test must be able to fail: CI refuses a Rust test that asserts
+nothing or that returns before its first assertion. Mark a test that cannot run
+on a platform with `#[cfg_attr(..., ignore = "why")]`.
 
 ### Screenshots
 

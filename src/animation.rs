@@ -355,10 +355,6 @@ pub fn webp_moves(head: &[u8]) -> bool {
             .any(|window| window == b"ANIM")
 }
 
-pub fn can_play_video() -> bool {
-    true
-}
-
 /// Whether `ffmpeg` is available for other MP4 codecs.
 fn ffmpeg_present() -> bool {
     // Called only by a decoder thread. Do not permanently cache a missing
@@ -866,38 +862,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The clip is in the repository, so the test never depends on an
+    /// installed ffmpeg: 45 frames of 320 by 180 at 15 a second.
     #[test]
-    fn an_mp4_made_by_ffmpeg_decodes_in_process() {
-        if !can_play_video() {
-            return;
-        }
-        let dir = std::env::temp_dir().join(format!("solmu-mp4-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
-        let path = dir.join("clip.mp4");
-        let made = Command::new("ffmpeg")
-            .args([
-                "-v",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc=duration=0.5:size=64x48:rate=10",
-            ])
-            .args(["-pix_fmt", "yuv420p"])
-            .arg(&path)
-            .status()
-            .is_ok_and(|status| status.success());
-        if !made {
-            // Skip when this ffmpeg lacks the encoder.
-            return;
-        }
-        let decoded = decode(&path, MAX_FRAMES).expect("decodes");
-        // Five frames at 10 fps. The in-process path preserves their timing.
+    fn an_mp4_decodes_in_process_and_keeps_its_timing() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video/sample.mp4");
+        let decoded = decode(&path, 5).expect("decodes");
         assert_eq!(decoded.frames.len(), 5);
-        assert_eq!(decoded.frames[0].1, Duration::from_millis(100));
-        assert_eq!(decoded.frames[0].0.size, [64, 48]);
-        let _ = std::fs::remove_dir_all(dir);
+        for (picture, shown) in &decoded.frames {
+            assert_eq!(picture.width() * 180, picture.height() * 320);
+            assert!(
+                shown.abs_diff(Duration::from_secs(1) / 15) <= Duration::from_millis(1),
+                "one frame at 15 a second: {shown:?}"
+            );
+        }
+        assert_ne!(
+            decoded.frames[0].0, decoded.frames[4].0,
+            "the frames are not one picture repeated"
+        );
     }
 
     #[test]
