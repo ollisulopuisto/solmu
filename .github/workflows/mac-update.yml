@@ -1,0 +1,40 @@
+name: Whole Mac update
+# Updates a released version on a real Mac and checks that the new one stays.
+# Run it on the prerelease, before promote.yml offers it to installed apps.
+on:
+  workflow_dispatch:
+    inputs:
+      old:
+        description: Released version to start from, such as 26.12.6
+        required: true
+      new:
+        description: Release or prerelease to update to
+        required: true
+permissions:
+  contents: read
+jobs:
+  update:
+    name: update (${{ matrix.case }})
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [plain, unreachable]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Update the old version
+        env:
+          OUT: ${{ runner.temp }}/mac-update
+          OLD: ${{ inputs.old }}
+          NEW: ${{ inputs.new }}
+          CASE: ${{ matrix.case }}
+        run: bash .github/scripts/mac-update/run.sh "$OLD" "$NEW" "$CASE" helper
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mac-update-${{ matrix.case }}
+          path: ${{ runner.temp }}/mac-update
+          include-hidden-files: true
