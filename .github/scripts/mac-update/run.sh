@@ -4,8 +4,12 @@
 # version to start. Everything it reads is made up; the "Server" is a second
 # sshd on this machine that forwards nothing.
 set -uo pipefail
+shopt -s dotglob
 old="$1"
 new="$2"
+# "plain", "unreachable" (the Server does not answer the new version) or
+# "shared" (the user's ssh keeps connections open for the next command).
+case="${3:-plain}"
 repo="${GITHUB_REPOSITORY:-ollisulopuisto/solmu}"
 here="$(cd "$(dirname "$0")" && pwd)"
 out="${OUT:-$PWD/mac-update}"
@@ -44,8 +48,17 @@ Host made-up-server
   HostKeyAlias made-up-server
 C
 echo "made-up-server $(cut -d' ' -f1,2 "$ssh_dir/host.pub")" >> "$HOME/.ssh/known_hosts"
-cat > "$HOME/.local/bin/zapfast-beeper-target" <<'C'
+[ "$case" = shared ] && cat >> "$HOME/.ssh/config" <<C
+  ControlMaster auto
+  ControlPath $HOME/.ssh/shared-%C
+  ControlPersist 10m
+C
+[ "$case" = unreachable ] && touch "$ssh_dir/unreachable"
+cat > "$HOME/.local/bin/zapfast-beeper-target" <<C
 #!/bin/sh
+[ -f "$ssh_dir/unreachable" ] && ls /Applications/.solmu-update-*/ready >/dev/null 2>&1 && exit 1
+C
+cat >> "$HOME/.local/bin/zapfast-beeper-target" <<'C'
 echo '{"success":true,"data":{"id":"server","baseURL":"http://127.0.0.1:23374","auth":{"accessToken":"made-up"}}}'
 C
 chmod +x "$HOME/.local/bin/zapfast-beeper-target"
@@ -80,7 +93,7 @@ client() { pgrep -x solmu-client | head -1; }
             done
             ls -la "$folder" > "$keep/listing.txt" 2>/dev/null
         done
-        now="$(ps -axo pid,ppid,command | grep -i '[s]olmu\|[h]diutil\|[d]itto\|[s]pctl\|[c]odesign' | grep -v 'mac-update/run.sh\|/press \|CodeSigningHelper' | cut -c1-230)"
+        now="$(ps -axo pid,ppid,command | grep -i '[s]olmu\|[m]ade-up-server\|[h]diutil\|[d]itto\|[s]pctl\|[c]odesign' | grep -v 'mac-update/run.sh\|/press \|CodeSigningHelper' | cut -c1-230)"
         if [ "$now" != "$last" ]; then
             { echo "== $(stamp)"; echo "$now"; } >> "$out/programs.txt"
             last="$now"
@@ -118,6 +131,14 @@ if wait_press "Check for Updates…" 30; then
         for i in $(seq 150); do
             sleep 1
             [ $((i % 10)) = 0 ] && screencapture -x "$out/3-after-$i.png"
+            # A message box of the launcher: read it, then press its button
+            # after a person's few seconds.
+            launcher="$(pgrep -x solmu | head -1)"
+            if [ $((i % 5)) = 0 ] && [ -n "$launcher" ] && [ "$("$press" "$launcher" dump | grep -c 'AXButton OK')" != 0 ]; then
+                "$press" "$launcher" dump | grep 'AXStaticText\|AXButton' | tee -a "$out/steps.txt"
+                screencapture -x "$out/box-$i.png"
+                "$press" "$launcher" press OK && say "pressed OK"
+            fi
             if ls "$out"/staging/*/result.txt >/dev/null 2>&1; then break; fi
         done
         sleep 15
