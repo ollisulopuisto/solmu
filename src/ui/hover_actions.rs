@@ -194,9 +194,9 @@ impl Geometry {
     }
 }
 /// The bar without its cells: the messages under it blurred, and grey over
-/// them.
-pub fn paint(p: &egui::Painter, g: Geometry, fill: Color32, outline: Color32) {
-    let blurred = super::glass::available();
+/// them, or a solid grey where the system asks for reduced transparency.
+pub fn paint(p: &egui::Painter, g: Geometry, palette: &crate::theme::Palette, outline: Color32) {
+    let blurred = !palette.solid && super::glass::available();
     if blurred {
         p.add(super::glass::pane(g.bar, RADIUS));
     }
@@ -204,7 +204,7 @@ pub fn paint(p: &egui::Painter, g: Geometry, fill: Color32, outline: Color32) {
     p.rect(
         g.bar,
         RADIUS,
-        fill.gamma_multiply(opacity),
+        palette.see_through(palette.surface_active, opacity),
         Stroke::new(1.0, outline),
         egui::StrokeKind::Inside,
     );
@@ -394,7 +394,7 @@ mod tests {
                 paint(
                     ui.painter(),
                     g,
-                    Color32::from_rgb(40, 50, 60),
+                    &crate::theme::Palette::dark(),
                     Color32::from_rgb(70, 90, 100),
                 );
             },

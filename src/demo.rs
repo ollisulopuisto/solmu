@@ -157,6 +157,8 @@ mod proofread_tests;
 #[cfg(all(test, feature = "demo"))]
 mod reaction_bar_tests;
 #[cfg(all(test, feature = "demo"))]
+mod reduce_transparency_tests;
+#[cfg(all(test, feature = "demo"))]
 mod search_more_tests;
 #[cfg(all(test, feature = "demo"))]
 mod select_bounce_tests;
@@ -4338,6 +4340,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "run-reply-other" => run_reply_sample(app, false),
             "run-reply-own" => run_reply_sample(app, true),
             "reply-threads" => reply_threads_sample(app),
+            "reduce-transparency" => app.reduce_transparency = true,
             "thread-marks" => thread_marks_sample(app),
             "thread-marks-album" => thread_marks_album_sample(app),
             "bubble-joints" => bubble_joints_sample(app),

@@ -775,7 +775,7 @@ impl eframe::App for Shell {
         if solmu::backdrop::active() {
             [0.0; 4]
         } else {
-            solmu::backdrop::clear_color(self.app.palette.window).to_normalized_gamma_f32()
+            solmu::backdrop::clear_color(&self.app.palette).to_normalized_gamma_f32()
         }
     }
 
@@ -867,6 +867,10 @@ impl Shell {
         #[cfg(feature = "demo")]
         if let Some(tour) = self.tour.as_mut() {
             tour.drive(app, ctx);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            app.reduce_transparency = solmu::macos::reduces_transparency();
         }
         app.background_frame(ctx);
         app.window_logic(ctx);

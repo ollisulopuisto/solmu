@@ -274,7 +274,7 @@ block2 = "0.6"
 # Keychain items gated by Touch ID, for the app lock.
 objc2-security = { version = "0.3", default-features = false, features = ["SecBase", "SecItem", "SecAccessControl"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["alloc", "CFData", "CFDictionary", "CFNumber", "CFString"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSAppearance", "NSApplication", "NSGraphics", "NSResponder", "NSText", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSAccessibility", "NSAppearance", "NSApplication", "NSGraphics", "NSResponder", "NSText", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace"] }
 # Reaches the window behind eframe's view, for the Messages theme's vibrancy.
 raw-window-handle = "0.6"
 # Reads the locale's clock format.

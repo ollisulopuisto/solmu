@@ -517,6 +517,9 @@ pub struct App {
     /// Whether the account switcher under our own avatar is open.
     pub account_menu: bool,
     pub palette: Palette,
+    /// The system asks for reduced transparency. The window sets it each
+    /// frame on macOS.
+    pub reduce_transparency: bool,
     pub custom_themes: theme::Catalog,
     applied_dark: Option<bool>,
     /// Reveals a new palette from the middle of the window outwards.
@@ -1725,6 +1728,7 @@ impl App {
             palette,
             custom_themes: theme::Catalog::default(),
             applied_dark: None,
+            reduce_transparency: false,
             theme_transition: fastframe_theme::Transition::default(),
             reveal_theme_changes: !cfg!(test),
             zoom_applied: false,
@@ -2416,7 +2420,7 @@ impl App {
             .and_then(|chat| chat.backend_account.as_deref())
             .and_then(|account| self.settings.beeper.accounts.get(account))
             .and_then(|prefs| prefs.theme);
-        match choice {
+        let palette = match choice {
             None | Some(crate::settings::ThemeChoice::System) => self.palette,
             Some(crate::settings::ThemeChoice::Light) => crate::theme::Palette::light(),
             Some(crate::settings::ThemeChoice::Dark) => crate::theme::Palette::dark(),
@@ -2429,6 +2433,10 @@ impl App {
                     crate::theme::Palette::messages_light()
                 }
             }
+        };
+        crate::theme::Palette {
+            solid: self.palette.solid,
+            ..palette
         }
     }
 
@@ -11272,7 +11280,7 @@ impl App {
                     == egui::Theme::Dark
             }
         };
-        let palette = self.settings.cached_palette().unwrap_or_else(|| {
+        let mut palette = self.settings.cached_palette().unwrap_or_else(|| {
             if self.settings.theme == ThemeChoice::Messages {
                 if dark {
                     Palette::messages()
@@ -11285,6 +11293,7 @@ impl App {
                 Palette::light()
             }
         });
+        palette.solid = self.reduce_transparency;
         if crate::theme::apply_text_rendering_change(ctx) {
             self.applied_dark = None;
         }
