@@ -1,3 +1,13 @@
+## 2026-12-23: The scheduler waits for a request that comes late
+
+Branch `claude/scheduler-late-request`. `tests/scheduler_http.rs` failed now and
+then on macOS with a broken pipe (last on #778). Not a flaky test: on macOS an
+accepted connection inherits the listener's non-blocking mode, so
+`solmu-scheduler` answered 400 and hung up when the request was not there yet.
+A message could then not be scheduled. The connection is set to blocking, with
+the 5 s read timeout it already had. Linux does not inherit the mode, so the
+test is red on macOS only.
+
 ## 2026-12-23: Version 26.12.5
 
 Branch `claude/bump-26.12.5` from main 09f5c21 with #778, #779 and #780 merged

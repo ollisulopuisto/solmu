@@ -341,14 +341,22 @@ fn main() {
         // Drain control requests first so user actions land before sends.
         loop {
             match listener.accept() {
-                Ok((mut stream, _)) => handle(
-                    &mut stream,
-                    &mut scheduler.queue,
-                    &path,
-                    &control_token,
-                    &mut validator,
-                    &mut reconciler,
-                ),
+                Ok((mut stream, _)) => {
+                    // On macOS a connection inherits the listener's
+                    // non-blocking mode, and a request that is not there yet
+                    // would be refused instead of waited for.
+                    if stream.set_nonblocking(false).is_err() {
+                        continue;
+                    }
+                    handle(
+                        &mut stream,
+                        &mut scheduler.queue,
+                        &path,
+                        &control_token,
+                        &mut validator,
+                        &mut reconciler,
+                    );
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(_) => break,
             }

@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- On a Mac, scheduling a message no longer fails now and then for no reason.
+
 ## 26.12.5
 
 - In a linked chat, the line that says some messages could not be loaded fits the window. A long one no longer pushes your own messages out of view.
