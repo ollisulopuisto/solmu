@@ -212,6 +212,10 @@ fn run() -> eframe::Result<()> {
     // update helper when asked (`--apply-update <job>`, then exit), and take
     // `--update-receipt` and `--update-error` off the command line.
     let launch = fastframe_update::intercept(&solmu::updates::CONFIG);
+    #[cfg(target_os = "macos")]
+    if launch.error.is_some() {
+        solmu::updates::become_launcher();
+    }
     let cli = Cli::parse_from(&launch.arguments);
     let discovered = paths::AppDirs::discover();
     // A control command only talks to the running copy: whatever the answer,
@@ -930,7 +934,7 @@ impl Shell {
             .collect();
         if let Some(receipt) = self.update_receipt.take() {
             std::thread::spawn(move || {
-                if let Err(error) = receipt.acknowledge() {
+                if let Err(error) = solmu::updates::acknowledge(&receipt) {
                     log::warn!("could not acknowledge the update: {error:#}");
                     return;
                 }
