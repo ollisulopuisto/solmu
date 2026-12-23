@@ -14,10 +14,16 @@ impl Drop for Daemon {
 }
 
 fn health(address: std::net::SocketAddr, token: &str) -> String {
+    health_after(address, token, Duration::ZERO)
+}
+
+/// A request that is written `pause` after the connection is made.
+fn health_after(address: std::net::SocketAddr, token: &str, pause: Duration) -> String {
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(2)).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(2)))
         .unwrap();
+    std::thread::sleep(pause);
     write!(
         stream,
         "GET /v1/health HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
@@ -67,6 +73,13 @@ fn control_http_remains_responsive_between_long_delivery_ticks() {
     let response = health(address, "fixture-control-not-real");
     assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
     assert!(response.contains(r#"{"ok":true}"#), "{response}");
+    // The request may arrive well after its connection, as from a busy app.
+    let late = health_after(
+        address,
+        "fixture-control-not-real",
+        Duration::from_millis(400),
+    );
+    assert!(late.starts_with("HTTP/1.1 200 OK"), "{late}");
     std::thread::sleep(Duration::from_millis(300));
     let denied = health(address, "wrong-fixture-token");
     assert!(denied.starts_with("HTTP/1.1 403 Forbidden"), "{denied}");
