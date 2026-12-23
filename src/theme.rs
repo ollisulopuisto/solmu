@@ -106,6 +106,11 @@ pub struct Palette {
     /// WhatsApp's: only the built-in Messages palettes choose another.
     #[serde(skip)]
     pub bubbles: BubbleStyle,
+    /// The system asks for reduced transparency: nothing in the window is
+    /// see-through or blurs what is under it. Never saved, as it is the
+    /// system's choice.
+    #[serde(skip)]
+    pub solid: bool,
 }
 
 /// The shape of message bubbles.
@@ -148,6 +153,7 @@ impl Palette {
             link: Color32::from_rgb(0x53, 0xbd, 0xeb),
             read: Color32::from_rgb(0x53, 0xbd, 0xeb),
             bubbles: BubbleStyle::WhatsApp,
+            solid: false,
         }
     }
 
@@ -182,6 +188,7 @@ impl Palette {
             link: Color32::from_rgb(0x64, 0xd2, 0xff),
             read: Color32::from_rgb(0x64, 0xd2, 0xff),
             bubbles: BubbleStyle::Messages,
+            solid: false,
         }
     }
 
@@ -214,6 +221,7 @@ impl Palette {
             link: Color32::from_rgb(0x00, 0x66, 0xcc),
             read: Color32::from_rgb(0x00, 0x66, 0xcc),
             bubbles: BubbleStyle::Messages,
+            solid: false,
         }
     }
 
@@ -247,6 +255,7 @@ impl Palette {
             // The lighter blue vanished on the green outgoing bubble.
             read: Color32::from_rgb(0x02, 0x7e, 0xb5),
             bubbles: BubbleStyle::WhatsApp,
+            solid: false,
         }
     }
 
@@ -304,10 +313,20 @@ impl Palette {
         )
     }
 
+    /// `color` at `opacity`, or all of it where the system asks for reduced
+    /// transparency.
+    pub fn see_through(&self, color: Color32, opacity: f32) -> Color32 {
+        if self.solid {
+            color
+        } else {
+            color.gamma_multiply(opacity)
+        }
+    }
+
     /// The conversation's background on a vibrant theme: mostly `color`,
     /// with a little of the material behind the window showing through.
     pub fn vibrant_chat(&self, color: Color32) -> Color32 {
-        color.gamma_multiply(CHAT_TINT)
+        self.see_through(color, CHAT_TINT)
     }
 
     /// The veil of a vibrant header over the frosted messages under it, a
@@ -315,22 +334,24 @@ impl Palette {
     pub fn vibrant_header(&self, color: Color32) -> Color32 {
         // A light veil over dark content reads as fog where a dark one
         // reads as shade, so the light palette's is thinner.
-        color.gamma_multiply(if self.dark {
+        let opacity = if self.dark {
             HEADER_TINT
         } else {
             LIGHT_HEADER_TINT
-        })
+        };
+        self.see_through(color, opacity)
     }
 
     /// A glass pill under a vibrant header's name or buttons: much more of
     /// `color` than the veil, so text on it reads over any picture.
     pub fn vibrant_pill(&self, color: Color32) -> Color32 {
         // White glass reads as an opaque box well before dark glass does.
-        color.gamma_multiply(if self.dark {
+        let opacity = if self.dark {
             PILL_TINT
         } else {
             LIGHT_PILL_TINT
-        })
+        };
+        self.see_through(color, opacity)
     }
 
     /// A see-through tint of the text colour, for surfaces over a vibrant

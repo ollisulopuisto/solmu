@@ -280,15 +280,25 @@ fn show_inner(app: &mut App, ui: &mut egui::Ui) {
                     super::banner(app, ui);
                 }
                 let bar = ui.min_rect();
+                let palette = app.conversation_palette();
+                if palette.solid {
+                    ui.painter().set(
+                        veil,
+                        egui::Shape::rect_filled(bar, 0.0, palette.vibrant_header(palette.chat)),
+                    );
+                    ui.painter().hline(
+                        bar.x_range(),
+                        bar.bottom() - 0.5,
+                        Stroke::new(1.0, palette.outline),
+                    );
+                    return bar;
+                }
                 // Strongest at the top, both ease off from within the bar to
                 // a little below it, so where they start never shows.
                 let frosted = bar.with_max_y(bar.bottom() + HEADER_TAIL);
                 let ease = HEADER_TAIL + bar.height() * HEADER_EASE;
                 ui.painter().set(glass, super::glass::shape(frosted, ease));
-                ui.painter().set(
-                    veil,
-                    header_veil(&app.conversation_palette(), frosted, ease),
-                );
+                ui.painter().set(veil, header_veil(&palette, frosted, ease));
                 bar
             })
             .inner;
@@ -6594,12 +6604,7 @@ fn paint_reaction_bar(ctx: &egui::Context, snapshot: &HoverSnapshot, actions: &m
         .show(ctx, |bar| {
             bar.set_clip_rect(snapshot.bounds);
             bar.set_min_size(g.bounds().size());
-            hover_actions::paint(
-                bar.painter(),
-                g,
-                palette.surface_active,
-                quiet_line(&palette),
-            );
+            hover_actions::paint(bar.painter(), g, &palette, quiet_line(&palette));
             let mut cell = |bar: &mut egui::Ui, index: usize, id: egui::Id, label: &str| {
                 let rect = g.cell(index);
                 let r = bar.interact(rect, id, Sense::click());

@@ -8,6 +8,18 @@ took a late picture for a restless view. It now waits until egui has no pending
 images. With each decode slowed by 60, 150 or 400 ms the old test failed every
 time, and the new one passed at 60 and 400 ms.
 
+## 2026-12-23: Reduce transparency
+
+Branch `claude/reduce-transparency`. macOS's Reduce transparency (System
+Settings, Accessibility, Display) makes every surface solid. The window reads it
+each frame into `App::reduce_transparency`, and it reaches drawing as
+`Palette::solid`, so tests set it without a system. `Palette::see_through` is the
+one place that gives a surface its opacity: use it, not `gamma_multiply`, for
+anything that lies over other content. The bar keeps its grey rather than
+Selkeä's `surface-raised`, which is the colour of a light theme's incoming
+bubble. `--demo-page messages,reduce-transparency` shows it. Not covered: the
+dark discs of playback controls over pictures, and the same setting on Windows.
+
 ## 2026-12-23: The scheduler waits for a request that comes late
 
 Branch `claude/scheduler-late-request`. `tests/scheduler_http.rs` failed now and
