@@ -3207,6 +3207,46 @@ mod tests {
         );
     }
 
+    /// With a thread open, Cmd+R answers its newest incoming message, not a
+    /// newer one the thread does not show.
+    #[test]
+    fn command_r_in_a_linked_chats_thread_quotes_the_threads_newest_incoming() {
+        let (wa, tg, person) = ada_pair();
+        let valid = person.members.clone();
+        let (_dir, mut app, ctx) = linked_app(vec![wa.clone(), tg.clone()], vec![person.clone()]);
+        app.open_chat = Some(wa.id.clone());
+        let mut reply = sample_message(&wa.id, "reply", 20);
+        reply.quoted = Some(crate::model::Quoted {
+            chat: Some(wa.id.clone()),
+            id: "root".into(),
+            sender: wa.id.clone(),
+            sender_name: None,
+            summary: "root".into(),
+            labelled: None,
+            mentions: vec![],
+        });
+        for (chat, messages) in [
+            (&wa, vec![sample_message(&wa.id, "root", 10), reply.clone()]),
+            (&tg, vec![sample_message(&tg.id, "outside", 30)]),
+        ] {
+            app.conversations.insert(
+                chat.id.clone(),
+                crate::app::Conversation {
+                    messages,
+                    complete: true,
+                    ..Default::default()
+                },
+            );
+        }
+        assert!(handled(&mut app, &ctx, &wa));
+        super::super::reply_threads::open_for_message(&ctx, &reply);
+        assert!(super::super::reply_threads::active(&ctx));
+        command_r(&mut app, &ctx, &wa);
+        let key = egui::Id::new(("linked-person-state", &person.members));
+        let state = ctx.data(|data| data.get_temp::<State>(key)).unwrap();
+        assert_eq!(state.reply, Some((valid[0].clone(), "reply".into())));
+    }
+
     #[test]
     fn clicking_a_reply_arrow_focuses_the_composer_like_command_r() {
         let (wa, tg, person) = ada_pair();

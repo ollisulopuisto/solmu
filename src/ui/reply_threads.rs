@@ -1691,6 +1691,94 @@ mod tests {
         close(&ctx);
         assert!(default_reply(&app, &ctx, &chat).is_none());
     }
+    /// Presses Cmd/Ctrl+R in `app` and applies what it asks for.
+    fn command_r(app: &mut App, ctx: &egui::Context) {
+        let events = vec![egui::Event::Key {
+            key: egui::Key::R,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        }];
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| super::super::keys::handle(app, ui.ctx()));
+        output.textures_delta.clear();
+        for action in std::mem::take(&mut app.actions) {
+            app.apply(action, ctx);
+        }
+    }
+    /// The thread of messages 1 and 2, newest first by the time given, and a
+    /// newer message outside it.
+    fn with_newer_outside(
+        first_mine: bool,
+        second_mine: bool,
+    ) -> (tempfile::TempDir, App, egui::Context) {
+        let (dir, mut app, ctx) = seeded();
+        app.page = crate::model::Page::Chats;
+        let messages = &mut app.conversations.get_mut("a").unwrap().messages;
+        messages[0].from_me = first_mine;
+        messages[1].from_me = second_mine;
+        messages[1].timestamp = 2;
+        let mut outside = m("a", "outside", None);
+        outside.timestamp = 3;
+        messages.push(outside);
+        (dir, app, ctx)
+    }
+    /// The owner's report: with a thread open, Cmd+R quoted the newest message
+    /// of the whole chat, which the thread does not show.
+    #[test]
+    fn command_r_with_a_thread_open_quotes_the_threads_newest_incoming() {
+        for (mine, expected) in [
+            ((false, false), "2"),
+            ((false, true), "1"),
+            // Nothing from anyone else: as a plain send in the thread.
+            ((true, true), "2"),
+        ] {
+            let (_dir, mut app, ctx) = with_newer_outside(mine.0, mine.1);
+            command_r(&mut app, &ctx);
+            assert_eq!(
+                app.reply_to.as_ref().map(|target| target.id.as_str()),
+                Some(expected),
+                "mine: {mine:?}"
+            );
+            assert!(active(&ctx), "the thread stays open");
+            app.reply_to = None;
+            close(&ctx);
+            command_r(&mut app, &ctx);
+            assert_eq!(
+                app.reply_to.as_ref().map(|target| target.id.as_str()),
+                Some("outside"),
+                "the whole chat's newest without a thread"
+            );
+        }
+    }
+    /// A keyboard cursor left on a message outside the thread is not on show.
+    #[test]
+    fn command_r_in_a_thread_ignores_a_cursor_outside_it() {
+        for (cursor, expected) in [("outside", "2"), ("1", "1")] {
+            let (_dir, mut app, ctx) = with_newer_outside(false, false);
+            app.messages_focused = true;
+            app.message_cursor.insert("a".into(), cursor.into());
+            command_r(&mut app, &ctx);
+            assert_eq!(
+                app.reply_to.as_ref().map(|target| target.id.as_str()),
+                Some(expected),
+                "cursor on {cursor}"
+            );
+        }
+    }
+    #[test]
+    fn the_reply_menu_command_agrees_with_command_r_in_a_thread() {
+        let (_dir, mut app, ctx) = with_newer_outside(false, false);
+        app.apply(
+            crate::model::Action::MenuCommand("chat-quote-reply".into()),
+            &ctx,
+        );
+        assert_eq!(app.actions, [crate::model::Action::Reply("2".into())]);
+    }
     #[test]
     fn chain_entry_on_reply_opens_exact_ancestor_not_only_its_descendants() {
         let (_dir, app, ctx) = seeded();
