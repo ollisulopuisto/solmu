@@ -1,3 +1,11 @@
+## 2026-12-23: Version 26.12.6
+
+Branch `claude/bump-26.12.6` from main 49ce52b, with #786,
+#787 and #788 merged in; it is merged after them. Ran
+`.github/scripts/bump-version.py`: Cargo.toml and the Cargo.lock `solmu` entry go
+from 26.12.5 to 26.12.6, and the notes of all five changes since move under it. No other
+code change.
+
 ## 2026-12-23: The clock beside a reaction stays below the bubble
 
 Branch `claude/clock-below-bubble`. Owner's screenshot: the clock of a received

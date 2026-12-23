@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+## 26.12.6
+
 - The time beside a reaction is below the bubble again, not on its edge.
 - A message's outline and the reaction bar no longer show on top of an open dialog.
 - On a Mac, updating from within Solmu works: the new version is no longer undone after a minute.
