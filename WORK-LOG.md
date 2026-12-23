@@ -112,6 +112,18 @@ piece joins the fading line to the icon. Test (red on main first):
 Owner is also weighing a calmer hover (quick actions on request, fewer
 resting stubs); nothing of that is decided or changed here.
 
+## 2026-12-22: Timed reads have a thread of their own (#581, S3)
+
+Branch `claude/background-polls` from main 672e3b3. The open chat's poll, the
+chat list and the receipts were read on the thread that sends, so one slow
+answer held up every message. They now run on `beeper-polls`
+(`src/backend/beeper/polls.rs`), which the control loop tells what is open and
+watched. The longest overdue read goes first. A chat list or poll read while
+something was being changed is stale: `Api::settled` reads it again, three
+times at most, rather than show the old state over the new one. Sends keep
+their order. Not measured on a real account. Tests, red on main first:
+`backend::beeper::history_lane::a_slow_*` and `a_chat_list_from_before_*`.
+
 ## 2026-12-20: Version 26.12.4
 
 Branch `claude/bump-26.12.4` from main 1ca0603. Ran
