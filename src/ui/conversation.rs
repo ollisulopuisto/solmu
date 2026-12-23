@@ -7241,31 +7241,18 @@ fn bubble(
                             width -= clock_width(ui, view.locale, last);
                         }
                         let width = width.max(1.0);
-                        let chip = members.iter().find_map(|row| {
-                            row.reactions.first().and_then(|reaction| {
-                                ui.ctx().data(|d| {
-                                    d.get_temp::<Rect>(
-                                        bubble_id(&row.chat, &row.id)
-                                            .with(("reaction", &reaction.emoji)),
-                                    )
-                                })
-                            })
-                        });
-                        if let Some(chip) = chip
-                            && overlay.left() - left >= width + REACTION_FOOTER_GAP
-                        {
-                            footer_beside = Some(Rect::from_center_size(
-                                pos2(left + width / 2.0, chip.center().y),
-                                vec2(width, 15.0),
-                            ));
+                        if overlay.left() - left >= width + REACTION_FOOTER_GAP {
+                            let mut slot = group_footer_rect(body.rect, width, false);
+                            slot = slot.translate(vec2(left - slot.left(), 0.0));
+                            footer_beside = Some(slot);
                         }
                     }
                     // Wrapped rows still occupy space below the body. Both the
                     // footer and next bubble must follow the whole reaction block,
                     // including the bottom row's outside-stroked ring.
-                    let overhang = (reaction_ui.min_rect().bottom() + GIVEN_REACTION_RING
-                        - ui.cursor().top())
-                    .max(0.0);
+                    let below = (reaction_ui.min_rect().bottom() + GIVEN_REACTION_RING)
+                        .max(footer_beside.map_or(f32::NEG_INFINITY, |slot| slot.bottom()));
+                    let overhang = (below - ui.cursor().top()).max(0.0);
                     if overhang > 0.0 {
                         ui.add_space(overhang);
                     }
@@ -10407,7 +10394,7 @@ pub(crate) fn last_minute_in_run(message: &Message, next: Option<&Message>) -> b
     })
 }
 
-#[cfg(test)]
+/// Where the clock/status strip lies below its bubble.
 fn group_footer_rect(bubble: Rect, width: f32, own: bool) -> Rect {
     let x = if own {
         bubble.right() - width
@@ -21737,13 +21724,16 @@ mod tests {
                 from_me: false,
                 emoji: "❤️".into(),
             });
+            let mut body = Rect::NOTHING;
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0))),
                     ..Default::default()
                 },
                 |ui| {
-                    bubble(ui, view, &message, None, place, &mut Vec::new()).unwrap();
+                    body = bubble(ui, view, &message, None, place, &mut Vec::new())
+                        .unwrap()
+                        .rect;
                 },
             );
             output.textures_delta.clear();
@@ -21761,9 +21751,16 @@ mod tests {
                 footer.right() + REACTION_FOOTER_GAP <= chip.left() + 0.5,
                 "room: the footer shares the row left of the chips: {footer:?} vs {chip:?}"
             );
+            // The owner's screenshot: centred on the chips, which ride the
+            // bubble's edge, the clock was drawn over that edge.
+            assert_eq!(
+                footer.top(),
+                group_footer_rect(body, 1.0, false).top(),
+                "room: as far below its bubble as without a reaction: {footer:?} vs {body:?}"
+            );
             assert!(
-                (footer.center().y - chip.center().y).abs() < 2.0,
-                "room: same row: {footer:?} vs {chip:?}"
+                footer.top() < chip.bottom(),
+                "room: beside the chips, not below them: {footer:?} vs {chip:?}"
             );
 
             let mut crowded = crate::archive::tests::message(&view.chat.id, "crowded", 0, false);
