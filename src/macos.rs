@@ -908,6 +908,11 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
+/// Whether Reduce transparency is on in System Settings, Accessibility.
+pub fn reduces_transparency() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
+}
+
 /// Puts AppKit's sidebar material behind the window's content while `on`,
 /// light or dark as `palette` is, or takes it away. The window is
 /// transparent; whatever egui leaves translucent, the sidebar in the

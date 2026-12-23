@@ -1320,7 +1320,7 @@ fn navigation_overlay(
                     ui,
                     icon,
                     DIAMETER,
-                    palette.overlay.gamma_multiply(0.85),
+                    palette.see_through(palette.overlay, 0.85),
                     palette.surface_hover,
                     palette.text,
                     crate::i18n::gettext(locale, hint).as_ref(),

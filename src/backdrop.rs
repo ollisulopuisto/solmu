@@ -42,11 +42,13 @@ pub fn set_window_transparent(transparent: bool) {
     WINDOW_TRANSPARENT.store(transparent, Ordering::Relaxed);
 }
 
-/// The colour a frame clears to: `window`, made opaque on an opaque window,
+/// The colour a frame clears to: the palette's window colour, made opaque
+/// where the system asks for reduced transparency, and on an opaque window,
 /// where alpha would leave the last frame's pixels behind (a theme with
 /// alpha chosen while the window is open, until the next one is made).
-pub fn clear_color(window: egui::Color32) -> egui::Color32 {
-    if WINDOW_TRANSPARENT.load(Ordering::Relaxed) {
+pub fn clear_color(palette: &crate::theme::Palette) -> egui::Color32 {
+    let window = palette.window;
+    if !palette.solid && WINDOW_TRANSPARENT.load(Ordering::Relaxed) {
         window
     } else {
         egui::Color32::from_rgb(window.r(), window.g(), window.b())
@@ -62,7 +64,7 @@ pub fn apply(frame: &eframe::Frame, palette: &crate::theme::Palette, transparent
 
 /// Whether the desktop may show through a window made `transparent`.
 pub(crate) fn wanted(palette: &crate::theme::Palette, transparent: bool) -> bool {
-    palette.vibrant() && transparent
+    palette.vibrant() && !palette.solid && transparent
 }
 
 #[cfg(target_os = "macos")]
@@ -249,11 +251,19 @@ mod tests {
             transparent_window(false, true),
             cfg!(any(target_os = "macos", target_os = "linux"))
         );
-        let glass = egui::Color32::from_rgba_premultiplied(0, 0, 0, 0);
+        let glass = crate::theme::Palette {
+            window: egui::Color32::TRANSPARENT,
+            ..crate::theme::Palette::dark()
+        };
+        let solid = crate::theme::Palette {
+            solid: true,
+            ..glass
+        };
         set_window_transparent(false);
-        assert_eq!(clear_color(glass).a(), 255);
+        assert_eq!(clear_color(&glass).a(), 255);
         set_window_transparent(true);
-        assert_eq!(clear_color(glass), glass);
+        assert_eq!(clear_color(&glass), glass.window);
+        assert_eq!(clear_color(&solid).a(), 255, "Reduce transparency");
         set_window_transparent(false);
     }
 }

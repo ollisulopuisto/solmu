@@ -2420,7 +2420,7 @@ impl App {
             .and_then(|chat| chat.backend_account.as_deref())
             .and_then(|account| self.settings.beeper.accounts.get(account))
             .and_then(|prefs| prefs.theme);
-        match choice {
+        let palette = match choice {
             None | Some(crate::settings::ThemeChoice::System) => self.palette,
             Some(crate::settings::ThemeChoice::Light) => crate::theme::Palette::light(),
             Some(crate::settings::ThemeChoice::Dark) => crate::theme::Palette::dark(),
@@ -2433,6 +2433,10 @@ impl App {
                     crate::theme::Palette::messages_light()
                 }
             }
+        };
+        crate::theme::Palette {
+            solid: self.palette.solid,
+            ..palette
         }
     }
 
@@ -11276,7 +11280,7 @@ impl App {
                     == egui::Theme::Dark
             }
         };
-        let palette = self.settings.cached_palette().unwrap_or_else(|| {
+        let mut palette = self.settings.cached_palette().unwrap_or_else(|| {
             if self.settings.theme == ThemeChoice::Messages {
                 if dark {
                     Palette::messages()
@@ -11289,6 +11293,7 @@ impl App {
                 Palette::light()
             }
         });
+        palette.solid = self.reduce_transparency;
         if crate::theme::apply_text_rendering_change(ctx) {
             self.applied_dark = None;
         }
