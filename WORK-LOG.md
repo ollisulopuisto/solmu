@@ -1,3 +1,23 @@
+## 2026-12-23: A Mac update stays when the Server does not answer
+
+Branch `claude/update-keeps-offline`. The owner's update from 26.12.5 to 26.12.6
+was undone. Reproduced on macOS runners with the released apps: the launcher
+connects over SSH before it starts the client, and only the client answers the
+update helper, so without a Server the helper restores the previous version. The
+launcher now has the client answer with `--keep-update` (no window, lock or
+profile) on the first failed attempt or after 30 s, and retries for about half
+a minute before its message box. Failed updates and downloads are in the log.
+`.github/workflows/mac-update.yml` updates a released version on a real Mac with
+a made-up Server that answers or does not; run it on a prerelease before
+promoting it.
+
+## 2026-12-23: Version 26.12.7
+
+Carries #789 (Needs me in the chat menu), #790 (a sender's colour), #791
+(Option+7) and #792 (a Mac update survives a Server that does not answer).
+The build is a prerelease until "Whole Mac update" (`mac-update.yml`, 26.12.6
+to 26.12.7) passes both its cases; only then is it promoted.
+
 ## 2026-12-23: Option+7 on a Finnish keyboard
 
 Branch `claude/option-seven`. Owner's report: Option+7 in the reaction bar typed

@@ -76,3 +76,47 @@ fn update_receipt_and_error_are_taken_off_the_command_line() {
     );
     assert_eq!(entries(home.path()), Vec::<String>::new());
 }
+
+/// The Mac's launcher asks the new version to keep the update while it is
+/// still trying to reach the Server: the helper would otherwise put the
+/// previous version back after a minute, for a fault that is not the
+/// update's. Only the receipt is answered; no window, lock or profile.
+#[test]
+fn keep_update_answers_the_helper_without_starting_the_app() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let installed = folder
+        .path()
+        .join(format!("solmu{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(env!("CARGO_BIN_EXE_solmu"), &installed).unwrap();
+    let staging = folder.path().join(".solmu-update-0123456789abcdef");
+    std::fs::create_dir(&staging).unwrap();
+    let job = staging.join("handoff.json");
+    let handoff = serde_json::json!({
+        "prepared": {
+            "installation": { "executable": installed, "kind": "Portable" },
+            "directory": staging,
+            "payload": staging.join("solmu"),
+            "sha256": "00",
+            "version": env!("CARGO_PKG_VERSION"),
+        },
+        "parent": 7,
+        "arguments": [],
+    });
+    std::fs::write(&job, handoff.to_string()).unwrap();
+    let output = Command::new(&installed)
+        .args(["--update-receipt", job.to_str().unwrap(), "--keep-update"])
+        .env("HOME", home.path())
+        .env("XDG_RUNTIME_DIR", home.path())
+        .env("SOLMU_PROFILE_ROOT", home.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        std::fs::read_to_string(staging.join("started")).ok(),
+        Some(env!("CARGO_PKG_VERSION").to_owned()),
+        "the helper is answered; stderr: {stderr}"
+    );
+    assert!(output.status.success(), "stderr: {stderr}");
+    assert_eq!(entries(home.path()), Vec::<String>::new());
+}

@@ -7519,12 +7519,21 @@ impl App {
             Event::UpdateDownloaded(result) => {
                 self.update_download = match result {
                     Ok(prepared) => crate::updates::DownloadState::Ready(prepared),
-                    Err(error) => crate::updates::DownloadState::Failed(error),
+                    Err(error) => {
+                        log::warn!("could not download the update: {error}");
+                        crate::updates::DownloadState::Failed(error)
+                    }
                 };
             }
             Event::UpdateInstalling(result) => match result {
-                Ok(()) => self.actions.push(Action::Quit),
-                Err(error) => self.update_download = crate::updates::DownloadState::Failed(error),
+                Ok(()) => {
+                    log::info!("installing the update; closing for it");
+                    self.actions.push(Action::Quit);
+                }
+                Err(error) => {
+                    log::warn!("could not start installing the update: {error}");
+                    self.update_download = crate::updates::DownloadState::Failed(error);
+                }
             },
             Event::SendRefused {
                 chat,

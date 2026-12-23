@@ -60,6 +60,28 @@ pub fn acknowledge(receipt: &fastframe_update::Receipt) -> anyhow::Result<()> {
     receipt.acknowledge()
 }
 
+/// Asks this program only to keep the update of its `--update-receipt`. The
+/// Mac's launcher does so when it cannot start the client yet, because the
+/// Server does not answer: the previous version would not reach it either.
+pub const KEEP_UPDATE_FLAG: &str = "--keep-update";
+
+/// Answers [`KEEP_UPDATE_FLAG`]; `None` when it is not among `arguments`.
+pub fn keep_update(
+    arguments: &[std::ffi::OsString],
+    receipt: Option<&fastframe_update::Receipt>,
+) -> Option<anyhow::Result<()>> {
+    if !arguments
+        .iter()
+        .any(|argument| argument == KEEP_UPDATE_FLAG)
+    {
+        return None;
+    }
+    Some(match receipt {
+        Some(receipt) => acknowledge(receipt),
+        None => Err(anyhow::anyhow!("There is no update to keep")),
+    })
+}
+
 /// The two programs of the Mac app: the launcher opens the connection and
 /// starts the client, which has the window.
 const LAUNCHER: &str = "solmu";

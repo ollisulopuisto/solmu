@@ -279,6 +279,55 @@ final class TunnelKeeper {
     }
 }
 
+/// The update this launch belongs to: the helper that installed it waits a
+/// minute for the client's word and then puts the previous version back.
+/// The client says so once it has its window, but it only starts after the
+/// Server has answered. A Server that is away is no fault of the update, so
+/// the launcher then has the client keep the update without starting it.
+final class PendingUpdate {
+    private let lock = NSLock()
+    private let receipt: String?
+    private var kept = false
+
+    init(_ arguments: [String]) {
+        let at = arguments.firstIndex(of: "--update-receipt").map { $0 + 1 }
+        receipt = at.flatMap { $0 < arguments.count ? arguments[$0] : nil }
+    }
+
+    var isPending: Bool { receipt != nil }
+
+    /// Returns once the client has answered the helper; only the first call
+    /// does anything.
+    func keep() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let receipt, !kept else { return }
+        kept = true
+        let client = Process()
+        client.executableURL = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
+            .deletingLastPathComponent().appendingPathComponent("solmu-client")
+        client.arguments = ["--update-receipt", receipt, "--keep-update"]
+        guard (try? client.run()) != nil else { return }
+        client.waitUntilExit()
+        diag("kept the update before connecting: \(client.terminationStatus == 0)")
+    }
+
+    /// The arguments for the client, without a receipt already answered. From
+    /// here on the client answers.
+    func handOver(_ arguments: [String]) -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard kept, let at = arguments.firstIndex(of: "--update-receipt") else {
+            kept = true
+            return arguments
+        }
+        var rest = arguments
+        rest.removeSubrange(at...min(at + 1, rest.count - 1))
+        return rest
+    }
+}
+let pendingUpdate = PendingUpdate(CommandLine.arguments)
+
 let schedulerHealthScript = (try? String(contentsOf:
     Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/scheduler-health.sh"),
     encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "false"
@@ -622,7 +671,7 @@ func launch(_ connection: Connection) throws {
     try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configURL.path)
     let client = Process()
     client.executableURL = binary
-    client.arguments = Array(CommandLine.arguments.dropFirst()).filter { !$0.hasPrefix("-psn_") }
+    client.arguments = pendingUpdate.handOver(Array(CommandLine.arguments.dropFirst()).filter { !$0.hasPrefix("-psn_") })
     var env = ProcessInfo.processInfo.environment
     for key in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"] { env.removeValue(forKey: key) }
     env["NO_PROXY"] = "127.0.0.1,localhost,::1"
@@ -671,6 +720,32 @@ func launch(_ connection: Connection) throws {
     app.run()
 }
 
-if let connection = configure() {
-    do { try launch(connection) } catch { showError(); exit(1) }
+/// Attempts after an update, whose launch nobody asked for: the old tunnel
+/// may still be closing or the Server be slow to answer.
+let updateAttempts = 6
+
+func start(_ connection: Connection) {
+    var failures = 0
+    while true {
+        do {
+            try launch(connection)
+            return
+        } catch {
+            failures += 1
+            let step = (error as? LaunchError).map { "\($0)" } ?? "other"
+            diag("could not connect at launch: \(step), attempt \(failures)")
+        }
+        guard pendingUpdate.isPending else { break }
+        pendingUpdate.keep()
+        guard failures < updateAttempts else { break }
+        Thread.sleep(forTimeInterval: tunnelRetryDelay(after: failures - 1))
+    }
+    showError()
+    exit(1)
 }
+
+if pendingUpdate.isPending {
+    // Slow answers and message boxes also use up the helper's minute.
+    DispatchQueue.global().asyncAfter(deadline: .now() + 30) { pendingUpdate.keep() }
+}
+if let connection = configure() { start(connection) }
