@@ -56,6 +56,7 @@ pub mod opener;
 pub mod paths;
 pub mod pending_media;
 pub mod perf;
+pub mod picture_loader;
 pub mod preview_worker;
 pub mod privacy;
 pub mod proofread;

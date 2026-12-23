@@ -8,6 +8,13 @@ A message could then not be scheduled. The connection is set to blocking, with
 the 5 s read timeout it already had. Linux does not inherit the mode, so the
 test is red on macOS only.
 
+## 2026-12-23: Version 26.12.5
+
+Branch `claude/bump-26.12.5` from main 09f5c21 with #778, #779 and #780 merged
+in, so its checks cover them together; it is merged after them. Added their
+three CHANGELOG notes and ran `.github/scripts/bump-version.py`: Cargo.toml and
+the Cargo.lock `solmu` entry go from 26.12.4 to 26.12.5. No other code change.
+
 ## 2026-12-22: A long history error no longer hides the own messages
 
 Branch `claude/partial-timeline-line` from main 7b12e90. Owner report: the
@@ -143,6 +150,17 @@ by hand, #770) moves under `## 26.12.4`. No code change. After merge the
 owner's build makes the `v26.12.4` prerelease. 26.12.3 was promoted to the
 latest release on 2026-12-20 (`promote.yml`, `since=26.11.18`).
 
+## 2026-12-22: A burst of events is spread over frames (#581, S2)
+
+Branch `claude/ui-event-budget` from main 672e3b3. `App::handle_events` applied
+every queued event in one frame. A frame now takes `backend::FRAME_ROWS` rows
+(400), or a sixteenth of a longer queue; the rest waits in `Backend::backlog`,
+in order, and asks for the next frame. Rows are counted (`Event::weight`), not
+timed, so tests are the same everywhere. An event is never split and at least
+one is applied. The account on screen goes first. A hidden window takes
+everything at once, and shutdown empties the backlog. Not measured on a real
+account. Tests, red on main first: `demo::event_budget_tests`.
+
 ## 2026-12-20: Check for updates by hand
 
 Branch `claude/check-updates-now` from main 62955d9, PR #770 (owner request).
@@ -163,6 +181,18 @@ Branch `claude/check-updates-now` from main 62955d9, PR #770 (owner request).
   `update_command_tests::a_check_reports_the_newest_release_and_a_failure`
   (replaces the "stays quiet" test), and
   `settings_panes_tests::general_has_a_check_now_button_under_updates`.
+
+## 2026-12-22: Pictures are decoded on a few threads (#581, S4)
+
+Branch `claude/picture-decode-pool` from main 0fc01f5. egui's loader starts a
+thread for each picture at once. `picture_loader::PictureLoader` is asked before
+it and decodes with the same `egui_extras` code on half the cores, one to four.
+The newest request goes first, a forgotten one is not decoded, and the threads
+end when nothing waits. Animations and SVG stay with their own loaders. JSON is
+already mapped on the lanes of S3 and the bounded history workers, so it needs
+no pool. Plain threads instead of `spawn_blocking`: the loader runs without a
+tokio runtime. Tests, red with a thread for each picture first:
+`picture_loader::tests`.
 
 ## 2026-12-20: Version 26.12.3
 

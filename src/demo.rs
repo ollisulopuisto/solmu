@@ -138,6 +138,8 @@ mod chat_names_tests;
 mod composer_align_tests;
 #[cfg(test)]
 mod composer_tips_tests;
+#[cfg(all(test, feature = "demo"))]
+mod event_budget_tests;
 #[cfg(test)]
 mod failed_send_tests;
 #[cfg(test)]
