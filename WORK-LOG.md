@@ -5,6 +5,23 @@ open, pointing at a message drew its outline over the dialog. Both the outline
 and the bar are on a foreground layer, and nothing asked whether a dialog was
 open. `conversation::messages_covered` does now, and drops the target.
 
+## 2026-12-23: A Mac update that started is kept
+
+Branch `claude/mac-update-receipt`. The owner's update from 26.12.4 to 26.12.5
+was undone after a minute: "The receipt belongs to a different installation".
+fastframe-update's helper names the bundle's `CFBundleExecutable` (`solmu`, the
+launcher) in the job and accepts the answer only from that program, but the
+window is in `solmu-client`. So no Mac update could be kept. `updates::acknowledge`
+now names the client in the job first, when both are in the same folder. The new
+version does this, so 26.12.4 and 26.12.5 can update to it.
+
+The helper also restarts the restored version's client without its launcher, so
+it stayed offline. A client started with `--update-error` now becomes the
+launcher. That helps from the next version on: the restored version runs it.
+
+Tests: `src/updates.rs`, and `tests/mac_update_receipt.rs`, which runs the real
+answer from a bundle on macOS. Not covered: a whole update on a Mac.
+
 ## 2026-12-23: The still-transcript test waits for its pictures
 
 Branch `claude/still-transcript-test`, test code only.
