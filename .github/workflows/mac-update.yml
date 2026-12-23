@@ -18,7 +18,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [plain, unreachable, shared]
+        case: [unreachable]
+        machine: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,6 +35,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: mac-update-${{ matrix.case }}
+          name: mac-update-${{ matrix.case }}-${{ matrix.machine }}
           path: ${{ runner.temp }}/mac-update
           include-hidden-files: true

@@ -68,6 +68,12 @@ echo "{\"host\":\"made-up-server\",\"user\":\"$USER\",\"allowWrites\":false}" > 
 echo '{"check_for_updates":true,"download_updates_automatically":true}' > "$profile/config/settings.json"
 ssh -o BatchMode=yes "$USER@made-up-server" true && say "the made-up server answers" || say "the made-up server does not answer"
 
+# The app asks GitHub without an account, and this machine's address shares
+# its 60 questions an hour with others.
+left="$(curl -s https://api.github.com/rate_limit | python3 -c 'import json,sys; print(json.load(sys.stdin)["resources"]["core"]["remaining"])')"
+say "questions left to GitHub: $left"
+[ "${left:-0}" -ge 5 ] || { say "too few to try an update"; exit 75; }
+
 # --- the old version, as a person installs it
 curl -fsSL -o "$out/../old.dmg" "https://github.com/$repo/releases/download/v$old/solmu-v$old-macos-arm64.dmg" || exit 1
 mkdir -p "$out/../old-image"
