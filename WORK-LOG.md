@@ -1,3 +1,10 @@
+## 2026-12-23: Version 26.12.6
+
+Branch `claude/bump-26.12.6` from main 49ce52b. Ran
+`.github/scripts/bump-version.py`: Cargo.toml and the Cargo.lock `solmu` entry go
+from 26.12.5 to 26.12.6, and the notes of #782 and #783 move under it. No other
+code change.
+
 ## 2026-12-23: The still-transcript test waits for its pictures
 
 Branch `claude/still-transcript-test`, test code only.
