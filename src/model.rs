@@ -3609,6 +3609,9 @@ pub enum Action {
     },
     /// Registers or removes the login entry that starts Solmu in the tray.
     SetStartWithSystem(bool),
+    /// Asks macOS to open WhatsApp links in Solmu (`true`) or again in the
+    /// app that had them before.
+    SetWhatsappLinks(bool),
     /// Sets the sound for mentions and replies to us (`true`) or for
     /// other new messages.
     SetNotificationSound {
