@@ -134,3 +134,73 @@ fn the_tunnel_backoff_doubles_from_one_second_to_a_thirty_second_cap() {
         "[1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0, 30.0] 30.0 30.0 1.0"
     );
 }
+
+/// The real launcher, started by the updater, with a Server that does not
+/// answer: it keeps the update instead of letting the helper put the previous
+/// version back.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_updated_launcher_keeps_the_update_when_the_server_does_not_answer() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let programs = dir.path().join("Solmu.app/Contents/MacOS");
+    fs::create_dir_all(&programs).unwrap();
+    let launcher = programs.join("solmu");
+    let mut command = match std::env::var_os("SOLMU_SWIFTC") {
+        Some(compiler) => std::process::Command::new(compiler),
+        None => {
+            let mut command = std::process::Command::new("xcrun");
+            command.arg("swiftc");
+            command
+        }
+    };
+    let compiled = command
+        .arg("-o")
+        .arg(&launcher)
+        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("packaging/macos/BeeperLauncher.swift"))
+        .output()
+        .expect("Xcode Swift compiler");
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    // Stands for the client: writes down what it was asked.
+    let asked = dir.path().join("asked");
+    let client = programs.join("solmu-client");
+    fs::write(
+        &client,
+        format!("#!/bin/sh\necho \"$@\" >> '{}'\n", asked.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&client, fs::Permissions::from_mode(0o755)).unwrap();
+    let home = dir.path().join("home");
+    let profile = home.join(".zapfast-beeper-prototype");
+    fs::create_dir_all(&profile).unwrap();
+    fs::write(
+        profile.join("launcher.json"),
+        r#"{"host":"no-such-server.invalid","user":"nobody","allowWrites":false}"#,
+    )
+    .unwrap();
+    let mut running = std::process::Command::new(&launcher)
+        .args(["--update-receipt", "/made/up/handoff.json"])
+        .env("HOME", &home)
+        .env("CFFIXED_USER_HOME", &home)
+        .spawn()
+        .unwrap();
+    let mut seen = String::new();
+    // The helper waits a minute.
+    for _ in 0..450 {
+        seen = fs::read_to_string(&asked).unwrap_or_default();
+        if !seen.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let _ = running.kill();
+    let _ = running.wait();
+    assert_eq!(
+        seen.trim(),
+        "--update-receipt /made/up/handoff.json --keep-update"
+    );
+}

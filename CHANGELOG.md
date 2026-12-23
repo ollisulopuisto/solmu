@@ -18,6 +18,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- On a Mac, an update is no longer undone when the Server does not answer right after it. Solmu tries again for about half a minute before it says that it could not connect.
 - Option+7 opens the emoji picker from the reaction row on keyboards where it types a symbol, such as `|` on a Finnish Mac. Option+7 to 9 for networks and Command+Option+7 to 9 for filters work there too.
 - In a group, a person's name now has the same colour every time they write, the colour of their picture when they have no photo. The coloured lines under the bubbles are gone, and pale names are easier to read in light themes.
 - Needs me is in a chat's menu too: it marks the chat's latest message.

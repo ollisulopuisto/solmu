@@ -216,6 +216,13 @@ fn run() -> eframe::Result<()> {
     if launch.error.is_some() {
         solmu::updates::become_launcher();
     }
+    if let Some(kept) = solmu::updates::keep_update(&launch.arguments, launch.receipt.as_ref()) {
+        if let Err(error) = kept {
+            eprintln!("Solmu could not keep the update: {error:#}");
+            std::process::exit(1);
+        }
+        std::process::exit(0);
+    }
     let cli = Cli::parse_from(&launch.arguments);
     let discovered = paths::AppDirs::discover();
     // A control command only talks to the running copy: whatever the answer,
@@ -400,6 +407,7 @@ fn run() -> eframe::Result<()> {
         app.update_arguments.push("--verbose".into());
     }
     if let Some(error) = launch.error {
+        log::warn!("the last update failed: {error}");
         app.toast_error(error);
     }
     if let Some(guard) = &instance {
