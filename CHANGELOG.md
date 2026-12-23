@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- In a group, a person's name now has the same colour every time they write, the colour of their picture when they have no photo. The coloured lines under the bubbles are gone, and pale names are easier to read in light themes.
+
 ## 26.12.6
 
 - The time beside a reaction is below the bubble again, not on its edge.

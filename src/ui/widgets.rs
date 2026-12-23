@@ -1411,7 +1411,10 @@ pub fn bubble_shape(
 
 #[derive(Clone, Copy, Default)]
 pub struct BubbleEffects {
-    pub sender_shadow: Option<Color32>,
+    /// How far inside the bubble's sides its hairline starts. A message's
+    /// starts [`HAIRLINE_TUCK`] inside, so it shows below the bubble, never
+    /// as a rim beside it.
+    pub tuck: f32,
     /// Absolute tip position for an avatar-aligned incoming tail.
     pub tail_tip_y: Option<f32>,
     /// The bubble lies over the lower edge of the older bubble of its run,
@@ -1471,9 +1474,8 @@ fn short_of_joint(span: egui::Rangef, rect: Rect, joined: Option<Side>, trim: f3
     }
 }
 
-/// A sender-coloured hairline starts this far inside the bubble's sides,
-/// so it shows below the bubble, never as a coloured rim beside it.
-const SENDER_SHADOW_TUCK: f32 = 1.0;
+/// See [`BubbleEffects::tuck`].
+pub const HAIRLINE_TUCK: f32 = 1.0;
 
 /// The hairline a bubble casts up onto the older bubble it lies over: its
 /// own drop `shadow` mirrored, from its top `SEAM_CAST_DEPTH` points, the
@@ -1502,9 +1504,7 @@ fn seam_cast(
     egui::Shape::Rect(shadow.as_shape(top, corners))
 }
 
-/// A sender identity colour, when given, colours the hairline drop shadow,
-/// including its triangular tail. Other bubbles keep the palette's ordinary
-/// hairline.
+/// A bubble with its hairline drop shadow, its triangular tail's included.
 pub fn bubble_shape_with_shadow(
     palette: &Palette,
     rect: Rect,
@@ -1562,22 +1562,17 @@ pub fn bubble_shape_with_shadow(
         effects.joined_below,
     );
     // Every bubble casts the same hairline, the newest of a run and the ones
-    // it lies over alike; a sender's colour only tints it.
-    let mut shadow = palette.bubble_shadow();
-    let mut tuck = 0.0;
-    if let Some(color) = effects.sender_shadow {
-        shadow.color = color;
-        tuck = SENDER_SHADOW_TUCK;
-    }
+    // it lies over alike.
+    let shadow = palette.bubble_shadow();
     let tail_blur = f32::from(shadow.blur);
     // Where two bubbles of a run meet, the hairline stops short of the
     // joined corner by the corner's full radius and the hairline's own reach
     // below a bubble, so no second curve shows beside the small corner.
     let trim = f32::from(BUBBLE_RADIUS) + f32::from(shadow.offset[1]) + tail_blur;
-    let shadow_rect = rect.shrink2(vec2(tuck, 0.0));
+    let span = rect.x_range().shrink(effects.tuck);
     let shadow_rect = Rect::from_x_y_ranges(
-        short_of_joint(shadow_rect.x_range(), rect, effects.joined_below, trim),
-        shadow_rect.y_range(),
+        short_of_joint(span, rect, effects.joined_below, trim),
+        rect.y_range(),
     );
     let mut shapes = vec![egui::Shape::Rect(shadow.as_shape(shadow_rect, corners))];
     // The tail overlaps the bubble by a few points so no seam shows where
@@ -1594,7 +1589,7 @@ pub fn bubble_shape_with_shadow(
             ..shadow
         };
         let older = short_of_joint(older, rect, effects.joined_above, trim);
-        shapes.push(seam_cast(seam, rect, older, tuck, corners));
+        shapes.push(seam_cast(seam, rect, older, effects.tuck, corners));
     }
     // No raised edge along the top: a bubble lies flat on the chat.
     shapes.push(egui::Shape::rect_filled(rect, corners, fill));

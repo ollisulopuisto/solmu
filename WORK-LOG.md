@@ -1,3 +1,15 @@
+## 2026-12-23: A sender has one colour, on the name
+
+Branch `claude/one-sender-colour`. The owner agreed to drop the sender-coloured
+line under every bubble (#683) as long as the colour shows somewhere: it is on
+the name in groups, and on the picture when there is no photo. The line itself
+stays, in the theme's shadow colour, with the same place and size. The name no
+longer changes colour from run to run (`sender_streak_hues` is gone): it uses
+`util::hue`, as the picture does. Neighbouring speakers can now have similar
+hues; the name and the picture still part them. `Palette::sender` changes the
+lightness until the name reads at 4.5:1 on a received bubble; 160 of 360 hues
+did not in the light theme.
+
 ## 2026-12-23: Version 26.12.6
 
 Branch `claude/bump-26.12.6` from main 49ce52b, with #786,

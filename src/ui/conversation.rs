@@ -3868,7 +3868,6 @@ struct View<'a> {
     local_previews: bool,
     auto_previews: bool,
     clean_links: bool,
-    sender_hue: Option<f32>,
     hide_grouped_status: bool,
     show_timestamp: bool,
     /// Current planned content width from the shared run pre-pass.
@@ -4300,9 +4299,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     }
     let hover_new_messages = !appended_messages.is_empty();
     // The list's items are its rows: an album is one.
-    let streak_hues = chat
-        .is_group()
-        .then(|| sender_streak_hues(&conversation.messages));
     let has_hidden = app.has_hidden_messages(&chat.id);
     let starts = row_starts(
         &conversation.messages,
@@ -4362,7 +4358,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         scheduled: app.scheduled_messages.as_deref(),
         pending_media: Some(&app.pending_media),
         link_menu_owner: None,
-        sender_hue: None,
         hide_grouped_status: false,
         show_timestamp: true,
         footer_right: None,
@@ -4981,9 +4976,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                                 message,
                                                 album,
                                                 RunPlace {
-                                                    sender_hue: streak_hues
-                                                        .as_ref()
-                                                        .map(|hues| hues[message_index]),
                                                     show_timestamp: last_minute_in_run(
                                                         album
                                                             .and_then(|items| items.last())
@@ -5012,9 +5004,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                         message,
                                         album,
                                         RunPlace {
-                                            sender_hue: streak_hues
-                                                .as_ref()
-                                                .map(|hues| hues[message_index]),
                                             show_timestamp: last_minute_in_run(
                                                 album
                                                     .and_then(|items| items.last())
@@ -6924,7 +6913,6 @@ fn reaction_affordance(
 /// shows their picture, and carries the bubble's tail.
 #[derive(Clone, Copy)]
 struct RunPlace {
-    sender_hue: Option<f32>,
     show_timestamp: bool,
     show_sender: bool,
     show_avatar: bool,
@@ -6942,7 +6930,6 @@ fn bubble(
     actions: &mut Vec<Action>,
 ) -> Option<egui::Response> {
     let RunPlace {
-        sender_hue,
         show_timestamp,
         show_sender,
         show_avatar,
@@ -6952,7 +6939,6 @@ fn bubble(
     let footer_right = view.footer_right.unwrap_or(ui.max_rect().right());
     let view = &View {
         show_timestamp,
-        sender_hue,
         hide_grouped_status: !show_timestamp,
         footer_right: Some(footer_right),
         ..*view
@@ -8044,36 +8030,6 @@ pub(crate) fn starts_sender_run(message: &Message, previous: Option<&Message>) -
     })
 }
 
-/// Assign a hue per sender streak, before viewport culling. Adjacent different
-/// senders get at least 120 degrees of hue separation. Among equally safe
-/// choices use the hue nearest the sender's stable preference. Loading older
-/// history may recolour later runs; distinguishing a change of speaker wins.
-pub(crate) fn sender_streak_hues(messages: &[Message]) -> Vec<f32> {
-    let distance = |a: f32, b: f32| {
-        let gap = (a - b).abs();
-        gap.min(360.0 - gap)
-    };
-    let mut hues: Vec<f32> = Vec::with_capacity(messages.len());
-    for (index, message) in messages.iter().enumerate() {
-        if index > 0
-            && message.chat == messages[index - 1].chat
-            && same_run(&messages[index - 1], message)
-        {
-            hues.push(hues[index - 1]);
-            continue;
-        }
-        let preferred = crate::util::hue(&message.sender);
-        let previous = hues.last().copied();
-        let hue = (0..12)
-            .map(|step| step as f32 * 30.0)
-            .filter(|hue| previous.is_none_or(|previous| distance(*hue, previous) >= 120.0))
-            .min_by(|a, b| distance(*a, preferred).total_cmp(&distance(*b, preferred)))
-            .expect("twelve hues always provide a separated candidate");
-        hues.push(hue);
-    }
-    hues
-}
-
 /// A causal cadence limit for each row, computed before viewport filtering.
 /// The candidate gap never teaches its own limit. Long pauses start a new burst.
 #[cfg(test)]
@@ -8235,8 +8191,6 @@ const STREAK_OVERLAP: f32 = 3.0;
 /// the hairline it casts upward (2 more) stay inside it, and 6 points of
 /// fill stay visible under the text, as over the text of the bubble on top.
 const STREAK_COVER_INSET: f32 = 9.0;
-/// The opacity of the sender-coloured hairline under a bubble.
-const SENDER_HAIRLINE_ALPHA: u8 = 150;
 
 /// Room around a bubble's contents: none around a picture that stands
 /// without one, Messages' insets in its style, WhatsApp's otherwise.
@@ -8470,10 +8424,7 @@ fn bubble_frame(
                 ui,
                 &name,
                 theme::semibold(13.0),
-                palette.sender(
-                    view.sender_hue
-                        .unwrap_or_else(|| crate::util::hue(&message.sender)),
-                ),
+                palette.sender(crate::util::hue(&message.sender)),
             );
             let response = ui
                 .interact(
@@ -8657,28 +8608,10 @@ fn bubble_frame(
         ));
     }
     if fill != Color32::TRANSPARENT && ui.is_rect_visible(inner.response.rect) {
-        // Every bubble's shadow carries its sender's identity colour: ours
-        // too, in groups, direct and linked chats alike. A group keeps
-        // neighbouring runs' colours apart (`sender_hue`); elsewhere the hue
-        // is the sender's own, or our account's for our messages.
-        let identity = if own {
-            view.me.unwrap_or(&message.sender)
-        } else {
-            &message.sender
-        };
-        let color = palette.sender(
-            view.sender_hue
-                .unwrap_or_else(|| crate::util::hue(identity)),
-        );
-        // As dense in a light theme as in a dark one: a hairline is thin,
-        // and its colour must still read as the sender's.
-        let sender_shadow =
-            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), SENDER_HAIRLINE_ALPHA);
         let rect = inner.response.rect;
         let side = run_side(own);
         let effects = widgets::BubbleEffects {
-            // Through a dimmed bubble its shadow would show and tint it.
-            sender_shadow: (ui.opacity() >= 1.0).then_some(sender_shadow),
+            tuck: widgets::HAIRLINE_TUCK,
             covers_older: view.covered.map(|older| older.x_range()),
             tail_tip_y: (!own && tail.is_some())
                 .then(|| {
@@ -10972,7 +10905,6 @@ pub(crate) fn list_menu(
         editing: None,
         replying: None,
         edit_preview: None,
-        sender_hue: None,
         hide_grouped_status: false,
         show_timestamp: true,
         footer_right: None,
@@ -11083,7 +11015,6 @@ pub(crate) fn linked_bubble(
             .filter(|_| app.edit_chat().or(app.open_chat.as_deref()) == Some(chat.id.as_str())),
         replying: replying_in(app, &chat.id),
         edit_preview: app.editing.as_ref().map(|_| app.composer.as_str()),
-        sender_hue: None,
         hide_grouped_status: false,
         show_timestamp,
         footer_right: Some(footer_right),
@@ -11146,7 +11077,6 @@ pub(crate) fn linked_bubble(
         message,
         None,
         RunPlace {
-            sender_hue: None,
             show_timestamp,
             show_sender: chat.is_group() && !message.from_me,
             show_avatar: chat.is_group() && !message.from_me,
@@ -17948,7 +17878,6 @@ mod tests {
             unknown.status = Delivery::Unknown;
             let view = View {
                 pending_media: None,
-                sender_hue: None,
                 hide_grouped_status: false,
                 show_timestamp: false,
                 ..*view
@@ -21654,7 +21583,6 @@ mod tests {
                             &message,
                             None,
                             RunPlace {
-                                sender_hue: None,
                                 show_timestamp: true,
                                 show_sender: false,
                                 show_avatar: false,
@@ -21708,7 +21636,6 @@ mod tests {
             let ctx = egui::Context::default();
             theme::install(&ctx);
             let place = RunPlace {
-                sender_hue: None,
                 show_timestamp: true,
                 show_sender: false,
                 show_avatar: false,
@@ -21999,7 +21926,6 @@ mod tests {
                 },
                 |ui| {
                     let place = RunPlace {
-                        sender_hue: None,
                         show_timestamp: false,
                         show_sender: false,
                         show_avatar: false,
@@ -22047,7 +21973,6 @@ mod tests {
             editing: None,
             replying: None,
             edit_preview: None,
-            sender_hue: None,
             hide_grouped_status: false,
             show_timestamp: true,
             footer_right: None,

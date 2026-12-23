@@ -615,12 +615,21 @@ impl Palette {
         }
     }
 
-    /// Group-sender color derived from the avatar hue.
+    /// Group-sender color derived from the avatar hue: lighter in a dark
+    /// theme, or darker in a light one, only as far as the name needs to
+    /// read on a received bubble. The hue stays the sender's.
     pub fn sender(&self, hue: f32) -> Color32 {
-        if self.dark {
-            hsl(hue, 0.6, 0.68)
+        let (saturation, mut lightness, step) = if self.dark {
+            (0.6, 0.68, 0.02)
         } else {
-            hsl(hue, 0.65, 0.38)
+            (0.65, 0.38, -0.02)
+        };
+        loop {
+            let color = hsl(hue, saturation, lightness);
+            if contrast(color, self.bubble_in) >= 4.5 || !(0.2..=0.9).contains(&lightness) {
+                return color;
+            }
+            lightness += step;
         }
     }
 
