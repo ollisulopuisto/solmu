@@ -33,7 +33,8 @@ fn the_menu_item_checks_now_even_with_the_daily_check_off() {
         crate::ui::keys::MENU_COMMANDS.contains(&"check-for-updates"),
         "the Solmu menu sends check-for-updates"
     );
-    let actions = crate::ui::keys::menu_actions(&app, "check-for-updates");
+    let actions =
+        crate::ui::keys::menu_actions(&app, &egui::Context::default(), "check-for-updates");
     assert!(!actions.is_empty(), "Check for Updates does something");
     app.actions.extend(actions);
     app.apply_queued_for_test(&egui::Context::default());

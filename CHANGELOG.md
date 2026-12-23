@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- With a thread open, Cmd+R answers the thread's latest message, not a newer one elsewhere in the chat.
+
 ## 26.12.7
 
 - On a Mac, an update is no longer undone when the Server does not answer right after it. Solmu tries again for about half a minute before it says that it could not connect.

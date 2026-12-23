@@ -733,7 +733,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
         if app.editing.is_some() || state.reply.is_some() || !app.pending.is_empty() {
             app.toast(crate::i18n::gettext(app.locale,
                 "Finish or cancel the current reply, edit or attachment before changing bridges").as_ref());
-        } else if let Some((member, id)) = incoming_reply(app, &valid) {
+        } else if let Some((member, id)) = match super::reply_threads::open_replies(app, ui.ctx()) {
+            // Only the open thread's messages are on show.
+            Some(thread) => thread.newest().and_then(|(chat, id)| {
+                let member = valid.iter().find(|member| member.chat == chat)?;
+                Some((member.clone(), id.to_owned()))
+            }),
+            None => incoming_reply(app, &valid),
+        } {
             state.reply = Some((member.clone(), id.clone()));
             state.destination = Some(member.clone());
             state.explicit = false;
@@ -3205,6 +3212,46 @@ mod tests {
             ctx.memory(|memory| memory.focused()),
             Some(egui::Id::new("composer-text"))
         );
+    }
+
+    /// With a thread open, Cmd+R answers its newest incoming message, not a
+    /// newer one the thread does not show.
+    #[test]
+    fn command_r_in_a_linked_chats_thread_quotes_the_threads_newest_incoming() {
+        let (wa, tg, person) = ada_pair();
+        let valid = person.members.clone();
+        let (_dir, mut app, ctx) = linked_app(vec![wa.clone(), tg.clone()], vec![person.clone()]);
+        app.open_chat = Some(wa.id.clone());
+        let mut reply = sample_message(&wa.id, "reply", 20);
+        reply.quoted = Some(crate::model::Quoted {
+            chat: Some(wa.id.clone()),
+            id: "root".into(),
+            sender: wa.id.clone(),
+            sender_name: None,
+            summary: "root".into(),
+            labelled: None,
+            mentions: vec![],
+        });
+        for (chat, messages) in [
+            (&wa, vec![sample_message(&wa.id, "root", 10), reply.clone()]),
+            (&tg, vec![sample_message(&tg.id, "outside", 30)]),
+        ] {
+            app.conversations.insert(
+                chat.id.clone(),
+                crate::app::Conversation {
+                    messages,
+                    complete: true,
+                    ..Default::default()
+                },
+            );
+        }
+        assert!(handled(&mut app, &ctx, &wa));
+        super::super::reply_threads::open_for_message(&ctx, &reply);
+        assert!(super::super::reply_threads::active(&ctx));
+        command_r(&mut app, &ctx, &wa);
+        let key = egui::Id::new(("linked-person-state", &person.members));
+        let state = ctx.data(|data| data.get_temp::<State>(key)).unwrap();
+        assert_eq!(state.reply, Some((valid[0].clone(), "reply".into())));
     }
 
     #[test]
