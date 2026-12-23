@@ -11,6 +11,13 @@ a minute before its message box. Failed updates and downloads are in the log.
 a made-up Server that answers or does not; run it on a prerelease before
 promoting it.
 
+## 2026-12-23: Version 26.12.7
+
+Carries #789 (Needs me in the chat menu), #790 (a sender's colour), #791
+(Option+7) and #792 (a Mac update survives a Server that does not answer).
+The build is a prerelease until "Whole Mac update" (`mac-update.yml`, 26.12.6
+to 26.12.7) passes both its cases; only then is it promoted.
+
 ## 2026-12-23: Option+7 on a Finnish keyboard
 
 Branch `claude/option-seven`. Owner's report: Option+7 in the reaction bar typed
