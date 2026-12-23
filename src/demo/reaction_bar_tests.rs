@@ -340,3 +340,43 @@ fn the_bar_has_no_reply_or_star() {
     let after = ["Reply", "Star", "React"].map(|name| count(&page, name));
     assert_eq!(after, [before[0], before[1], before[2] + 1]);
 }
+
+/// A dialog is over the messages: neither the outline nor the bar shows on
+/// top of it, whether it opens before or after the message is pointed at.
+#[test]
+fn a_dialog_ends_the_outline_and_the_bar() {
+    fn open(app: &mut App, dialog: &str) {
+        match dialog {
+            "update" => apply_flags(app, Some("update-downloading")),
+            _ => app.dialog = Some(crate::model::Dialog::About),
+        }
+    }
+    let _clock = midday_clock();
+    for dialog in ["update", "about"] {
+        for (rest, what) in [(2, "outline"), (30, "bar")] {
+            let mut page = Page::open("thread-marks", WINDOW);
+            let at = page.bubble("mark-2").center();
+            page.point_at(at, rest);
+            assert_eq!(page.outline("mark-2").len(), 1, "{what} before {dialog}");
+            assert_eq!(page.emoji().len(), if rest > 2 { 6 } else { 0 });
+            open(&mut page.app, dialog);
+            page.run(Vec::new(), 2);
+            assert_eq!(page.outline("mark-2"), [], "{what}, then {dialog}");
+            assert_eq!(page.emoji().len(), 0, "{what}, then {dialog}");
+        }
+
+        let mut page = Page::open("thread-marks", WINDOW);
+        let at = page.bubble("mark-2").center();
+        open(&mut page.app, dialog);
+        page.run(Vec::new(), 2);
+        page.point_at(at, 30);
+        assert_eq!(page.outline("mark-2"), [], "{dialog}, then pointed at");
+        assert_eq!(page.emoji().len(), 0, "{dialog}, then pointed at");
+
+        page.app.show_update = false;
+        page.app.dialog = None;
+        page.run(Vec::new(), 2);
+        page.point_at(at + egui::vec2(20.0, 0.0), 30);
+        page.assert_bar_on("mark-2", &format!("after {dialog} closed"));
+    }
+}

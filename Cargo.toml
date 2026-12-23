@@ -14,6 +14,11 @@ categories = ["gui"]
 name = "solmu"
 path = "src/lib.rs"
 
+# Starts a copy of itself as the updated app, so it needs its own `main`.
+[[test]]
+name = "mac_update_receipt"
+harness = false
+
 [[bin]]
 name = "solmu"
 path = "src/main.rs"
