@@ -1,3 +1,13 @@
+## 2026-12-23: The still-transcript test waits for its pictures
+
+Branch `claude/still-transcript-test`, test code only.
+`demo::select_bounce_tests::selecting_leaves_the_transcript_still` failed now and
+then on a busy machine (last on #783's macOS job). Pictures are decoded on other
+threads and ask for a frame when done; the test drew a fixed number of frames and
+took a late picture for a restless view. It now waits until egui has no pending
+images. With each decode slowed by 60, 150 or 400 ms the old test failed every
+time, and the new one passed at 60 and 400 ms.
+
 ## 2026-12-23: The scheduler waits for a request that comes late
 
 Branch `claude/scheduler-late-request`. `tests/scheduler_http.rs` failed now and

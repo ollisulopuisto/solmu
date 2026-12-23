@@ -152,6 +152,26 @@ impl Bench {
         (layout, delay)
     }
 
+    /// Draws until the pictures are in, and a few frames more. They are read
+    /// and decoded on other threads, and each asks for a frame when it is
+    /// done, which on a busy machine can be after any fixed number of frames.
+    fn finish_loads(&mut self) {
+        let mut settled = 0;
+        for _ in 0..2000 {
+            self.frame(Vec::new());
+            settled = if self.ctx.has_pending_images() {
+                0
+            } else {
+                settled + 1
+            };
+            if settled == 5 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the pictures never came in");
+    }
+
     fn bubble(&self, id: &str) -> Option<egui::Rect> {
         self.ctx.data(|data| {
             data.get_temp::<egui::Rect>(
@@ -177,6 +197,7 @@ impl Bench {
         for _ in 0..8 {
             self.frame(vec![event.clone()]);
         }
+        self.finish_loads();
         (0..frames).map(|_| self.frame(Vec::new())).collect()
     }
 }
