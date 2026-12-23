@@ -231,6 +231,9 @@ const TYPING_TIMEOUT: Duration = Duration::from_secs(12);
 /// run downloads. A stalled download must not keep music paused for good.
 const VOICE_FETCH_HOLD: Duration = Duration::from_secs(10);
 
+/// How long a Needs me from the chat menu waits for the latest message.
+const NEEDS_ME_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Loaded chat history and paging state.
 #[derive(Default)]
 pub struct Conversation {
@@ -1032,6 +1035,9 @@ pub struct App {
     /// Chats whose messages are still the saved copy, until their first live
     /// page arrives and replaces it.
     saved_conversations: std::collections::HashSet<ChatId>,
+    /// The chat whose latest message is marked Needs me once it arrives, and
+    /// when that was asked.
+    needs_me_waiting: Option<(ChatId, Instant)>,
     /// A live chat list has arrived, so a late saved view must not paint.
     live_list_seen: bool,
     /// When the saved startup view being shown was stored (Unix seconds).
@@ -1979,6 +1985,7 @@ impl App {
             app_lock,
             saved_view: false,
             saved_conversations: std::collections::HashSet::new(),
+            needs_me_waiting: None,
             live_list_seen: false,
             snapshot_stored: None,
             snapshot_resolved: false,
@@ -4337,6 +4344,140 @@ impl App {
             .any(|key| beeper.reply_later.contains(key) || beeper.read_later.contains(key))
     }
 
+    /// Whether the chat menu offers to clear Needs me: a message of the row's
+    /// chats carries the mark, or the row an older chat-level one.
+    pub fn needs_me_marked(&self, chat: &Chat) -> bool {
+        let keys = self.deal_later_keys(chat);
+        let saved = &self.settings.beeper.saved;
+        self.deal_later_marked(chat) || saved.iter().any(|entry| keys.contains(&entry.member))
+    }
+
+    fn clear_needs_me(&mut self, id: &str) {
+        let Some(chat) = self.chat(id) else {
+            return;
+        };
+        let keys = self.deal_later_keys(chat);
+        let beeper = &mut self.settings.beeper;
+        beeper.saved.retain(|entry| !keys.contains(&entry.member));
+        beeper.reply_later.retain(|key| !keys.contains(key));
+        beeper.read_later.retain(|key| !keys.contains(key));
+        self.needs_me_waiting = None;
+        self.mark_settings_dirty();
+    }
+
+    /// Marks the row's latest message, on the linked chat that has it. When
+    /// that message is not loaded, it is asked for and marked on arrival.
+    fn mark_latest_needs_me(&mut self, id: &str) {
+        let Some(row) = self.chat(id) else {
+            return;
+        };
+        let keys = self.deal_later_keys(row);
+        let Some((chat, last_activity)) = self
+            .chats
+            .iter()
+            .filter(|chat| chat.id == id || keys.contains(&self.later_key(chat)))
+            .max_by_key(|chat| (chat.last_activity, chat.id == id))
+            .map(|chat| (chat.id.clone(), chat.last_activity))
+        else {
+            return;
+        };
+        match self.latest_markable(&chat) {
+            Some((message, timestamp)) if timestamp >= last_activity => {
+                self.set_saved(chat, message, true);
+            }
+            _ => {
+                self.needs_me_waiting = Some((chat.clone(), Instant::now()));
+                self.backend.send(Command::LoadLatest(chat));
+            }
+        }
+    }
+
+    /// The newest loaded message that can carry the mark, and its time.
+    fn latest_markable(&self, chat: &str) -> Option<(String, i64)> {
+        let loaded = self.conversations.get(chat)?;
+        loaded
+            .messages
+            .iter()
+            .rev()
+            .find(|message| !matches!(message.content, Content::Revoked))
+            .map(|message| (message.id.clone(), message.timestamp))
+    }
+
+    /// Ends the wait for `chat`'s latest message, if one is on. A wait the
+    /// connection lost must not mark whatever arrives much later.
+    fn take_needs_me_wait(&mut self, chat: &str) -> bool {
+        self.needs_me_waiting
+            .take_if(|(waiting, _)| waiting == chat)
+            .is_some_and(|(_, since)| since.elapsed() < NEEDS_ME_WAIT)
+    }
+
+    fn needs_me_failed(&mut self) {
+        self.toast(crate::i18n::gettext(
+            self.locale,
+            "Could not mark the chat. Try again.",
+        ));
+    }
+
+    /// Marks one message Needs me, or clears its mark.
+    fn set_saved(&mut self, chat: ChatId, message: String, saved: bool) {
+        if !saved {
+            // The live chat gives the full member identity. When it
+            // is gone - deleted, or its account unlinked - the entry's
+            // persisted identity is all that remains: match this
+            // account's entry for the chat so another backend's
+            // same-id entry survives.
+            let removed = match self.chat(&chat) {
+                Some(chat_ref) => {
+                    let member = self.later_key(chat_ref);
+                    crate::saved::remove(&mut self.settings.beeper.saved, &member, &message)
+                }
+                None => {
+                    let account = self.account().id.0.clone();
+                    let before = self.settings.beeper.saved.len();
+                    self.settings.beeper.saved.retain(|entry| {
+                        entry.member.chat != chat
+                            || entry.message != message
+                            || entry.member.account != account
+                    });
+                    before != self.settings.beeper.saved.len()
+                }
+            };
+            if removed {
+                self.mark_settings_dirty();
+            }
+            return;
+        }
+        let Some(chat_ref) = self.chat(&chat) else {
+            return;
+        };
+        let member = self.later_key(chat_ref);
+        {
+            // Cache how the message reads now: the Saved list shows
+            // and searches it even after the original is gone.
+            let found = self
+                .conversations
+                .get(&chat)
+                .and_then(|conversation| conversation.message(&message).cloned())
+                .or_else(|| {
+                    self.starred
+                        .iter()
+                        .find(|entry| entry.message.id == message && entry.message.chat == chat)
+                        .map(|entry| entry.message.clone())
+                });
+            let Some(found) = found else {
+                return;
+            };
+            let title = self.chat_title_of(&chat);
+            let sender = self.display_name_or(&found.sender, found.sender_name.as_deref());
+            let summary = found.content.full_summary_in(self.locale);
+            let preview = crate::markup::plain(&self.resolve_mention_tokens(&summary), &[]);
+            let entry = crate::saved::SavedMessage::new(member, &found, title, sender, preview);
+            if crate::saved::add(&mut self.settings.beeper.saved, entry) {
+                self.mark_settings_dirty();
+            }
+        }
+    }
+
     /// The active chip's test. The later filters are per-chat marks in
     /// settings, which ChatFilter::matches cannot see.
     fn filter_matches(&self, filter: ChatFilter, chat: &Chat) -> bool {
@@ -5433,7 +5574,7 @@ impl App {
         }
     }
 
-    fn apply_backend_event(&mut self, event: Event, live: bool) {
+    pub(crate) fn apply_backend_event(&mut self, event: Event, live: bool) {
         match event {
             Event::MutationResult {
                 request,
@@ -6294,6 +6435,12 @@ impl App {
                         chat: chat.clone(),
                         refs: still_unresolved,
                     });
+                }
+                if !older && self.take_needs_me_wait(&chat) {
+                    match self.latest_markable(&chat) {
+                        Some((message, _)) => self.set_saved(chat.clone(), message, true),
+                        None => self.needs_me_failed(),
+                    }
                 }
                 self.download_incoming_images(&chat);
                 // A message that arrives while the viewer is open joins its album.
@@ -7592,6 +7739,10 @@ impl App {
                     // The chat only says that messages are missing.
                     log::warn!("history of chat {chat} did not load: {error}");
                     self.beeper_history_errors.insert(chat.clone(), error);
+                    // An older loaded message is not the latest one.
+                    if self.take_needs_me_wait(&chat) {
+                        self.needs_me_failed();
+                    }
                     if let Some(history) = self.conversations.get_mut(&chat) {
                         history.requested = false;
                         history.loading_older = false;
@@ -12529,67 +12680,9 @@ impl App {
                 chat,
                 message,
                 saved,
-            } => {
-                if !saved {
-                    // The live chat gives the full member identity. When it
-                    // is gone - deleted, or its account unlinked - the entry's
-                    // persisted identity is all that remains: match this
-                    // account's entry for the chat so another backend's
-                    // same-id entry survives.
-                    let removed = match self.chat(&chat) {
-                        Some(chat_ref) => {
-                            let member = self.later_key(chat_ref);
-                            crate::saved::remove(&mut self.settings.beeper.saved, &member, &message)
-                        }
-                        None => {
-                            let account = self.account().id.0.clone();
-                            let before = self.settings.beeper.saved.len();
-                            self.settings.beeper.saved.retain(|entry| {
-                                entry.member.chat != chat
-                                    || entry.message != message
-                                    || entry.member.account != account
-                            });
-                            before != self.settings.beeper.saved.len()
-                        }
-                    };
-                    if removed {
-                        self.mark_settings_dirty();
-                    }
-                    return;
-                }
-                let Some(chat_ref) = self.chat(&chat) else {
-                    return;
-                };
-                let member = self.later_key(chat_ref);
-                {
-                    // Cache how the message reads now: the Saved list shows
-                    // and searches it even after the original is gone.
-                    let found = self
-                        .conversations
-                        .get(&chat)
-                        .and_then(|conversation| conversation.message(&message).cloned())
-                        .or_else(|| {
-                            self.starred
-                                .iter()
-                                .find(|entry| {
-                                    entry.message.id == message && entry.message.chat == chat
-                                })
-                                .map(|entry| entry.message.clone())
-                        });
-                    let Some(found) = found else {
-                        return;
-                    };
-                    let title = self.chat_title_of(&chat);
-                    let sender = self.display_name_or(&found.sender, found.sender_name.as_deref());
-                    let summary = found.content.full_summary_in(self.locale);
-                    let preview = crate::markup::plain(&self.resolve_mention_tokens(&summary), &[]);
-                    let entry =
-                        crate::saved::SavedMessage::new(member, &found, title, sender, preview);
-                    if crate::saved::add(&mut self.settings.beeper.saved, entry) {
-                        self.mark_settings_dirty();
-                    }
-                }
-            }
+            } => self.set_saved(chat, message, saved),
+            Action::SetNeedsMe(chat, true) => self.mark_latest_needs_me(&chat),
+            Action::SetNeedsMe(chat, false) => self.clear_needs_me(&chat),
             Action::ToggleForwardRecipient(id) => {
                 if !matches!(self.dialog, Some(Dialog::Forward { .. }))
                     || self.forward_reviewing
@@ -14017,28 +14110,6 @@ impl App {
                     }
                 }
                 self.backend.send(Command::MoveFavorite { chat, position });
-            }
-            Action::ToggleDealLater(id) => {
-                let Some(chat) = self.chat(&id) else {
-                    return;
-                };
-                // A linked row clears the old marks of every linked chat:
-                // any one left would keep the person in Needs me.
-                let queued = self.deal_later_marked(chat);
-                let keys = self.deal_later_keys(chat);
-                let member = self.later_key(chat);
-                self.settings
-                    .beeper
-                    .reply_later
-                    .retain(|m| !keys.contains(m));
-                self.settings
-                    .beeper
-                    .read_later
-                    .retain(|m| !keys.contains(m));
-                if !queued {
-                    self.settings.beeper.read_later.push(member);
-                }
-                self.mark_settings_dirty();
             }
             Action::ToggleReplyLater(id) => {
                 let Some(chat) = self.chat(&id) else {
@@ -36667,9 +36738,9 @@ mod conversation_palette_tests {
         let ctx = egui::Context::default();
         app.apply(Action::ToggleReadLater("chat-1".into()), &ctx);
         assert!(app.mode_matches_at(&app.chats[0], ListMode::NeedsMe, 101));
-        app.apply(Action::ToggleDealLater("chat-1".into()), &ctx);
+        app.apply(Action::SetNeedsMe("chat-1".into(), false), &ctx);
         assert!(!app.mode_matches_at(&app.chats[0], ListMode::NeedsMe, 101));
-        app.apply(Action::ToggleDealLater("chat-1".into()), &ctx);
+        app.apply(Action::ToggleReadLater("chat-1".into()), &ctx);
         assert!(app.mode_matches_at(&app.chats[0], ListMode::NeedsMe, 101));
     }
 
@@ -37076,7 +37147,7 @@ mod conversation_palette_tests {
         let mut app = app();
         app.chats = vec![later_chat("chat-1", 10)];
         let ctx = egui::Context::default();
-        app.apply(Action::ToggleDealLater("chat-1".into()), &ctx);
+        app.apply(Action::ToggleReadLater("chat-1".into()), &ctx);
         assert!(app.needs_me_at(&app.chats[0], crate::util::now()));
         let member = crate::merged::Member::of(&app.chats[0]).unwrap();
         app.apply_backend_event(
@@ -37121,7 +37192,7 @@ mod conversation_palette_tests {
         let mut app = app();
         app.chats = vec![later_chat("chat-1", 10)];
         let ctx = egui::Context::default();
-        app.apply(Action::ToggleDealLater("chat-1".into()), &ctx);
+        app.apply(Action::ToggleReadLater("chat-1".into()), &ctx);
         app.list_mode = ListMode::Unread;
         let member = crate::merged::Member::of(&app.chats[0]).unwrap();
         app.apply_backend_event(

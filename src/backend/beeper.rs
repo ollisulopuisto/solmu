@@ -4919,6 +4919,7 @@ pub fn run_timed(
                     Ok(Command::SendImage { chat, width, height, rgba, view_once, caption, quoting, .. }) => emit(Event::SendRefused {
                         chat, quoting, unsent: crate::backend::Unsent::Image { width, height, rgba, view_once, caption }, reason: crate::backend::Refusal::Offline,
                     }),
+                    Ok(Command::LoadLatest(chat)) => emit(Event::BeeperHistoryState { chat, error: Some("Beeper is not connected yet".into()) }),
                     Ok(Command::LoadRestoredChat { chat, token }) => emit(Event::BeeperRestoredHistory { chat, token, success: false }),
                     // Not listed: the app asks again later (#701).
                     Ok(Command::ListScheduled { quiet: true, .. }) => emit(Event::ScheduledListFailed { quiet: true }),
@@ -5184,6 +5185,7 @@ pub fn run_timed(
                 Command::LoadChat { chat, .. } => polls.open(chat),
                 // The router hands these to the history threads.
                 Command::LoadRestoredChat { .. }
+                | Command::LoadLatest(_)
                 | Command::LoadUntil { .. }
                 | Command::FetchOlder { .. }
                 | Command::ResolveQuotes { .. } => {}

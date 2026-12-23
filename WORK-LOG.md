@@ -10,6 +10,15 @@ hues; the name and the picture still part them. `Palette::sender` changes the
 lightness until the name reads at 4.5:1 on a received bubble; 160 of 360 hues
 did not in the light theme.
 
+## 2026-12-23: Needs me in the chat menu
+
+Branch `claude/chat-needs-me`, on top of `claude/bump-26.12.6`. Owner's request: the chat menu
+marks the chat's latest message, so the earlier rule that the chat menu sets no mark
+is gone. `Action::SetNeedsMe` replaces `ToggleDealLater`; "Clear Needs me" clears the
+marks of the chat's messages and the older chat-level ones, across linked chats. When
+the latest message is not loaded, `Command::LoadLatest` asks for the newest page without
+making the chat the open one, and the mark is set when it arrives.
+
 ## 2026-12-23: Version 26.12.6
 
 Branch `claude/bump-26.12.6` from main 49ce52b, with #786,
