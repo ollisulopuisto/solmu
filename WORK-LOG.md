@@ -1,3 +1,12 @@
+## 2026-12-23: Option+7 on a Finnish keyboard
+
+Branch `claude/option-seven`. Owner's report: Option+7 in the reaction bar typed
+`|` instead of opening the picker, while Option+1 to 6 worked. egui names a key
+by the symbol it types when that symbol has a key of its own (`|`, brackets) and
+by its place otherwise. `keys::digit_key` reads the digit from the key's place;
+the reaction bar, the network digits and the filter digits use it. Presses in
+tests had no `physical_key`, so the difference did not show.
+
 ## 2026-12-23: A sender has one colour, on the name
 
 Branch `claude/one-sender-colour`. The owner agreed to drop the sender-coloured

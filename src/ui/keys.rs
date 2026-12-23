@@ -734,6 +734,16 @@ fn is_copy_event(event: &egui::Event) -> bool {
             && !modifiers.alt && !modifiers.shift)
 }
 
+/// The digit of a press with Option/Alt held, which types a symbol on most
+/// layouts. A symbol with a key name of its own, such as the `|` of Option+7
+/// on a Finnish Mac, hides the digit, so it is read from the key's place.
+pub(crate) fn digit_key(key: Key, physical_key: Option<Key>) -> Key {
+    let digit = |key: Key| key.name().parse::<u8>().is_ok();
+    physical_key
+        .filter(|physical| !digit(key) && digit(*physical))
+        .unwrap_or(key)
+}
+
 /// Takes an exact Command/Ctrl+1..0 press, leaving modified number keys alone.
 fn take_chat_number(input: &mut egui::InputState) -> Option<usize> {
     let keys = [
@@ -787,12 +797,15 @@ fn take_filter_number(input: &mut egui::InputState) -> Option<usize> {
         if number.is_none()
             && let egui::Event::Key {
                 key,
+                physical_key,
                 pressed: true,
                 modifiers,
                 ..
             } = event
             && modifiers.matches_exact(Modifiers::COMMAND | Modifiers::ALT)
-            && let Some(index) = keys.iter().position(|candidate| candidate == key)
+            && let Some(index) = keys
+                .iter()
+                .position(|candidate| *candidate == digit_key(*key, *physical_key))
         {
             number = Some(index);
             return false;
@@ -822,12 +835,15 @@ fn take_network_number(input: &mut egui::InputState) -> Option<usize> {
         if number.is_none()
             && let egui::Event::Key {
                 key,
+                physical_key,
                 pressed: true,
                 modifiers,
                 ..
             } = event
             && modifiers.matches_exact(Modifiers::ALT)
-            && let Some(index) = keys.iter().position(|candidate| candidate == key)
+            && let Some(index) = keys
+                .iter()
+                .position(|candidate| *candidate == digit_key(*key, *physical_key))
         {
             number = Some(index);
             return false;
