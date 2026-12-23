@@ -1,40 +1,56 @@
 name: Whole Mac update
-# Updates a released version to the latest release on a real Mac, through the
-# app's own buttons.
+# Updates a released version on a real Mac and checks that the new one stays.
+# Run it on the prerelease, before promote.yml offers it to installed apps.
 on:
   push:
     branches: [claude/mac-update-e2e]
   workflow_dispatch:
     inputs:
       old:
-        description: Version to start from
-        default: 26.12.5
+        description: Released version to start from, such as 26.12.6
+        required: true
+      new:
+        description: Release or prerelease to update to
+        required: true
 permissions:
   contents: read
 jobs:
   update:
+    name: update (${{ matrix.case }})
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        case: [unreachable]
-        machine: [1, 2, 3]
+        case: [plain, unreachable]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Update the old version through its own buttons
+      - name: Update the old version
         env:
           OUT: ${{ runner.temp }}/mac-update
           OLD: ${{ inputs.old || '26.12.5' }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          new="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
-          env -u GH_TOKEN bash .github/scripts/mac-update/run.sh "$OLD" "${new#v}" "${{ matrix.case }}"
+          NEW: ${{ inputs.new || '26.12.6' }}
+          CASE: ${{ matrix.case }}
+        run: bash .github/scripts/mac-update/run.sh "$OLD" "$NEW" "$CASE" helper
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: mac-update-${{ matrix.case }}-${{ matrix.machine }}
+          name: mac-update-${{ matrix.case }}
           path: ${{ runner.temp }}/mac-update
           include-hidden-files: true
+  launcher:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          mkdir -p /tmp/t/Solmu.app/Contents/MacOS /tmp/t/home/.zapfast-beeper-prototype
+          xcrun swiftc -o /tmp/t/Solmu.app/Contents/MacOS/solmu packaging/macos/BeeperLauncher.swift
+          printf '#!/bin/sh\necho "$(date +%%T) $@" >> /tmp/t/asked\n' > /tmp/t/Solmu.app/Contents/MacOS/solmu-client
+          chmod +x /tmp/t/Solmu.app/Contents/MacOS/solmu-client
+          echo '{"host":"no-such-server.invalid","user":"nobody","allowWrites":false}' > /tmp/t/home/.zapfast-beeper-prototype/launcher.json
+          date +%T
+          CFFIXED_USER_HOME=/tmp/t/home HOME=/tmp/t/home /tmp/t/Solmu.app/Contents/MacOS/solmu --update-receipt /made/up/handoff.json & p=$!
+          sleep 45; ps -p $p; kill $p; cat /tmp/t/asked; cat /tmp/t/home/.zapfast-beeper-prototype/dock-diagnostic.log

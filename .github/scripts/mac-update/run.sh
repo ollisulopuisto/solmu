@@ -10,6 +10,9 @@ new="$2"
 # "plain", "unreachable" (the Server does not answer the new version) or
 # "shared" (the user's ssh keeps connections open for the next command).
 case="${3:-plain}"
+# "app": the app downloads the latest release. "helper": install a release that
+# is not the latest yet.
+via="${4:-app}"
 repo="${GITHUB_REPOSITORY:-ollisulopuisto/solmu}"
 here="$(cd "$(dirname "$0")" && pwd)"
 out="${OUT:-$PWD/mac-update}"
@@ -72,7 +75,7 @@ ssh -o BatchMode=yes "$USER@made-up-server" true && say "the made-up server answ
 # its 60 questions an hour with others.
 left="$(curl -s https://api.github.com/rate_limit | python3 -c 'import json,sys; print(json.load(sys.stdin)["resources"]["core"]["remaining"])')"
 say "questions left to GitHub: $left"
-[ "${left:-0}" -ge 5 ] || { say "too few to try an update"; exit 75; }
+[ "$via" = helper ] || [ "${left:-0}" -ge 5 ] || { say "too few to try an update"; exit 75; }
 
 # --- the old version, as a person installs it
 curl -fsSL -o "$out/../old.dmg" "https://github.com/$repo/releases/download/v$old/solmu-v$old-macos-arm64.dmg" || exit 1
@@ -127,35 +130,64 @@ wait_press() { # name, seconds
     screencapture -x "$out/missing-$(echo "$1" | tr ' ' -).png"
     return 1
 }
-result=1
-wait_press "Skip for now" 30
-if wait_press "Check for Updates…" 30; then
+wait_for_result() {
+    for i in $(seq 100); do
+        sleep 1
+        [ $((i % 20)) = 0 ] && screencapture -x "$out/3-after-$i.png"
+        if ls "$out"/staging/*/result.txt >/dev/null 2>&1; then break; fi
+    done
+    sleep 5
+    screencapture -x "$out/4-end.png"
+    say "installed $(version), client $(client)"
+    say "result: $(cat "$out"/staging/*/result.txt 2>/dev/null)"
+}
+
+# The release is out: the old version downloads it, through its own buttons.
+through_the_app() {
+    wait_press "Skip for now" 30
+    wait_press "Check for Updates…" 30 || return
     sleep 2
     screencapture -x "$out/2-dialog.png"
-    if wait_press "Restart to update" 120; then
-        old_client="$(client)"
-        for i in $(seq 150); do
-            sleep 1
-            [ $((i % 10)) = 0 ] && screencapture -x "$out/3-after-$i.png"
-            # A message box of the launcher: read it, then press its button
-            # after a person's few seconds.
-            launcher="$(pgrep -x solmu | head -1)"
-            if [ $((i % 5)) = 0 ] && [ -n "$launcher" ] && [ "$("$press" "$launcher" dump | grep -c 'AXButton OK')" != 0 ]; then
-                "$press" "$launcher" dump | grep 'AXStaticText\|AXButton' | tee -a "$out/steps.txt"
-                screencapture -x "$out/box-$i.png"
-                "$press" "$launcher" press OK && say "pressed OK"
-            fi
-            if ls "$out"/staging/*/result.txt >/dev/null 2>&1; then break; fi
-        done
-        sleep 15
-        screencapture -x "$out/4-end.png"
-        say "installed $(version), client $(client) (was $old_client)"
-        say "result: $(cat "$out"/staging/*/result.txt 2>/dev/null)"
-        "$press" "$(client)" dump > "$out/controls-end.txt" 2>&1
-        if [ "$(version)" = "$new" ] && grep -q "Updated to $new" "$out"/staging/*/result.txt && [ -n "$(client)" ]; then
-            result=0
-        fi
+    wait_press "Restart to update" 60 || return
+    wait_for_result
+}
+
+# The release is not out yet: its image is put where the old version would
+# have downloaded it, and the old version's own helper installs it.
+through_the_helper() {
+    folder="/Applications/.solmu-update-$(openssl rand -hex 8)"
+    mkdir -m 700 "$folder"
+    image="solmu-v$new-macos-arm64.dmg"
+    curl -fsSL -o "$folder/$image" "https://github.com/$repo/releases/download/v$new/$image" || return
+    ditto "$app" "$folder/helper.app"
+    python3 - "$folder" "$image" "$new" "$(client)" "$(shasum -a 256 "$folder/$image" | cut -d' ' -f1)" <<'P'
+import json, sys
+folder, image, version, parent, digest = sys.argv[1:]
+json.dump({
+    "prepared": {
+        "installation": {"executable": "/Applications/Solmu.app/Contents/MacOS/solmu-client", "kind": "MacBundle"},
+        "directory": folder, "payload": f"{folder}/{image}", "sha256": digest, "version": version,
+    },
+    "parent": int(parent), "arguments": [],
+}, open(f"{folder}/handoff.json", "w"))
+P
+    (cd "$folder" && ./helper.app/Contents/MacOS/solmu-client --apply-update "$folder/handoff.json" > helper.log 2>&1) &
+    for _ in $(seq 100); do [ -f "$folder/ready" ] && break; sleep 0.1; done
+    say "the helper is waiting: $(ls "$folder/ready" 2>&1)"
+    SOLMU_PROFILE_ROOT="$profile" "$app/Contents/MacOS/solmu-client" quit
+    wait_for_result
+}
+
+if [ "$via" = app ]; then through_the_app; else through_the_helper; fi
+result=1
+if [ "$(version)" = "$new" ] && grep -q "Updated to $new" "$out"/staging/*/result.txt; then
+    if [ "$case" = unreachable ]; then
+        # Once the Server answers, the waiting launcher must start the client.
+        rm -f "$ssh_dir/unreachable"
+        for _ in $(seq 40); do [ -n "$(client)" ] && break; sleep 1; done
+        say "the Server answers again: client $(client)"
     fi
+    [ -n "$(client)" ] && result=0
 fi
 kill "$watcher"
 log show --start "$started" --info --style compact --predicate 'process CONTAINS "solmu" OR process == "syspolicyd" OR process == "hdiutil"' 2>/dev/null | cut -c1-300 | tail -4000 > "$out/system.log"
