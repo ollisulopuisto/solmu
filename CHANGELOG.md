@@ -18,6 +18,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- A message's outline and the reaction bar no longer show on top of an open dialog.
 - On a Mac, scheduling a message no longer fails now and then for no reason.
 - With Reduce transparency on in macOS's Accessibility settings, Solmu's window, headers and reaction row are solid.
 

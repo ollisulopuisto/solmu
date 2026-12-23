@@ -1,3 +1,10 @@
+## 2026-12-23: Dialogs cover the message outline and the reaction bar
+
+Branch `claude/modal-over-hover`. Owner's screenshot: with the update dialog
+open, pointing at a message drew its outline over the dialog. Both the outline
+and the bar are on a foreground layer, and nothing asked whether a dialog was
+open. `conversation::messages_covered` does now, and drops the target.
+
 ## 2026-12-23: The still-transcript test waits for its pictures
 
 Branch `claude/still-transcript-test`, test code only.
