@@ -615,12 +615,21 @@ impl Palette {
         }
     }
 
-    /// Group-sender color derived from the avatar hue.
+    /// Group-sender color derived from the avatar hue: lighter in a dark
+    /// theme, or darker in a light one, only as far as the name needs to
+    /// read on a received bubble. The hue stays the sender's.
     pub fn sender(&self, hue: f32) -> Color32 {
-        if self.dark {
-            hsl(hue, 0.6, 0.68)
+        let (saturation, mut lightness, step) = if self.dark {
+            (0.6, 0.68, 0.02)
         } else {
-            hsl(hue, 0.65, 0.38)
+            (0.65, 0.38, -0.02)
+        };
+        loop {
+            let color = hsl(hue, saturation, lightness);
+            if contrast(color, self.bubble_in) >= 4.5 || !(0.2..=0.9).contains(&lightness) {
+                return color;
+            }
+            lightness += step;
         }
     }
 
@@ -2802,6 +2811,28 @@ mod tests {
             readable_on(light.bubble_in, light.secondary, light.text, 4.5),
             light.secondary
         );
+    }
+
+    #[test]
+    fn every_senders_name_reads_on_their_bubble_in_their_own_hue() {
+        let palettes = crate::theme::presets()
+            .map(|theme| (theme.filename, theme.palette))
+            .chain([
+                ("dark".to_owned(), Palette::dark()),
+                ("light".to_owned(), Palette::light()),
+            ]);
+        for (theme, palette) in palettes {
+            for hue in 0..360 {
+                let name = palette.sender(hue as f32);
+                let ratio = contrast(name, palette.bubble_in);
+                assert!(ratio >= 4.5, "{theme}: hue {hue} is {ratio:.2}:1");
+                let channels = [name.r(), name.g(), name.b()];
+                assert!(
+                    channels.iter().max().unwrap() - channels.iter().min().unwrap() >= 40,
+                    "{theme}: hue {hue} is no longer a colour: {name:?}"
+                );
+            }
+        }
     }
 
     #[test]

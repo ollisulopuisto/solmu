@@ -7483,7 +7483,7 @@ mod tests {
     }
 
     #[test]
-    fn group_shadow_colours_the_body_and_tail_without_a_stripe() {
+    fn group_shadow_is_one_colour_on_every_body_and_tail_without_a_stripe() {
         for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
             let mut app = app();
             group_stacks_sample(&mut app);
@@ -7524,7 +7524,7 @@ mod tests {
                 };
                 assert!(
                     tail.vertices.iter().any(|vertex| vertex.color == body.fill),
-                    "tail and body share sender colour"
+                    "tail and body share one colour"
                 );
                 assert!(
                     tail.vertices
@@ -7539,10 +7539,10 @@ mod tests {
                 );
                 body.fill
             };
-            // Speaker changes have priority over a stable per-person colour.
-            assert_eq!(shadow(2), shadow(3));
-            assert_ne!(shadow(0), shadow(2));
-            assert_ne!(shadow(2), shadow(5));
+            // The sender's colour is on the name, not under the bubble.
+            for index in [2, 3, 5] {
+                assert_eq!(shadow(index), shadow(0), "{theme:?}: {index}");
+            }
         }
     }
 
@@ -7646,69 +7646,67 @@ mod tests {
         }
     }
 
+    /// A person has one colour in a group, wherever they speak: their name
+    /// is in the hue their picture has when they have no photo.
     #[test]
-    fn adjacent_sender_streaks_have_separated_hues_even_when_ids_hash_the_same() {
-        let mut app = app();
-        group_stacks_sample(&mut app);
-        let seed = app.conversations[SAMPLES[0].id].messages[0].clone();
-        let mut by_hue = std::collections::HashMap::new();
-        let mut collision = None;
-        for index in 0..10000 {
-            let id = format!("speaker-{index}");
-            let hue = crate::util::hue(&id) as u32;
-            if let Some(first) = by_hue.insert(hue, id.clone()) {
-                collision = Some((first, id));
-                break;
+    fn a_senders_name_keeps_the_hue_of_their_picture_in_every_run() {
+        for theme in ["dark", "light"] {
+            let mut app = app();
+            apply_flags(&mut app, Some(&format!("group-stacks,{theme}")));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let mut shapes = Vec::new();
+            for _ in 0..4 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1200.0, 1600.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| app.frame_ui(ui),
+                );
+                output.textures_delta.clear();
+                shapes = output.shapes;
             }
-        }
-        let (a, b) = collision.expect("pigeonhole collision in 360 hashes");
-        let mut rows = Vec::new();
-        for (index, sender) in [
-            a.clone(),
-            a.clone(),
-            b.clone(),
-            b.clone(),
-            a,
-            b,
-            "third".into(),
-            "fourth".into(),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let mut row = seed.clone();
-            row.id = format!("test-{index}");
-            row.sender = sender;
-            rows.push(row);
-        }
-        let hues = crate::ui::conversation::sender_streak_hues(&rows);
-        assert_eq!(
-            hues,
-            crate::ui::conversation::sender_streak_hues(&rows),
-            "deterministic between frames"
-        );
-        for index in 1..rows.len() {
-            if rows[index].sender == rows[index - 1].sender {
-                assert_eq!(hues[index], hues[index - 1]);
-            } else {
-                let gap = (hues[index] - hues[index - 1]).abs();
-                assert!(
-                    gap.min(360.0 - gap) >= 120.0,
-                    "adjacent speakers need a clearly different hue"
+            let palette = app.conversation_palette();
+            let chat = app.open_chat.clone().unwrap();
+            let messages = &app.conversations[&chat].messages;
+            let mut runs = std::collections::HashMap::<&str, usize>::new();
+            for (index, message) in messages.iter().enumerate() {
+                if message.from_me || index > 0 && messages[index - 1].sender == message.sender {
+                    continue;
+                }
+                *runs.entry(&message.sender).or_default() += 1;
+                let place = ctx
+                    .data(|data| {
+                        data.get_temp::<egui::Rect>(
+                            crate::ui::conversation::bubble_id(&chat, &message.id)
+                                .with("sender-name"),
+                        )
+                    })
+                    .expect("a run starts with its sender's name");
+                let name = shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::Shape::Text(text)
+                            if place.contains(text.pos + egui::vec2(1.0, 1.0)) =>
+                        {
+                            Some(text.galley.job.sections[0].format.color)
+                        }
+                        _ => None,
+                    })
+                    .expect("the name is painted");
+                assert_eq!(
+                    name,
+                    palette.sender(crate::util::hue(&message.sender)),
+                    "{theme}: {}",
+                    message.id
                 );
             }
+            assert!(runs.values().any(|runs| *runs > 1), "someone speaks twice");
         }
-        let mut long = Vec::new();
-        for index in 0..1000 {
-            let mut row = seed.clone();
-            row.sender = format!("many-speakers-{index}");
-            long.push(row);
-        }
-        let hues = crate::ui::conversation::sender_streak_hues(&long);
-        assert!(hues.windows(2).all(|pair| {
-            let gap = (pair[0] - pair[1]).abs();
-            gap.min(360.0 - gap) >= 120.0
-        }));
     }
 
     #[test]
@@ -34368,35 +34366,20 @@ mod bubble_layer_tests {
         body.fill
     }
 
-    fn sender_shadow(palette: &crate::theme::Palette, hue: f32) -> egui::Color32 {
-        let colour = palette.sender(hue);
-        egui::Color32::from_rgba_unmultiplied(colour.r(), colour.g(), colour.b(), 150)
-    }
-
+    /// Owner (2026-12-23): the sender's colour is on the name and the
+    /// picture, not also under every bubble.
     #[test]
-    fn every_bubble_casts_its_senders_coloured_shadow() {
+    fn the_line_under_a_bubble_says_nothing_of_its_sender() {
         let _clock = clock();
         for scene in [Scene::Group, Scene::Direct, Scene::Linked] {
             for theme in [ThemeChoice::Dark, ThemeChoice::Light] {
                 let (app, ctx) = open(scene, theme);
-                let palette = app.conversation_palette();
+                let neutral = app.conversation_palette().bubble_shadow().color;
                 for pair in pairs(scene) {
-                    let messages = &app.conversations.get(pair.chat).unwrap().messages;
                     for id in [pair.older, pair.newer] {
-                        let index = messages.iter().position(|row| row.id == id).unwrap();
-                        // A group keeps neighbouring runs' colours apart;
-                        // elsewhere each side has its identity hue, our own
-                        // account's included.
-                        let hue = if matches!(scene, Scene::Group) {
-                            crate::ui::conversation::sender_streak_hues(messages)[index]
-                        } else if pair.own {
-                            crate::util::hue(ME)
-                        } else {
-                            crate::util::hue(&messages[index].sender)
-                        };
                         assert_eq!(
                             shadow_colour(&ctx, pair.chat, id),
-                            sender_shadow(&palette, hue),
+                            neutral,
                             "{scene:?} {theme:?}: {id} (own: {})",
                             pair.own
                         );

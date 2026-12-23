@@ -97,7 +97,9 @@ rules apply to UI strings, layouts, demo content and review sketches alike.
   icon only where it is clearer than text.
 - No decorative chrome: no small uppercase monospace labels above headings,
   no cards inside cards, no gradients or glow unless they carry meaning
-  (for example, the sender colour of a bubble's shadow).
+  (for example, the outline of the message the pointer is on). A sender's
+  colour is on the name and the picture, not also under each bubble (owner,
+  2026-12-23).
 - Match the platform and the existing app, not a generic template or a
   "tasteful" indie look. Reuse existing palette colours, radii and
   constants instead of new literals.
