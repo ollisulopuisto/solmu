@@ -16901,6 +16901,8 @@ mod tests {
     /// Both local-date dividers and both grouped rows survive an album spanning midnight.
     #[test]
     fn albums_crossing_midnight_keep_both_date_dividers() {
+        // "Today" must not become "Yesterday" while the test runs.
+        let _clock = midday_clock();
         for light in [false, true] {
             let mut app = app();
             apply_flags(
