@@ -1,0 +1,35 @@
+name: Whole Mac update
+# Updates a released version to the latest release on a real Mac, through the
+# app's own buttons.
+on:
+  push:
+    branches: [claude/mac-update-e2e]
+  workflow_dispatch:
+    inputs:
+      old:
+        description: Version to start from
+        default: 26.12.5
+permissions:
+  contents: read
+jobs:
+  update:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Update the old version through its own buttons
+        env:
+          OUT: ${{ runner.temp }}/mac-update
+          OLD: ${{ inputs.old || '26.12.5' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          new="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          env -u GH_TOKEN bash .github/scripts/mac-update/run.sh "$OLD" "${new#v}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mac-update
+          path: ${{ runner.temp }}/mac-update
+          include-hidden-files: true

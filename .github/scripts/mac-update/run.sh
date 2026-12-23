@@ -1,0 +1,139 @@
+#!/bin/bash
+# A whole update on a real Mac: installs the released version $1, lets it
+# download the latest release, presses its own buttons and waits for the new
+# version to start. Everything it reads is made up; the "Server" is a second
+# sshd on this machine that forwards nothing.
+set -uo pipefail
+old="$1"
+new="$2"
+repo="${GITHUB_REPOSITORY:-ollisulopuisto/solmu}"
+here="$(cd "$(dirname "$0")" && pwd)"
+out="${OUT:-$PWD/mac-update}"
+mkdir -p "$out"
+app=/Applications/Solmu.app
+profile="$HOME/.zapfast-beeper-prototype"
+stamp() { date '+%H:%M:%S'; }
+say() { echo "$(stamp) $*" | tee -a "$out/steps.txt"; }
+version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null; }
+
+# --- the Server the launcher asks for its connection
+ssh_dir="$out/../mac-update-ssh"
+mkdir -p "$ssh_dir" "$HOME/.ssh" "$HOME/.local/bin"
+chmod 700 "$HOME/.ssh"
+ssh-keygen -q -t ed25519 -N '' -f "$ssh_dir/host"
+ssh-keygen -q -t ed25519 -N '' -f "$ssh_dir/user"
+cat "$ssh_dir/user.pub" >> "$HOME/.ssh/authorized_keys"
+chmod 600 "$HOME/.ssh/authorized_keys"
+cat > "$ssh_dir/sshd_config" <<C
+Port 2222
+ListenAddress 127.0.0.1
+HostKey $ssh_dir/host
+PidFile $ssh_dir/pid
+AuthorizedKeysFile $HOME/.ssh/authorized_keys
+StrictModes no
+UsePAM no
+PasswordAuthentication no
+PermitOpen none
+C
+/usr/sbin/sshd -f "$ssh_dir/sshd_config" -E "$out/sshd.log" || say "sshd did not start"
+cat >> "$HOME/.ssh/config" <<C
+Host made-up-server
+  HostName 127.0.0.1
+  Port 2222
+  IdentityFile $ssh_dir/user
+  HostKeyAlias made-up-server
+C
+echo "made-up-server $(cut -d' ' -f1,2 "$ssh_dir/host.pub")" >> "$HOME/.ssh/known_hosts"
+cat > "$HOME/.local/bin/zapfast-beeper-target" <<'C'
+#!/bin/sh
+echo '{"success":true,"data":{"id":"server","baseURL":"http://127.0.0.1:23374","auth":{"accessToken":"made-up"}}}'
+C
+chmod +x "$HOME/.local/bin/zapfast-beeper-target"
+mkdir -p "$profile/config"
+touch "$profile/scheduler-install-declined"
+echo "{\"host\":\"made-up-server\",\"user\":\"$USER\",\"allowWrites\":false}" > "$profile/launcher.json"
+echo '{"check_for_updates":true,"download_updates_automatically":true}' > "$profile/config/settings.json"
+ssh -o BatchMode=yes "$USER@made-up-server" true && say "the made-up server answers" || say "the made-up server does not answer"
+
+# --- the old version, as a person installs it
+curl -fsSL -o "$out/../old.dmg" "https://github.com/$repo/releases/download/v$old/solmu-v$old-macos-arm64.dmg" || exit 1
+mkdir -p "$out/../old-image"
+hdiutil attach "$out/../old.dmg" -readonly -nobrowse -mountpoint "$out/../old-image" >/dev/null
+ditto "$out/../old-image/Solmu.app" "$app"
+hdiutil detach "$out/../old-image" >/dev/null
+say "installed $(version)"
+swiftc -O -o "$out/../press" "$here/press.swift" || exit 1
+press="$out/../press"
+client() { pgrep -x solmu-client | head -1; }
+
+# Keeps a copy of what the updater writes, which a later start removes, and
+# every change in which programs run.
+(
+    last=""
+    while :; do
+        for folder in /Applications/.solmu-update-*; do
+            [ -d "$folder" ] || continue
+            keep="$out/staging/$(basename "$folder")"
+            mkdir -p "$keep"
+            for file in helper.log result.txt handoff.json ready started; do
+                [ -f "$folder/$file" ] && cp "$folder/$file" "$keep/" 2>/dev/null
+            done
+            ls -la "$folder" > "$keep/listing.txt" 2>/dev/null
+        done
+        now="$(ps -axo pid,ppid,command | grep -i '[s]olmu\|[h]diutil\|[d]itto\|[s]pctl\|[c]odesign' | grep -v 'mac-update/run.sh\|/press ' | cut -c1-230)"
+        if [ "$now" != "$last" ]; then
+            { echo "== $(stamp)"; echo "$now"; } >> "$out/programs.txt"
+            last="$now"
+        fi
+        sleep 0.2
+    done
+) &
+watcher=$!
+
+started="$(date '+%Y-%m-%d %H:%M:%S')"
+open "$app"
+for _ in $(seq 60); do [ -n "$(client)" ] && break; sleep 1; done
+say "client $(client)"
+sleep 10
+screencapture -x "$out/1-started.png"
+
+wait_press() { # name, seconds
+    for _ in $(seq "$2"); do
+        pid="$(client)"
+        if [ -n "$pid" ] && "$press" "$pid" press "$1"; then say "pressed $1"; return 0; fi
+        sleep 1
+    done
+    say "never found $1"
+    "$press" "$(client)" dump > "$out/controls-$(echo "$1" | tr ' ' -).txt" 2>&1
+    screencapture -x "$out/missing-$(echo "$1" | tr ' ' -).png"
+    return 1
+}
+result=1
+if wait_press Update 60; then
+    sleep 2
+    screencapture -x "$out/2-dialog.png"
+    if wait_press "Restart to update" 120; then
+        old_client="$(client)"
+        for i in $(seq 150); do
+            sleep 1
+            [ $((i % 10)) = 0 ] && screencapture -x "$out/3-after-$i.png"
+            if ls "$out"/staging/*/result.txt >/dev/null 2>&1; then break; fi
+        done
+        sleep 15
+        screencapture -x "$out/4-end.png"
+        say "installed $(version), client $(client) (was $old_client)"
+        say "result: $(cat "$out"/staging/*/result.txt 2>/dev/null)"
+        "$press" "$(client)" dump > "$out/controls-end.txt" 2>&1
+        if [ "$(version)" = "$new" ] && grep -q "Updated to $new" "$out"/staging/*/result.txt && [ -n "$(client)" ]; then
+            result=0
+        fi
+    fi
+fi
+kill "$watcher"
+log show --start "$started" --info --style compact --predicate 'process CONTAINS "solmu" OR process == "syspolicyd" OR process == "hdiutil"' 2>/dev/null | cut -c1-300 | tail -4000 > "$out/system.log"
+cp "$profile"/dock-diagnostic.log "$out/" 2>/dev/null
+find "$profile" -name '*.log*' -size -2000k -exec cp {} "$out/" \; 2>/dev/null
+find "$profile" -type f | head -60 > "$out/profile-files.txt"
+say "finished with $result"
+cat "$out"/staging/*/helper.log 2>/dev/null
+exit "$result"
