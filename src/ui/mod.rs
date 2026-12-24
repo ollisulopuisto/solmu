@@ -25,6 +25,7 @@ pub mod login;
 mod media_tools;
 pub mod message_info;
 pub mod message_key_menu;
+mod message_labels;
 pub mod new_group;
 pub mod palette;
 pub mod pane;

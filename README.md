@@ -116,3 +116,9 @@ Direct API configuration accepts loopback HTTP or remote HTTPS and does not foll
 ## License and credits
 
 [MIT License](LICENSE), with upstream ZapFast credit retained. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for dependency notices. Beeper Server and connected network services are separate dependencies, not software licensed or redistributed by this README.
+
+Some features follow ideas from other projects. No code was taken from them.
+
+| Feature | Idea from |
+| --- | --- |
+| Letters that pick a message from the keyboard | [beepertui](https://github.com/nkapila6/beepertui) |

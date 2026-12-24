@@ -79,6 +79,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     if super::conversation::reaction_bar_keyboard(app, ctx) {
         return;
     }
+    if super::message_labels::keyboard(app, ctx) {
+        return;
+    }
     if super::message_key_menu::keyboard(app, ctx) {
         return;
     }
@@ -367,6 +370,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                     super::message_key_menu::react(app, ctx);
                 }
             }
+        }
+        let (modifiers, key) = MESSAGE_LABELS.keys[0];
+        if take_exact(ctx, modifiers, key) {
+            super::message_labels::open(app, ctx);
         }
         let ordinary_reply = latest_incoming_action(app, ctx);
         if let Some(ordinary_reply) = ordinary_reply
@@ -1204,6 +1211,14 @@ pub(crate) fn take_exact(ctx: &egui::Context, modifiers: Modifiers, key: Key) ->
     })
 }
 
+/// Whether this is the shortcut that puts letters on the messages.
+pub(crate) fn labels_messages(key: Key, modifiers: Modifiers) -> bool {
+    MESSAGE_LABELS
+        .keys
+        .iter()
+        .any(|(with, of)| *of == key && modifiers.matches_exact(*with))
+}
+
 /// Whether this is the shortcut of the reaction bar.
 pub(crate) fn opens_reaction_bar(key: Key, modifiers: Modifiers) -> bool {
     MESSAGE_REACT_MENU
@@ -1521,6 +1536,13 @@ const MESSAGE_REACT_MENU: Shortcut = Shortcut {
         text: "React to Message",
         accelerator: "Super+KeyT",
     }),
+};
+const MESSAGE_LABELS: Shortcut = Shortcut {
+    id: "message-labels",
+    keys: &[(Modifiers::COMMAND, Key::J)],
+    label: Some("Ctrl+J"),
+    description: Some("Show a letter on each message in view, then type one to pick it"),
+    menu: None,
 };
 const MESSAGE_TEMPLATE_MENU: Shortcut = Shortcut {
     id: "message-template-menu",
@@ -1852,6 +1874,7 @@ pub static REGISTRY: &[Row] = &[
     Row::Binding(&FIND),
     Row::Binding(&INCOMING_BRIDGE),
     Row::Binding(&MESSAGE_REACT_MENU),
+    Row::Binding(&MESSAGE_LABELS),
     Row::Binding(&MESSAGE_TEMPLATE_MENU),
     Row::Binding(&FORWARD),
     Row::Binding(&MESSAGE_STAR),

@@ -3,7 +3,7 @@
 //! never positions.
 use crate::{
     app::App,
-    model::{Action, Content},
+    model::{Action, Content, Message},
 };
 use egui::{Id, Key, Modifiers};
 #[derive(Clone)]
@@ -22,18 +22,25 @@ fn id() -> Id {
 pub(crate) fn is_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<Menu>(id())).is_some()
 }
-fn target(app: &App) -> Option<(String, String)> {
-    let chat = app.current_chat()?;
-    let members = super::merged::person_for_view(app, chat)
-        .map(|p| super::merged::valid_members(app, p, chat));
+/// The loaded messages of the open chat, and of every chat linked with it.
+pub(crate) fn shown_messages(app: &App) -> impl Iterator<Item = &Message> {
+    let chat = app.current_chat();
+    let members = chat.and_then(|chat| {
+        super::merged::person_for_view(app, chat)
+            .map(|p| super::merged::valid_members(app, p, chat))
+    });
     app.conversations
         .iter()
-        .filter(|(id, _)| {
-            members
-                .as_ref()
-                .map_or(*id == &chat.id, |m| m.iter().any(|x| &x.chat == *id))
+        .filter(move |(id, _)| {
+            members.as_ref().map_or_else(
+                || chat.is_some_and(|chat| *id == &chat.id),
+                |m| m.iter().any(|x| &x.chat == *id),
+            )
         })
         .flat_map(|(chat, c)| c.messages.iter().filter(move |m| &m.chat == chat))
+}
+fn target(app: &App) -> Option<(String, String)> {
+    shown_messages(app)
         .filter(|m| !m.from_me && !matches!(m.content, Content::Revoked | Content::Call { .. }))
         .max_by_key(|m| (m.timestamp, &m.chat, m.history_order, &m.id))
         .map(|m| (m.chat.clone(), m.id.clone()))
@@ -75,7 +82,7 @@ fn valid(app: &App, menu: &Menu, own: bool) -> bool {
                 })
         })
 }
-fn may_open(app: &App, ctx: &egui::Context) -> bool {
+pub(crate) fn may_open(app: &App, ctx: &egui::Context) -> bool {
     app.chat_view()
         && !app.show_update
         && app.reaction_target.is_none()

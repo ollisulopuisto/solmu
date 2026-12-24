@@ -7,6 +7,12 @@ pub fn hover_actions_shot(id: &str) -> bool {
     id == "hover-actions-target" && SHOT_HOVER_ACTIONS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static SHOT_LABELS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether a capture shows the letters that pick a message.
+pub fn labels_shot() -> bool {
+    SHOT_LABELS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 static SHOT_CHAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Quick-look capture: 0 off, 1 first thread, 2 middle, 3 last, 4 middle opened to reply.
 static SHOT_QUICK_LOOK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -3760,6 +3766,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.conversations.get_mut(chat).unwrap().messages = rows;
                 app.open_chat = Some(chat.into());
                 app.scroll_to_bottom = true;
+            }
+            "message-labels" => {
+                SHOT_LABELS.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "hover-actions" => {
                 SHOT_HOVER_ACTIONS.store(true, std::sync::atomic::Ordering::Relaxed);

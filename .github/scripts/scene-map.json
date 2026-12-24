@@ -769,6 +769,10 @@
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
+    "src/ui/message_labels.rs": {
+      "coverage": "full",
+      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
+    },
     "src/ui/mod.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
@@ -1063,7 +1067,7 @@
     "src/demo/tour/session.rs": "ffecb151160017b2932801a060d63d43cfe67f70aca3fdd8fbbd164bb54fd5a2",
     "src/demo/tour/whats_new.rs": "c29ecd55fd19ce4799f0fcd78aa0a862cdacaaa285516b39ed01ecb64cadae1a",
     "src/demo/tour.rs": "62d5c3326856bb899de7c4b2b1b6ce4e5f6ba9f63b8b33afba5803ab8f20153b",
-    "src/demo.rs": "23977ef72f41f8706cc30b4486a66f6033f8c4f11ffa5984966a46d7bf6ca6de",
+    "src/demo.rs": "5fe030f779effd5dddeb37046908d0bbee0843f19b942225b092d68543b40145",
     "src/decode_guard.rs": "41b93257d399ee3fde7dc3785d8316e66388e46c4d3598150a156ce22e3023e4",
     "src/draft_state.rs": "4115f69f2b454e7fac6c0676612f42d29c8bc87666974cd8f64f22bb06d93197",
     "src/emoji.rs": "6395b4be787b193f1ed5e45e2b5cb40f4e3d7686e4b08204440a3fab64426708",
@@ -1144,8 +1148,8 @@
     "src/ui/batch_actions.rs": "025eda92d140e00f7b083d8aecc423fea3336fb3949825b06159cd22d3411b79",
     "src/ui/call_log.rs": "55d19b34f4b8478f1345d98a118e740a1400d4aaa7cf2097a14869926cb3badc",
     "src/ui/chats.rs": "d9cf0f861814665b2dab11b7253963fcc1736dada8412acb1310da01aa0579e6",
-    "src/ui/conversation.rs": "a4465436662c74f3fbd5723ab8a72b80a5e9aa00641dbbcce24669f390f2a048",
-"src/ui/conversation.rs": "a4465436662c74f3fbd5723ab8a72b80a5e9aa00641dbbcce24669f390f2a048",
+    "src/ui/conversation.rs": "2138625153dac4e60b74fd5d9e357ae7f563abae4966770c3346cca5d32a9214",
+"src/ui/conversation.rs": "2138625153dac4e60b74fd5d9e357ae7f563abae4966770c3346cca5d32a9214",
     "src/ui/dialogs.rs": "674e0c730fd6eefa9cadbc2d58057ccc86239a44cdaef35401ce044d604e9429",
     "src/ui/flat_groups.rs": "644c4cadd4ff40dc2916975cee12725d79e4efe483bcf6a17ca8b649d1d8086f",
     "src/ui/focus.rs": "a357d478c8eddfeeef69359a233b1b517d39a5c50850d0060ad135711d30283c",
@@ -1155,7 +1159,7 @@
     "src/ui/image_editor.rs": "fefeb08ec40d69dba5dc616af859a944924477f8b90ad649c27f45c438117c2f",
     "src/ui/image_preview.rs": "f0f79f919433a0abab2ce88c19f08aa6fef157339c598aebdfc430433e44198c",
     "src/ui/info.rs": "9c7ca4c13050f484d47dd2e9dbfbe0a0d3cc5a3a9a29f3ca6b49b78c1f4ddedc",
-    "src/ui/keys.rs": "d85c7880d94c2acfc154f7c18de9cb474ed23077eff9ec33fff0be9fd9698b97",
+    "src/ui/keys.rs": "00ab2aeb21a38f3ed1598f1d8e3697dbf8778bffe81278e1b5f3402b6ae672cd",
     "src/ui/labels.rs": "9ee1b7bcf5d3b0510b7650ce7c1a0d52171d4aec6f3c3615653b8438c09c636e",
     "src/ui/list_nav.rs": "b78d1adbab502e243ecac08ab39a34dcdaeb1796e89bbcbade34a86b1eebc4c4",
     "src/ui/local_avatars.rs": "8c665753ec35524174cfe37913c0c7c55c42f3e999d7d58fd2bbdb87f49c5630",
@@ -1164,8 +1168,9 @@
     "src/ui/login.rs": "f9c2394714af2fe908c94b2d7f5108d7ca80f4ac964fa0efb990959970a6fb04",
     "src/ui/media_tools.rs": "ea0c8daa7393442992e2c24366b1775fc9f74e9914a65acebc984d893e3c81cf",
     "src/ui/merged.rs": "cade161639d45f626d228087acdd0aa913b4e60d1c0f4733ef347d443f4503a4",
-    "src/ui/message_key_menu.rs": "25623fe539286a7b515f14feffa96d4a0a53bc6b27e8e8f87845be9c96326cf7",
-    "src/ui/mod.rs": "1a4aa93a5f20d83be312a84ef33ea1a2ee2764a003a01546f1233fa0490c6cce",
+    "src/ui/message_key_menu.rs": "fe82bff378f32928f51151c8ea1fc819cad4b0e327497879873241a62da2bd01",
+    "src/ui/message_labels.rs": "d54f1aa947446e0b908a857b54a104ab74e1023ad395355186b17732d6b36ac6",
+    "src/ui/mod.rs": "1b530c79d54392fc9ef7b004deb6f6a019a7dc8b876dca52fad4f0f8323c1580",
     "src/ui/new_group.rs": "c211ef87b13e81912da5b5c9255403c726322c29e2e2c9d5aa2bd14d756bb6c5",
     "src/ui/new_message.rs": "326198274114b86638e45c3ad2aa4bf089e298bbc398a6e654a5902363cdf7e2",
     "src/ui/palette.rs": "6bf9e98f4af68eb30ea20230baa555614097ade11f1b8f7a38ebf69354335034",
