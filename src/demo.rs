@@ -16901,6 +16901,8 @@ mod tests {
     /// Both local-date dividers and both grouped rows survive an album spanning midnight.
     #[test]
     fn albums_crossing_midnight_keep_both_date_dividers() {
+        // "Today" must not become "Yesterday" while the test runs.
+        let _clock = midday_clock();
         for light in [false, true] {
             let mut app = app();
             apply_flags(
@@ -16917,43 +16919,40 @@ mod tests {
                 .map(|timestamp| crate::util::day_label(app.locale, timestamp));
             let ctx = egui::Context::default();
             app.attach(&ctx);
-            render(&mut app, &ctx);
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1180.0, 780.0),
-                    )),
-                    ..Default::default()
-                },
-                |ui| {
-                    let ctx = ui.ctx().clone();
-                    app.background_frame(&ctx);
-                    app.frame_ui(ui);
-                },
-            );
-            output.textures_delta.clear();
-            let mut labels = std::collections::HashSet::new();
-            /// Collects painted labels, including date chips drawn directly by the painter.
-            fn visit(shape: &egui::epaint::Shape, labels: &mut std::collections::HashSet<String>) {
+            // Tall enough for both albums, so that neither divider is
+            // scrolled out of view.
+            let mut shapes = Vec::new();
+            for _ in 0..4 {
+                shapes = frame_sized(&mut app, &ctx, 2400.0, Vec::new());
+            }
+            // The chat list says "Yesterday" too: only the transcript counts.
+            let transcript = ctx
+                .data(|data| data.get_temp::<egui::Rect>(egui::Id::new("message-actions-viewport")))
+                .expect("the transcript was drawn");
+            /// Collects painted texts, date chips drawn directly by the painter included.
+            fn visit(shape: &egui::Shape, texts: &mut Vec<(String, egui::Rect)>) {
                 match shape {
-                    egui::epaint::Shape::Vec(shapes) => {
-                        for shape in shapes {
-                            visit(shape, labels);
-                        }
-                    }
-                    egui::epaint::Shape::Text(text) => {
-                        labels.insert(text.galley.job.text.clone());
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| visit(shape, texts)),
+                    egui::Shape::Text(text) => {
+                        texts.push((text.galley.job.text.clone(), text.visual_bounding_rect()));
                     }
                     _ => {}
                 }
             }
-            for shape in &output.shapes {
-                visit(&shape.shape, &mut labels);
+            let mut texts = Vec::new();
+            for clipped in &shapes {
+                visit(&clipped.shape, &mut texts);
             }
-            for date in expected {
-                assert!(labels.contains(&date), "missing {date}: {labels:?}");
-            }
+            texts.retain(|(_, rect)| transcript.contains_rect(*rect));
+            let tops = expected.map(|date| {
+                texts
+                    .iter()
+                    .filter(|(text, _)| *text == date)
+                    .map(|(_, rect)| rect.top())
+                    .reduce(f32::min)
+                    .unwrap_or_else(|| panic!("missing {date}: {texts:?}"))
+            });
+            assert!(tops[0] < tops[1], "yesterday's divider comes first");
             let rows = &app.conversations[&chat].rows;
             assert!(rows["album-0"].height > 0.0);
             assert_eq!(rows["album-1"].height, 0.0);

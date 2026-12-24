@@ -1,0 +1,54 @@
+name: Tests at odd hours
+
+# The library tests across midnight, on a Finnish system and on a busy
+# machine. Each has failed there while every ordinary run was green. Weekly on
+# main, not a merge gate: a failure here is a test or the app to repair.
+on:
+  schedule:
+    - cron: '41 2 * * 1'
+  workflow_dispatch:
+  # Only a change to the check itself runs it on a pull request.
+  pull_request:
+    paths:
+      - .github/workflows/odd-hours.yml
+      - .github/scripts/odd-hours.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: odd-hours-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  odd-hours:
+    name: ${{ matrix.case }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [midnight, finnish, busy]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build dependencies
+        run: |
+          sudo python3 .github/scripts/install-ubuntu-build-deps.py             libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev             libpipewire-0.3-dev clang libclang-dev cmake perl faketime locales
+          sudo locale-gen fi_FI.UTF-8
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: odd-hours-v1
+      # Lightly optimized: the tests run about three times as fast.
+      - name: Build the tests
+        env:
+          CARGO_PROFILE_TEST_OPT_LEVEL: 1
+        run: |
+          mbx test --locked --lib --all-features --no-run --message-format=json > build.json
+          python3 -c "
+          import json
+          paths = [m['executable'] for m in map(json.loads, open('build.json')) if m.get('executable')]
+          assert len(paths) == 1, paths
+          print('PROGRAM=' + paths[0])" >> "$GITHUB_ENV"
+      - name: Run the tests
+        run: .github/scripts/odd-hours.sh "$PROGRAM" ${{ matrix.case }}

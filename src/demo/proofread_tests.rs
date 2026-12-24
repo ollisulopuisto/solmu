@@ -359,13 +359,14 @@ fn counting(app: &mut App) -> Arc<AtomicUsize> {
     calls
 }
 
-/// Runs frames, with real time passing, until `done` or five seconds.
+/// Runs frames, with real time passing, until `done`. The limit is only for a
+/// broken build: a busy machine may take seconds over a frame.
 fn frames_until(
     app: &mut App,
     ctx: &egui::Context,
     done: impl Fn(&App, &egui::Context) -> bool,
 ) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
         frame(app, ctx, 1180.0, Vec::new());
         if done(app, ctx) {
@@ -409,8 +410,13 @@ fn a_paused_draft_is_checked_and_a_keystroke_hides_the_stale_answer() {
     app.focus_composer = true;
     let ctx = egui::Context::default();
     app.attach(&ctx);
+    let started = Instant::now();
     frame(&mut app, &ctx, 1180.0, Vec::new());
-    assert_eq!(calls.load(Ordering::SeqCst), 0, "not before the pause");
+    let early = calls.load(Ordering::SeqCst);
+    // On a busy machine the pause can pass within the frame itself.
+    if started.elapsed() < crate::proofread::DEBOUNCE {
+        assert_eq!(early, 0, "not before the pause");
+    }
     assert!(frames_until(&mut app, &ctx, |_, ctx| underlines(ctx).len() == 3));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let marks = underlines(&ctx);
@@ -420,9 +426,17 @@ fn a_paused_draft_is_checked_and_a_keystroke_hides_the_stale_answer() {
     }
     frame(&mut app, &ctx, 1180.0, vec![egui::Event::Text("!".into())]);
     assert_ne!(app.composer, crate::proofread::SYNTHETIC_DRAFT, "typed");
-    frame(&mut app, &ctx, 1180.0, Vec::new());
-    assert!(underlines(&ctx).is_empty(), "the answer was for older text");
-    assert!(frames_until(&mut app, &ctx, |_, ctx| underlines(ctx).len() == 3));
+    // Nothing is underlined until the new text has been checked, however
+    // many frames that takes. The marks are read before the count: marks
+    // with only one check done are the old text's.
+    assert!(frames_until(&mut app, &ctx, |_, ctx| {
+        let marks = underlines(ctx).len();
+        let checks = calls.load(Ordering::SeqCst);
+        if checks == 1 {
+            assert_eq!(marks, 0, "the answer was for older text");
+        }
+        checks == 2 && marks == 3
+    }));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 

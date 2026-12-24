@@ -25,6 +25,9 @@
   docs-only changes already select no builds.
 - Dependency advisories run for dependency changes, full manual CI and a small
   daily audit-only run. New advisories must be detected even without commits.
+- `odd-hours.yml` runs the library tests across midnight, on a Finnish system
+  and on a busy machine, weekly on main. It is not a merge gate; a failure is a
+  test or the app to repair, not a run to repeat.
 - Merge queues, version tags and **CI -> Run workflow -> scope=full** select every
   family. **scope=fast** is portable-only feedback, not native or release acceptance.
   Tagging a release therefore runs the full matrix on the exact release commit.
