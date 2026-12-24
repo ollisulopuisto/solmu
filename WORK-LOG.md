@@ -1,3 +1,12 @@
+## 2026-12-24: Removing an account works, and the dead unlink buttons are gone
+
+Branch `claude/remove-account`. The Beeper backend ignored `RemoveAccount` and
+`Unlink`, so "Remove this account", "Unlink this computer" and the lock
+screen's "Forgot password?" did nothing. Removal now deletes what Solmu keeps
+for that account, connected or not; nothing changes in Beeper. `Unlink` is
+removed with both its buttons: the last account has nothing to go to, and a way
+past the app lock would open the chats, which come straight back from Beeper.
+
 ## 2026-12-24: Version 26.12.8
 
 Branch `claude/bump-26-12-8`. Carries #794 (Cmd+R in a thread) and #798

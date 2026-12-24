@@ -20113,6 +20113,37 @@ mod tests {
         (app, ctx)
     }
 
+    /// An account can be removed while another stays. The only one cannot,
+    /// and no button offers it.
+    #[test]
+    fn settings_offer_to_remove_an_account_only_beside_another() {
+        for (several, expected) in [(false, false), (true, true)] {
+            let mut app = app();
+            if several {
+                apply_flags(&mut app, Some("accounts"));
+                app.account_menu = false;
+            }
+            app.page = Page::Settings;
+            app.settings.settings_pane = crate::settings::SettingsPane::Accounts;
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let texts = window_texts(&mut app, &ctx);
+            assert!(texts.iter().any(|text| text == "Add account"), "{texts:?}");
+            let offered = texts.iter().any(|text| text == "Remove this account");
+            assert_eq!(offered, expected, "{texts:?}");
+            assert!(!texts.iter().any(|text| text.contains("Unlink")));
+        }
+    }
+
+    /// The lock screen offers no way past the password.
+    #[test]
+    fn the_lock_screen_offers_only_its_password() {
+        let (mut app, ctx) = scene("app-lock");
+        let texts = window_texts(&mut app, &ctx);
+        assert!(texts.iter().any(|text| text == "Unlock"), "{texts:?}");
+        assert!(!texts.iter().any(|text| text.contains("Forgot")));
+    }
+
     #[test]
     fn a_motion_photo_offers_its_clip_in_the_viewer() {
         let (mut app, ctx) = scene("motion-preview");

@@ -21359,6 +21359,55 @@ mod tests {
         );
     }
 
+    /// The real backend answers the removal, so the account leaves the list
+    /// and its folders the disk. Nothing listens at its address.
+    #[test]
+    fn removing_an_account_deletes_what_is_kept_for_it_and_leaves_the_other() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _commands) = two_accounts(directory.path());
+        let removed = app.accounts[1].id.clone();
+        let (kept_dirs, gone_dirs) = (app.accounts[0].dirs.clone(), app.accounts[1].dirs.clone());
+        for dirs in [&kept_dirs, &gone_dirs] {
+            std::fs::create_dir_all(&dirs.state).unwrap();
+            std::fs::write(dirs.state.join("kept-here"), "synthetic").unwrap();
+        }
+        app.accounts[1].backend = Backend::spawn_beeper(
+            gone_dirs.clone(),
+            crate::backend::Waker::default(),
+            crate::backend::beeper::BeeperConfig {
+                base_url: "http://127.0.0.1:1".into(),
+                token: "synthetic".into(),
+            },
+        );
+        let ctx = egui::Context::default();
+        app.apply(Action::RemoveAccount(removed.clone()), &ctx);
+        let started = std::time::Instant::now();
+        while app.accounts.len() == 2 {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(60),
+                "the account was never removed"
+            );
+            app.handle_events();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(app.accounts.iter().all(|account| account.id != removed));
+        assert!(!gone_dirs.state.exists());
+        assert!(kept_dirs.state.join("kept-here").exists());
+    }
+
+    /// The window always shows an account, so the last one cannot go.
+    #[test]
+    fn the_last_account_is_left_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let id = app.account().id.clone();
+        app.apply(Action::RemoveAccount(id), &egui::Context::default());
+        assert!(commands.try_recv().is_err());
+        assert_eq!(app.accounts.len(), 1);
+    }
+
     #[test]
     fn a_hidden_account_never_marks_its_remembered_chat_read() {
         let directory = tempfile::tempdir().unwrap();
