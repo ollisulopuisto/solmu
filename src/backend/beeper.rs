@@ -5409,7 +5409,7 @@ pub fn run_timed(
                 command @ (Command::ListScheduled { .. }
                 | Command::ScheduledAction { .. }
                 | Command::ScheduleSend { .. }) => scheduler.submit(command),
-                Command::SetBeeperReminder { chat, at } => {
+                Command::SetBeeperReminder { chat, at, .. } => {
                     let path = format!("/v1/chats/{}/reminders", encode_segment(&chat));
                     let result = if let Some(at) = at {
                         if jiff::Timestamp::from_str(&at).is_err() {
@@ -13485,6 +13485,7 @@ mod tests {
         tx.send(Command::SetBeeperReminder {
             chat: "work/chat".into(),
             at: Some("2026-10-28T14:00:00Z".into()),
+            unless_reply: false,
         })
         .unwrap();
         collect_until(
@@ -13495,6 +13496,7 @@ mod tests {
         tx.send(Command::SetBeeperReminder {
             chat: "work/chat".into(),
             at: None,
+            unless_reply: false,
         })
         .unwrap();
         collect_until(
@@ -13505,6 +13507,7 @@ mod tests {
         tx.send(Command::SetBeeperReminder {
             chat: "work/chat".into(),
             at: Some("invalid".into()),
+            unless_reply: false,
         })
         .unwrap();
         collect_until(

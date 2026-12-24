@@ -3787,6 +3787,7 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
                         app.actions.push(Action::SetBeeperReminder {
                             chat: chat.id.clone(),
                             at,
+                            unless_reply: false,
                         });
                         ui.close();
                     }

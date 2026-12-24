@@ -13942,9 +13942,15 @@ impl App {
                 self.page = Page::Settings;
                 self.settings_search = "Local AI".into();
             }
-            Action::SetBeeperReminder { chat, at } => {
-                self.backend.send(Command::SetBeeperReminder { chat, at })
-            }
+            Action::SetBeeperReminder {
+                chat,
+                at,
+                unless_reply,
+            } => self.backend.send(Command::SetBeeperReminder {
+                chat,
+                at,
+                unless_reply,
+            }),
             Action::RefreshScheduled => {
                 // The composer's schedule icon needs the queue (see
                 // `scheduled_refresh_due`); one request at a time.
