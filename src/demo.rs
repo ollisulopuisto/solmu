@@ -20084,6 +20084,155 @@ mod tests {
         }
     }
 
+    /// The texts one settled frame paints.
+    fn window_texts(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+        render(app, ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.frame_ui(ui),
+        );
+        output.textures_delta.clear();
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            painted_texts(&clipped.shape, &mut texts);
+        }
+        texts.into_iter().map(|(text, _)| text).collect()
+    }
+
+    fn scene(name: &str) -> (App, egui::Context) {
+        let mut app = app();
+        apply_flags(&mut app, Some(name));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        (app, ctx)
+    }
+
+    #[test]
+    fn a_motion_photo_offers_its_clip_in_the_viewer() {
+        let (mut app, ctx) = scene("motion-preview");
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(
+            labels.iter().any(|label| label == "Play motion photo"),
+            "{labels:?}"
+        );
+    }
+
+    #[test]
+    fn a_mentioned_person_is_shown_with_their_number() {
+        let (mut app, ctx) = scene("mention");
+        let texts = window_texts(&mut app, &ctx);
+        let number = crate::util::phone("491702222222");
+        assert!(texts.contains(&number), "no {number} in {texts:?}");
+    }
+
+    /// The row that mentions everyone shows the word this language uses for
+    /// it beside the one WhatsApp knows, and never the same word twice.
+    #[test]
+    fn the_everyone_row_shows_the_local_word_beside_all() {
+        for locale in [crate::i18n::Locale::English, crate::i18n::Locale::German] {
+            let (mut app, ctx) = scene("mention-everyone");
+            app.locale = locale;
+            let texts = window_texts(&mut app, &ctx);
+            let alias = crate::mentions::everyone_alias(locale);
+            let drawn = texts.iter().filter(|text| **text == alias).count();
+            assert_eq!(drawn, 1, "{alias}: {texts:?}");
+        }
+        let german = crate::mentions::everyone_alias(crate::i18n::Locale::German);
+        assert_ne!(german, crate::mentions::ALL_USER, "one of them is local");
+    }
+
+    /// A group only admins write in, and one we are no longer in, both have
+    /// no message field, and each says its own reason.
+    #[test]
+    fn a_group_without_a_message_field_says_why() {
+        let (mut app, ctx) = scene("left-group");
+        let says = |app: &mut App, text: &str| {
+            let texts = window_texts(app, &ctx);
+            texts.iter().any(|drawn| drawn == text)
+        };
+        let ours = app.our_ids()[0].to_owned();
+        let group = app
+            .chats
+            .iter()
+            .position(|chat| Some(&chat.id) == app.open_chat.as_ref())
+            .unwrap();
+        app.chats[group].left = false;
+        assert!(says(&mut app, "You left this group"), "we are not listed");
+        app.chats[group].participants.push(ours);
+        assert!(!says(&mut app, "You left this group"), "we are listed");
+        assert!(says(&mut app, "can send messages"));
+    }
+
+    #[test]
+    fn an_answered_or_own_list_says_that_it_takes_no_reply() {
+        let (mut app, ctx) = scene("interactive-list");
+        let row = &mut app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0];
+        row.from_me = false;
+        let message = row.id.clone();
+        app.dialog = Some(Dialog::InteractiveList {
+            chat: SAMPLES[0].id.into(),
+            message,
+            button: 0,
+        });
+        const CLOSED: &str = "This list can no longer receive replies.";
+        let open = window_texts(&mut app, &ctx);
+        assert!(!open.iter().any(|text| text == CLOSED), "{open:?}");
+        app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0].from_me = true;
+        let own = window_texts(&mut app, &ctx);
+        assert!(own.iter().any(|text| text == CLOSED), "{own:?}");
+    }
+
+    /// More results come for one chat. A search across a person's chats
+    /// reads every page itself.
+    #[test]
+    fn more_search_results_are_asked_for_one_chat_only() {
+        for linked in [false, true] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            app.chat_search = "bread".into();
+            if linked {
+                app.chats[0].backend_origin = Some("https://synthetic.invalid".into());
+                app.chats[0].backend_account = Some("signal".into());
+                app.linked_search_members = vec![crate::merged::Member::of(&app.chats[0]).unwrap()];
+            }
+            app.backend.record_demo_commands();
+            app.apply(Action::ChatSearchMore, &ctx);
+            let asked = app.backend.take_demo_commands().iter().any(|command| {
+                matches!(
+                    command,
+                    crate::backend::Command::SearchChatMessagesMore { .. }
+                )
+            });
+            assert_eq!(asked, !linked);
+            assert_eq!(app.chat_search_pending, !linked);
+        }
+    }
+
+    /// After choosing files the caption can be typed at once.
+    #[test]
+    fn chosen_files_leave_the_cursor_in_the_message_field() {
+        let field = egui::Id::new("composer-text");
+        for open in [true, false] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            if !open {
+                app.open_chat = None;
+            }
+            ctx.memory_mut(|memory| memory.surrender_focus(field));
+            app.apply(Action::SendFiles(vec!["synthetic.pdf".into()]), &ctx);
+            assert_eq!(app.pending.is_empty(), !open);
+            assert_eq!(ctx.memory(|memory| memory.has_focus(field)), open);
+        }
+    }
+
     /// The Quick Replies submenu's three rows, stacked in one column.
     struct QuickReplyRows {
         yes: egui::Rect,
@@ -28437,6 +28586,46 @@ mod tests {
             upcoming < missed || missed.is_none(),
             "what is waiting comes first: upcoming {upcoming:?} vs missed {missed:?}"
         );
+    }
+
+    /// The messages that wait for a decision stand under one heading, which
+    /// counts them, and a queue without any has no such heading.
+    #[test]
+    fn the_send_later_queue_heads_its_undecided_messages_once() {
+        use crate::scheduler::{ScheduledMessage, State};
+        let headings = |missed: i64| {
+            let mut app = app();
+            let chat = app.open_chat.clone().unwrap();
+            let now = crate::util::now();
+            let item = |id: String, due_at: i64, state: State| ScheduledMessage {
+                text: id.clone(),
+                id,
+                account_id: app.account().id.0.clone(),
+                chat_id: chat.clone(),
+                reply_to: None,
+                due_at,
+                created_at: now - 86_400 * 10,
+                state,
+                attempts: 0,
+                error: None,
+                sent_message_id: None,
+                repeat: None,
+            };
+            let mut items = vec![item("waiting".into(), now + 3_600, State::Scheduled)];
+            items.extend(
+                (0..missed).map(|n| item(format!("missed {n}"), now - 3_600 - n, State::Missed)),
+            );
+            app.scheduled_messages = Some(items);
+            app.scheduled_requested = true;
+            app.dialog = Some(crate::model::Dialog::ScheduledList);
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let mut texts = window_texts(&mut app, &ctx);
+            texts.retain(|text| text.starts_with("Needs a decision"));
+            texts
+        };
+        assert!(headings(0).is_empty());
+        assert_eq!(headings(2), ["Needs a decision (2)"]);
     }
 
     /// The Send Later queue keeps one height whatever it holds, with its own

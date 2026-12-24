@@ -5595,6 +5595,50 @@ mod context_menu_key_tests {
         painted_texts(&output.shapes)
     }
 
+    /// The title is drawn when there is room for it, not only measured.
+    #[test]
+    fn a_header_draws_its_title_only_beside_its_buttons() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let drawn = |buttons: f32| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_max_width(300.0);
+                header_title(
+                    ui,
+                    "Starred",
+                    theme::semibold(20.0),
+                    egui::Color32::WHITE,
+                    buttons,
+                );
+            });
+            output.textures_delta.clear();
+            painted_texts(&output.shapes)
+        };
+        assert_eq!(drawn(60.0), ["Starred"]);
+        assert!(drawn(290.0).is_empty());
+    }
+
+    /// The Messages heading stands over found messages, never over nothing.
+    #[test]
+    fn a_search_names_its_messages_only_when_it_found_some() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        crate::demo::populate(&mut app);
+        crate::demo::apply_flags(&mut app, Some("search"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let heading = |texts: Vec<String>| texts.iter().any(|text| text == "Messages");
+        assert!(!app.search_hits.is_empty());
+        let _ = pane_texts(&mut app, &ctx);
+        assert!(heading(pane_texts(&mut app, &ctx)));
+        app.search_hits.clear();
+        let without = pane_texts(&mut app, &ctx);
+        assert!(without.iter().any(|text| text == "Chats"), "{without:?}");
+        assert!(!heading(without));
+    }
     #[test]
     fn the_open_chat_is_pinned_when_its_own_row_is_not_in_the_list() {
         let root = tempfile::tempdir().unwrap();

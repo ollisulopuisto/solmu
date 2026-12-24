@@ -1199,4 +1199,39 @@ mod tests {
             );
         }
     }
+
+    /// A row says which network its chat is on, or two of the same name look
+    /// alike.
+    #[test]
+    fn a_chat_row_names_its_network() {
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        let (_directory, mut app, ctx) = dialog();
+        app.settings.beeper.people.clear();
+        app.chats.retain(|chat| chat.id != "ada-wa");
+        settle(&mut app, &ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 700.0),
+                )),
+                ..Default::default()
+            },
+            |ui| show(&mut app, ui),
+        );
+        output.textures_delta.clear();
+        let mut drawn = Vec::new();
+        for clipped in &output.shapes {
+            texts(&clipped.shape, &mut drawn);
+        }
+        for network in ["WhatsApp", "Telegram"] {
+            assert!(drawn.iter().any(|text| text == network), "{drawn:?}");
+        }
+    }
 }

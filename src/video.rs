@@ -2076,4 +2076,14 @@ mod tests {
             "a second in left {missing} s less"
         );
     }
+
+    #[test]
+    fn the_mute_button_turns_the_sound_off_and_on_again() {
+        let mut player = Player::new(Waker::default());
+        let before = player.muted();
+        player.toggle_mute();
+        assert_eq!(player.muted(), !before);
+        player.toggle_mute();
+        assert_eq!(player.muted(), before);
+    }
 }
