@@ -33,8 +33,9 @@ path = "src/bin/solmu-scheduler.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 jiff = "0.2"
+tempfile = "3"
 
 [profile.release]
 debug = false
@@ -47,12 +48,20 @@ pub mod scheduler {
 pub mod recurrence {
     include!("recurrence.inc");
 }
+pub mod write_journal {
+    include!("write_journal.inc");
+}
+pub mod decode_guard {
+    // The real one needs the picture decoders; the daemon decodes nothing.
+    pub fn abort_outside() {}
+}
 pub mod scheduler_api {
     include!("scheduler_api.inc");
 }
 RS
 sed 's|^//!|//|' "$REPO/src/scheduler.rs" > "$HARNESS/src/scheduler.inc"
 sed 's|^//!|//|' "$REPO/src/recurrence.rs" > "$HARNESS/src/recurrence.inc"
+sed 's|^//!|//|' "$REPO/src/write_journal.rs" > "$HARNESS/src/write_journal.inc"
 sed 's|^//!|//|' "$REPO/src/scheduler_api.rs" > "$HARNESS/src/scheduler_api.inc"
 sed 's/solmu::/harness::/g' "$REPO/src/bin/solmu-scheduler.rs" > "$HARNESS/src/bin/solmu-scheduler.rs"
 (cd "$HARNESS" && cargo +1.98.0 build --release --bin solmu-scheduler)
