@@ -461,5 +461,19 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn('macos-gallery', job_block(release, 'macos'), 'the DMG must not wait for the gallery')
 
 
+    def test_no_workflow_hands_every_secret_to_code_that_can_change(self):
+        # `secrets: inherit` passes the signing certificate too. Another
+        # repository can move a tag or a branch, but not a commit.
+        for path in sorted((ROOT / '.github' / 'workflows').glob('*.yml')):
+            job = ''
+            for line in path.read_text().splitlines():
+                text = line.split(' #', 1)[0].strip()
+                if text.startswith('uses:'):
+                    job = text.removeprefix('uses:').strip()
+                if text == 'secrets: inherit' and not job.startswith('./'):
+                    with self.subTest(workflow=path.name):
+                        self.assertRegex(job, r'@[0-9a-f]{40}$')
+
+
 if __name__ == '__main__':
     unittest.main()
