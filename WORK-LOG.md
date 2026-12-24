@@ -1,3 +1,13 @@
+## 2026-12-24: No outside workflow gets every secret
+
+Branch `claude/no-shared-secrets`. `board.yml`, `released-fixes.yml` and
+`issue-assessment.yml` passed all repository secrets to workflows in another
+repository, by a tag its owner can move. They did nothing here: the board and
+Copilot tokens are not set, and assessment was disabled. They are removed, with
+the assessment preflight. `triage-open-backlog.yml` stays: it names its secrets
+and pins a commit. `test-ci-workflows.py` refuses `secrets: inherit` to another
+repository unless a commit is pinned.
+
 ## 2026-12-24: A broken file fails by itself
 
 Branch `claude/broken-media`. Release builds aborted on a panic, so the
