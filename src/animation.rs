@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 
 use egui::{ColorImage, TextureHandle, TextureOptions};
 
+/// Tallest frame kept, for a picture far taller than wide.
+const MAX_HEIGHT: u32 = 4 * MAX_WIDTH;
+/// The most video samples read while looking for frames.
+const MAX_SAMPLES: u32 = 10_000;
 /// Maximum frame width uploaded to the GPU.
 const MAX_WIDTH: u32 = 320;
 /// Maximum frames kept per animation.
@@ -130,6 +134,7 @@ pub fn frame(ui: &egui::Ui, path: &Path, rect: egui::Rect, animate: bool) -> Fra
         std::mem::take(&mut *inbox.0.lock().unwrap_or_else(|p| p.into_inner()));
     let mut animations = cache.0.lock().unwrap_or_else(|p| p.into_inner());
     let uploaded = !arrived.is_empty();
+    let side = ctx.input(|input| input.max_texture_side);
     for (arrived_path, decoded, complete) in arrived {
         let entry = match decoded {
             Some(_)
@@ -149,6 +154,7 @@ pub fn frame(ui: &egui::Ui, path: &Path, rect: egui::Rect, animate: bool) -> Fra
                     .into_iter()
                     .enumerate()
                     .map(|(index, (image, delay))| {
+                        let image = crate::decode_guard::shrunk(image, side);
                         total += delay;
                         let name = format!("{}#{index}", arrived_path.display());
                         (ctx.load_texture(name, image, TextureOptions::LINEAR), delay)
@@ -323,9 +329,7 @@ fn start_decode(ctx: &egui::Context, inbox: &Inbox, path: &Path, all: bool) -> S
         .spawn(move || {
             let _slot = slot;
             // Convert decoder panics to failed results.
-            let decoded =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode(&file, limit)))
-                    .unwrap_or(None);
+            let decoded = crate::decode_guard::guarded(|| decode(&file, limit)).flatten();
             inbox
                 .0
                 .lock()
@@ -392,9 +396,11 @@ fn decode_image(path: &Path, extension: &str, limit: usize) -> Option<Decoded> {
     if extension != "gif" {
         return decode_webp(path, limit);
     }
-    let file = std::fs::File::open(path).ok()?;
-    let reader = std::io::BufReader::new(file);
-    let frames = image::codecs::gif::GifDecoder::new(reader)
+    let bytes = std::fs::read(path).ok()?;
+    if !crate::decode_guard::picture_fits(&bytes) {
+        return None;
+    }
+    let frames = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
         .ok()?
         .into_frames();
     let mut decoded = Vec::new();
@@ -412,6 +418,9 @@ fn decode_image(path: &Path, extension: &str, limit: usize) -> Option<Decoded> {
 /// unlike the `image` decoder, which did not apply frame disposal correctly.
 fn decode_webp(path: &Path, limit: usize) -> Option<Decoded> {
     let bytes = std::fs::read(path).ok()?;
+    if !crate::decode_guard::picture_fits(&bytes) {
+        return None;
+    }
     let decoder = webp_animation::Decoder::new(&bytes).ok()?;
     let (width, height) = decoder.dimensions();
     let mut decoded = Vec::new();
@@ -432,12 +441,17 @@ fn decode_webp(path: &Path, limit: usize) -> Option<Decoded> {
 }
 
 fn to_color_image(image: &image::RgbaImage) -> ColorImage {
-    let image = if image.width() > MAX_WIDTH {
-        let height = (image.height() * MAX_WIDTH / image.width()).max(1);
+    let (width, height) = image.dimensions();
+    let image = if width > MAX_WIDTH || height > MAX_HEIGHT {
+        let scale = |length: u32| {
+            let fits_width = u64::from(length) * u64::from(MAX_WIDTH) / u64::from(width);
+            let fits_height = u64::from(length) * u64::from(MAX_HEIGHT) / u64::from(height);
+            (fits_width.min(fits_height) as u32).max(1)
+        };
         image::imageops::resize(
             image,
-            MAX_WIDTH,
-            height,
+            scale(width),
+            scale(height),
             image::imageops::FilterType::Triangle,
         )
     } else {
@@ -490,7 +504,7 @@ fn decode_mp4_from<R: std::io::Read + std::io::Seek>(
     push_annex_b(&mut parameters, &sps);
     push_annex_b(&mut parameters, &pps);
     let _ = decoder.decode(&parameters);
-    for sample_id in 1..=count {
+    for sample_id in 1..=count.min(MAX_SAMPLES) {
         if frames.len() >= limit {
             break;
         }
@@ -880,6 +894,52 @@ mod tests {
             decoded.frames[0].0, decoded.frames[4].0,
             "the frames are not one picture repeated"
         );
+    }
+
+    /// The sample video with the four bytes `at` bytes into each `name` box
+    /// replaced by `value`.
+    fn damaged(name: &[u8; 4], at: usize, value: u32) -> Vec<u8> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video/sample.mp4");
+        let mut bytes = std::fs::read(path).unwrap();
+        let places: Vec<usize> = (0..bytes.len() - 24)
+            .filter(|&place| &bytes[place..place + 4] == name)
+            .collect();
+        assert!(!places.is_empty());
+        for place in places {
+            bytes[place + at..place + at + 4].copy_from_slice(&value.to_be_bytes());
+        }
+        bytes
+    }
+
+    /// A video without its table of times made the MP4 reader panic.
+    #[test]
+    fn a_video_without_its_times_shows_nothing_and_ends_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broken.mp4");
+        std::fs::write(&path, damaged(b"stts", 8, 0)).unwrap();
+        let ctx = egui::Context::default();
+        let inbox = Inbox::default();
+        assert!(matches!(
+            start_decode(&ctx, &inbox, &path, false),
+            Start::Started
+        ));
+        let started = Instant::now();
+        let arrived = loop {
+            if let Some(arrived) = inbox.0.lock().unwrap().pop() {
+                break arrived;
+            }
+            assert!(started.elapsed() < Duration::from_secs(60), "no answer");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(arrived.1.is_none());
+    }
+
+    #[test]
+    fn a_picture_far_taller_than_wide_is_kept_small() {
+        let tall = to_color_image(&image::RgbaImage::new(4, 20_000));
+        assert_eq!(tall.size, [1, MAX_HEIGHT as usize]);
+        let wide = to_color_image(&image::RgbaImage::new(640, 360));
+        assert_eq!(wide.size, [320, 180]);
     }
 
     #[test]

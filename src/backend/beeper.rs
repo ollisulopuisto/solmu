@@ -1890,9 +1890,11 @@ impl Api {
         if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 4_000_000 {
             return Err("Avatar exceeds 4 megapixel limit".into());
         }
-        let decoded = image::load_from_memory_with_format(&bytes, format)
-            .map_err(|_| "Avatar decode failed")?
-            .thumbnail(512, 512);
+        let decoded =
+            crate::decode_guard::guarded(|| image::load_from_memory_with_format(&bytes, format))
+                .and_then(Result::ok)
+                .ok_or("Avatar decode failed")?
+                .thumbnail(512, 512);
         let mut normalized = std::io::Cursor::new(Vec::new());
         decoded
             .write_to(&mut normalized, image::ImageFormat::Png)

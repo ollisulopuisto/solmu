@@ -1,3 +1,14 @@
+## 2026-12-24: A broken file fails by itself
+
+Branch `claude/broken-media`. Release builds aborted on a panic, so the
+`catch_unwind` around the media decoders did nothing outside tests. Release
+builds now unwind, and `src/decode_guard.rs` ends the app on any panic outside
+a decoder, as before. It also holds the size limits for received pictures and
+animations: what a file declares is read before it is decoded, a picture longer
+than the graphics driver takes is drawn smaller, and an animation too large to
+keep shows its first frame. New code that decodes received files goes through
+`guarded` and checks the size first.
+
 ## 2026-12-24: Tests that failed at odd hours
 
 Branch `claude/tests-any-day`. The whole suite was run in other time zones,

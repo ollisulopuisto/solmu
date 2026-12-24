@@ -320,6 +320,10 @@ fn sound_position(base: Duration, played: Duration, factor: f32) -> Duration {
 }
 
 fn sound_decoder(path: &Path, from: Duration) -> Option<AacTrack> {
+    crate::decode_guard::guarded(|| open_sound(path, from)).flatten()
+}
+
+fn open_sound(path: &Path, from: Duration) -> Option<AacTrack> {
     // A video without a sound track stays quiet without a word. A sound
     // track that does not open, such as HE-AAC, is worth naming when a
     // video plays silently.
@@ -509,7 +513,8 @@ impl Iterator for AacTrack {
                 self.at += 1;
                 return Some(rodio::Sample::from(sample));
             }
-            if !self.refill() {
+            // On the sound card's own thread, where nothing else would catch it.
+            if !crate::decode_guard::guarded(|| self.refill()).unwrap_or(false) {
                 return None;
             }
         }
@@ -1036,6 +1041,10 @@ impl Player {
     }
 }
 
+/// The most samples a video's timeline lists: nine hours at 60 a second. A
+/// file says how many it has, whether or not they are there.
+const MOST_SAMPLES: u32 = 2_000_000;
+
 /// Starts decoding `path` from `from` on its own thread. Dropping the
 /// receiver stops the thread at its next frame.
 fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiver<Delivery> {
@@ -1045,10 +1054,9 @@ fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiv
         .name("video-decode".into())
         .spawn(move || {
             // A decoder panic reports the video as unsupported.
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                decode(&path, from, side, &sender, &waker)
-            }))
-            .unwrap_or_else(|_| Err("the decoder stopped".to_owned()));
+            let outcome =
+                crate::decode_guard::guarded(|| decode(&path, from, side, &sender, &waker))
+                    .unwrap_or_else(|| Err("the decoder stopped".to_owned()));
             let last = match outcome {
                 Ok(()) => Delivery::End,
                 Err(reason) => Delivery::Unsupported(reason),
@@ -1077,7 +1085,7 @@ struct Timeline {
 impl Timeline {
     fn of(track: &mp4::Mp4Track) -> Self {
         let stbl = &track.trak.mdia.minf.stbl;
-        let limit = track.sample_count() as usize;
+        let limit = track.sample_count().min(MOST_SAMPLES) as usize;
         let mut starts = Vec::with_capacity(limit);
         let mut time = 0u64;
         'entries: for entry in &stbl.stts.entries {
@@ -1457,6 +1465,31 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// A file can claim four thousand million frames in a few bytes.
+    #[test]
+    fn a_timeline_lists_no_more_than_a_video_can_have() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video/sample.mp4");
+        let bytes = std::fs::read(path).unwrap();
+        let size = bytes.len() as u64;
+        let mp4 = mp4::Mp4Reader::read_header(std::io::Cursor::new(bytes), size).unwrap();
+        let video = mp4
+            .tracks()
+            .values()
+            .find(|track| track.track_type().ok() == Some(mp4::TrackType::Video))
+            .unwrap();
+        let mut track = mp4::Mp4Track {
+            trak: video.trak.clone(),
+            trafs: Vec::new(),
+            default_sample_duration: 0,
+        };
+        let honest = Timeline::of(&track).starts.len();
+        assert_eq!(honest, track.sample_count() as usize);
+        let table = &mut track.trak.mdia.minf.stbl;
+        table.stsz.sample_count = u32::MAX;
+        table.stts.entries[0].sample_count = u32::MAX;
+        assert_eq!(Timeline::of(&track).starts.len(), MOST_SAMPLES as usize);
     }
 
     #[test]

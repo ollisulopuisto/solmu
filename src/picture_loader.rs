@@ -9,8 +9,8 @@
 //!
 //! The threads live only while there is something to decode.
 
+use crate::decode_guard;
 use std::collections::HashMap;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use egui::ColorImage;
@@ -27,6 +27,8 @@ struct Job {
     /// not be answered by the first request.
     ticket: u64,
     bytes: Bytes,
+    /// The longest side the graphics driver takes.
+    side: usize,
     ctx: egui::Context,
 }
 
@@ -41,6 +43,9 @@ struct State {
     /// Pictures to decode; the last is next.
     queue: Vec<Job>,
     running: usize,
+    /// Whether each GIF or WebP is small enough to play; the others show
+    /// their first frame.
+    plays: HashMap<String, bool>,
     tickets: u64,
 }
 
@@ -82,6 +87,27 @@ impl PictureLoader {
     }
 }
 
+impl PictureLoader {
+    /// Whether the animation at `uri` is small enough to play; `None` until
+    /// its bytes are read.
+    fn plays(
+        &self,
+        ctx: &egui::Context,
+        uri: &str,
+        side: usize,
+    ) -> Result<Option<bool>, LoadError> {
+        if let Some(plays) = self.shared.lock().plays.get(uri) {
+            return Ok(Some(*plays));
+        }
+        let BytesPoll::Ready { bytes, .. } = ctx.try_load_bytes(uri)? else {
+            return Ok(None);
+        };
+        let plays = decode_guard::animation_fits(&bytes, side);
+        self.shared.lock().plays.insert(uri.to_owned(), plays);
+        Ok(Some(plays))
+    }
+}
+
 /// Puts the loader in front of egui's own.
 pub fn install(ctx: &egui::Context) {
     if ctx.is_loader_installed(PictureLoader::ID) {
@@ -91,6 +117,9 @@ pub fn install(ctx: &egui::Context) {
     ctx.add_image_loader(Arc::new(PictureLoader::new(
         threads(cores),
         Box::new(|bytes| {
+            if !decode_guard::picture_fits(bytes) {
+                return Err("the picture is broken or too large".into());
+            }
             egui_extras::image::load_image_bytes(bytes).map_err(|error| error.to_string())
         }),
     )));
@@ -108,8 +137,10 @@ fn serve(shared: &Shared) {
             job
         };
         // A decoder that panics on a broken file fails that picture only.
-        let result = catch_unwind(AssertUnwindSafe(|| (shared.decode)(&job.bytes)))
-            .unwrap_or_else(|_| Err("the picture could not be decoded".into()));
+        let result = decode_guard::guarded(|| {
+            (shared.decode)(&job.bytes).map(|image| decode_guard::shrunk(image, job.side))
+        })
+        .unwrap_or_else(|| Err("the picture could not be decoded".into()));
         let mut state = shared.lock();
         let wanted = matches!(
             state.entries.get(&job.uri),
@@ -135,10 +166,22 @@ impl ImageLoader for PictureLoader {
     }
 
     fn load(&self, ctx: &egui::Context, uri: &str, _: SizeHint) -> ImageLoadResult {
+        let side = ctx.input(|input| input.max_texture_side);
         // A frame of an animation, which egui's GIF and WebP loaders pick.
-        if egui::decode_animated_image_uri(uri).is_ok() {
-            return Err(LoadError::NotSupported);
-        }
+        // They decode every frame, so one too large for that is drawn here,
+        // as a still.
+        let uri = match egui::decode_animated_image_uri(uri) {
+            Ok((animation, _)) => {
+                match self.plays(ctx, animation, side) {
+                    Ok(Some(true)) => return Err(LoadError::NotSupported),
+                    Ok(Some(false)) => {}
+                    Ok(None) => return Ok(ImagePoll::Pending { size: None }),
+                    Err(error) => return Err(error),
+                }
+                animation
+            }
+            Err(_) => uri,
+        };
         match self.shared.lock().entries.get(uri) {
             Some(Entry::Done(Ok(image))) => {
                 return Ok(ImagePoll::Ready {
@@ -165,6 +208,7 @@ impl ImageLoader for PictureLoader {
             uri: uri.to_owned(),
             ticket,
             bytes,
+            side,
             ctx: ctx.clone(),
         });
         if state.running < self.shared.threads {
@@ -189,12 +233,14 @@ impl ImageLoader for PictureLoader {
     fn forget(&self, uri: &str) {
         let mut state = self.shared.lock();
         state.entries.remove(uri);
+        state.plays.remove(uri);
         state.queue.retain(|job| job.uri != uri);
     }
 
     fn forget_all(&self) {
         let mut state = self.shared.lock();
         state.entries.clear();
+        state.plays.clear();
         state.queue.clear();
     }
 
@@ -363,6 +409,55 @@ mod tests {
     }
 
     /// The app's own setup sends photos here and leaves icons to theirs.
+    /// What the app's own decoder makes of `bytes` as a file called `name`,
+    /// drawn as an image.
+    fn drawn(name: &str, bytes: Vec<u8>) -> Result<[usize; 2], String> {
+        let ctx = egui::Context::default();
+        egui_extras::install_image_loaders(&ctx);
+        install(&ctx);
+        let uri = format!("bytes://{name}");
+        ctx.include_bytes(uri.clone(), bytes);
+        let start = Instant::now();
+        loop {
+            match egui::Image::new(uri.clone()).load_for_size(&ctx, egui::vec2(100.0, 100.0)) {
+                Ok(egui::load::TexturePoll::Ready { texture }) => {
+                    return Ok([texture.size.x as usize, texture.size.y as usize]);
+                }
+                Ok(egui::load::TexturePoll::Pending { .. }) => {
+                    assert!(start.elapsed() < Duration::from_secs(60), "{name}");
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+    }
+
+    /// The painter stops the app over a side longer than the driver takes,
+    /// 2048 points here.
+    #[test]
+    fn a_picture_longer_than_the_driver_takes_is_drawn_smaller() {
+        let mut long = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(40_000, 2)
+            .write_to(&mut long, image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(drawn("long.png", long.into_inner()), Ok([2048, 1]));
+        assert_eq!(drawn("small.png", png(9)), Ok([4, 4]));
+    }
+
+    /// A thousand frames of this size would take 16 GB.
+    #[test]
+    fn an_animation_too_large_to_keep_shows_its_first_frame() {
+        let gif = decode_guard::tests::gif;
+        assert_eq!(drawn("large.gif", gif(2000, 2000, 1000)), Ok([2000, 2000]));
+        assert_eq!(drawn("small.gif", gif(20, 10, 3)), Ok([20, 10]));
+    }
+
+    #[test]
+    fn a_picture_that_declares_too_many_pixels_is_not_decoded() {
+        let refused = drawn("huge.gif", decode_guard::tests::gif(60_000, 60_000, 1));
+        assert!(refused.unwrap_err().contains("too large"));
+    }
+
     #[test]
     fn the_app_decodes_photos_here_and_icons_as_before() {
         let ctx = egui::Context::default();

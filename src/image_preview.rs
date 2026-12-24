@@ -529,6 +529,9 @@ impl StripPictures {
 /// PNG when the photo has transparency.
 pub fn strip_picture(path: &Path) -> Result<Vec<u8>, String> {
     use image::ImageDecoder;
+    if !crate::decode_guard::picture_file_fits(path) {
+        return Err("the picture is broken or too large".into());
+    }
     let mut decoder = image::ImageReader::open(path)
         .map_err(|error| error.to_string())?
         .with_guessed_format()
