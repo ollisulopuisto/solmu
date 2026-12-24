@@ -65,6 +65,20 @@ pub struct BeeperConfig {
 
 static SESSION: std::sync::Mutex<Option<BeeperConfig>> = std::sync::Mutex::new(None);
 
+/// A sign-in that follows after the start. On a Mac the launcher opens Solmu
+/// before it has reached the computer that runs Beeper.
+enum LateToken {
+    NotExpected,
+    Awaited,
+    Arrived(String),
+}
+
+static LATE_TOKEN: std::sync::Mutex<LateToken> = std::sync::Mutex::new(LateToken::NotExpected);
+
+/// The offline reason until the late token arrives.
+/// [`LinkStatus::cause`] knows it.
+pub const AWAITING_SERVER: &str = "No answer yet from the computer that runs Beeper";
+
 impl BeeperConfig {
     /// Solmu is a Beeper client; kept as a function so call sites read
     /// the same as before the native WhatsApp backend was removed.
@@ -84,12 +98,52 @@ impl BeeperConfig {
         }
         let base_url = std::env::var("BEEPER_DESKTOP_BASE_URL")
             .unwrap_or_else(|_| "http://127.0.0.1:23373".to_string());
-        let token = std::env::var("BEEPER_ACCESS_TOKEN").unwrap_or_default();
+        let token = std::env::var("BEEPER_ACCESS_TOKEN")
+            .ok()
+            .filter(|token| !token.is_empty())
+            .or_else(Self::late_token)
+            .unwrap_or_default();
         Some(Self { base_url, token })
     }
 
-    /// Expects the token as one line of `input`. Not used yet.
-    pub fn expect_token(_input: impl std::io::Read + Send + 'static) {}
+    /// Expects the token as one line of `input`, and reads it on its own
+    /// thread. Until then the backend is offline and asks Beeper for nothing.
+    pub fn expect_token(input: impl std::io::Read + Send + 'static) {
+        *LATE_TOKEN.lock().unwrap_or_else(|p| p.into_inner()) = LateToken::Awaited;
+        let read = std::thread::Builder::new()
+            .name("late-token".into())
+            .spawn(move || {
+                use std::io::BufRead;
+                let mut line = String::new();
+                let limit = 16 * 1024 + 2;
+                let read = std::io::BufReader::new(input.take(limit)).read_line(&mut line);
+                let token = line.trim();
+                if read.is_ok() && line.ends_with('\n') && !token.is_empty() {
+                    *LATE_TOKEN.lock().unwrap_or_else(|p| p.into_inner()) =
+                        LateToken::Arrived(token.to_owned());
+                } else {
+                    log::warn!("no sign-in arrived from the launcher");
+                }
+            });
+        if let Err(error) = read {
+            log::error!("could not wait for the sign-in: {error}");
+        }
+    }
+
+    /// Whether the token is still to come.
+    pub fn awaits_token() -> bool {
+        matches!(
+            *LATE_TOKEN.lock().unwrap_or_else(|p| p.into_inner()),
+            LateToken::Awaited
+        )
+    }
+
+    fn late_token() -> Option<String> {
+        match &*LATE_TOKEN.lock().unwrap_or_else(|p| p.into_inner()) {
+            LateToken::Arrived(token) => Some(token.clone()),
+            _ => None,
+        }
+    }
 }
 
 // ---------- Beeper Client API wire types ----------
@@ -436,7 +490,10 @@ type ChatSelfIds = std::sync::Arc<std::sync::Mutex<HashMap<(String, String), Vec
 #[derive(Clone)]
 struct Api {
     base_url: String,
-    http: reqwest::blocking::Client,
+    /// Sends the token with every request. Replaced when a token arrives late,
+    /// for every copy of this `Api` at once.
+    http: std::sync::Arc<std::sync::RwLock<reqwest::blocking::Client>>,
+    loopback: bool,
     read_only: bool,
     cache_lock: std::sync::Arc<std::sync::Mutex<()>>,
     own_ids: std::sync::Arc<std::sync::Mutex<HashMap<String, String>>>,
@@ -1324,6 +1381,12 @@ impl Api {
         if cfg.token.is_empty() {
             return Err("BEEPER_ACCESS_TOKEN is empty".to_string());
         }
+        Self::with_optional_token(cfg)
+    }
+
+    /// As `new`, but without a token its requests carry none. Only for the
+    /// start, until [`Self::use_token`]; nothing is asked of Beeper before.
+    fn with_optional_token(cfg: &BeeperConfig) -> Result<Self, String> {
         let endpoint =
             reqwest::Url::parse(&cfg.base_url).map_err(|_| "Invalid Beeper endpoint URL")?;
         if !endpoint.username().is_empty() || endpoint.password().is_some() {
@@ -1343,27 +1406,11 @@ impl Api {
         if endpoint.scheme() != "https" && !(endpoint.scheme() == "http" && loopback) {
             return Err("Beeper endpoint must use HTTPS, except loopback HTTP".into());
         }
-        let mut headers = reqwest::header::HeaderMap::new();
-        let mut auth = reqwest::header::HeaderValue::from_str(&format!("Bearer {}", cfg.token))
-            .map_err(|e| format!("invalid token characters: {e}"))?;
-        auth.set_sensitive(true);
-        headers.insert(reqwest::header::AUTHORIZATION, auth);
-        let builder = reqwest::blocking::Client::builder();
-        // Keep local API traffic and tokens off configured system proxies.
-        let builder = if loopback {
-            builder.no_proxy()
-        } else {
-            builder
-        };
-        let http = builder
-            .default_headers(headers)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(30))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let http = Self::client(&cfg.token, loopback)?;
         Ok(Self {
+            loopback,
             base_url: endpoint.as_str().trim_end_matches('/').to_string(),
-            http,
+            http: std::sync::Arc::new(std::sync::RwLock::new(http)),
             cache_lock: Default::default(),
             own_ids: Default::default(),
             chat_self_ids: Default::default(),
@@ -1374,6 +1421,40 @@ impl Api {
             read_only: std::env::var("BEEPER_READONLY")
                 .is_ok_and(|v| matches!(v.as_str(), "1" | "true" | "yes")),
         })
+    }
+
+    fn client(token: &str, loopback: bool) -> Result<reqwest::blocking::Client, String> {
+        let mut headers = reqwest::header::HeaderMap::new();
+        if !token.is_empty() {
+            let mut auth = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
+                .map_err(|e| format!("invalid token characters: {e}"))?;
+            auth.set_sensitive(true);
+            headers.insert(reqwest::header::AUTHORIZATION, auth);
+        }
+        let builder = reqwest::blocking::Client::builder();
+        // Keep local API traffic and tokens off configured system proxies.
+        let builder = if loopback {
+            builder.no_proxy()
+        } else {
+            builder
+        };
+        builder
+            .default_headers(headers)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|e| e.to_string())
+    }
+
+    fn http(&self) -> reqwest::blocking::Client {
+        self.http.read().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// Uses `token` from the next request on, in every copy of this `Api`.
+    fn use_token(&self, token: &str) -> Result<(), String> {
+        let http = Self::client(token, self.loopback)?;
+        *self.http.write().unwrap_or_else(|p| p.into_inner()) = http;
+        Ok(())
     }
 
     /// Reads with `read`, again up to `retries` times while a change was
@@ -1392,7 +1473,7 @@ impl Api {
 
     fn get_text(&self, path: &str, query: &[(&str, String)]) -> Result<String, String> {
         let resp = self
-            .http
+            .http()
             .get(format!("{}{path}", self.base_url))
             .query(query)
             .send()
@@ -1426,7 +1507,7 @@ impl Api {
             return Err("Beeper read-only mode: no changes were sent".into());
         }
         let resp = self
-            .http
+            .http()
             .post(format!("{}{path}", self.base_url))
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body.to_string())
@@ -1455,7 +1536,7 @@ impl Api {
         }
         let _changing = Changing(self);
         let mut request = self
-            .http
+            .http()
             .request(method, format!("{}{path}", self.base_url));
         if let Some(body) = body {
             request = request
@@ -1481,7 +1562,7 @@ impl Api {
         }
         let _changing = Changing(self);
         let response = self
-            .http
+            .http()
             .request(
                 reqwest::Method::PATCH,
                 format!("{}/v1/chats/{}", self.base_url, encode_segment(chat)),
@@ -1858,7 +1939,7 @@ impl Api {
             return Ok(path);
         }
         let mut response = self
-            .http
+            .http()
             .get(format!("{}/v1/assets/serve", self.base_url))
             .query(&[("url", source)])
             .send()
@@ -1973,7 +2054,7 @@ impl Api {
         }
         // Always fetch through the authenticated API. Never send its token to an attachment host.
         let mut response = self
-            .http
+            .http()
             .get(format!("{}/v1/assets/serve", self.base_url))
             .query(&[("url", source)])
             .send()
@@ -2253,7 +2334,7 @@ impl Api {
         let payload = prepare().map_err(State::FailedBeforeSend)?;
         let _changing = Changing(self);
         let response = self
-            .http
+            .http()
             .post(format!(
                 "{}/v1/chats/{}/messages",
                 self.base_url,
@@ -2303,7 +2384,7 @@ impl Api {
         }
         let _changing = Changing(self);
         let response = self
-            .http
+            .http()
             .post(format!(
                 "{}/v1/chats/{}/messages",
                 self.base_url,
@@ -2383,7 +2464,7 @@ impl Api {
     ) -> Result<reqwest::blocking::Response, reqwest::Error> {
         let (boundary, body) = multipart_upload_body(&bytes, filename, mime);
         let response = self
-            .http
+            .http()
             .post(format!("{}/v1/assets/upload", self.base_url))
             .header(
                 reqwest::header::CONTENT_TYPE,
@@ -2402,7 +2483,7 @@ impl Api {
         if let Some(mime) = mime {
             json["mimeType"] = mime.into();
         }
-        self.http
+        self.http()
             .post(format!("{}/v1/assets/upload/base64", self.base_url))
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(json.to_string())
@@ -2514,7 +2595,7 @@ impl Api {
         }
         let _changing = Changing(self);
         let response = self
-            .http
+            .http()
             .post(format!(
                 "{}/v1/chats/{}/messages",
                 self.base_url,
@@ -4430,13 +4511,19 @@ pub fn run_timed(
 
     emit(Event::Link(LinkStatus::Connecting));
 
-    if cfg.token.is_empty() {
+    let mut awaits_token = cfg.token.is_empty() && BeeperConfig::awaits_token();
+    if cfg.token.is_empty() && !awaits_token {
         match crate::beeper_signin::stored(&cfg.base_url) {
             Ok(token) => cfg.token = token.to_string(),
             Err(error) => emit(Event::Info(error)),
         }
     }
-    let api = match Api::new(&cfg) {
+    let api = if awaits_token {
+        Api::with_optional_token(&cfg)
+    } else {
+        Api::new(&cfg)
+    };
+    let api = match api {
         Ok(api) => api,
         Err(e) => {
             emit(Event::Link(LinkStatus::Failed(e)));
@@ -4883,13 +4970,28 @@ pub fn run_timed(
     }
 
     let accounts = loop {
-        match api.accounts() {
+        if awaits_token && let Some(token) = BeeperConfig::late_token() {
+            awaits_token = false;
+            emit(Event::Link(LinkStatus::Connecting));
+            if let Err(e) = api.use_token(&token) {
+                log::error!("the sign-in cannot be used: {e}");
+            }
+            cfg.token = token;
+        }
+        let found = if awaits_token {
+            Err(AWAITING_SERVER.to_owned())
+        } else {
+            api.accounts()
+                .map_err(|e| format!("Beeper accounts unavailable: {e}"))
+        };
+        match found {
             Ok(a) => break a,
-            Err(e) => {
-                emit(Event::Link(LinkStatus::Disconnected {
-                    reason: format!("Beeper accounts unavailable: {e}"),
-                }));
+            Err(reason) => {
+                emit(Event::Link(LinkStatus::Disconnected { reason }));
                 for _ in 0..25 {
+                    if awaits_token && !BeeperConfig::awaits_token() {
+                        break;
+                    }
                     let received = commands.try_recv();
                     if let Ok(command) = &received {
                         crate::perf::started(queued.as_deref(), command);

@@ -130,6 +130,10 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
             why(ui, locale, &palette, &link);
         }
     }
+    // The sign-in comes with the connection, so there is nothing to press.
+    if link.cause() == Some(crate::backend::ConnectionCause::ServerAway) {
+        return;
+    }
     ui.add_space(12.0);
     if ui
         .button(crate::i18n::gettext(locale, "Sign in with Beeper"))
@@ -156,6 +160,10 @@ fn why(
             theme::regular(13.0),
             palette.secondary,
         );
+    }
+    // That line already says all the detail does.
+    if link.cause() == Some(crate::backend::ConnectionCause::ServerAway) {
+        return;
     }
     if let Some(detail) = link.detail() {
         details(ui, locale, palette, "sign-in", detail);

@@ -127,7 +127,9 @@ impl LinkStatus {
     pub fn cause(&self) -> Option<ConnectionCause> {
         let text = self.detail()?.to_lowercase();
         let any = |needles: &[&str]| needles.iter().any(|needle| text.contains(needle));
-        if any(&["beeper_access_token is empty"]) {
+        if any(&["no answer yet from the computer"]) {
+            Some(ConnectionCause::ServerAway)
+        } else if any(&["beeper_access_token is empty"]) {
             Some(ConnectionCause::NotSignedIn)
         } else if any(&["returned 401", "returned 403", "invalid token characters"]) {
             Some(ConnectionCause::SignInRejected)
@@ -165,6 +167,8 @@ impl LinkStatus {
 /// A connection problem whose cause Solmu knows and the user can act on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectionCause {
+    /// The computer that runs Beeper has not answered since the start.
+    ServerAway,
     NotSignedIn,
     SignInRejected,
     Unreachable,
@@ -176,6 +180,10 @@ impl ConnectionCause {
     pub fn copy(self, locale: crate::i18n::Locale) -> String {
         use crate::i18n::gettext;
         match self {
+            Self::ServerAway => gettext(
+                locale,
+                "Solmu can’t reach the computer that runs Beeper. If its address has changed, quit Solmu and hold Option while you open it again.",
+            ),
             Self::NotSignedIn => gettext(locale, "Solmu isn’t signed in to Beeper yet."),
             Self::SignInRejected => gettext(
                 locale,

@@ -307,6 +307,11 @@ fn run() -> eframe::Result<()> {
             }
         }
     };
+    // The Mac's launcher opens Solmu before it has the connection, and passes
+    // the token on when it does.
+    if !demo && std::env::var_os("SOLMU_TOKEN_ON_STDIN").is_some_and(|set| set == "1") {
+        backend::beeper::BeeperConfig::expect_token(std::io::stdin());
+    }
     let default_filter = default_log_filter(cli.verbose);
     // A demo must not create empty Solmu directories that would prevent a
     // later real launch from adopting the existing FastsApp session.
