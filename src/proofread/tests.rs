@@ -845,3 +845,19 @@ fn a_silent_or_chatty_punakyna_is_given_up_on() {
         Some(Failure::Start(std::io::ErrorKind::NotFound))
     ));
 }
+
+/// A file that is there but may not be run is not the program.
+#[cfg(unix)]
+#[test]
+fn only_a_file_this_user_may_run_counts() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("punakyna");
+    assert!(!is_executable(&file), "missing");
+    std::fs::write(&file, "").unwrap();
+    for (mode, runs) in [(0o644, false), (0o755, true)] {
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        assert_eq!(is_executable(&file), runs, "{mode:o}");
+    }
+    assert!(!is_executable(dir.path()), "a folder");
+}

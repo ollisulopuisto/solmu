@@ -1,3 +1,15 @@
+## 2026-12-24: Tests for faults the suite did not notice
+
+Branch `claude/test-the-gaps`. 102 small faults were planted in the code, one
+at a time, and all tests run against each: 78 were noticed. New tests notice 16
+of the other 24. Each was checked with its fault put back. Still open: three are
+in functions nothing calls (`Archive::videos_with_raw`,
+`proxy::for_downloads`, `Chat::is_group_creator`); `decode_with_ffmpeg` needs
+ffmpeg, `clipboard_image` a clipboard, and the 12-hour clock setting depends on
+the machine; one is in demo-only code (`send_later::button`); and keeping the
+place in a linked chat while the pointer rests on a message (`merged::show`)
+has no test.
+
 ## 2026-12-24: Tests that failed at odd hours
 
 Branch `claude/tests-any-day`. The whole suite was run in other time zones,

@@ -3885,6 +3885,29 @@ mod tests {
         }
     }
 
+    /// Recent's sections keep a row only while its chat is waiting there. A
+    /// muted chat is not, so nothing holds its row.
+    #[test]
+    fn a_numbered_shortcut_keeps_an_unread_row_but_not_a_muted_one() {
+        for (muted, kept) in [(None, true), (Some(0), false)] {
+            let (_root, mut app, ids) = app_with_chats(1);
+            favorite_all(&mut app);
+            app.chats[0].unread = 1;
+            app.chats[0].muted_until = muted;
+            press(
+                &mut app,
+                &egui::Context::default(),
+                Key::Num1,
+                Modifiers::COMMAND,
+            );
+            assert!(app.actions.contains(&Action::OpenChat(ids[0].clone())));
+            assert_eq!(
+                app.actions.contains(&Action::KeepUnread(ids[0].clone())),
+                kept,
+                "muted: {muted:?}"
+            );
+        }
+    }
     #[test]
     fn numbered_shortcuts_follow_the_favorites_bar_not_the_list() {
         let (_root, mut app, ids) = app_with_chats(4);

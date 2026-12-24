@@ -301,6 +301,28 @@ mod tests {
         assert_eq!(clean, normalize_source(&clean).unwrap().0);
     }
     #[test]
+    fn a_picked_file_comes_back_named_by_its_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("portrait.anything");
+        std::fs::write(&path, png(300, 200)).unwrap();
+        let (name, bytes, width, height) = import(&path).unwrap();
+        assert_eq!((width, height), (300, 200));
+        assert_eq!(bytes, normalize_source(&png(300, 200)).unwrap().0);
+        let hash = name.strip_suffix(".png").expect("a PNG name");
+        assert!(hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(import(&path).unwrap().0, name, "the same picture");
+        std::fs::write(&path, png(200, 300)).unwrap();
+        assert_ne!(import(&path).unwrap().0, name, "another picture");
+
+        assert!(import(dir.path()).is_err(), "a folder");
+        assert!(import(&dir.path().join("gone.png")).is_err());
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(MAX_BYTES + 1)
+            .unwrap();
+        assert!(import(&path).unwrap_err().contains("10 MB"));
+    }
+    #[test]
     fn oversized_sources_shrink_without_changing_shape() {
         let (clean, width, height) = normalize_source(&png(4096, 2048)).unwrap();
         assert_eq!(

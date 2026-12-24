@@ -2120,4 +2120,14 @@ mod mute_morning_tests {
             );
         }
     }
+
+    /// Midday in the middle of November 2023 is that month everywhere.
+    #[test]
+    fn a_copied_message_carries_its_own_date() {
+        let stamp = copy_stamp(1_700_049_600);
+        assert!(stamp.contains("2023") && stamp.contains("11"), "{stamp}");
+        assert!(stamp.contains("15") || stamp.contains("16"), "{stamp}");
+        assert!(stamp.contains(':') || stamp.contains('.'), "{stamp}");
+        assert_ne!(copy_stamp(1_700_049_600), copy_stamp(1_700_049_660));
+    }
 }

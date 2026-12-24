@@ -38348,6 +38348,31 @@ mod linked_attachment_tests {
             matches!(commands.try_recv(), Ok(Command::SendVoice { chat, samples: s, .. }) if chat == "default" && s == samples)
         );
     }
+    /// A voice message that comes back is offered where it was recorded: the
+    /// cursor goes there only while that chat is on screen.
+    #[test]
+    fn a_returned_voice_message_takes_the_cursor_only_in_its_own_open_chat() {
+        for (hidden, elsewhere, expected) in [
+            (false, false, true),
+            (true, false, false),
+            (false, true, false),
+        ] {
+            let (_root, mut app, _ctx, _commands) = fixture();
+            app.open_chat = Some(if elsewhere {
+                "another chat".into()
+            } else {
+                app.linked_draft_owner("default")
+            });
+            app.events_hidden = hidden;
+            app.focus_composer = false;
+            app.restore_unsent("default".into(), None, Unsent::Voice(vec![0.1; 16]));
+            assert!(app.unsent_voice.is_some(), "kept either way");
+            assert_eq!(
+                app.focus_composer, expected,
+                "hidden {hidden}, elsewhere {elsewhere}"
+            );
+        }
+    }
     #[test]
     fn linked_sticker_creation_prepares_for_owner_without_sending() {
         let (_root, mut app, ctx, mut commands) = fixture();
