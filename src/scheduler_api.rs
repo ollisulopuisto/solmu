@@ -936,7 +936,7 @@ mod tests {
             );
             assert_eq!(
                 (status, body.as_str(), changed),
-                (200, r#"{"reconcile":"not_found"}"#, false)
+                (200, r#"{"reconcile":"not_found","by_sender":true}"#, false)
             );
             assert_eq!(q.items[0].state, State::Uncertain);
         }
@@ -1017,8 +1017,8 @@ mod tests {
     #[test]
     fn reconcile_matches_own_message_in_chat_after_due() {
         let body = r#"{"items":[
-            {"chatID":"chat 9/4","accountID":"wa-main","text":"hello later","is_sender":true,"timestamp":"2025-11-01T12:26:41Z"},
-            {"chatID":"chat 9/4","accountID":"wa-main","text":"hello later","is_sender":false,"timestamp":"2025-11-01T12:27:00Z"}
+            {"chatID":"chat 9/4","accountID":"wa-main","text":"hello later","isSender":true,"timestamp":"2025-11-01T12:26:41Z"},
+            {"chatID":"chat 9/4","accountID":"wa-main","text":"hello later","isSender":false,"timestamp":"2025-11-01T12:27:00Z"}
         ]}"#;
         let stub = stub(vec![ok_json(body)]);
         let mut sender = sender(&stub.base_url);
@@ -1034,12 +1034,45 @@ mod tests {
     #[test]
     fn reconcile_ignores_other_chats_and_old_copies() {
         let body = r#"{"items":[
-            {"chatID":"other","accountID":"wa-main","text":"hello later","is_sender":true,"timestamp":"2025-11-01T12:27:00Z"},
-            {"chatID":"chat 9/4","accountID":"wa-main","text":"hello later","is_sender":true,"timestamp":"2025-11-01T11:00:00Z"}
+            {"chatID":"other","accountID":"wa-main","text":"hello later","isSender":true,"timestamp":"2025-11-01T12:27:00Z"},
+            {"chatID":"chat 9/4","accountID":"wa-main","text":"hello later","isSender":true,"timestamp":"2025-11-01T11:00:00Z"}
         ]}"#;
         let stub = stub(vec![ok_json(body)]);
         let mut sender = sender(&stub.base_url);
         assert_eq!(sender.reconcile(&item()), Reconcile::NotFound);
+    }
+
+    /// "Not found" lets the message be sent again, so it needs an answer that
+    /// says who sent each copy.
+    #[test]
+    fn a_copy_without_a_sender_is_never_taken_for_unsent() {
+        let copy = |sender: &str| {
+            format!(
+                r#"{{"chatID":"chat 9/4","accountID":"wa-main","text":"hello later"{sender},"timestamp":"2025-11-01T12:26:41Z"}}"#
+            )
+        };
+        let (unsaid, own, theirs) = (
+            copy(""),
+            copy(r#","isSender":true"#),
+            copy(r#","isSender":false"#),
+        );
+        for (items, expected) in [
+            (unsaid.clone(), Reconcile::Unknown),
+            (format!("{theirs},{unsaid}"), Reconcile::Unknown),
+            (format!("{unsaid},{own}"), Reconcile::Found),
+            (theirs, Reconcile::NotFound),
+        ] {
+            let stub = stub(vec![ok_json(&format!(r#"{{"items":[{items}]}}"#))]);
+            let mut sender = sender(&stub.base_url);
+            assert_eq!(sender.reconcile(&item()), expected, "{items}");
+        }
+    }
+
+    #[test]
+    fn a_search_with_more_pages_does_not_prove_nothing_was_sent() {
+        let stub = stub(vec![ok_json(r#"{"items":[],"hasMore":true}"#)]);
+        let mut sender = sender(&stub.base_url);
+        assert_eq!(sender.reconcile(&item()), Reconcile::Unknown);
     }
 
     #[test]

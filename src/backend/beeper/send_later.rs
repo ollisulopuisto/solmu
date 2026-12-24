@@ -289,4 +289,106 @@ mod tests {
         );
         assert_eq!(queue.len(), 2, "a change in between keeps its own list");
     }
+
+    /// Presses Retry against a scheduler giving these answers. Returns what
+    /// it was asked, path and body, and what the user is told.
+    fn retry(answers: &[(u16, &str)]) -> (Vec<String>, Vec<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (asked, requests) = std::sync::mpsc::channel();
+        let answers: Vec<(u16, String)> = answers.iter().map(|(c, b)| (*c, (*b).into())).collect();
+        std::thread::spawn(move || {
+            for (code, body) in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 4096];
+                // The body can arrive after the headers.
+                while !request.ends_with(b"}") {
+                    let read = stream.read(&mut buffer).unwrap();
+                    assert!(read > 0, "the request ended early");
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                let request = String::from_utf8(request).unwrap();
+                let path = request.split(' ').nth(1).unwrap().to_owned();
+                let sent = request.split("\r\n\r\n").nth(1).unwrap().to_owned();
+                asked.send(format!("{path} {sent}")).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 {code} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let told = std::cell::RefCell::new(Vec::new());
+        let next = change(
+            Command::ScheduledAction {
+                scheduler_url: url,
+                scheduler_token: String::new(),
+                id: "a".into(),
+                action: "retry".into(),
+            },
+            &|event| {
+                if let Event::Info(text) = event {
+                    told.borrow_mut().push(text);
+                }
+            },
+        );
+        assert!(matches!(next, Some(Job::List { .. })));
+        (requests.try_iter().collect(), told.into_inner())
+    }
+
+    const RETRY: &str = "/v1/scheduled/a/retry {}";
+    const CHECK: &str = "/v1/scheduled/a/reconcile {}";
+
+    #[test]
+    fn retrying_a_message_that_arrived_does_not_send_it_again() {
+        let (asked, told) = retry(&[(409, "{}"), (200, r#"{"reconcile":"found"}"#)]);
+        assert_eq!(asked, [RETRY, CHECK]);
+        assert_eq!(
+            told,
+            ["This message had already been sent. It was not sent again."]
+        );
+    }
+
+    #[test]
+    fn retrying_a_message_that_never_arrived_sends_it() {
+        let (asked, told) = retry(&[
+            (409, "{}"),
+            (200, r#"{"reconcile":"not_found","by_sender":true}"#),
+            (200, "{}"),
+        ]);
+        let confirmed = r#"/v1/scheduled/a/retry {"confirm_duplicate":true}"#;
+        assert_eq!(asked, [RETRY, CHECK, confirmed]);
+        assert!(told.is_empty(), "{told:?}");
+    }
+
+    /// A service from before the check looked at the sender says "not found"
+    /// of delivered messages too.
+    #[test]
+    fn an_unclear_check_sends_nothing() {
+        for answer in [
+            r#"{"reconcile":"not_found"}"#,
+            r#"{"reconcile":"unknown"}"#,
+            "not json",
+        ] {
+            let (asked, told) = retry(&[(409, "{}"), (200, answer)]);
+            assert_eq!(asked, [RETRY, CHECK], "{answer}");
+            assert_eq!(
+                told,
+                [
+                    "Could not tell whether this message was sent. Check the chat before sending it again."
+                ]
+            );
+        }
+    }
+
+    /// Any other refusal is reported as it is.
+    #[test]
+    fn a_retry_refused_for_another_reason_says_so() {
+        let (asked, told) = retry(&[(409, "first"), (409, "second")]);
+        assert_eq!(asked, [RETRY, CHECK]);
+        assert_eq!(told, ["Scheduled message: HTTP 409 Conflict: first"]);
+    }
 }
