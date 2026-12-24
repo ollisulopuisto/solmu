@@ -3,10 +3,9 @@
 
 use std::time::Duration;
 
-use egui::{Align, Key, Layout, Modifiers};
+use egui::{Key, Modifiers};
 
 use crate::app::App;
-use crate::app_lock::Forgetting;
 use crate::i18n::gettext;
 use crate::model::Action;
 use crate::theme;
@@ -18,30 +17,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     keys(app, ui.ctx());
     let tagline = gettext(app.locale, "Solmu is locked");
     super::login::card(app, ui, "lock", Some(&tagline), |app, ui| {
-        match app.app_lock.forgetting {
-            Forgetting::No => password(app, ui),
-            Forgetting::Confirming => confirm_unlink(app, ui),
-            Forgetting::Unlinking => {
-                let label = gettext(app.locale, "Unlinking this computer…");
-                super::login::busy(ui, app.palette.accent, &label);
-            }
-        }
+        password(app, ui);
     });
 }
 
 /// Only quitting and closing the window work while locked; every other
 /// shortcut would reach what the lock hides.
 fn keys(app: &mut App, ctx: &egui::Context) {
-    let confirming = app.app_lock.forgetting == Forgetting::Confirming;
     ctx.input_mut(|input| {
         if input.consume_key(Modifiers::COMMAND, Key::Q) {
             app.actions.push(Action::Quit);
         }
         if input.consume_key(Modifiers::COMMAND, Key::W) {
             app.actions.push(Action::CloseWindow);
-        }
-        if confirming && input.consume_key(Modifiers::NONE, Key::Escape) {
-            app.actions.push(Action::ForgotAppPassword(false));
         }
     });
 }
@@ -138,48 +126,6 @@ fn password(app: &mut App, ui: &mut egui::Ui) {
             app.actions.push(Action::TryTouchId);
         }
     }
-    ui.add_space(10.0);
-    if theme::link(
-        ui,
-        gettext(locale, "Forgot password? Unlink this computer"),
-        theme::regular(13.0),
-        palette.accent,
-    )
-    .clicked()
-    {
-        app.actions.push(Action::ForgotAppPassword(true));
-    }
-}
-
-fn confirm_unlink(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    let locale = app.locale;
-    theme::text(
-        ui,
-        gettext(locale, "Unlink this computer?"),
-        theme::semibold(16.0),
-        palette.text,
-    );
-    theme::paragraph(
-        ui,
-        gettext(
-            locale,
-            "Without the password, the only way back in is to unlink. This removes the device from WhatsApp, deletes the chats stored here, and turns the app lock off. You can link again with a new code.",
-        ),
-        theme::regular(13.5),
-        palette.text,
-    );
-    ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if super::dialogs::danger_button(ui, app, &gettext(locale, "Unlink")).clicked() {
-                app.actions.push(Action::UnlinkLockedApp);
-            }
-            if theme::pill_button(ui, &palette, &gettext(locale, "Cancel"), false).clicked() {
-                app.actions.push(Action::ForgotAppPassword(false));
-            }
-        });
-    });
 }
 
 #[cfg(test)]

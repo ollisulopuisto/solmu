@@ -2325,9 +2325,8 @@ impl App {
         self.nav_history.clear();
     }
 
-    /// Unlinks an account and, once its backend has stopped, deletes its
-    /// folders. The last account is only unlinked: the window always shows
-    /// one, even if it is waiting to be linked.
+    /// Asks an account's backend to go; its folders are deleted once it has
+    /// stopped. The last account stays: the window always shows one.
     fn remove_account(&mut self, id: AccountId) {
         let Some(index) = self.accounts.iter().position(|account| account.id == id) else {
             return;
@@ -2337,19 +2336,17 @@ impl App {
         // stays linked loses text the user never asked to delete. A confirmed
         // logout purges (handle_link), a completed removal drops the account's
         // whole encrypted archive folder (finish_removed).
-        self.accounts[index].backend.send(Command::ClearSnapshot);
         if self.accounts.len() <= 1 {
-            self.accounts[index].backend.send(Command::Unlink);
             return;
         }
+        self.accounts[index].backend.send(Command::ClearSnapshot);
         self.accounts[index].backend.send(Command::RemoveAccount);
     }
 
     fn finish_removed(&mut self, index: usize) {
         if self.accounts.len() <= 1 {
-            // Another removal got there first. Keep this one listed and
-            // linkable instead of leaving the window on a stopped backend.
-            self.accounts[index].backend.send(Command::Unlink);
+            // Another removal got there first. Its backend still runs, so
+            // this one stays as it was.
             return;
         }
         let removing_active = index == self.active;
@@ -15374,37 +15371,11 @@ impl App {
                 self.zoom_applied = false;
                 self.mark_settings_dirty();
             }
-            Action::Unlink => {
-                self.dialog = None;
-                self.backend.send(Command::ClearSnapshot);
-                self.backend.send(Command::Unlink);
-            }
             Action::LockApp => self.lock_app(),
             Action::UnlockApp => {
                 if let Some(stored) = self.settings.app_lock_hash.clone() {
                     let waker = self.waker.clone();
                     self.app_lock.try_unlock(&stored, move || waker.wake());
-                }
-            }
-            Action::ForgotAppPassword(open) => {
-                use crate::app_lock::Forgetting;
-                if self.app_lock.forgetting != Forgetting::Unlinking {
-                    self.app_lock.forgetting = if open {
-                        Forgetting::Confirming
-                    } else {
-                        Forgetting::No
-                    };
-                }
-            }
-            Action::UnlinkLockedApp => {
-                // The lock lifts only once WhatsApp has unlinked and the
-                // chats are gone (`LinkStatus::LoggedOut`), never before.
-                // Every number linked here goes: the lock guards them all.
-                if self.app_lock.is_locked() {
-                    self.app_lock.forgetting = crate::app_lock::Forgetting::Unlinking;
-                    for account in &self.accounts {
-                        account.backend.send(Command::Unlink);
-                    }
                 }
             }
             Action::AppLockForm(mode) => {
@@ -17659,8 +17630,6 @@ fn allowed_while_locked(action: &Action) -> bool {
         action,
         Action::UnlockApp
             | Action::LockApp
-            | Action::ForgotAppPassword(_)
-            | Action::UnlinkLockedApp
             | Action::ShowWindow
             | Action::ActivateWindow
             | Action::HideWindow
@@ -21361,6 +21330,55 @@ mod tests {
                 .any(|command| matches!(command, Command::RemoveAccount)),
             "the unlinked account is removed"
         );
+    }
+
+    /// The real backend answers the removal, so the account leaves the list
+    /// and its folders the disk. Nothing listens at its address.
+    #[test]
+    fn removing_an_account_deletes_what_is_kept_for_it_and_leaves_the_other() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _commands) = two_accounts(directory.path());
+        let removed = app.accounts[1].id.clone();
+        let (kept_dirs, gone_dirs) = (app.accounts[0].dirs.clone(), app.accounts[1].dirs.clone());
+        for dirs in [&kept_dirs, &gone_dirs] {
+            std::fs::create_dir_all(&dirs.state).unwrap();
+            std::fs::write(dirs.state.join("kept-here"), "synthetic").unwrap();
+        }
+        app.accounts[1].backend = Backend::spawn_beeper(
+            gone_dirs.clone(),
+            crate::backend::Waker::default(),
+            crate::backend::beeper::BeeperConfig {
+                base_url: "http://127.0.0.1:1".into(),
+                token: "synthetic".into(),
+            },
+        );
+        let ctx = egui::Context::default();
+        app.apply(Action::RemoveAccount(removed.clone()), &ctx);
+        let started = std::time::Instant::now();
+        while app.accounts.len() == 2 {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(60),
+                "the account was never removed"
+            );
+            app.handle_events();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(app.accounts.iter().all(|account| account.id != removed));
+        assert!(!gone_dirs.state.exists());
+        assert!(kept_dirs.state.join("kept-here").exists());
+    }
+
+    /// The window always shows an account, so the last one cannot go.
+    #[test]
+    fn the_last_account_is_left_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let id = app.account().id.clone();
+        app.apply(Action::RemoveAccount(id), &egui::Context::default());
+        assert!(commands.try_recv().is_err());
+        assert_eq!(app.accounts.len(), 1);
     }
 
     #[test]
@@ -34641,7 +34659,7 @@ mod app_lock_tests {
         app.apply(Action::OpenChat(CHAT.into()), &ctx);
         app.apply(Action::Open(Page::Settings), &ctx);
         app.apply(Action::ShowDialog(Dialog::NewChat), &ctx);
-        app.apply(Action::Unlink, &ctx);
+        app.apply(Action::StartOverArchive, &ctx);
         assert_eq!(app.open_chat, None);
         assert_eq!(app.page, Page::Chats);
         assert_eq!(app.dialog, None);
@@ -35037,26 +35055,6 @@ mod app_lock_tests {
         finish(&mut app, &ctx);
         assert_eq!(app.settings.app_lock_hash, None);
         assert_eq!(app.app_lock.form, None);
-    }
-
-    #[test]
-    fn forgetting_the_password_unlocks_only_after_unlinking() {
-        let ctx = egui::Context::default();
-        let mut app = app_with(settings(Some(PASSWORD)));
-        app.apply(Action::ForgotAppPassword(true), &ctx);
-        assert_eq!(
-            app.app_lock.forgetting,
-            crate::app_lock::Forgetting::Confirming
-        );
-        app.apply(Action::UnlinkLockedApp, &ctx);
-        assert_eq!(
-            app.app_lock.forgetting,
-            crate::app_lock::Forgetting::Unlinking
-        );
-        assert!(app.app_lock.is_locked(), "still locked until unlinked");
-        app.handle_link(LinkStatus::LoggedOut, true);
-        assert!(!app.app_lock.is_locked());
-        assert_eq!(app.settings.app_lock_hash, None);
     }
 
     #[test]
@@ -39479,52 +39477,17 @@ mod snapshot_view_tests {
     }
 
     #[test]
-    fn unlinking_and_starting_over_remove_the_stored_snapshot() {
-        for action in [Action::Unlink, Action::StartOverArchive] {
-            let (mut app, _root) = app();
-            recorded(&mut app);
-            let ctx = egui::Context::default();
-            app.apply(action, &ctx);
-            assert!(
-                app.backend
-                    .take_demo_commands()
-                    .iter()
-                    .any(|c| matches!(c, crate::backend::Command::ClearSnapshot)),
-                "the stored view goes with the account's link"
-            );
-        }
-    }
-
-    #[test]
-    fn unlinking_from_the_lock_screen_removes_the_stored_snapshot_once_logged_out() {
+    fn starting_over_removes_the_stored_snapshot() {
         let (mut app, _root) = app();
-        app.app_lock = crate::app_lock::AppLock::new(true);
         recorded(&mut app);
         let ctx = egui::Context::default();
-        app.apply(Action::UnlinkLockedApp, &ctx);
-        let commands = app.backend.take_demo_commands();
-        // Positive control: the recorder sees the unlink, so its silence about
-        // the snapshot means something.
-        assert!(
-            commands
-                .iter()
-                .any(|command| matches!(command, crate::backend::Command::Unlink)),
-            "the unlink was recorded: {} commands",
-            commands.len()
-        );
-        assert!(
-            !commands
-                .iter()
-                .any(|command| matches!(command, crate::backend::Command::ClearSnapshot)),
-            "nothing is cleared before the logout is confirmed"
-        );
-        app.handle_link(crate::backend::LinkStatus::LoggedOut, true);
+        app.apply(Action::StartOverArchive, &ctx);
         assert!(
             app.backend
                 .take_demo_commands()
                 .iter()
-                .any(|command| matches!(command, crate::backend::Command::ClearSnapshot)),
-            "the stored copy goes with the confirmed logout"
+                .any(|c| matches!(c, crate::backend::Command::ClearSnapshot)),
+            "the stored view goes with the archive"
         );
     }
 

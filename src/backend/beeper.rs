@@ -4898,6 +4898,8 @@ pub fn run_timed(
                             &draft_path, &api.base_url, &emit, &mut draft_warning_shown);
                     },
                     Ok(Command::Shutdown) => return,
+                    // Only what this computer keeps goes: no connection needed.
+                    Ok(Command::RemoveAccount) => emit(Event::AccountRemoved),
                     // Updates come from GitHub, not Beeper.
                     Ok(command @ (Command::CheckForUpdates | Command::InspectUpdate | Command::DownloadUpdate { .. } | Command::InstallUpdate { .. })) => {
                         super::update_commands::spawn(command, &events, &waker);
@@ -6019,6 +6021,7 @@ pub fn run_timed(
                 | Command::RefreshPoll { .. } => {
                     emit(Event::Info("This action is not supported by the Beeper client. Nothing was sent or changed.".into()));
                 }
+                Command::RemoveAccount => emit(Event::AccountRemoved),
                 Command::Resumed => {
                     log::info!("woke from sleep: refreshing chats and messages now");
                     polls.all_due();
