@@ -87,6 +87,9 @@ impl BeeperConfig {
         let token = std::env::var("BEEPER_ACCESS_TOKEN").unwrap_or_default();
         Some(Self { base_url, token })
     }
+
+    /// Expects the token as one line of `input`. Not used yet.
+    pub fn expect_token(_input: impl std::io::Read + Send + 'static) {}
 }
 
 // ---------- Beeper Client API wire types ----------

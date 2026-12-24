@@ -135,72 +135,150 @@ fn the_tunnel_backoff_doubles_from_one_second_to_a_thirty_second_cap() {
     );
 }
 
-/// The real launcher, started by the updater, with a Server that does not
-/// answer: it keeps the update instead of letting the helper put the previous
-/// version back.
+/// The launcher in a made-up app, with a client and an `ssh` that write down
+/// what they get. The `ssh` answers once `answers` exists.
+#[cfg(target_os = "macos")]
+struct MadeUpApp {
+    dir: tempfile::TempDir,
+    launcher: std::process::Child,
+}
+
+#[cfg(target_os = "macos")]
+impl MadeUpApp {
+    fn open(arguments: &[&str]) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().display().to_string();
+        let programs = dir.path().join("Solmu.app/Contents/MacOS");
+        fs::create_dir_all(&programs).unwrap();
+        let script = |path: PathBuf, text: String| {
+            fs::write(&path, text).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        script(
+            dir.path().join("ssh"),
+            format!(
+                r#"#!/bin/sh
+[ -f '{here}/answers' ] || exit 255
+case "$*" in
+*READY*) printf READY; echo tunnel >> '{here}/order'; exec cat >/dev/null ;;
+*targets*) echo '{{"data":{{"id":"server","baseURL":"http://127.0.0.1:23374","auth":{{"accessToken":"made-up"}}}}}}' ;;
+esac
+"#
+            ),
+        );
+        script(
+            programs.join("solmu-client"),
+            format!(
+                r#"#!/bin/sh
+echo "$@" > '{here}/arguments'
+echo "[$BEEPER_ACCESS_TOKEN]" > '{here}/inherited'
+read -r token
+echo "$token" >> '{here}/order'
+exec sleep 60
+"#
+            ),
+        );
+        let source = packaging("BeeperLauncher.swift");
+        assert_eq!(source.matches("/usr/bin/ssh").count(), 1);
+        fs::write(
+            dir.path().join("main.swift"),
+            source.replace("/usr/bin/ssh", &format!("{here}/ssh")),
+        )
+        .unwrap();
+        let mut command = match std::env::var_os("SOLMU_SWIFTC") {
+            Some(compiler) => std::process::Command::new(compiler),
+            None => {
+                let mut command = std::process::Command::new("xcrun");
+                command.arg("swiftc");
+                command
+            }
+        };
+        let compiled = command
+            .arg("-o")
+            .arg(programs.join("solmu"))
+            .arg(dir.path().join("main.swift"))
+            .output()
+            .expect("Xcode Swift compiler");
+        assert!(
+            compiled.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        let home = dir.path().join("home");
+        let profile = home.join(".zapfast-beeper-prototype");
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(
+            profile.join("launcher.json"),
+            r#"{"host":"made-up-server","user":"nobody","allowWrites":false}"#,
+        )
+        .unwrap();
+        let launcher = std::process::Command::new(programs.join("solmu"))
+            .args(arguments)
+            .env("HOME", &home)
+            .env("CFFIXED_USER_HOME", &home)
+            .env("BEEPER_ACCESS_TOKEN", "from the version before")
+            .spawn()
+            .unwrap();
+        Self { dir, launcher }
+    }
+
+    /// What `name` holds once it has `lines` lines, or after `seconds`.
+    fn written(&self, name: &str, lines: usize, seconds: u64) -> String {
+        let mut text = String::new();
+        for _ in 0..seconds * 10 {
+            text = fs::read_to_string(self.dir.path().join(name)).unwrap_or_default();
+            if text.lines().count() >= lines {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        text.trim().to_owned()
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for MadeUpApp {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("/usr/bin/pkill")
+            .args(["-P", &self.launcher.id().to_string()])
+            .status();
+        let _ = self.launcher.kill();
+        let _ = self.launcher.wait();
+    }
+}
+
+/// Started by the updater while the Server does not answer: the client itself
+/// starts and gets the receipt, so the helper keeps the new version.
 #[cfg(target_os = "macos")]
 #[test]
-fn an_updated_launcher_keeps_the_update_when_the_server_does_not_answer() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let programs = dir.path().join("Solmu.app/Contents/MacOS");
-    fs::create_dir_all(&programs).unwrap();
-    let launcher = programs.join("solmu");
-    let mut command = match std::env::var_os("SOLMU_SWIFTC") {
-        Some(compiler) => std::process::Command::new(compiler),
-        None => {
-            let mut command = std::process::Command::new("xcrun");
-            command.arg("swiftc");
-            command
-        }
-    };
-    let compiled = command
-        .arg("-o")
-        .arg(&launcher)
-        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("packaging/macos/BeeperLauncher.swift"))
-        .output()
-        .expect("Xcode Swift compiler");
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
-    // Stands for the client: writes down what it was asked.
-    let asked = dir.path().join("asked");
-    let client = programs.join("solmu-client");
-    fs::write(
-        &client,
-        format!("#!/bin/sh\necho \"$@\" >> '{}'\n", asked.display()),
-    )
-    .unwrap();
-    fs::set_permissions(&client, fs::Permissions::from_mode(0o755)).unwrap();
-    let home = dir.path().join("home");
-    let profile = home.join(".zapfast-beeper-prototype");
-    fs::create_dir_all(&profile).unwrap();
-    fs::write(
-        profile.join("launcher.json"),
-        r#"{"host":"no-such-server.invalid","user":"nobody","allowWrites":false}"#,
-    )
-    .unwrap();
-    let mut running = std::process::Command::new(&launcher)
-        .args(["--update-receipt", "/made/up/handoff.json"])
-        .env("HOME", &home)
-        .env("CFFIXED_USER_HOME", &home)
-        .spawn()
-        .unwrap();
-    let mut seen = String::new();
+fn an_updated_launcher_opens_the_client_when_the_server_does_not_answer() {
+    let app = MadeUpApp::open(&["--update-receipt", "/made/up/handoff.json"]);
     // The helper waits a minute.
-    for _ in 0..450 {
-        seen = fs::read_to_string(&asked).unwrap_or_default();
-        if !seen.is_empty() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    let _ = running.kill();
-    let _ = running.wait();
     assert_eq!(
-        seen.trim(),
-        "--update-receipt /made/up/handoff.json --keep-update"
+        app.written("arguments", 1, 45),
+        "--update-receipt /made/up/handoff.json"
     );
+    assert_eq!(
+        app.written("inherited", 1, 5),
+        "[]",
+        "an old token is not used"
+    );
+}
+
+/// Solmu opens without the Server, stays open, and gets the token by itself
+/// once the Server answers and the tunnel is up.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_launcher_opens_offline_and_connects_when_the_server_answers() {
+    let mut app = MadeUpApp::open(&["--made-up"]);
+    assert_eq!(app.written("arguments", 1, 45), "--made-up");
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert!(
+        app.launcher.try_wait().unwrap().is_none(),
+        "the launcher keeps trying"
+    );
+    assert_eq!(app.written("order", 1, 0), "", "nothing to connect to yet");
+    fs::write(app.dir.path().join("answers"), "").unwrap();
+    assert_eq!(app.written("order", 2, 60), "tunnel\nmade-up");
 }
