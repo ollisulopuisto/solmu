@@ -1584,7 +1584,6 @@ fn accounts(app: &App, beeper: bool) -> Vec<Group> {
                 source: "About".into(),
             },
             translated(locale, "Change profile picture"),
-            translated(locale, "Unlink this computer"),
             translated(locale, "Add account"),
             translated(locale, "Remove this account"),
         ],
@@ -2295,12 +2294,12 @@ fn app_lock_rows(app: &App, locks: &mut Group) {
         if enabled {
             translated(
                 locale,
-                "It does not encrypt your chats. A forgotten password means unlinking.",
+                "It does not encrypt your chats. Solmu cannot recover a forgotten password.",
             )
         } else {
             translated(
                 locale,
-                "Asks for a password at start and after a while unused. It keeps people using this computer out of your chats and encrypts nothing more. A forgotten password means unlinking.",
+                "Asks for a password at start and after a while unused. It keeps people using this computer out of your chats and encrypts nothing more. Solmu cannot recover a forgotten password.",
             )
         },
         move |ui, app| {
@@ -3091,7 +3090,7 @@ fn storage_usage(ui: &mut egui::Ui, app: &mut App) {
     );
 }
 
-/// Our WhatsApp profile, which can be edited in place, and unlinking.
+/// Our profile, which can be edited in place, and adding or removing accounts.
 fn account(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let name = app.me_name.clone().unwrap_or_default();
@@ -3169,10 +3168,9 @@ fn account(app: &mut App, ui: &mut egui::Ui) {
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            // With other numbers here, unlinking this one also takes it off
-            // the switcher; the last one stays, waiting to be linked again.
-            if app.has_several_accounts() {
-                if theme::soft_button(
+            // The last account stays: the window always shows one.
+            if app.has_several_accounts()
+                && theme::soft_button(
                     ui,
                     &palette,
                     Some(Icon::LogOut),
@@ -3180,21 +3178,10 @@ fn account(app: &mut App, ui: &mut egui::Ui) {
                     false,
                 )
                 .clicked()
-                {
-                    let id = app.account().id.clone();
-                    app.actions
-                        .push(Action::ShowDialog(Dialog::ConfirmRemoveAccount(id)));
-                }
-            } else if theme::soft_button(
-                ui,
-                &palette,
-                Some(Icon::LogOut),
-                &crate::i18n::gettext(app.locale, "Unlink this computer"),
-                false,
-            )
-            .clicked()
             {
-                app.actions.push(Action::ShowDialog(Dialog::ConfirmUnlink));
+                let id = app.account().id.clone();
+                app.actions
+                    .push(Action::ShowDialog(Dialog::ConfirmRemoveAccount(id)));
             }
             if theme::soft_button(
                 ui,
@@ -3859,13 +3846,10 @@ mod tests {
     #[test]
     fn blocks_are_found_by_their_keywords() {
         let mut account = Group::default();
-        account.block(
-            vec![translated(Locale::English, "Unlink this computer")],
-            |_, _| {},
-        );
-        assert_eq!(titles(&account, &Filter::new("unlink")).len(), 1);
+        account.block(vec![translated(Locale::English, "Add account")], |_, _| {});
+        assert_eq!(titles(&account, &Filter::new("add acc")).len(), 1);
         let mut account = Group::default();
         account.block(Vec::new(), |_, _| {});
-        assert!(titles(&account, &Filter::new("unlink")).is_empty());
+        assert!(titles(&account, &Filter::new("add acc")).is_empty());
     }
 }

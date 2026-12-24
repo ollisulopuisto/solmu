@@ -4364,10 +4364,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     app.app_lock.unlocked(false);
                 }
             }
-            "app-lock-forgot" => {
-                app_lock_sample(app);
-                app.app_lock.forgetting = crate::app_lock::Forgetting::Confirming;
-            }
             // Settings with a password set and the form to change it open.
             "app-lock-settings" => {
                 app.settings.app_lock_hash = Some(crate::app_lock::verifier("demo-password"));
@@ -5214,7 +5210,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     _ => {}
                 }
             }
-            "unlink" => app.dialog = Some(Dialog::ConfirmUnlink),
             "clear-media" => {
                 app.dialog = Some(Dialog::ConfirmClearMediaCache(app.account().id.clone()));
             }
@@ -12227,7 +12222,6 @@ mod tests {
             "locked-setup",
             "app-lock",
             "app-lock-wrong",
-            "app-lock-forgot",
             "app-lock-settings",
             "app-lock-setup",
             "new-chat",
@@ -12338,7 +12332,6 @@ mod tests {
             "forward-review",
             "forward-full",
             "forward-once",
-            "unlink",
             "leave-group",
             "left-group",
             "leave-channel",

@@ -18,6 +18,9 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- "Remove this account" in Settings, Accounts now removes the account from this computer. Your chats stay in Beeper.
+- "Unlink this computer" and "Forgot password?" on the lock screen are gone. Neither did anything, and Solmu cannot recover a forgotten app lock password.
+
 ## 26.12.8
 
 - A broken or oversized picture, animation, video or voice message no longer closes Solmu. It shows a still picture, or cannot be opened, and the rest keeps working.
