@@ -7301,6 +7301,10 @@ impl App {
             }
             Event::Info(message) => {
                 let message = match message.as_str() {
+                    crate::backend::beeper::ALREADY_SENT => crate::i18n::gettext(self.locale,
+                        "This message had already been sent. It was not sent again.").into_owned(),
+                    crate::backend::beeper::SENT_UNCLEAR => crate::i18n::gettext(self.locale,
+                        "Could not tell whether this message was sent. Check the chat before sending it again.").into_owned(),
                     "Beeper reports that a message failed to send" => crate::i18n::gettext(self.locale,
                         "Beeper reports that a message failed to send").into_owned(),
                     "Beeper forward confirmation timed out; check history before retrying" => crate::i18n::gettext(self.locale,

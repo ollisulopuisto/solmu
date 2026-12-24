@@ -17,7 +17,7 @@ What the suite covers (25 checks):
   and is never retried automatically.
 - kill -9 mid-send: the item stays claimed on disk, restarts as Uncertain,
   and is never resent automatically. `reconcile` checks the chat history
-  (`found` settles it Sent, `not_found` leaves it Uncertain) and refuses
+  (`found` settles it Sent, `not_found` and `unknown` leave it Uncertain) and refuses
   non-Uncertain items. `retry` of an Uncertain item needs an explicit
   `{"confirm_duplicate":true}` because a copy may already have reached
   the chat; a confirmed retry resends.
@@ -32,7 +32,7 @@ Pieces:
   behaviors above. Override `SL_E2E_WORK`, `SL_E2E_STUB_PORT`,
   `SL_E2E_DAEMON_PORT` for parallel runs.
 - `stub.py` is a minimal Beeper Server API: chat lookup, message search,
-  and sends, with `hang`/`reject` modes driven by `$SL_E2E_WORK/mode` to
+  and sends, with `hang`/`lost`/`reject` modes driven by `$SL_E2E_WORK/mode` to
   exercise crash and rejection paths.
 
 The daemon's own unit tests (`src/scheduler.rs`, `src/scheduler_api.rs`)

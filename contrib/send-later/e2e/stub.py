@@ -36,7 +36,9 @@ class H(BaseHTTPRequestHandler):
             m = mode()
             if m == "hang": time.sleep(3600)
             if m == "reject": return self._send(500, {"error":"bridge refused"})
+            # "lost" delivers the message, but its answer never arrives.
             SENDS.append((f"stub-{len(SENDS)+1}", body.get("text",""), datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
+            if m == "lost": time.sleep(3600)
             return self._send(200, {"pendingMessageID":SENDS[-1][0]})
         return self._send(404, {"error":"no"})
 
