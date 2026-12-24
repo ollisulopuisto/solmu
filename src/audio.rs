@@ -500,7 +500,8 @@ impl Player {
         let spawned = std::thread::Builder::new()
             .name("voice-decode".to_owned())
             .spawn(move || {
-                let result = decode_file(&path);
+                let result = crate::decode_guard::guarded(|| decode_file(&path))
+                    .unwrap_or_else(|| Err("Could not decode the audio".to_owned()));
                 *thread_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(result);
                 waker.wake();
             });
@@ -597,6 +598,11 @@ fn decode_file(path: &Path) -> Result<Vec<f32>, String> {
 /// Decodes a voice note for transcription: mono 48 kHz samples, the same
 /// decode playback uses. Runs on the caller's thread.
 pub fn decode_for_transcription(path: &Path) -> Result<Vec<f32>, String> {
+    crate::decode_guard::guarded(|| decode_transcription(path))
+        .unwrap_or_else(|| Err("Could not decode the audio".to_owned()))
+}
+
+fn decode_transcription(path: &Path) -> Result<Vec<f32>, String> {
     if is_video_file(path) {
         return extract_audio_with_ffmpeg(path);
     }

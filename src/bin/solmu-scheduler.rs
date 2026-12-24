@@ -240,6 +240,7 @@ fn persist(queue: &Queue, path: &std::path::Path) {
 }
 
 fn main() {
+    solmu::decode_guard::abort_outside();
     // An updater smoke-tests a downloaded binary with this before swapping it
     // in, so it must not read the environment, bind a port or touch a file.
     if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {

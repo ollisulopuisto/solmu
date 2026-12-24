@@ -184,12 +184,16 @@ fn safe_name(name: &str) -> String {
 }
 
 fn decode(path: &Path) -> Result<crate::model::DecodedImage, String> {
+    if !crate::decode_guard::picture_file_fits(path) {
+        return Err("the picture is broken or too large".into());
+    }
     // Guess from the bytes: cached attachments need not have an extension.
-    let image = image::ImageReader::open(path)
+    let reader = image::ImageReader::open(path)
         .map_err(|error| error.to_string())?
         .with_guessed_format()
-        .map_err(|error| error.to_string())?
-        .decode()
+        .map_err(|error| error.to_string())?;
+    let image = crate::decode_guard::guarded(|| reader.decode())
+        .ok_or("the picture is broken")?
         .map_err(|error| error.to_string())?
         .to_rgba8();
     Ok(crate::model::DecodedImage {
