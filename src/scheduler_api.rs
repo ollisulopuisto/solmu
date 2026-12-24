@@ -29,6 +29,8 @@ pub struct ServerSender {
 struct SearchPage {
     // An error-shaped response is not evidence that a sent copy is absent.
     items: Vec<SearchMessage>,
+    #[serde(rename = "hasMore", default)]
+    has_more: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -39,7 +41,7 @@ struct SearchMessage {
     account_id: String,
     #[serde(default)]
     text: Option<String>,
-    #[serde(default)]
+    #[serde(rename = "isSender", default)]
     is_sender: Option<bool>,
     #[serde(default)]
     timestamp: String,
@@ -247,19 +249,28 @@ impl Send for ServerSender {
         let Ok(page) = serde_json::from_str::<SearchPage>(&body) else {
             return Reconcile::Unknown;
         };
-        let found = page.items.iter().any(|message| {
+        let mut copies = page.items.iter().filter(|message| {
             message.chat_id == item.chat_id
                 && message.account_id == item.account_id
                 && message.text.as_deref() == Some(item.text.as_str())
-                && message.is_sender == Some(true)
+                && message.is_sender != Some(false)
                 && Self::unix_seconds(&message.timestamp)
                     .map(|at| at >= item.due_at - 60)
                     .unwrap_or(false)
         });
-        if found {
-            Reconcile::Found
-        } else {
-            Reconcile::NotFound
+        // A copy that does not say who sent it may be ours: that is no
+        // evidence that nothing went out.
+        match copies.next() {
+            // Our copy may be among the matches this page leaves out.
+            None if page.has_more => Reconcile::Unknown,
+            None => Reconcile::NotFound,
+            Some(first) => {
+                if first.is_sender == Some(true) || copies.any(|m| m.is_sender == Some(true)) {
+                    Reconcile::Found
+                } else {
+                    Reconcile::Unknown
+                }
+            }
         }
     }
 }
@@ -421,7 +432,14 @@ pub fn control(
                             (200, r#"{"reconcile":"found"}"#.to_string(), true)
                         }
                         Reconcile::NotFound => {
-                            (200, r#"{"reconcile":"not_found"}"#.to_string(), false)
+                            // Older versions of this service answered "not_found" for
+                            // delivered messages too. `by_sender` marks an answer that
+                            // looked at who sent each copy, so it can be acted on.
+                            (
+                                200,
+                                r#"{"reconcile":"not_found","by_sender":true}"#.to_string(),
+                                false,
+                            )
                         }
                         Reconcile::Unknown => {
                             (200, r#"{"reconcile":"unknown"}"#.to_string(), false)

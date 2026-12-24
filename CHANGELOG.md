@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Retry works for a scheduled message whose sending was interrupted. Solmu checks the chat first and does not send the message again if it is already there. This needs the Send Later service from this version or newer; with an older one nothing is sent, and Solmu asks you to check the chat.
+
 ## 26.12.8
 
 - A broken or oversized picture, animation, video or voice message no longer closes Solmu. It shows a still picture, or cannot be opened, and the rest keeps working.

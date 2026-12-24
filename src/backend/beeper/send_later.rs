@@ -6,9 +6,14 @@
 //! a time and in the order the app asked for them: a list asked for after
 //! scheduling or cancelling still sees that change.
 use super::*;
-use crate::scheduler_client::SchedulerClient;
+use crate::scheduler_client::{Retried, SchedulerClient};
 use std::collections::VecDeque;
 use std::sync::mpsc::TryRecvError;
+
+/// Told after a retry that sent nothing. The app translates both.
+pub const ALREADY_SENT: &str = "This message had already been sent. It was not sent again.";
+pub const SENT_UNCLEAR: &str =
+    "Could not tell whether this message was sent. Check the chat before sending it again.";
 
 /// How a failed queue list is reported.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -141,7 +146,14 @@ fn change(command: Command, emit: &dyn Fn(Event)) -> Option<Job> {
                 SchedulerClient::new(&scheduler_url, &scheduler_token).and_then(|client| {
                     match action.as_str() {
                         "cancel" => client.cancel(&id),
-                        "retry" => client.retry(&id),
+                        "retry" => {
+                            match client.retry(&id)? {
+                                Retried::Queued => {}
+                                Retried::AlreadySent => emit(Event::Info(ALREADY_SENT.into())),
+                                Retried::Unclear => emit(Event::Info(SENT_UNCLEAR.into())),
+                            }
+                            Ok(())
+                        }
                         "send-now" => client.send_now(&id),
                         "skip" => client.skip(&id),
                         "pause" => client.pause(&id),
