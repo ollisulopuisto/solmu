@@ -4364,10 +4364,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     app.app_lock.unlocked(false);
                 }
             }
-            "app-lock-forgot" => {
-                app_lock_sample(app);
-                app.app_lock.forgetting = crate::app_lock::Forgetting::Confirming;
-            }
             // Settings with a password set and the form to change it open.
             "app-lock-settings" => {
                 app.settings.app_lock_hash = Some(crate::app_lock::verifier("demo-password"));
@@ -5214,7 +5210,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     _ => {}
                 }
             }
-            "unlink" => app.dialog = Some(Dialog::ConfirmUnlink),
             "clear-media" => {
                 app.dialog = Some(Dialog::ConfirmClearMediaCache(app.account().id.clone()));
             }
@@ -12235,7 +12230,6 @@ mod tests {
             "locked-setup",
             "app-lock",
             "app-lock-wrong",
-            "app-lock-forgot",
             "app-lock-settings",
             "app-lock-setup",
             "new-chat",
@@ -12346,7 +12340,6 @@ mod tests {
             "forward-review",
             "forward-full",
             "forward-once",
-            "unlink",
             "leave-group",
             "left-group",
             "leave-channel",
@@ -20119,6 +20112,37 @@ mod tests {
         let ctx = egui::Context::default();
         app.attach(&ctx);
         (app, ctx)
+    }
+
+    /// An account can be removed while another stays. The only one cannot,
+    /// and no button offers it.
+    #[test]
+    fn settings_offer_to_remove_an_account_only_beside_another() {
+        for (several, expected) in [(false, false), (true, true)] {
+            let mut app = app();
+            if several {
+                apply_flags(&mut app, Some("accounts"));
+                app.account_menu = false;
+            }
+            app.page = Page::Settings;
+            app.settings.settings_pane = crate::settings::SettingsPane::Accounts;
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let texts = window_texts(&mut app, &ctx);
+            assert!(texts.iter().any(|text| text == "Add account"), "{texts:?}");
+            let offered = texts.iter().any(|text| text == "Remove this account");
+            assert_eq!(offered, expected, "{texts:?}");
+            assert!(!texts.iter().any(|text| text.contains("Unlink")));
+        }
+    }
+
+    /// The lock screen offers no way past the password.
+    #[test]
+    fn the_lock_screen_offers_only_its_password() {
+        let (mut app, ctx) = scene("app-lock");
+        let texts = window_texts(&mut app, &ctx);
+        assert!(texts.iter().any(|text| text == "Unlock"), "{texts:?}");
+        assert!(!texts.iter().any(|text| text.contains("Forgot")));
     }
 
     #[test]

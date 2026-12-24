@@ -36,7 +36,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::Translation | Dialog::AccountPrivacy => {
                     560.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(240.0))
                 }
-                Dialog::ConfirmUnlink => 380.0,
                 Dialog::ConfirmRemoveAccount(_) => 380.0,
                 Dialog::ConfirmClearMediaCache(_) => 380.0,
                 Dialog::ConfirmLeaveGroup(_) => 380.0,
@@ -108,7 +107,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     );
                     super::settings::account_privacy_dialog(app, ui);
                 }
-                Dialog::ConfirmUnlink => confirm_unlink(app, ui),
                 Dialog::ConfirmRemoveAccount(id) => confirm_remove(app, ui, id),
                 Dialog::ConfirmClearMediaCache(id) => confirm_clear_media(app, ui, id),
                 Dialog::ConfirmLeaveGroup(id) => confirm_leave_group(app, ui, &id),
@@ -1858,21 +1856,6 @@ fn confirm_remove_sticker_pack(
     );
 }
 
-fn confirm_unlink(app: &mut App, ui: &mut egui::Ui) {
-    let locale = app.locale;
-    confirm_destructive(
-        app,
-        ui,
-        &crate::i18n::gettext(locale, "Unlink this computer?"),
-        &[&crate::i18n::gettext(
-            locale,
-            "This removes the device from WhatsApp and deletes the chats stored here. You can link again with a new code.",
-        )],
-        &crate::i18n::gettext(locale, "Unlink"),
-        [Action::Unlink],
-    );
-}
-
 fn confirm_clear_media(app: &mut App, ui: &mut egui::Ui, id: crate::model::AccountId) {
     let locale = app.locale;
     let account = app
@@ -1923,7 +1906,7 @@ fn confirm_remove(app: &mut App, ui: &mut egui::Ui, id: crate::model::AccountId)
         &crate::i18n::gettext(locale, "Remove this account?"),
         &[&crate::i18n::gettext(
             locale,
-            "This unlinks the number on this computer and deletes its local chats. Other accounts stay.",
+            "This deletes what Solmu keeps for this account on this computer. Your chats stay in Beeper, and your other accounts stay here.",
         )],
         &crate::i18n::gettext(locale, "Remove"),
         [Action::RemoveAccount(id)],

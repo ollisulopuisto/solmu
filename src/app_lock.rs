@@ -2,8 +2,9 @@
 //! whole window after a while without input, at start, or on request.
 //!
 //! It keeps people using this computer out of the chats. It encrypts nothing
-//! beyond what the archive already is, and a forgotten password means
-//! unlinking. The password is never stored: settings keep a salted PBKDF2
+//! beyond what the archive already is, and nothing in the app gets past a
+//! forgotten password: the chats would come straight back from Beeper, so any
+//! such way would open them to everyone. The password is never stored: settings keep a salted PBKDF2
 //! verifier (the same scheme as the locked-chats code, with more rounds), and
 //! checking or making one runs on its own thread because it takes tens of
 //! milliseconds.
@@ -158,17 +159,6 @@ impl Form {
     }
 }
 
-/// Where "Forgot password?" on the lock screen has got to.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Forgetting {
-    #[default]
-    No,
-    /// Asking whether to unlink.
-    Confirming,
-    /// Unlinking was asked for; the lock lifts once WhatsApp confirms it.
-    Unlinking,
-}
-
 /// What the checking thread worked out.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -244,7 +234,6 @@ pub struct AppLock {
     pub entry: String,
     /// The last try was wrong.
     pub wrong: bool,
-    pub forgetting: Forgetting,
     /// What was asked for from outside while locked, in the order it
     /// arrived, replayed once unlocked: a clicked notification's message, a
     /// chat a link named, or a group invite. Each names something the lock
@@ -288,7 +277,6 @@ impl AppLock {
             job: None,
             entry: String::new(),
             wrong: false,
-            forgetting: Forgetting::No,
             deferred: Vec::new(),
             form: None,
             pending_save: None,
@@ -350,7 +338,6 @@ impl AppLock {
         self.locked = true;
         self.entry.clear();
         self.wrong = false;
-        self.forgetting = Forgetting::No;
         self.form = None;
         self.pending_save = None;
         self.touch_id = None;
@@ -363,7 +350,6 @@ impl AppLock {
         self.locked = false;
         self.entry.clear();
         self.wrong = false;
-        self.forgetting = Forgetting::No;
         self.failures = 0;
         self.retry_at = None;
         self.pending_save = None;

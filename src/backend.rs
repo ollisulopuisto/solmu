@@ -1103,9 +1103,7 @@ pub enum Command {
         at: i64,
         success: bool,
     },
-    /// Unlinks the device remotely and locally.
-    Unlink,
-    /// Unlinks this account and deletes its local folders.
+    /// Asks the backend to let this account go; `AccountRemoved` answers.
     RemoveAccount,
     Reconnect,
     /// Use this proxy setting and reconnect. Empty follows the environment.
@@ -1764,7 +1762,7 @@ pub enum Event {
         unsent: Unsent,
         reason: Refusal,
     },
-    /// The account folders were deleted after RemoveAccount.
+    /// The backend is done with this account: its folders can be deleted.
     AccountRemoved,
     /// The API outcome is uncertain. Restore text without automatically retrying.
     BeeperEditPrepared {

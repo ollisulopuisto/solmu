@@ -2604,7 +2604,6 @@ pub enum Dialog {
     AccountPrivacy,
     Shortcuts,
     About,
-    ConfirmUnlink,
     ConfirmRemoveAccount(AccountId),
     /// Confirms emptying one account's media cache.
     ConfirmClearMediaCache(AccountId),
@@ -3669,18 +3668,10 @@ pub enum Action {
     PreviewSound(crate::settings::NotificationSound),
     ZoomBy(f32),
     ResetZoom,
-    /// Requests a pairing code for a phone number.
-    /// Unlinks the device remotely and locally.
-    Unlink,
     /// Hides everything behind the app lock, when a password is set.
     LockApp,
     /// Tries the password typed on the lock screen.
     UnlockApp,
-    /// Opens (`true`) or closes the lock screen's question about unlinking.
-    ForgotAppPassword(bool),
-    /// Unlinks this computer from the lock screen. The lock lifts, and its
-    /// password is forgotten, once WhatsApp has unlinked it.
-    UnlinkLockedApp,
     /// Opens a password form in Settings, or closes it with `None`.
     AppLockForm(Option<crate::app_lock::FormMode>),
     /// Submits the Settings password form.
@@ -3712,7 +3703,7 @@ pub enum Action {
     AddAccount,
     /// Leaves an account being added before it was linked.
     CancelAddAccount,
-    /// Unlinks an account and deletes what is stored here for it.
+    /// Deletes what is stored here for an account and takes it off the list.
     RemoveAccount(AccountId),
     /// Deletes one account's cached attachments, never its archive.
     ClearMediaCache(AccountId),

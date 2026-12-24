@@ -19,6 +19,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 ## Unreleased
 
 - On a Mac, Solmu opens even when the computer that runs Beeper does not answer. It shows your saved chats and connects by itself when that computer answers.
+- "Remove this account" in Settings, Accounts now removes the account from this computer. Your chats stay in Beeper.
+- "Unlink this computer" and "Forgot password?" on the lock screen are gone. Neither did anything, and Solmu cannot recover a forgotten app lock password.
 - Retry works for a scheduled message whose sending was interrupted. Solmu checks the chat first and does not send the message again if it is already there. This needs the Send Later service from this version or newer; with an older one nothing is sent, and Solmu asks you to check the chat.
 
 ## 26.12.8
