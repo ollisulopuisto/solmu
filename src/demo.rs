@@ -24640,6 +24640,127 @@ mod tests {
         assert!(!button_disabled(&mut app, &ctx, "Save contact"));
     }
 
+    /// A chat of four short messages with its composer in use.
+    fn chat_to_label() -> (App, egui::Context) {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let chat = SAMPLES[0].id;
+        app.open_chat = Some(chat.into());
+        let now = crate::util::now();
+        app.conversations.get_mut(chat).unwrap().messages = (0..4)
+            .map(|n| {
+                let id = format!("labelled-{n}");
+                let text = Content::text("A short message.");
+                message(chat, &id, n % 2 == 1, now - 60 * (4 - n), text)
+            })
+            .collect();
+        app.composer = "half a thought".into();
+        app.focus_composer = true;
+        for _ in 0..4 {
+            render(&mut app, &ctx);
+        }
+        (app, ctx)
+    }
+
+    /// The letter as the keyboard sends it: the key and its text.
+    fn typed(key: egui::Key) -> Vec<egui::Event> {
+        vec![
+            egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::Text(key.name().to_lowercase()),
+        ]
+    }
+
+    /// The letters drawn on these messages' bubbles, oldest message first.
+    fn letters(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+        fn texts(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match shape {
+                egui::Shape::Text(text) => out.push((
+                    text.galley.text().to_owned(),
+                    text.galley.rect.translate(text.pos.to_vec2()).center(),
+                )),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        let mut drawn = Vec::new();
+        for clipped in frame_sized(app, ctx, 780.0, Vec::new()) {
+            texts(&clipped.shape, &mut drawn);
+        }
+        drawn.retain(|(text, _)| text.len() == 1);
+        app.conversations[SAMPLES[0].id]
+            .messages
+            .iter()
+            .filter_map(|m| {
+                let bubble = crate::ui::reply_threads::bubble_rect(ctx, m)?;
+                let edge = egui::Rect::from_x_y_ranges(
+                    bubble.x_range().expand(12.0),
+                    bubble.top() - 12.0..=bubble.top() + 14.0,
+                );
+                drawn
+                    .iter()
+                    .find(|(_, at)| edge.contains(*at))
+                    .map(|(text, _)| text.clone())
+            })
+            .collect()
+    }
+
+    /// Ctrl/Cmd+J puts a letter on every message in view, and the letter
+    /// opens the reaction bar on its message, where Ctrl/Cmd+R replies to it.
+    #[test]
+    fn a_letter_picks_a_message_from_the_keyboard() {
+        let (mut app, ctx) = chat_to_label();
+        assert!(letters(&mut app, &ctx).is_empty());
+        press_key(&mut app, &ctx, egui::Key::J, egui::Modifiers::COMMAND);
+        assert_eq!(letters(&mut app, &ctx), ["F", "D", "S", "A"]);
+        frame_sized(&mut app, &ctx, 780.0, typed(egui::Key::D));
+        assert!(letters(&mut app, &ctx).is_empty());
+        assert!(crate::ui::conversation::open_reaction_bar(&ctx).is_some());
+        assert_eq!(app.composer, "half a thought");
+        press_key(&mut app, &ctx, egui::Key::R, egui::Modifiers::COMMAND);
+        let replied = app.reply_to.as_ref().map(|to| to.id.as_str());
+        assert_eq!(replied, Some("labelled-1"));
+        assert_eq!(app.composer, "half a thought");
+    }
+
+    /// Anything but a letter takes the letters away. Typing goes on after.
+    #[test]
+    fn the_letters_go_away_without_a_pick() {
+        for (key, with) in [
+            (egui::Key::Escape, egui::Modifiers::NONE),
+            (egui::Key::J, egui::Modifiers::COMMAND),
+            // No message has this letter.
+            (egui::Key::P, egui::Modifiers::NONE),
+        ] {
+            let (mut app, ctx) = chat_to_label();
+            press_key(&mut app, &ctx, egui::Key::J, egui::Modifiers::COMMAND);
+            assert_eq!(letters(&mut app, &ctx).len(), 4);
+            press_key(&mut app, &ctx, key, with);
+            assert!(letters(&mut app, &ctx).is_empty(), "{key:?}");
+            assert!(crate::ui::conversation::open_reaction_bar(&ctx).is_none());
+            assert!(app.open_chat.is_some(), "{key:?} leaves the chat open");
+            frame_sized(&mut app, &ctx, 780.0, typed(egui::Key::D));
+            assert!(app.composer.contains('d'), "{}", app.composer);
+        }
+        let (mut app, ctx) = chat_to_label();
+        press_key(&mut app, &ctx, egui::Key::J, egui::Modifiers::COMMAND);
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 40.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_sized(&mut app, &ctx, 780.0, vec![wheel]);
+        assert!(letters(&mut app, &ctx).is_empty());
+    }
+
     /// The chat list's menu offers Mute as one submenu, with WhatsApp's
     /// choices of how long; a muted chat offers Unmute alone.
     #[test]

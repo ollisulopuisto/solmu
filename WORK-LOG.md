@@ -1,3 +1,13 @@
+## 2026-12-24: Pick a message with a letter
+
+Branch `claude/message-labels`. Ctrl/Cmd+J puts a letter on every message in
+view, the newest first from the home row. The letter opens the reaction bar on
+its message, so the bar's own keys and Ctrl/Cmd+R act on it. Escape, another
+key, a press or a scroll takes the letters away. Not offered while a thread is
+open. The code is `src/ui/message_labels.rs`. The idea is from beepertui's
+labels (github.com/nkapila6/beepertui), which shows no licence; no code was
+read or copied.
+
 ## 2026-12-24: Version 26.12.9
 
 Branch `claude/bump-26-12-9`. Carries #801 (removing an account), #802 (retry
