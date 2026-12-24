@@ -1169,7 +1169,7 @@
     "src/ui/media_tools.rs": "ea0c8daa7393442992e2c24366b1775fc9f74e9914a65acebc984d893e3c81cf",
     "src/ui/merged.rs": "cade161639d45f626d228087acdd0aa913b4e60d1c0f4733ef347d443f4503a4",
     "src/ui/message_key_menu.rs": "fe82bff378f32928f51151c8ea1fc819cad4b0e327497879873241a62da2bd01",
-    "src/ui/message_labels.rs": "901d6ddc531ca38c2661dc0cc2af41aac1fe75d0b2bc6d4aa9cb5b7197a04185",
+    "src/ui/message_labels.rs": "36c5f0bc209f1af2d67be3b447eb10496a88774c409f9e9e8d11a33bc8b7a529",
     "src/ui/mod.rs": "eea30c25ac29f5bf2aedb4369c5c54b7457e796bcb5821e415397e567ff3196d",
     "src/ui/new_group.rs": "c211ef87b13e81912da5b5c9255403c726322c29e2e2c9d5aa2bd14d756bb6c5",
     "src/ui/new_message.rs": "326198274114b86638e45c3ad2aa4bf089e298bbc398a6e654a5902363cdf7e2",

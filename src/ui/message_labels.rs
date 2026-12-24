@@ -194,10 +194,11 @@ pub(crate) fn paint(app: &App, ctx: &egui::Context, viewport: Rect) {
             continue;
         };
         seen = true;
+        // Far enough out to leave the message's text clear.
         let corner = if message.from_me {
-            bubble.left_top()
+            bubble.left_top() - vec2(2.0, 0.0)
         } else {
-            bubble.right_top()
+            bubble.right_top() + vec2(2.0, 0.0)
         };
         let top = viewport.top() + SIZE / 2.0 + 2.0;
         let center = egui::pos2(corner.x, (corner.y + 4.0).max(top));
