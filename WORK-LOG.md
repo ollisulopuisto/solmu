@@ -1,3 +1,9 @@
+## 2026-12-24: Version 26.12.8
+
+Branch `claude/bump-26-12-8`. Carries #794 (Cmd+R in a thread) and #798
+(limits for received media). The build is released to installed apps only after
+"Whole Mac update" (from 26.12.7 to 26.12.8) passes both its cases.
+
 ## 2026-12-24: Tests for faults the suite did not notice
 
 Branch `claude/test-the-gaps`. 102 small faults were planted in the code, one

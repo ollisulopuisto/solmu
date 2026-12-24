@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+## 26.12.8
+
 - A broken or oversized picture, animation, video or voice message no longer closes Solmu. It shows a still picture, or cannot be opened, and the rest keeps working.
 - With a thread open, Cmd+R answers the thread's latest message, not a newer one elsewhere in the chat.
 
