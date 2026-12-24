@@ -360,7 +360,7 @@ pub fn fetch(value: &str, cancelled: &AtomicBool) -> Result<Preview, &'static st
             limits.max_image_height = Some(4096);
             limits.max_alloc = Some(16 * 1024 * 1024);
             reader.limits(limits);
-            let decoded = reader.decode().ok()?;
+            let decoded = crate::decode_guard::guarded(|| reader.decode())?.ok()?;
             if u64::from(decoded.width()) * u64::from(decoded.height()) > 4_000_000 {
                 return None;
             }

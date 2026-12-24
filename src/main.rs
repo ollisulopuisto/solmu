@@ -357,6 +357,7 @@ fn run() -> eframe::Result<()> {
     logging
         .init()
         .map_err(|error| eframe::Error::AppCreation(error.into()))?;
+    solmu::decode_guard::abort_outside();
     if let Some(startup) = startup {
         for problem in &startup.problems {
             log::warn!("{problem}");

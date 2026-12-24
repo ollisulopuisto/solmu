@@ -256,6 +256,7 @@ fn people_check(base_url: &str) -> i32 {
 }
 
 fn main() {
+    solmu::decode_guard::abort_outside();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("token") {
         std::process::exit(token_command(&args[1..]));

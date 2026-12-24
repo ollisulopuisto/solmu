@@ -327,7 +327,9 @@ demo = []
 lto = "thin"
 codegen-units = 1
 strip = true
-panic = "abort"
+# A panic still ends the app (`decode_guard::abort_outside`), except inside a
+# decoder of received media, which needs to unwind to fail that file only.
+panic = "unwind"
 
 # Optimize dependencies in development for usable decryption and UI layout.
 # Keep the application crate incremental.
