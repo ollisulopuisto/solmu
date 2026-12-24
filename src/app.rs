@@ -14420,6 +14420,11 @@ impl App {
                     });
                     return;
                 }
+                if id == "chat-label-messages" {
+                    crate::ui::message_labels::toggle(self, ctx);
+                    return;
+                }
+                crate::ui::message_labels::close(ctx);
                 if id == "chat-react-menu" {
                     crate::ui::message_key_menu::react(self, ctx);
                     return;

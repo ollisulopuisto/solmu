@@ -233,7 +233,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .ctx()
         .data(|d| d.get_temp::<Rect>(egui::Id::new("message-actions-viewport")));
     #[cfg(feature = "demo")]
-    if crate::demo::labels_shot() && !super::message_labels::is_open(ui.ctx()) {
+    if crate::demo::labels_shot()
+        && ui.input(|i| i.time) > 1.0
+        && !super::message_labels::is_open(ui.ctx())
+    {
         super::message_labels::open(app, ui.ctx());
     }
     if let Some(viewport) = viewport {

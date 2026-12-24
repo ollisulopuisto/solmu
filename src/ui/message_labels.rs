@@ -59,11 +59,21 @@ fn labels(ctx: &egui::Context) -> Option<Labels> {
 pub(crate) fn is_open(ctx: &egui::Context) -> bool {
     labels(ctx).is_some()
 }
-fn close(ctx: &egui::Context) {
+pub(crate) fn close(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<Labels>(id()));
 }
 fn message<'a>(app: &'a App, chat: &str, message: &str) -> Option<&'a Message> {
     app.conversations.get(chat)?.message(message)
+}
+
+/// The menu command, which on macOS is also the shortcut's only way here.
+pub(crate) fn toggle(app: &App, ctx: &egui::Context) {
+    if is_open(ctx) {
+        close(ctx);
+        ctx.request_repaint();
+    } else {
+        open(app, ctx);
+    }
 }
 
 /// Puts the letters on the messages in view.
@@ -175,6 +185,7 @@ pub(crate) fn paint(app: &App, ctx: &egui::Context, viewport: Rect) {
     let palette = app.conversation_palette();
     let layer = egui::LayerId::new(egui::Order::Foreground, id());
     let painter = ctx.layer_painter(layer).with_clip_rect(viewport);
+    let mut seen = false;
     for (key, chat, id) in &labels.messages {
         let Some((message, bubble)) = message(app, chat, id)
             .and_then(|m| Some((m, super::reply_threads::bubble_rect(ctx, m)?)))
@@ -182,6 +193,7 @@ pub(crate) fn paint(app: &App, ctx: &egui::Context, viewport: Rect) {
         else {
             continue;
         };
+        seen = true;
         let corner = if message.from_me {
             bubble.left_top()
         } else {
@@ -204,5 +216,9 @@ pub(crate) fn paint(app: &App, ctx: &egui::Context, viewport: Rect) {
             theme::semibold(13.0),
             palette.text,
         );
+    }
+    // Letters nobody can see must not take the next key.
+    if !seen {
+        close(ctx);
     }
 }

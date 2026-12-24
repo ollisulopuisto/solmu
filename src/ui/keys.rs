@@ -1542,7 +1542,11 @@ const MESSAGE_LABELS: Shortcut = Shortcut {
     keys: &[(Modifiers::COMMAND, Key::J)],
     label: Some("Ctrl+J"),
     description: Some("Show a letter on each message in view, then type one to pick it"),
-    menu: None,
+    menu: Some(MenuItem {
+        id: "chat-label-messages",
+        text: "Pick Message by Letter",
+        accelerator: "Super+KeyJ",
+    }),
 };
 const MESSAGE_TEMPLATE_MENU: Shortcut = Shortcut {
     id: "message-template-menu",
@@ -2018,6 +2022,7 @@ pub const MENU_COMMANDS: &[&str] = &[
     "chat-favorite",
     "chat-quote-reply",
     "chat-react-menu",
+    "chat-label-messages",
     "chat-template-menu",
     "chat-forward",
     "chat-newest",
@@ -2050,6 +2055,7 @@ pub(crate) fn route_native_actions(ctx: &egui::Context, actions: Vec<Action>) ->
                     "chat-quote-reply" => "incoming-bridge",
                     "chat-forward" => "forward-message",
                     "chat-react-menu" => "message-react-menu",
+                    "chat-label-messages" => "message-labels",
                     "chat-template-menu" => "message-template-menu",
                     _ => return Some(action),
                 },
@@ -2209,6 +2215,7 @@ pub fn menu_accelerator(modifiers: Modifiers, key: Key) -> Option<String> {
         Key::E => "KeyE",
         Key::F => "KeyF",
         Key::G => "KeyG",
+        Key::J => "KeyJ",
         Key::I => "KeyI",
         Key::K => "KeyK",
         Key::N => "KeyN",
@@ -2441,6 +2448,10 @@ mod tests {
             (
                 "Ctrl+T",
                 "React to the message you point at, or the latest incoming, then Alt+1 to 6",
+            ),
+            (
+                "Ctrl+J",
+                "Show a letter on each message in view, then type one to pick it",
             ),
             ("Ctrl+Y", "Quick Reply to latest incoming message, then 1-3"),
             ("Ctrl+L", "Forward selected messages, or the latest message"),

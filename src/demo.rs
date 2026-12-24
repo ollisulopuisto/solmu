@@ -24768,6 +24768,18 @@ mod tests {
         };
         frame_sized(&mut app, &ctx, 780.0, vec![wheel]);
         assert!(letters(&mut app, &ctx).is_empty());
+        // Letters nobody can see do not take what is typed.
+        let (mut app, ctx) = chat_to_label();
+        press_key(&mut app, &ctx, egui::Key::J, egui::Modifiers::COMMAND);
+        let chat = SAMPLES[0].id;
+        let text = Content::text("Another message.");
+        let newer = message(chat, "newer", false, crate::util::now(), text);
+        app.conversations.get_mut(chat).unwrap().messages = vec![newer];
+        for _ in 0..3 {
+            render(&mut app, &ctx);
+        }
+        frame_sized(&mut app, &ctx, 780.0, typed(egui::Key::D));
+        assert!(app.composer.contains('d'), "{}", app.composer);
     }
 
     /// The chat list's menu offers Mute as one submenu, with WhatsApp's
