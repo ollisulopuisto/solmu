@@ -1,3 +1,10 @@
+## 2026-12-24: Version 26.12.9
+
+Branch `claude/bump-26-12-9`. Carries #801 (removing an account), #802 (retry
+of a scheduled message) and #803 (Solmu opens without a connection). Released
+to installed apps only after "Whole Mac update" (from 26.12.8 to 26.12.9)
+passes both its cases; "unreachable" is stricter since #803.
+
 ## 2026-12-24: Solmu opens without a connection
 
 Branch `claude/open-offline`. The Mac launcher asked the computer that runs
