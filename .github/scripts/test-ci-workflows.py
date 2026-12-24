@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -25,6 +26,54 @@ def run_block(text, marker):
             break
         lines.append(line[10:] if line.startswith('          ') else line)
     return '\n'.join(lines)
+
+
+def workflow_files():
+    return sorted((ROOT / '.github').rglob('*.y*ml'))
+
+
+def code_lines(text):
+    return [line for line in text.splitlines() if line.strip() and not line.strip().startswith('#')]
+
+
+def indented_blocks(text, key, indent):
+    """The lines under every `key:` at exactly this indentation."""
+    blocks, block = [], None
+    for line in code_lines(text):
+        depth = len(line) - len(line.lstrip())
+        if block is not None and depth > indent:
+            block.append(line)
+            continue
+        block = None
+        if depth == indent and re.fullmatch(re.escape(key) + r':(\s*[|>]?-?)', line.strip()):
+            block = []
+            blocks.append(block)
+    return ['\n'.join(block) for block in blocks]
+
+
+def job_steps(text):
+    """Every step of every job, as text starting at its dash."""
+    steps = []
+    for block in indented_blocks(text, 'steps', 4):
+        for line in block.splitlines():
+            if line.startswith('      - '):
+                steps.append([])
+            steps[-1].append(line)
+    return ['\n'.join(step) for step in steps]
+
+
+def scripts(step):
+    """The step's `run:` text, on one line or as a block."""
+    single = re.findall(r'^\s+(?:- )?run: (?![|>])(.+)$', step, re.M)
+    lines, block = [], False
+    for line in step.splitlines():
+        if re.match(r'\s+(- )?run: [|>]', line):
+            block = True
+        elif block and not line.startswith('          '):
+            block = False
+        elif block:
+            lines.append(line)
+    return '\n'.join(single + lines)
 
 
 class WorkflowTests(unittest.TestCase):
@@ -473,6 +522,97 @@ class WorkflowTests(unittest.TestCase):
                 if text == 'secrets: inherit' and not job.startswith('./'):
                     with self.subTest(workflow=path.name):
                         self.assertRegex(job, r'@[0-9a-f]{40}$')
+
+    def test_every_action_is_pinned_to_a_commit_and_names_its_version(self):
+        # Another repository can move a tag or a branch, but not a commit.
+        seen = 0
+        for path in workflow_files():
+            for line in code_lines(path.read_text()):
+                if not re.match(r'\s*(- )?uses:', line):
+                    continue
+                seen += 1
+                with self.subTest(workflow=path.name, line=line.strip()):
+                    self.assertRegex(line, r'uses: (\./\S+|[\w.-]+/[\w./-]+@[0-9a-f]{40} # (v\d[\w.]*|stable))$')
+        self.assertGreater(seen, 60, 'positive control: the actions are found')
+
+    def test_no_secret_is_in_the_environment_of_a_whole_workflow_or_job(self):
+        shared = 0
+        for path in workflow_files():
+            text = path.read_text()
+            for indent in (0, 4):
+                for block in indented_blocks(text, 'env', indent):
+                    shared += 1
+                    with self.subTest(workflow=path.name, indent=indent):
+                        self.assertNotIn('secrets.', block)
+        self.assertGreater(shared, 3, 'positive control: shared environments are found')
+
+    def test_release_secrets_reach_only_the_step_that_uses_them(self):
+        apple = ['secrets.BUILD_CERTIFICATE_BASE64', 'secrets.P12_PASSWORD',
+                 'secrets.APPLE_ID', 'secrets.APPLE_APP_PASSWORD']
+        text = workflow('release.yml')
+        steps = {re.search(r'(?:name|uses): (.+)', step).group(1): step for step in job_steps(text)}
+        for secret in apple:
+            with self.subTest(secret=secret):
+                self.assertEqual(text.count(secret), 1)
+                self.assertEqual([name for name, step in steps.items() if secret in step],
+                                 ['Package, sign and notarize macOS app'])
+        self.assertEqual([name for name, step in steps.items() if 'GIPHY_KEY' in step],
+                         ['Build selected Mac architectures'])
+
+    def test_a_checkout_does_not_leave_its_token_for_later_steps(self):
+        checkouts = 0
+        for path in workflow_files():
+            for step in job_steps(path.read_text()):
+                if 'uses: actions/checkout@' not in step:
+                    continue
+                checkouts += 1
+                with self.subTest(workflow=path.name, checkout=checkouts):
+                    self.assertIn('persist-credentials: false', step)
+        self.assertGreater(checkouts, 20, 'positive control: the checkouts are found')
+
+    def test_only_a_job_that_writes_may_write(self):
+        for path in sorted((ROOT / '.github' / 'workflows').glob('*.yml')):
+            with self.subTest(workflow=path.name):
+                shared = indented_blocks(path.read_text(), 'permissions', 0)
+                self.assertEqual(len(shared), 1, 'the workflow states its permissions')
+                self.assertNotIn('write', shared[0])
+
+    def test_scripts_read_outside_values_from_the_environment(self):
+        # A value pasted into a script is run as part of it. A matrix is
+        # written in the workflow; everything else comes through `env`.
+        found = 0
+        for path in workflow_files():
+            for step in job_steps(path.read_text()):
+                for expression in re.findall(r'\$\{\{\s*(.*?)\s*\}\}', scripts(step)):
+                    found += 1
+                    with self.subTest(workflow=path.name, expression=expression):
+                        self.assertRegex(expression, r'^matrix\.[\w-]+$')
+        self.assertGreater(found, 10, 'positive control: expressions in scripts are found')
+
+    def test_another_repository_gets_only_the_secrets_it_is_named(self):
+        for path in workflow_files():
+            job = ''
+            for line in code_lines(path.read_text()):
+                text = line.strip()
+                if text.startswith('uses:'):
+                    job = text.removeprefix('uses:').strip()
+                if text.startswith('secrets: inherit'):
+                    with self.subTest(workflow=path.name, job=job):
+                        self.assertTrue(job.startswith('./'))
+
+    def test_the_advisory_check_can_fail_and_judges_a_pull_request_by_its_own_changes(self):
+        audit = '\n'.join(indented_blocks(workflow('ci.yml'), 'audit', 2))
+        self.assertIn('name: Dependency advisories', audit)
+        self.assertNotIn('continue-on-error', audit)
+        step = next(s for s in job_steps(workflow('ci.yml')) if 'check-advisories.py' in scripts(s))
+        self.assertIn('check-advisories.py', audit)
+        command = scripts(step).strip().replace('python ', 'echo ', 1)
+        for base, expected in [('HEAD^1', ['--base', 'HEAD^1']), ('', [])]:
+            out = subprocess.check_output(['bash', '-eu', '-c', command], env=dict(os.environ, BASE=base))
+            self.assertEqual(out.decode().split()[1:], expected)
+        self.assertRegex(step, r"BASE: \$\{\{ .*'pull_request'.*'HEAD\^1' \|\| '' \}\}")
+        # The merge commit and its first parent.
+        self.assertIn('fetch-depth: 2', audit)
 
 
 if __name__ == '__main__':
