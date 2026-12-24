@@ -12,6 +12,17 @@ use crate::scheduler::ScheduledMessage;
 
 const REQUEST_TIMEOUT_SECS: u64 = 10;
 
+/// What a retry led to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Retried {
+    /// The message is on its way again.
+    Queued,
+    /// The chat already has it. Nothing was sent.
+    AlreadySent,
+    /// The chat could not be checked. Nothing was sent.
+    Unclear,
+}
+
 pub struct SchedulerClient {
     base_url: String,
     http: Client,
@@ -96,10 +107,31 @@ impl SchedulerClient {
         self.action(id, "cancel", serde_json::json!({}))
     }
 
-    /// Retry a Failed or Missed item, or an Uncertain one after
-    /// reconciliation found no copy.
-    pub fn retry(&self, id: &str) -> Result<(), String> {
-        self.action(id, "retry", serde_json::json!({}))
+    /// Retry a Failed or Missed item. An Uncertain one is refused, because it
+    /// may have arrived: the chat is checked, and it is sent again only when
+    /// the check says it is not there.
+    pub fn retry(&self, id: &str) -> Result<Retried, String> {
+        let refused = match self.action(id, "retry", serde_json::json!({})) {
+            Ok(()) => return Ok(Retried::Queued),
+            Err(error) if error.starts_with("HTTP 409") => error,
+            Err(error) => return Err(error),
+        };
+        let path = format!("/v1/scheduled/{id}/reconcile");
+        let answer = match self.post(&path, serde_json::json!({})) {
+            Ok(body) => serde_json::from_str(&body).unwrap_or(serde_json::Value::Null),
+            // Not an Uncertain item, so the first refusal is the reason.
+            Err(error) if error.starts_with("HTTP 409") => return Err(refused),
+            Err(_) => return Ok(Retried::Unclear),
+        };
+        match answer["reconcile"].as_str() {
+            Some("found") => Ok(Retried::AlreadySent),
+            Some("not_found") if answer["by_sender"] == true => {
+                let confirmed = serde_json::json!({"confirm_duplicate": true});
+                self.action(id, "retry", confirmed)?;
+                Ok(Retried::Queued)
+            }
+            _ => Ok(Retried::Unclear),
+        }
     }
 
     pub fn edit(&self, id: &str, text: Option<&str>, due_at: Option<i64>) -> Result<(), String> {

@@ -13,6 +13,18 @@ launcher against a made-up `ssh`; `late_sign_in.rs` runs the backend. The
 "unreachable" case of "Whole Mac update" now wants the app open before the
 computer answers, and the same app connected after it.
 
+## 2026-12-24: Retry of a scheduled message checks the chat first
+
+Branch `claude/scheduled-once`. A scheduled message whose sending was
+interrupted is "unknown". Retry on it always failed with a technical error: the
+scheduler service refuses it until the chat is checked, and the app never asked.
+The check itself could not find delivered messages, because it read `is_sender`
+where Beeper sends `isSender`. Retry now checks first and sends only when the
+message is not there. A service from before this change cannot give that answer,
+so the app then sends nothing and says so. The end-to-end script
+(`contrib/send-later/e2e`) had stopped building; it runs again, with a new case
+for a message that arrived before the service died.
+
 ## 2026-12-24: Version 26.12.8
 
 Branch `claude/bump-26-12-8`. Carries #794 (Cmd+R in a thread) and #798

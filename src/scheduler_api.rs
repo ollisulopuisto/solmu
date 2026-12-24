@@ -29,6 +29,8 @@ pub struct ServerSender {
 struct SearchPage {
     // An error-shaped response is not evidence that a sent copy is absent.
     items: Vec<SearchMessage>,
+    #[serde(rename = "hasMore", default)]
+    has_more: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -39,7 +41,7 @@ struct SearchMessage {
     account_id: String,
     #[serde(default)]
     text: Option<String>,
-    #[serde(default)]
+    #[serde(rename = "isSender", default)]
     is_sender: Option<bool>,
     #[serde(default)]
     timestamp: String,
@@ -247,19 +249,28 @@ impl Send for ServerSender {
         let Ok(page) = serde_json::from_str::<SearchPage>(&body) else {
             return Reconcile::Unknown;
         };
-        let found = page.items.iter().any(|message| {
+        let mut copies = page.items.iter().filter(|message| {
             message.chat_id == item.chat_id
                 && message.account_id == item.account_id
                 && message.text.as_deref() == Some(item.text.as_str())
-                && message.is_sender == Some(true)
+                && message.is_sender != Some(false)
                 && Self::unix_seconds(&message.timestamp)
                     .map(|at| at >= item.due_at - 60)
                     .unwrap_or(false)
         });
-        if found {
-            Reconcile::Found
-        } else {
-            Reconcile::NotFound
+        // A copy that does not say who sent it may be ours: that is no
+        // evidence that nothing went out.
+        match copies.next() {
+            // Our copy may be among the matches this page leaves out.
+            None if page.has_more => Reconcile::Unknown,
+            None => Reconcile::NotFound,
+            Some(first) => {
+                if first.is_sender == Some(true) || copies.any(|m| m.is_sender == Some(true)) {
+                    Reconcile::Found
+                } else {
+                    Reconcile::Unknown
+                }
+            }
         }
     }
 }
@@ -421,7 +432,14 @@ pub fn control(
                             (200, r#"{"reconcile":"found"}"#.to_string(), true)
                         }
                         Reconcile::NotFound => {
-                            (200, r#"{"reconcile":"not_found"}"#.to_string(), false)
+                            // Older versions of this service answered "not_found" for
+                            // delivered messages too. `by_sender` marks an answer that
+                            // looked at who sent each copy, so it can be acted on.
+                            (
+                                200,
+                                r#"{"reconcile":"not_found","by_sender":true}"#.to_string(),
+                                false,
+                            )
                         }
                         Reconcile::Unknown => {
                             (200, r#"{"reconcile":"unknown"}"#.to_string(), false)
@@ -936,7 +954,7 @@ mod tests {
             );
             assert_eq!(
                 (status, body.as_str(), changed),
-                (200, r#"{"reconcile":"not_found"}"#, false)
+                (200, r#"{"reconcile":"not_found","by_sender":true}"#, false)
             );
             assert_eq!(q.items[0].state, State::Uncertain);
         }
@@ -1017,8 +1035,8 @@ mod tests {
     #[test]
     fn reconcile_matches_own_message_in_chat_after_due() {
         let body = r#"{"items":[
-            {"chatID":"chat 9/4","accountID":"wa-main","text":"hello later","is_sender":true,"timestamp":"2025-11-01T12:26:41Z"},
-            {"chatID":"chat 9/4","accountID":"wa-main","text":"hello later","is_sender":false,"timestamp":"2025-11-01T12:27:00Z"}
+            {"chatID":"chat 9/4","accountID":"wa-main","text":"hello later","isSender":true,"timestamp":"2025-11-01T12:26:41Z"},
+            {"chatID":"chat 9/4","accountID":"wa-main","text":"hello later","isSender":false,"timestamp":"2025-11-01T12:27:00Z"}
         ]}"#;
         let stub = stub(vec![ok_json(body)]);
         let mut sender = sender(&stub.base_url);
@@ -1034,12 +1052,45 @@ mod tests {
     #[test]
     fn reconcile_ignores_other_chats_and_old_copies() {
         let body = r#"{"items":[
-            {"chatID":"other","accountID":"wa-main","text":"hello later","is_sender":true,"timestamp":"2025-11-01T12:27:00Z"},
-            {"chatID":"chat 9/4","accountID":"wa-main","text":"hello later","is_sender":true,"timestamp":"2025-11-01T11:00:00Z"}
+            {"chatID":"other","accountID":"wa-main","text":"hello later","isSender":true,"timestamp":"2025-11-01T12:27:00Z"},
+            {"chatID":"chat 9/4","accountID":"wa-main","text":"hello later","isSender":true,"timestamp":"2025-11-01T11:00:00Z"}
         ]}"#;
         let stub = stub(vec![ok_json(body)]);
         let mut sender = sender(&stub.base_url);
         assert_eq!(sender.reconcile(&item()), Reconcile::NotFound);
+    }
+
+    /// "Not found" lets the message be sent again, so it needs an answer that
+    /// says who sent each copy.
+    #[test]
+    fn a_copy_without_a_sender_is_never_taken_for_unsent() {
+        let copy = |sender: &str| {
+            format!(
+                r#"{{"chatID":"chat 9/4","accountID":"wa-main","text":"hello later"{sender},"timestamp":"2025-11-01T12:26:41Z"}}"#
+            )
+        };
+        let (unsaid, own, theirs) = (
+            copy(""),
+            copy(r#","isSender":true"#),
+            copy(r#","isSender":false"#),
+        );
+        for (items, expected) in [
+            (unsaid.clone(), Reconcile::Unknown),
+            (format!("{theirs},{unsaid}"), Reconcile::Unknown),
+            (format!("{unsaid},{own}"), Reconcile::Found),
+            (theirs, Reconcile::NotFound),
+        ] {
+            let stub = stub(vec![ok_json(&format!(r#"{{"items":[{items}]}}"#))]);
+            let mut sender = sender(&stub.base_url);
+            assert_eq!(sender.reconcile(&item()), expected, "{items}");
+        }
+    }
+
+    #[test]
+    fn a_search_with_more_pages_does_not_prove_nothing_was_sent() {
+        let stub = stub(vec![ok_json(r#"{"items":[],"hasMore":true}"#)]);
+        let mut sender = sender(&stub.base_url);
+        assert_eq!(sender.reconcile(&item()), Reconcile::Unknown);
     }
 
     #[test]

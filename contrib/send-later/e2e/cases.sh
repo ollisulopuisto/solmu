@@ -101,7 +101,7 @@ ok "$r" "yes" "T5b restart recovers item as Uncertain"
 sleep 3
 ok "$(sends)" "2" "T5c no automatic resend of Uncertain"
 rb=$(curl -s "${AUTH[@]}" -d '{}' http://$DAEMON/v1/scheduled/$id5/reconcile)
-ok "$rb" '{"reconcile":"not_found"}' "T5d reconcile endpoint: not_found when the send never landed"
+ok "$rb" '{"reconcile":"not_found","by_sender":true}' "T5d reconcile endpoint: not_found when the send never landed"
 ok "$(state_of $id5)" "Uncertain " "T5e reconcile keeps Uncertain on not_found"
 code=$(curl -s -o /dev/null -w '%{http_code}' "${AUTH[@]}" -d '{}' http://$DAEMON/v1/scheduled/$id5/retry)
 ok "$code" "409" "T5f retry of Uncertain without confirm_duplicate refused"
@@ -113,6 +113,19 @@ ok "$(sends)" "3" "T5h confirmed retry resends (duplicate when first send had la
 ok "$(state_of $id5)" "Sent " "T5i confirmed retry lands as Sent"
 code=$(curl -s -o /dev/null -w '%{http_code}' "${AUTH[@]}" -d '{}' http://$DAEMON/v1/scheduled/$id5/reconcile)
 ok "$code" "409" "T5j reconcile refuses a non-Uncertain item"
+
+# T5k-m: kill -9 after the message arrived but before its answer did
+echo lost > $WORK/mode
+id7=$(add "arrived unanswered" $(($(date +%s)+1)))
+sleep 3
+kill -9 $(cat $WORK/daemon.pid); sleep 0.5
+echo normal > $WORK/mode
+start_daemon
+ok "$(state_of $id7)" "Uncertain " "T5k unanswered send restarts as Uncertain"
+rb=$(curl -s "${AUTH[@]}" -d '{}' http://$DAEMON/v1/scheduled/$id7/reconcile)
+ok "$rb" '{"reconcile":"found"}' "T5l reconcile finds the message that arrived"
+ok "$(state_of $id7)" "Sent " "T5m found settles the item as Sent"
+ok "$(sent_texts | tr '|' '\n' | grep -c 'arrived unanswered')" "1" "T5n it was sent once"
 
 # T6: clean restart still fires on time
 NOW=$(date +%s)

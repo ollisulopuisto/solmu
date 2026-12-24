@@ -33,6 +33,7 @@ mod history;
 mod linked_search;
 mod polls;
 mod send_later;
+pub use send_later::{ALREADY_SENT, SENT_UNCLEAR};
 mod shared;
 mod ws;
 
