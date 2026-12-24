@@ -1,3 +1,18 @@
+## 2026-12-24: Solmu opens without a connection
+
+Branch `claude/open-offline`. The Mac launcher asked the computer that runs
+Beeper for its connection before it started the app, and quit after one failed
+try (six after an update). Now it starts the app at once, and the background
+keeper that already reopened a lost tunnel opens the first one too. The app
+starts offline with its saved view and gets the token on standard input when
+the tunnel is up (`SOLMU_TOKEN_ON_STDIN`, `BeeperConfig::expect_token`); it is
+never on disk or in arguments. The app answers the update helper itself, so
+the launcher no longer has to. A typed address is tried before it is saved, and
+the form comes back if it does not answer. `packaging_macos.rs` runs the real
+launcher against a made-up `ssh`; `late_sign_in.rs` runs the backend. The
+"unreachable" case of "Whole Mac update" now wants the app open before the
+computer answers, and the same app connected after it.
+
 ## 2026-12-24: Removing an account works, and the dead unlink buttons are gone
 
 Branch `claude/remove-account`. The Beeper backend ignored `RemoveAccount` and

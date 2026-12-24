@@ -19,12 +19,14 @@ class SendLaterSafetyTests(unittest.TestCase):
     def test_token_sync_only_with_own_forward(self):
         # The READY marker proves our SSH session owns the forward before any
         # token is read from the Server Mac; the sync stays inside that gate.
+        self.assertEqual(SOURCE.count('syncSchedulerToken('), 2)
+        self.assertIn('if schedulerForwarded { syncSchedulerToken(connection) }', SOURCE)
+        opened = SOURCE.index('openTunnel(connection, forwards)')
         gate = SOURCE.index('if schedulerForwarded {')
-        query = SOURCE.index('let tokenQuery = ssh(connection, extra: [])')
         self.assertIn('printf READY; cat >/dev/null', SOURCE)
         self.assertIn('marker == Data("READY".utf8)', SOURCE)
         self.assertIn('ExitOnForwardFailure=yes', SOURCE)
-        self.assertLess(gate, query)
+        self.assertLess(opened, gate)
 
     def test_token_never_on_argv_or_in_logs(self):
         self.assertNotIn('arguments! += [schedulerToken]', SOURCE)

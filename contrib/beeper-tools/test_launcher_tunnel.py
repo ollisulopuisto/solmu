@@ -54,7 +54,7 @@ class TunnelLossTests(unittest.TestCase):
 
     def test_tunnel_is_reopened_with_the_same_forwards_and_handshake(self):
         keeper = block(SOURCE, 'final class TunnelKeeper')
-        self.assertIn('reopen()', keeper)
+        self.assertIn('open()', keeper)
         # One function opens every tunnel: the READY handshake, the
         # 15 s timeout and ExitOnForwardFailure apply to reopens too.
         self.assertEqual(SOURCE.count('func openTunnel('), 1)
@@ -65,9 +65,11 @@ class TunnelLossTests(unittest.TestCase):
         self.assertIn('.now() + 15', opener)
         # A reopen keeps exactly the forwards the first tunnel had: never
         # the scheduler port when it was not ours at launch.
-        at(SOURCE, 'let kept = schedulerForwarded ? forwards : Array(forwards.prefix(1))')
-        at(SOURCE, 'openTunnel(kept)')
-        # The keeper starts only once the client runs.
+        server = block(SOURCE, 'final class Server {')
+        self.assertIn('if let kept { return openTunnel(connection, kept) }', server)
+        self.assertIn('kept = forwards', server)
+        self.assertIn('kept = apiOnly', server)
+        # The keeper starts once the client runs, whatever the Server says.
         self.assertLess(at(SOURCE, 'try client.run()'), at(SOURCE, 'keeper.start()'))
 
     def test_reopen_waits_with_increasing_backoff_forever(self):
@@ -86,7 +88,7 @@ class TunnelLossTests(unittest.TestCase):
         self.assertIn('terminate()', end)
         self.assertIn('SIGKILL', end)
         keeper = block(SOURCE, 'final class TunnelKeeper')
-        self.assertLess(at(keeper, 'end(current)'), at(keeper, 'reopen()'))
+        self.assertLess(at(keeper, 'end(current)'), at(keeper, 'open()'))
         opener = block(SOURCE, 'func openTunnel(')
         self.assertIn('end(opened)', opener)
 
@@ -97,11 +99,30 @@ class TunnelLossTests(unittest.TestCase):
     def test_loss_attempts_and_recovery_are_logged_without_private_data(self):
         lines = re.findall(r'diag\("(tunnel [^"]*)"\)', SOURCE)
         self.assertTrue(any(line.startswith('tunnel lost') for line in lines), lines)
-        self.assertTrue(any(line.startswith('tunnel reopen attempt') for line in lines), lines)
+        self.assertTrue(any(line.startswith('tunnel open attempt') for line in lines), lines)
         self.assertTrue(any(line.startswith('tunnel recovered') for line in lines), lines)
         for line in lines:
             for private in ['connection', 'host', 'user', 'token', 'forward']:
                 self.assertNotIn(private, line)
+
+
+class OpensWithoutServerTests(unittest.TestCase):
+    """A computer that does not answer must not keep Solmu closed."""
+
+    def test_the_client_starts_before_the_server_is_asked(self):
+        start = block(SOURCE, 'func run(_ server: Server) throws {')
+        self.assertIn('try client.run()', start)
+        for asking in ['readToken(', 'openTunnel(', 'ssh(']:
+            self.assertNotIn(asking, start)
+
+    def test_the_token_follows_on_standard_input_after_the_tunnel(self):
+        start = block(SOURCE, 'func run(_ server: Server) throws {')
+        self.assertIn('client.standardInput = handOver', start)
+        # Neither a new token nor one inherited from a replaced version.
+        self.assertIn('env.removeValue(forKey: "BEEPER_ACCESS_TOKEN")', start)
+        self.assertNotIn('env["BEEPER_ACCESS_TOKEN"] =', SOURCE)
+        opened = block(SOURCE, 'func open() -> Tunnel?')
+        self.assertLess(at(opened, 'openTunnel(connection, apiOnly)'), at(opened, 'deliver(token)'))
 
 
 if __name__ == '__main__':

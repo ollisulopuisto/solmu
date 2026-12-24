@@ -25,7 +25,7 @@ struct Connection: Codable {
     let allowWrites: Bool
 }
 
-enum LaunchError: Error { case invalid, ssh, target, tunnel, missingBinary }
+enum LaunchError: Error { case target, missingBinary }
 
 /// The bundle's Dock presence belongs to the packaged app, whose main
 /// executable is this launcher; the real window lives in the child client
@@ -107,10 +107,11 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 app.delegate = forwarder
 
-func showError() {
+func showError(_ title: String, _ text: String) {
     let alert = NSAlert()
-    alert.messageText = "Solmu could not connect to the existing Server"
-    alert.informativeText = "Check the Mac Studio's SSH address, your existing SSH key access and that Server is running. Close an old tunnel using port 23374 before retrying. No account was reset or linked. No private response was logged."
+    alert.messageText = title
+    alert.informativeText = text
+    app.activate(ignoringOtherApps: true)
     alert.runModal()
 }
 
@@ -118,7 +119,9 @@ func valid(_ value: String, pattern: String) -> Bool {
     value.range(of: pattern, options: .regularExpression) != nil
 }
 
-func configure() -> Connection? {
+/// The saved Server, or one typed into the form and tried. Nil when the user
+/// cancels.
+func connect() -> Connection? {
     let saved = (try? Data(contentsOf: configURL)).flatMap { try? JSONDecoder().decode(Connection.self, from: $0) }
     // Autojoin: a saved connection launches without asking, so opening the app
     // joins the Server directly. The setup alert stays reachable on purpose:
@@ -126,17 +129,27 @@ func configure() -> Connection? {
     if let saved,
        !CommandLine.arguments.contains("--reconfigure"),
        !NSEvent.modifierFlags.contains(.option) { return saved }
+    var typed = saved
+    while let next = ask(typed) {
+        if answers(next) { return next }
+        showError("Solmu could not reach that computer", "Check that it is on, that the address and username are right, and that this Mac can log in to it over SSH without a password. An address that starts with 192.168 works only in that computer's own network.")
+        typed = next
+    }
+    return nil
+}
+
+func ask(_ saved: Connection?) -> Connection? {
     let alert = NSAlert()
     alert.messageText = "Connect to your existing Beeper Server"
-    alert.informativeText = "Server runs on your other Mac. Use its SSH hostname or Tailscale IP and your SSH username. Existing key access is required; this app never asks for or saves an SSH password. It does not install Server or link networks."
+    alert.informativeText = "Server runs on another computer. Use its SSH hostname or Tailscale IP and your SSH username. Existing key access is required; this app never asks for or saves an SSH password. It does not install Server or link networks."
     alert.addButton(withTitle: "Connect")
     alert.addButton(withTitle: "Cancel")
     let box = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 115))
     let host = NSTextField(string: saved?.host ?? "")
-    host.placeholderString = "Server Mac hostname or IP"
+    host.placeholderString = "Hostname or IP of that computer"
     host.frame = NSRect(x: 0, y: 80, width: 380, height: 24)
     let user = NSTextField(string: saved?.user ?? "")
-    user.placeholderString = "SSH username on the Server Mac"
+    user.placeholderString = "SSH username on that computer"
     user.frame = NSRect(x: 0, y: 45, width: 380, height: 24)
     let writes = NSButton(checkboxWithTitle: "Enable sending, typing and marking chats read", target: nil, action: nil)
     writes.state = saved?.allowWrites == true ? .on : .off
@@ -201,21 +214,22 @@ func tunnelRetryDelay(after failures: Int) -> Double {
     return min(delay, 30)
 }
 
-/// Keeps the Server forward up while the client runs (issue #640). Sleep or
-/// a network change ends ssh once ServerAlive gives up; the client stays and
-/// shows itself offline while this reopens the same forwards, waiting longer
-/// after each failure, until a reopen succeeds or the launcher quits. Waits
-/// block a background thread on ssh's exit: no polling while the tunnel is up.
+/// Opens the Server forward and keeps it up while the client runs (issue
+/// #640). The client is already on screen and shows itself offline until the
+/// first tunnel is open, and again when sleep or a network change ends ssh.
+/// Attempts wait longer after each failure, until one succeeds or the
+/// launcher quits. Waits block a background thread on ssh's exit: no polling
+/// while the tunnel is up.
 final class TunnelKeeper {
     private let lock = NSLock()
-    private var tunnel: Tunnel
+    private var tunnel: Tunnel?
     private var stopped = false
     private let wake = DispatchSemaphore(value: 0)
-    private let reopen: () -> Tunnel?
+    private let open: () -> Tunnel?
 
-    init(_ tunnel: Tunnel, reopen: @escaping () -> Tunnel?) {
+    init(_ tunnel: Tunnel?, open: @escaping () -> Tunnel?) {
         self.tunnel = tunnel
-        self.reopen = reopen
+        self.open = open
     }
 
     func start() {
@@ -228,13 +242,13 @@ final class TunnelKeeper {
         wake.signal()
     }
 
-    /// The launcher is quitting: no more reopens, and the current tunnel ends.
+    /// The launcher is quitting: no more attempts, and the current tunnel ends.
     func stopAll() {
         lock.lock()
         stopped = true
         let current = tunnel
         lock.unlock()
-        stop(current.process)
+        if let current { stop(current.process) }
         wake.signal()
     }
 
@@ -249,18 +263,24 @@ final class TunnelKeeper {
             lock.lock()
             let current = tunnel
             lock.unlock()
-            current.exited.wait()
-            if isStopped { return }
-            diag("tunnel lost; client kept running")
+            // The first connection is tried at once, a lost one after a wait.
+            var wait = false
+            if let current {
+                current.exited.wait()
+                if isStopped { return }
+                diag("tunnel lost; client kept running")
+                wait = true
+            }
             var failures = 0
             while true {
-                if wake.wait(timeout: .now() + tunnelRetryDelay(after: failures)) == .success {
+                if wait, wake.wait(timeout: .now() + tunnelRetryDelay(after: failures)) == .success {
                     failures = 0
                 }
+                wait = true
                 if isStopped { return }
                 // A half-dead ssh must not keep holding the local ports.
-                end(current)
-                if let next = reopen() {
+                if let current { end(current) }
+                if let next = open() {
                     lock.lock()
                     let quitting = stopped
                     if !quitting { tunnel = next }
@@ -269,70 +289,24 @@ final class TunnelKeeper {
                         end(next)
                         return
                     }
-                    diag("tunnel recovered on attempt \(failures + 1)")
+                    let attempt = failures + 1
+                    if current == nil { diag("tunnel opened on attempt \(attempt)") } else { diag("tunnel recovered on attempt \(attempt)") }
                     break
                 }
                 failures += 1
-                diag("tunnel reopen attempt \(failures) failed; next in \(Int(tunnelRetryDelay(after: failures)))s")
+                diag("tunnel open attempt \(failures) failed; next in \(Int(tunnelRetryDelay(after: failures)))s")
             }
         }
     }
 }
 
-/// The update this launch belongs to: the helper that installed it waits a
-/// minute for the client's word and then puts the previous version back.
-/// The client says so once it has its window, but it only starts after the
-/// Server has answered. A Server that is away is no fault of the update, so
-/// the launcher then has the client keep the update without starting it.
-final class PendingUpdate {
-    private let lock = NSLock()
-    private let receipt: String?
-    private var kept = false
-
-    init(_ arguments: [String]) {
-        let at = arguments.firstIndex(of: "--update-receipt").map { $0 + 1 }
-        receipt = at.flatMap { $0 < arguments.count ? arguments[$0] : nil }
-    }
-
-    var isPending: Bool { receipt != nil }
-
-    /// Returns once the client has answered the helper; only the first call
-    /// does anything.
-    func keep() {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let receipt, !kept else { return }
-        kept = true
-        let client = Process()
-        client.executableURL = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
-            .deletingLastPathComponent().appendingPathComponent("solmu-client")
-        client.arguments = ["--update-receipt", receipt, "--keep-update"]
-        guard (try? client.run()) != nil else { return }
-        client.waitUntilExit()
-        diag("kept the update before connecting: \(client.terminationStatus == 0)")
-    }
-
-    /// The arguments for the client, without a receipt already answered. From
-    /// here on the client answers.
-    func handOver(_ arguments: [String]) -> [String] {
-        lock.lock()
-        defer { lock.unlock() }
-        guard kept, let at = arguments.firstIndex(of: "--update-receipt") else {
-            kept = true
-            return arguments
-        }
-        var rest = arguments
-        rest.removeSubrange(at...min(at + 1, rest.count - 1))
-        return rest
-    }
-}
-let pendingUpdate = PendingUpdate(CommandLine.arguments)
-
 let schedulerHealthScript = (try? String(contentsOf:
     Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/scheduler-health.sh"),
     encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "false"
 
-func launch(_ connection: Connection) throws {
+/// Reads the Server's access token. Throws when its computer does not answer
+/// or has no Server set up.
+func readToken(_ connection: Connection) throws -> String {
     // Read one named target using the user's pre-existing SSH trust. Fixed command only.
     let query = ssh(connection, extra: [])
     // One fixed command for a macOS or Linux Server host. A Linux host may
@@ -366,7 +340,10 @@ func launch(_ connection: Connection) throws {
           let auth = target["auth"] as? [String: Any], let token = auth["accessToken"] as? String,
           !token.isEmpty, token.count <= 16384, !token.contains("\r"), !token.contains("\n")
     else { throw LaunchError.target }
+    return token
+}
 
+func setUpSendLater(_ connection: Connection, beeperToken: String) {
     // Send Later setup: the Server Mac needs the scheduler daemon for
     // scheduled sends while this app is closed. Offer a one-time install of
     // the bundled daemon; nothing is installed or started without approval.
@@ -582,62 +559,45 @@ func launch(_ connection: Connection) throws {
         alert.runModal()
     }
 
-    // The remote ready marker is emitted only after SSH has established forwarding.
-    // Merely checking isRunning before authentication could send a token to an old listener.
-    // Send Later rides the same SSH trust: forward the scheduler socket too,
-    // but never let an occupied local 23376 break the Server connection.
-    // Reopens after a lost tunnel come through here too, with the same checks.
-    func openTunnel(_ forwards: [String]) -> Tunnel? {
-        var extra = ["-T", "-o", "ExitOnForwardFailure=yes"]
-        for forward in forwards { extra += ["-L", forward] }
-        let tunnel = ssh(connection, extra: extra)
-        tunnel.arguments! += ["printf READY; cat >/dev/null"]
-        let hold = Pipe()
-        let ready = Pipe()
-        tunnel.standardInput = hold
-        tunnel.standardOutput = ready
-        let exited = DispatchSemaphore(value: 0)
-        tunnel.terminationHandler = { _ in exited.signal() }
-        let opened = Tunnel(process: tunnel, hold: hold, exited: exited)
-        do { try tunnel.run() } catch { return nil }
-        let tunnelTimeout = DispatchWorkItem { stop(tunnel) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: tunnelTimeout)
-        var marker = Data()
-        while marker.count < 5 {
-            guard let chunk = try? ready.fileHandleForReading.read(upToCount: 5 - marker.count), !chunk.isEmpty else { break }
-            marker.append(chunk)
-        }
-        tunnelTimeout.cancel()
-        guard tunnel.isRunning, marker == Data("READY".utf8) else { end(opened); return nil }
-        return opened
-    }
-    let forwards = ["127.0.0.1:23374:127.0.0.1:23374", "127.0.0.1:23376:127.0.0.1:23376"]
-    let opened: (Tunnel, Bool)?
-    if let both = openTunnel(forwards) {
-        opened = (both, true)
-    } else if let apiOnly = openTunnel(Array(forwards.prefix(1))) {
-        opened = (apiOnly, false)
-    } else {
-        opened = nil
-    }
-    guard let (first, schedulerForwarded) = opened else { throw LaunchError.tunnel }
-    let tunnel = first.process
-    defer { stop(tunnel) }
-    // Clear a token from a previous Server before either sync or API-only
-    // fallback. If removal fails, do not launch a client that could use it.
-    let cachedSchedulerToken = profile.appendingPathComponent("config/scheduler-token")
-    if manager.fileExists(atPath: cachedSchedulerToken.path) {
-        try manager.removeItem(at: cachedSchedulerToken)
-    }
+    offerSchedulerInstall(connection, beeperToken: beeperToken)
+}
 
-    offerSchedulerInstall(connection, beeperToken: token)
+// The remote ready marker is emitted only after SSH has established forwarding.
+// Merely checking isRunning before authentication could send a token to an old listener.
+// Send Later rides the same SSH trust: forward the scheduler socket too,
+// but never let an occupied local 23376 break the Server connection.
+// Reopens after a lost tunnel come through here too, with the same checks.
+func openTunnel(_ connection: Connection, _ forwards: [String]) -> Tunnel? {
+    var extra = ["-T", "-o", "ExitOnForwardFailure=yes"]
+    for forward in forwards { extra += ["-L", forward] }
+    let tunnel = ssh(connection, extra: extra)
+    tunnel.arguments! += ["printf READY; cat >/dev/null"]
+    let hold = Pipe()
+    let ready = Pipe()
+    tunnel.standardInput = hold
+    tunnel.standardOutput = ready
+    let exited = DispatchSemaphore(value: 0)
+    tunnel.terminationHandler = { _ in exited.signal() }
+    let opened = Tunnel(process: tunnel, hold: hold, exited: exited)
+    do { try tunnel.run() } catch { return nil }
+    let tunnelTimeout = DispatchWorkItem { stop(tunnel) }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: tunnelTimeout)
+    var marker = Data()
+    while marker.count < 5 {
+        guard let chunk = try? ready.fileHandleForReading.read(upToCount: 5 - marker.count), !chunk.isEmpty else { break }
+        marker.append(chunk)
+    }
+    tunnelTimeout.cancel()
+    guard tunnel.isRunning, marker == Data("READY".utf8) else { end(opened); return nil }
+    return opened
+}
 
-    // Best effort: the scheduler's control token lives only on the Server Mac
-    // and reaches this Mac through the same SSH trust, 0600 on both ends.
-    // Only with its forward actually up: without it a local listener could be
-    // anything, and the app would send the token there. Without a token the
-    // app simply keeps Send Later unavailable.
-    if schedulerForwarded {
+// Best effort: the scheduler's control token lives only on the Server Mac
+// and reaches this Mac through the same SSH trust, 0600 on both ends.
+// Only with its forward actually up: without it a local listener could be
+// anything, and the app would send the token there. Without a token the
+// app simply keeps Send Later unavailable.
+func syncSchedulerToken(_ connection: Connection) {
     let tokenQuery = ssh(connection, extra: [])
     tokenQuery.arguments! += ["cat \"$HOME/Library/Application Support/zapfast/scheduler-token\" 2>/dev/null || cat \"$HOME/.config/zapfast/scheduler-token\" 2>/dev/null || true"]
     let tokenOut = Pipe()
@@ -661,17 +621,74 @@ func launch(_ connection: Connection) throws {
                                        ofItemAtPath: configDir.appendingPathComponent("scheduler-token").path)
         }
     }
+}
+
+/// Removes a scheduler token cached from an earlier connection. Until our own
+/// forward is up, a local listener on its port could be anything, and the
+/// client would send the token there.
+let cachedSchedulerToken = profile.appendingPathComponent("config/scheduler-token")
+func dropCachedSchedulerToken() throws {
+    if manager.fileExists(atPath: cachedSchedulerToken.path) {
+        try manager.removeItem(at: cachedSchedulerToken)
     }
+}
+
+/// Opens the tunnels to one Server. The first one also reads the token and
+/// passes it on; later ones reopen the forwards the first had: never the
+/// scheduler port when that was not ours then.
+final class Server {
+    let connection: Connection
+    /// Gets the token once, when the first tunnel is up.
+    var deliver: (String) -> Void = { _ in }
+    private var kept: [String]?
+
+    init(_ connection: Connection) {
+        self.connection = connection
+    }
+
+    func open() -> Tunnel? {
+        if let kept { return openTunnel(connection, kept) }
+        let token: String
+        do { token = try readToken(connection) } catch {
+            let step = (error as? LaunchError).map { "\($0)" } ?? "other"
+            diag("no answer about the Server: \(step)")
+            return nil
+        }
+        let forwards = ["127.0.0.1:23374:127.0.0.1:23374", "127.0.0.1:23376:127.0.0.1:23376"]
+        let apiOnly = Array(forwards.prefix(1))
+        let tunnel: Tunnel
+        if let both = openTunnel(connection, forwards) {
+            tunnel = both
+            kept = forwards
+        } else if let single = openTunnel(connection, apiOnly) {
+            tunnel = single
+            kept = apiOnly
+        } else {
+            diag("no answer about the Server: tunnel")
+            return nil
+        }
+        deliver(token)
+        let schedulerForwarded = kept?.count == 2
+        let connection = self.connection
+        Thread.detachNewThread {
+            // Message boxes belong to the main thread.
+            DispatchQueue.main.sync { setUpSendLater(connection, beeperToken: token) }
+            if schedulerForwarded { syncSchedulerToken(connection) }
+        }
+        return tunnel
+    }
+}
+
+/// Opens Solmu at once and connects behind it. The client starts without the
+/// token and shows itself offline; the token follows on its standard input,
+/// never on disk or in its arguments, when the Server has answered.
+func run(_ server: Server) throws {
     let binary = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/solmu-client")
     guard manager.isExecutableFile(atPath: binary.path) else { throw LaunchError.missingBinary }
-    try manager.createDirectory(at: profile, withIntermediateDirectories: true,
-                                attributes: [.posixPermissions: 0o700])
-    // Only SSH host/user and the explicit write-mode choice persist. Never the API token.
-    try JSONEncoder().encode(connection).write(to: configURL, options: .atomic)
-    try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configURL.path)
+    try dropCachedSchedulerToken()
     let client = Process()
     client.executableURL = binary
-    client.arguments = pendingUpdate.handOver(Array(CommandLine.arguments.dropFirst()).filter { !$0.hasPrefix("-psn_") })
+    client.arguments = Array(CommandLine.arguments.dropFirst()).filter { !$0.hasPrefix("-psn_") && $0 != "--reconfigure" }
     var env = ProcessInfo.processInfo.environment
     for key in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"] { env.removeValue(forKey: key) }
     env["NO_PROXY"] = "127.0.0.1,localhost,::1"
@@ -679,12 +696,21 @@ func launch(_ connection: Connection) throws {
     env["SOLMU_BACKEND"] = "beeper"
     env["SOLMU_PROFILE_ROOT"] = profile.path
     env["BEEPER_DESKTOP_BASE_URL"] = "http://127.0.0.1:23374"
-    env["BEEPER_ACCESS_TOKEN"] = token
-    env["BEEPER_READONLY"] = connection.allowWrites ? "0" : "1"
+    // Not one inherited from the version an update replaced.
+    env.removeValue(forKey: "BEEPER_ACCESS_TOKEN")
+    env["SOLMU_TOKEN_ON_STDIN"] = "1"
+    env["BEEPER_READONLY"] = server.connection.allowWrites ? "0" : "1"
     env["BEEPER_SIGN_IN"] = "0"
     client.environment = env
     client.standardOutput = FileHandle.nullDevice
     client.standardError = FileHandle.nullDevice
+    let handOver = Pipe()
+    client.standardInput = handOver
+    // A client that has quit must not end the launcher with SIGPIPE.
+    _ = fcntl(handOver.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+    server.deliver = { token in
+        try? handOver.fileHandleForWriting.write(contentsOf: Data((token + "\n").utf8))
+    }
     try client.run()
     forwarder.clientPID = client.processIdentifier
     // Forward only as a single argument to the existing instance protocol.
@@ -699,11 +725,9 @@ func launch(_ connection: Connection) throws {
         do { try helper.run() } catch { NSSound.beep() }
     }
     forwarder.flushURLs()
-    // A lost tunnel (sleep, network change) is reopened with the forwards it
-    // had: never the scheduler port when that was not ours at launch. Solmu
-    // keeps running and shows itself offline meanwhile.
-    let kept = schedulerForwarded ? forwards : Array(forwards.prefix(1))
-    let keeper = TunnelKeeper(first, reopen: { openTunnel(kept) })
+    // A lost tunnel (sleep, network change) is reopened; Solmu keeps running
+    // and shows itself offline meanwhile.
+    let keeper = TunnelKeeper(nil, open: server.open)
     forwarder.onTerminate = {
         keeper.stopAll()
         stop(client)
@@ -720,32 +744,27 @@ func launch(_ connection: Connection) throws {
     app.run()
 }
 
-/// Attempts after an update, whose launch nobody asked for: the old tunnel
-/// may still be closing or the Server be slow to answer.
-let updateAttempts = 6
-
-func start(_ connection: Connection) {
-    var failures = 0
-    while true {
-        do {
-            try launch(connection)
-            return
-        } catch {
-            failures += 1
-            let step = (error as? LaunchError).map { "\($0)" } ?? "other"
-            diag("could not connect at launch: \(step), attempt \(failures)")
-        }
-        guard pendingUpdate.isPending else { break }
-        pendingUpdate.keep()
-        guard failures < updateAttempts else { break }
-        Thread.sleep(forTimeInterval: tunnelRetryDelay(after: failures - 1))
+/// A Server typed just now is tried before it is saved, so that a mistyped
+/// address is noticed while the form is at hand.
+func answers(_ connection: Connection) -> Bool {
+    guard (try? readToken(connection)) != nil else { return false }
+    do {
+        try manager.createDirectory(at: profile, withIntermediateDirectories: true,
+                                    attributes: [.posixPermissions: 0o700])
+        // Only SSH host/user and the explicit write-mode choice persist. Never the API token.
+        try JSONEncoder().encode(connection).write(to: configURL, options: .atomic)
+        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configURL.path)
+        return true
+    } catch {
+        diag("could not save the connection")
+        return false
     }
-    showError()
-    exit(1)
 }
 
-if pendingUpdate.isPending {
-    // Slow answers and message boxes also use up the helper's minute.
-    DispatchQueue.global().asyncAfter(deadline: .now() + 30) { pendingUpdate.keep() }
+if let connection = connect() {
+    do { try run(Server(connection)) } catch {
+        diag("could not start the client")
+        showError("Solmu could not open", "Download Solmu again and replace this copy. Your chats and settings stay.")
+        exit(1)
+    }
 }
-if let connection = configure() { start(connection) }

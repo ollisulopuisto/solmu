@@ -182,12 +182,20 @@ if [ "$via" = app ]; then through_the_app; else through_the_helper; fi
 result=1
 if [ "$(version)" = "$new" ] && grep -q "Updated to $new" "$out"/staging/*/result.txt; then
     if [ "$case" = unreachable ]; then
-        # Once the Server answers, the waiting launcher must start the client.
+        # Solmu is open without the Server, and connects once it answers.
+        opened="$(client)"
+        say "no Server yet: client $opened"
+        before="$(grep -c 'launcher tunnel opened' "$profile/dock-diagnostic.log")"
         rm -f "$ssh_dir/unreachable"
-        for _ in $(seq 40); do [ -n "$(client)" ] && break; sleep 1; done
-        say "the Server answers again: client $(client)"
+        for _ in $(seq 60); do
+            [ "$(grep -c 'launcher tunnel opened' "$profile/dock-diagnostic.log")" -gt "$before" ] && connected=1 && break
+            sleep 1
+        done
+        say "the Server answers again: client $(client), connected ${connected:-0}"
+        [ -n "$opened" ] && [ "$(client)" = "$opened" ] && [ -n "${connected:-}" ] && result=0
+    elif [ -n "$(client)" ]; then
+        result=0
     fi
-    [ -n "$(client)" ] && result=0
 fi
 kill "$watcher"
 log show --start "$started" --info --style compact --predicate 'process CONTAINS "solmu" OR process == "syspolicyd" OR process == "hdiutil"' 2>/dev/null | cut -c1-300 | tail -4000 > "$out/system.log"

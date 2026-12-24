@@ -5435,6 +5435,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     reason: "stream ended".into(),
                 };
             }
+            // The first start, before the computer that runs Beeper answers.
+            "server-away" => {
+                unlink(app);
+                app.settings.media_tools_onboarding_done = true;
+                app.link = LinkStatus::Disconnected {
+                    reason: crate::backend::beeper::AWAITING_SERVER.into(),
+                };
+            }
             "syncing" => app.syncing = true,
             // Ada shares where she is now.
             "live" => {
