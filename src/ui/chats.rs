@@ -3766,34 +3766,7 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     }
     let beeper = chat.backend_account.is_some();
     if beeper {
-        widgets::submenu(
-            ui,
-            palette,
-            Icon::Bell,
-            "Remind me",
-            &["In 1 hour", "In 24 hours", "Clear reminder"],
-            |ui| {
-                for (label, seconds) in [
-                    ("In 1 hour", Some(3600)),
-                    ("In 24 hours", Some(86400)),
-                    ("Clear reminder", None),
-                ] {
-                    if widgets::menu_item(ui, palette, None, label) {
-                        let at = seconds
-                            .and_then(|offset| {
-                                jiff::Timestamp::from_second(crate::util::now() + offset).ok()
-                            })
-                            .map(|stamp| stamp.to_string());
-                        app.actions.push(Action::SetBeeperReminder {
-                            chat: chat.id.clone(),
-                            at,
-                            unless_reply: false,
-                        });
-                        ui.close();
-                    }
-                }
-            },
-        );
+        remind_menu(app, ui, palette, chat);
     } else {
         sound_menu(app, ui, palette, chat);
         voice_speed_menu(app, ui, palette, chat);
@@ -4000,6 +3973,39 @@ pub(crate) fn mute_menu(
         if widgets::menu_item(ui, palette, None, items[1]) {
             app.actions.push(Action::SetMuted(chat.id.clone(), Some(0)));
             ui.close();
+        }
+    });
+}
+
+/// Beeper's reminders for a chat. One that waits for a reply goes away if
+/// someone writes first; the idea is ChatLoom's (see README's credits).
+fn remind_menu(app: &mut App, ui: &mut egui::Ui, palette: &Palette, chat: &Chat) {
+    const HOUR: i64 = 3600;
+    let locale = app.locale;
+    let text = |text| crate::i18n::gettext(locale, text);
+    let title = text("Remind me");
+    let choices = [
+        (text("In 1 hour"), Some((HOUR, false))),
+        (text("In 24 hours"), Some((24 * HOUR, false))),
+        (text("If no reply in 24 hours"), Some((24 * HOUR, true))),
+        (text("If no reply in 3 days"), Some((72 * HOUR, true))),
+        (text("Clear reminder"), None),
+    ];
+    let items: Vec<&str> = choices.iter().map(|(label, _)| label.as_ref()).collect();
+    widgets::submenu(ui, palette, Icon::Bell, &title, &items, |ui| {
+        for (label, reminder) in &choices {
+            if widgets::menu_item(ui, palette, None, label) {
+                app.actions.push(Action::SetBeeperReminder {
+                    chat: chat.id.clone(),
+                    at: reminder
+                        .and_then(|(wait, _)| {
+                            jiff::Timestamp::from_second(crate::util::now() + wait).ok()
+                        })
+                        .map(|at| at.to_string()),
+                    unless_reply: reminder.is_some_and(|(_, unless_reply)| unless_reply),
+                });
+                ui.close();
+            }
         }
     });
 }
