@@ -287,6 +287,7 @@ impl AppLock {
     }
 
     /// Replaces the clock, and counts inactivity from its present.
+    #[cfg(test)]
     pub fn set_clock(&mut self, clock: Clock) {
         self.last_input = clock();
         self.clock = clock;
