@@ -2003,6 +2003,12 @@ impl App {
         // loaded settings from the first frame on.
         crate::energy::set_app_nap_allowed(app.settings.allow_app_nap);
         app.refresh_touch_id_offer();
+        // The lock screen says it itself when no password can unlock.
+        if let Some(unreadable) = &app.settings.unreadable
+            && !app.app_lock_lost()
+        {
+            app.toast_error(unreadable.message(app.locale));
+        }
         app
     }
 
@@ -11324,6 +11330,12 @@ impl App {
     fn save_settings(&mut self) {
         self.settings_dirty = false;
         self.last_settings_save = Instant::now();
+        if matches!(
+            self.settings.unreadable,
+            Some(crate::settings_start::Unreadable::LeftAt(_))
+        ) {
+            return;
+        }
         if let Err(error) = self
             .settings
             .save_to(&self.files, &self.dirs.settings_file())
@@ -16293,7 +16305,7 @@ impl App {
                 }
                 self.settings.app_lock_hash = Some(verifier);
                 self.app_lock.note_input();
-                self.save_settings();
+                self.save_app_lock();
                 // A new password makes the saved Touch ID one stale; the
                 // next successful unlock saves the new one.
                 self.forget_touch_id_password();
@@ -16305,7 +16317,7 @@ impl App {
                     return;
                 }
                 self.settings.app_lock_hash = None;
-                self.save_settings();
+                self.save_app_lock();
                 self.forget_touch_id_password();
                 self.refresh_touch_id_offer();
                 self.toast(crate::i18n::gettext(self.locale, "App lock turned off"));
@@ -16320,8 +16332,24 @@ impl App {
         self.app_lock.deferred.clear();
         self.app_lock.release();
         if self.settings.app_lock_hash.take().is_some() {
-            self.save_settings();
+            self.save_app_lock();
         }
+    }
+
+    /// Saves the settings and, in its own file, the app lock's password check,
+    /// which keeps Solmu locked if the settings cannot be read later.
+    fn save_app_lock(&mut self) {
+        self.save_settings();
+        self.files.write(
+            &self.dirs.app_lock_file(),
+            crate::settings_start::lock_file_contents(self.settings.app_lock_hash.as_deref()),
+            fastframe_file::Access::Private,
+        );
+    }
+
+    /// Whether Solmu is locked with nothing left to check a password against.
+    pub fn app_lock_lost(&self) -> bool {
+        self.settings.app_lock_hash.as_deref() == Some(crate::app_lock::LOST)
     }
 
     /// Mirrors the unread chat count onto the taskbar icon, where the desktop

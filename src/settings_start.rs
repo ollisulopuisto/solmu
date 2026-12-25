@@ -1,10 +1,16 @@
 //! Reads the settings at start. A settings file that cannot be read must not
 //! open chats that the app lock was hiding.
 
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
+use crate::app_lock;
+use crate::i18n::{Locale, gettext};
 use crate::paths::AppDirs;
 use crate::settings::Settings;
+
+/// What the app lock's own file holds while no password is set.
+const OFF: &str = "off";
 
 /// What became of a settings file that could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,15 +21,150 @@ pub enum Unreadable {
     LeftAt(PathBuf),
 }
 
-/// The settings to start with.
+impl Unreadable {
+    /// What the window says about it.
+    pub fn message(&self, locale: Locale) -> String {
+        let (text, path) = match self {
+            Self::MovedTo(path) => (
+                gettext(
+                    locale,
+                    "Solmu could not read your settings and started with the default ones. Your old settings are in this file: {path}",
+                ),
+                path,
+            ),
+            Self::LeftAt(path) => (
+                gettext(
+                    locale,
+                    "Solmu could not read your settings and started with the default ones. Changes to settings are not saved until this file can be read: {path}",
+                ),
+                path,
+            ),
+        };
+        text.replace("{path}", &path.display().to_string())
+    }
+}
+
+/// What a file says about the app lock's password.
+enum Lock {
+    /// No password is set, or the file does not say.
+    Off,
+    /// The verifier of the password.
+    On(String),
+    /// A password is set, but its verifier is damaged.
+    Lost,
+}
+
+/// The settings to start with. When the settings file cannot be read, they
+/// are the default ones, with the app lock's password from its own file or
+/// from what is left of the settings.
 pub fn load(dirs: &AppDirs) -> Settings {
-    Settings::load(&dirs.settings_file())
+    let path = dirs.settings_file();
+    let lock_file = dirs.app_lock_file();
+    let error = match Settings::read(&path) {
+        Ok(settings) => {
+            if let Err(error) = keep_lock(&lock_file, settings.app_lock_hash.as_deref()) {
+                log::warn!("could not save the app lock's own file: {error}");
+            }
+            return settings;
+        }
+        Err(error) => error,
+    };
+    let damaged = error.kind() == ErrorKind::InvalidData;
+    let missing = error.kind() == ErrorKind::NotFound;
+    if !missing {
+        log::warn!("could not read the settings, using the default ones: {error}");
+    }
+    let lock = match own_file(&lock_file) {
+        Lock::On(verifier) => Lock::On(verifier),
+        own if damaged => match left_in(&std::fs::read(&path).unwrap_or_default()) {
+            Lock::Off => own,
+            left => left,
+        },
+        own => own,
+    };
+    let (app_lock_hash, lost) = match lock {
+        Lock::Off => (None, false),
+        Lock::On(verifier) => (Some(verifier), false),
+        Lock::Lost => (Some(app_lock::LOST.to_owned()), true),
+    };
+    let unreadable = if damaged && !lost {
+        // The password is safe in its own file before the settings move.
+        match keep_lock(&lock_file, app_lock_hash.as_deref()).and_then(|()| move_aside(&path)) {
+            Ok(kept) => Some(Unreadable::MovedTo(kept)),
+            Err(error) => {
+                log::warn!("could not move the damaged settings: {error}");
+                Some(Unreadable::LeftAt(path))
+            }
+        }
+    } else {
+        (!missing || lost).then_some(Unreadable::LeftAt(path))
+    };
+    Settings {
+        app_lock_hash,
+        unreadable,
+        ..Settings::default()
+    }
+}
+
+/// The contents of the app lock's own file for the settings' `verifier`.
+pub fn lock_file_contents(verifier: Option<&str>) -> String {
+    verifier.unwrap_or(OFF).to_owned()
+}
+
+/// Brings the app lock's own file in line with the settings' `verifier`.
+fn keep_lock(lock_file: &Path, verifier: Option<&str>) -> std::io::Result<()> {
+    let kept = match (own_file(lock_file), verifier) {
+        (Lock::Off, None) => true,
+        (Lock::On(own), Some(verifier)) => own == verifier,
+        _ => false,
+    };
+    if kept {
+        return Ok(());
+    }
+    fastframe_file::write_private(lock_file, lock_file_contents(verifier))
+}
+
+fn own_file(lock_file: &Path) -> Lock {
+    match std::fs::read_to_string(lock_file) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Lock::Off,
+        Ok(text) if text == OFF => Lock::Off,
+        Ok(text) if app_lock::is_verifier(&text) => Lock::On(text),
+        _ => Lock::Lost,
+    }
+}
+
+/// What damaged settings still say. Versions before the app lock had its own
+/// file kept its password nowhere else.
+fn left_in(settings: &[u8]) -> Lock {
+    let text = String::from_utf8_lossy(settings);
+    let Some(value) = text
+        .split_once("\"app_lock_hash\"")
+        .and_then(|(_, rest)| rest.trim_start().strip_prefix(':'))
+        .and_then(|rest| rest.trim_start().strip_prefix('"'))
+    else {
+        return Lock::Off;
+    };
+    match value.split_once('"') {
+        Some((verifier, _)) if app_lock::is_verifier(verifier) => Lock::On(verifier.to_owned()),
+        _ => Lock::Lost,
+    }
+}
+
+/// Renames the damaged settings to a name nothing else has.
+fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
+    let mut kept = path.with_file_name("settings-unreadable.json");
+    let mut number = 2;
+    while kept.symlink_metadata().is_ok() {
+        kept = path.with_file_name(format!("settings-unreadable-{number}.json"));
+        number += 1;
+    }
+    std::fs::rename(path, &kept)?;
+    Ok(kept)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app_lock;
 
     const PASSWORD: &str = "open-sesame";
 

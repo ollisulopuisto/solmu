@@ -54,9 +54,17 @@ fn verifier_with_rounds(password: &str, rounds: u32) -> String {
     format!("{SCHEME}${rounds}${}${}", hex(&salt), hex(&hash))
 }
 
-/// Whether `password` matches a stored verifier. ring compares the derived
-/// hash in constant time. Slow on purpose; call it off the interface thread.
-pub fn verifies(stored: &str, password: &str) -> bool {
+/// Stands in for a verifier when a password is set but its verifier is lost:
+/// Solmu stays locked, and no password matches.
+pub const LOST: &str = "lost";
+
+/// Whether `stored` is a whole verifier, one that some password matches.
+pub fn is_verifier(stored: &str) -> bool {
+    parse(stored).is_some()
+}
+
+/// The rounds, salt and hash of a stored verifier.
+fn parse(stored: &str) -> Option<(std::num::NonZeroU32, Vec<u8>, Vec<u8>)> {
     let mut parts = stored.split('$');
     let (Some(SCHEME), Some(rounds), Some(salt), Some(expected), None) = (
         parts.next(),
@@ -65,18 +73,23 @@ pub fn verifies(stored: &str, password: &str) -> bool {
         parts.next(),
         parts.next(),
     ) else {
-        return false;
+        return None;
     };
     // A hand-edited round count must not hang the checking thread for hours.
-    let Some(rounds) = rounds
+    let rounds = rounds
         .parse::<u32>()
         .ok()
         .filter(|rounds| *rounds <= 10 * ROUNDS)
-        .and_then(std::num::NonZeroU32::new)
-    else {
-        return false;
-    };
-    let (Some(salt), Some(expected)) = (unhex(salt), unhex(expected)) else {
+        .and_then(std::num::NonZeroU32::new)?;
+    // A shortened hash would match other passwords too.
+    let expected = unhex(expected).filter(|hash| hash.len() == 32)?;
+    Some((rounds, unhex(salt)?, expected))
+}
+
+/// Whether `password` matches a stored verifier. ring compares the derived
+/// hash in constant time. Slow on purpose; call it off the interface thread.
+pub fn verifies(stored: &str, password: &str) -> bool {
+    let Some((rounds, salt, expected)) = parse(stored) else {
         return false;
     };
     ring::pbkdf2::verify(
