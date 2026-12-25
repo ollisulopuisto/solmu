@@ -1978,7 +1978,7 @@ mod pack_tests {
     }
 
     #[test]
-    fn the_strip_holds_recent_favorites_received_every_pack_then_add() {
+    fn the_strip_holds_recent_favorites_received_then_every_pack() {
         let packs = vec![pack("Bom dia", true), pack("Frogs", false)];
         assert_eq!(
             shelf_entries(&packs),
@@ -1988,7 +1988,6 @@ mod pack_tests {
                 StickerShelf::Received,
                 StickerShelf::Pack(PathBuf::from("/packs/Bom dia")),
                 StickerShelf::Pack(PathBuf::from("/packs/Frogs")),
-                StickerShelf::Add,
             ]
         );
     }

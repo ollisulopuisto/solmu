@@ -2455,7 +2455,6 @@ mod tests {
             ),
             ("Ctrl+Y", "Quick Reply to latest incoming message, then 1-3"),
             ("Ctrl+L", "Forward selected messages, or the latest message"),
-            ("Ctrl+Alt+S", "Star or unstar the context-menu message"),
             ("Ctrl+Alt+B", "Save or unsave the context-menu message"),
             ("Ctrl+Shift+S", "Save composer or cleared text as a draft"),
             (
@@ -2509,7 +2508,7 @@ mod tests {
             ("*bold* _italic_ ~strike~", "Format text"),
             (
                 "Escape",
-                "Dismiss the current action, return from search or Starred, or close the chat",
+                "Dismiss the current action, return from search or Saved, or close the chat",
             ),
             ("Ctrl+N", "New chat or message yourself"),
             ("Ctrl+Shift+E", "Archive or unarchive the open chat"),

@@ -1757,7 +1757,7 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_search_finds_account_privacy_rows() {
+    fn the_settings_search_opens_the_privacy_pane_without_account_privacy() {
         let mut app = super::super::tests::app();
         app.page = Page::Settings;
         app.settings_search = "profile photo".into();
@@ -1767,8 +1767,8 @@ mod tests {
         for _ in 0..3 {
             frame(&mut app, &mut tour, &ctx, Vec::new());
         }
-        // The account's privacy menus open from one row of the Privacy pane.
-        assert!(tour.labels.contains_key("Account privacy"));
+        // Who sees the profile photo is set on the phone, so nothing is found.
+        assert!(!tour.labels.contains_key("Account privacy"));
         assert!(!tour.labels.contains_key("Enter sends"));
         // The pane's name opens the pane.
         app.settings_search = "privacy".into();
@@ -1801,12 +1801,12 @@ mod tests {
         };
         let receipts = label("Send read receipts");
         let typing = label("Show when you are typing");
-        let account = label("Account privacy");
+        let links = label("Fetch link previews");
         // Both checkboxes belong to the account, so they head the Privacy
-        // pane, above the row that opens the account's privacy menus.
+        // pane, above what this computer alone decides.
         assert!(
-            receipts.y < typing.y && typing.y < account.y,
-            "receipts {receipts:?}, typing {typing:?}, account privacy {account:?}"
+            receipts.y < typing.y && typing.y < links.y,
+            "receipts {receipts:?}, typing {typing:?}, links {links:?}"
         );
     }
 

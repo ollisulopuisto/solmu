@@ -138,6 +138,8 @@ pub fn rail_content_height() -> f32 {
     f32::from_bits(RAIL_CONTENT_HEIGHT.load(std::sync::atomic::Ordering::Relaxed))
 }
 
+#[cfg(all(test, feature = "demo"))]
+mod beeper_controls_tests;
 #[cfg(test)]
 mod chat_names_tests;
 #[cfg(test)]
@@ -19908,7 +19910,7 @@ mod tests {
     }
 
     /// The accessible nodes with the message menu's More submenu opened.
-    fn open_more(
+    pub(super) fn open_more(
         app: &mut App,
         ctx: &egui::Context,
     ) -> Vec<(String, egui::accesskit::Role, egui::Pos2)> {
@@ -19929,7 +19931,7 @@ mod tests {
     }
 
     /// One frame with AccessKit on; returns (label, role, centre) per node.
-    fn accessible_nodes(
+    pub(super) fn accessible_nodes(
         app: &mut App,
         ctx: &egui::Context,
         events: Vec<egui::Event>,
