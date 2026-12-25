@@ -1599,6 +1599,57 @@ mod tests {
         assert_eq!(settings.custom_theme.as_deref(), Some("mine.json"));
     }
 
+    /// An account's settings with receipts and typing off, as the file has them.
+    fn quiet_account() -> serde_json::Value {
+        serde_json::to_value(AccountSettings {
+            send_read_receipts: false,
+            send_typing: false,
+            notifications: false,
+            last_chat: Some("a".into()),
+            ..AccountSettings::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn an_unknown_value_leaves_an_accounts_other_settings_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        let mut newer = quiet_account();
+        newer["list_mode"] = "aurora".into();
+        newer["chat_queue"] = "aurora".into();
+        std::fs::write(&path, newer.to_string()).unwrap();
+        let read = AccountSettings::load(&path);
+        assert!(!read.send_read_receipts);
+        assert!(!read.send_typing);
+        assert!(!read.notifications);
+        assert_eq!(read.last_chat.as_deref(), Some("a"));
+        assert_eq!(read.chat_queue, None);
+    }
+
+    #[test]
+    fn a_damaged_account_file_sends_no_receipts_and_is_kept() {
+        let whole = quiet_account().to_string();
+        for damaged in [&whole[..whole.len() / 2], "", "null"] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("settings.json");
+            std::fs::write(&path, damaged).unwrap();
+            let read = AccountSettings::load(&path);
+            assert!(!read.send_read_receipts, "after {damaged:?}");
+            assert!(!read.send_typing, "after {damaged:?}");
+            // The next start does not tell others either.
+            assert!(!AccountSettings::load(&path).send_read_receipts);
+            let kept = std::fs::read_dir(root.path()).unwrap().any(|entry| {
+                std::fs::read_to_string(entry.unwrap().path()).is_ok_and(|text| text == damaged)
+            });
+            assert!(kept, "{damaged:?} is still there");
+        }
+        // Nothing to read is no damage.
+        let root = tempfile::tempdir().unwrap();
+        let fresh = AccountSettings::load(&root.path().join("settings.json"));
+        assert_eq!(fresh, AccountSettings::default());
+    }
+
     #[test]
     fn round_trips_through_disk() {
         let dir = std::env::temp_dir().join(format!("solmu-settings-{}", std::process::id()));

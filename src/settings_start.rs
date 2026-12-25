@@ -230,6 +230,51 @@ mod tests {
     }
 
     #[test]
+    fn a_value_this_version_does_not_know_costs_only_itself() {
+        let (_root, dirs) = dirs();
+        let mut settings = Settings {
+            app_lock_hash: Some(app_lock::verifier(PASSWORD)),
+            enter_sends: false,
+            ..Settings::default()
+        };
+        let beeper = &mut settings.beeper;
+        beeper.incognito = true;
+        beeper.chat_names.insert("a".into(), "Aino".into());
+        for account in ["signal", "telegram"] {
+            let account = beeper.accounts.entry(account.into()).or_default();
+            account.notifications = false;
+        }
+        settings.save(&dirs.settings_file()).unwrap();
+        // What a newer version may have written: a choice at the top, one
+        // inside an account, and one entry of a list.
+        let mut newer: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dirs.settings_file()).unwrap()).unwrap();
+        newer["theme"] = "aurora".into();
+        newer["beeper"]["accounts"]["signal"]["inbox"] = "aurora".into();
+        let known =
+            serde_json::json!([{"origin": "o", "account": "signal", "chat": "a"}, "People"]);
+        let unknown =
+            serde_json::json!([{"origin": "o", "account": "signal", "chat": "b"}, "aurora"]);
+        newer["beeper"]["category_overrides"] = [known, unknown].into_iter().collect();
+        let newer = serde_json::to_vec(&newer).unwrap();
+        std::fs::write(dirs.settings_file(), &newer).unwrap();
+
+        // The same on the next start, which reads what this one saved.
+        for start in 1..=2 {
+            let read = load(&dirs);
+            assert!(read.beeper.incognito, "start {start}");
+            assert!(!read.enter_sends);
+            assert_eq!(read.beeper.chat_names["a"], "Aino");
+            assert!(!read.beeper.accounts["signal"].notifications);
+            assert!(!read.beeper.accounts["telegram"].notifications);
+            assert_eq!(read.beeper.category_overrides.len(), 1);
+            assert_eq!(read.theme, Settings::default().theme);
+            assert!(opens_with(&read, PASSWORD));
+        }
+        assert!(holds(&dirs, &newer), "the newer file is kept");
+    }
+
+    #[test]
     fn settings_damaged_beyond_reading_keep_the_password_of_the_last_good_start() {
         for damage in [&b""[..], b"\xff\xfe\x00\x00", b"{}}", b"null"] {
             let (_root, dirs) = dirs();
