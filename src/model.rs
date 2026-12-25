@@ -3386,6 +3386,8 @@ pub enum Action {
     SetBeeperReminder {
         chat: ChatId,
         at: Option<String>,
+        /// The reminder goes away if someone writes in the chat first.
+        unless_reply: bool,
     },
     /// Leaves a group or a channel. `archive` also hides the chat in Archived.
     LeaveGroup {

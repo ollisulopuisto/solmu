@@ -30,13 +30,15 @@ jobs:
       matrix:
         case: [midnight, finnish, busy]
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Build dependencies
         run: |
           sudo python3 .github/scripts/install-ubuntu-build-deps.py             libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev             libpipewire-0.3-dev clang libclang-dev cmake perl faketime locales
           sudo locale-gen fi_FI.UTF-8
-      - uses: jdx/mr-boxington-action@v1
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
           cache-generation: odd-hours-v1
       # Lightly optimized: the tests run about three times as fast.
