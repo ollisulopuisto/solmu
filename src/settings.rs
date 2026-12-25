@@ -14,9 +14,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn unhex(value: &str) -> Option<Vec<u8>> {
-    value
-        .len()
-        .is_multiple_of(2)
+    (value.is_ascii() && value.len().is_multiple_of(2))
         .then(|| {
             (0..value.len())
                 .step_by(2)
@@ -679,6 +677,10 @@ pub struct Settings {
     pub window_y: Option<f32>,
     /// Whether the window was maximized when it last closed.
     pub window_maximized: bool,
+    /// Set at start when these are the default settings because the settings
+    /// file could not be read.
+    #[serde(skip)]
+    pub unreadable: Option<crate::settings_start::Unreadable>,
 }
 
 /// The per-message override key: account, chat, and message, tab-joined so
@@ -818,6 +820,7 @@ impl Default for Settings {
             window_y: None,
             silenced: Default::default(),
             window_maximized: false,
+            unreadable: None,
         }
     }
 }
@@ -945,31 +948,28 @@ impl Settings {
         self.window_maximized = geometry.maximized;
     }
 
+    /// The settings in `path`, or the default ones without a readable file.
+    /// The app starts with [`crate::settings_start::load`] instead, which
+    /// keeps the app lock on when the file is damaged.
     pub fn load(path: &Path) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(contents) => match serde_json::from_str::<Self>(&contents) {
-                Ok(mut settings) => {
-                    settings.migrate();
-                    settings.fold_legacy_media_pause();
-                    if let Some(code) = settings.chat_lock_code.take() {
-                        settings.set_chat_lock_code(Some(&code));
-                        if let Err(error) = settings.save(path) {
-                            log::warn!("could not replace the legacy locked-chat code: {error}");
-                        }
-                    }
-                    settings
-                }
-                Err(_error) => {
-                    log::warn!("settings file is unreadable, using defaults");
-                    Self::default()
-                }
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
-            Err(error) => {
-                log::warn!("could not read settings: {error}");
-                Self::default()
+        Self::read(path).unwrap_or_default()
+    }
+
+    /// The settings in `path`. A file whose contents are damaged is
+    /// [`std::io::ErrorKind::InvalidData`]; the error never quotes them.
+    pub fn read(path: &Path) -> std::io::Result<Self> {
+        let contents = std::fs::read_to_string(path)?;
+        let mut settings = serde_json::from_str::<Self>(&contents)
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+        settings.migrate();
+        settings.fold_legacy_media_pause();
+        if let Some(code) = settings.chat_lock_code.take() {
+            settings.set_chat_lock_code(Some(&code));
+            if let Err(error) = settings.save(path) {
+                log::warn!("could not replace the legacy locked-chat code: {error}");
             }
         }
+        Ok(settings)
     }
 
     /// Replaces the settings file whole, never leaving it half written.

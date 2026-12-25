@@ -1,3 +1,14 @@
+## 2026-12-25: The app lock stays on without readable settings
+
+Branch `claude/lock-stays-locked`. The app lock's password check was only in
+`settings.json`, so a damaged file started Solmu with the default settings and
+no lock, and the next save replaced the file. `src/settings_start.rs` reads the
+settings at start and keeps a second copy of the check in `app-lock` in the
+state folder. Readable settings always win over that copy. A damaged file is
+kept as `settings-unreadable.json`; one that cannot be opened is left alone and
+not saved over. The guide no longer describes the "Forgot password?" button,
+which is gone.
+
 ## 2026-12-25: The old message archive is gone
 
 Branch `claude/cull-old-archive`. Only drafts, the favourites bar and the

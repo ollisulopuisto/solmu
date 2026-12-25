@@ -103,6 +103,13 @@ impl AppDirs {
         self.config.join("settings.json")
     }
 
+    /// The app lock's own copy of its password check, read when the settings
+    /// file cannot be. Kept with the state, so losing one folder leaves the
+    /// other.
+    pub fn app_lock_file(&self) -> PathBuf {
+        self.state.join("app-lock")
+    }
+
     /// Ordered list of account ids and the active one.
     pub fn accounts_file(&self) -> PathBuf {
         self.config.join("accounts.json")
