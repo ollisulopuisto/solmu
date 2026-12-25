@@ -1,3 +1,12 @@
+## 2026-12-25: Message info says who has read a group message
+
+Branch `claude/who-has-read`, on top of `claude/invite-links`. The window sent
+`Command::WatchReceipts`, which only the old WhatsApp backend answered, so it
+said "Loading…" for ever. The Beeper backend now asks for the message once and
+answers with the people its `seen` and `deliveredToUsers` name. A network that
+names nobody, or a failed request, falls back to the message's own state. The
+saved audience, "remaining" and "Played by" are gone: nothing supplies them.
+
 ## 2026-12-25: Group invite links open in the browser
 
 Branch `claude/invite-links`, on top of `claude/favorite-stickers`. A

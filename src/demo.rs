@@ -2158,15 +2158,13 @@ fn poll_sample(app: &mut App, voted: bool, results: bool) {
     }
 }
 
-/// A bigger group's audience for one of our messages: some members read it,
-/// some only have it, and the rest have not received it yet.
+/// Who has one of our messages in a bigger group: some members read it and
+/// some only have it.
 fn sample_recipients(now: i64) -> Vec<crate::model::Recipient> {
     let recipient = |id: &str, delivered: Option<i64>, read: Option<i64>| crate::model::Recipient {
         id: id.into(),
-        expected: true,
         delivered_at: delivered.map(|minutes| now - minutes * 60),
         read_at: read.map(|minutes| now - minutes * 60),
-        played_at: None,
     };
     vec![
         recipient("491701111111@s.whatsapp.net", Some(24), Some(3)),
@@ -2175,15 +2173,11 @@ fn sample_recipients(now: i64) -> Vec<crate::model::Recipient> {
         recipient("491703333333@s.whatsapp.net", Some(22), None),
         recipient(SAMPLES[4].id, Some(9), None),
         recipient("12025550137@s.whatsapp.net", Some(20), None),
-        recipient("491704444444@s.whatsapp.net", None, None),
-        recipient("491705555555@s.whatsapp.net", None, None),
-        recipient("491706666666@s.whatsapp.net", None, None),
     ]
 }
 
-/// "Message info" for our message in a bigger group: some members read it,
-/// some only have it, and the rest have not received it yet. Without a saved
-/// audience, the dialog explains that earlier receipts are unknown.
+/// "Message info" for our message in a bigger group: some members read it and
+/// some only have it. Without `recorded` the network names nobody.
 fn message_info_source_sample(app: &mut App, incoming: bool, group: bool) {
     let chat = if group { SAMPLES[1].id } else { SAMPLES[0].id };
     let source = app.chats.iter_mut().find(|c| c.id == chat).unwrap();
@@ -4601,10 +4595,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "message-info-unknown" => message_info_sample(app, false),
             "message-info-partial" => {
                 message_info_sample(app, true);
-                // One reader, from receipts kept before the audience was.
+                // One reader, on a network that does not say who has it.
                 if let Some(receipts) = &mut app.message_receipts {
                     receipts.recipients.truncate(1);
-                    receipts.recipients[0].expected = false;
                 }
             }
             "message-info-direct" => {
