@@ -60,6 +60,7 @@ pub mod perf;
 pub mod picture_loader;
 pub mod preview_worker;
 pub mod privacy;
+pub mod private_files;
 pub mod proofread;
 pub mod proxy;
 pub mod read_api;

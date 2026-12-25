@@ -1,3 +1,13 @@
+## 2026-12-25: Private files are closed to other users
+
+Branch `claude/private-files`, on top of `claude/lock-stays-locked`.
+`src/private_files.rs` is the one place that makes private folders and files;
+new code that writes private data should use it. The app's folders were
+already closed to others, but two kinds of files lay outside them: pictures and
+voice messages waiting to be sent, in the shared temporary folder, and the
+queue of `solmu-scheduler`. Files from earlier versions are closed at start. An
+installed scheduler changes only when it is updated.
+
 ## 2026-12-25: The app lock stays on without readable settings
 
 Branch `claude/lock-stays-locked`. The app lock's password check was only in

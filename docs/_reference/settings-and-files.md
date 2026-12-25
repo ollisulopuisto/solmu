@@ -78,8 +78,10 @@ locked keyring, or a folder already in the way), Solmu stops without moving
 anything and says why in its log.
 
 On Linux and macOS, Solmu restricts its configuration, state, and cache
-directories to your user (`0700`) and stops at startup if it cannot. Windows
-uses the permissions inherited from your user profile.
+directories to your user (`0700`) and stops at startup if it cannot. The
+settings, logs, databases and other files directly in them are readable by your
+user only (`0600`), also those left by earlier versions. Windows uses the
+permissions inherited from your user profile.
 
 ## Archive encryption
 

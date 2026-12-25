@@ -363,6 +363,9 @@ fn run() -> eframe::Result<()> {
         .init()
         .map_err(|error| eframe::Error::AppCreation(error.into()))?;
     solmu::decode_guard::abort_outside();
+    if !demo && let Err(error) = solmu::private_files::close_file(&dirs.log_file()) {
+        log::warn!("could not close the log to other users: {error}");
+    }
     if let Some(startup) = startup {
         for problem in &startup.problems {
             log::warn!("{problem}");

@@ -290,7 +290,7 @@ fn main() {
         .max(1);
     let path = queue_path();
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = solmu::private_files::create_folder(parent);
     }
 
     let sender = match ServerSender::new(base_url.clone(), &token) {

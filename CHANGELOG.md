@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Other users of the same computer can no longer read pictures and voice
+  messages waiting to be sent.
 - Solmu stays locked if its settings file is damaged or missing, and the same
   password opens it. A damaged file is kept instead of replaced.
 - Files you save or open from a chat are now marked as coming from the
