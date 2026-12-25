@@ -19,6 +19,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 ## Unreleased
 
 - Ctrl+J (Cmd+J on macOS) shows a letter on each message in view. Type the letter to pick the message: the reaction bar opens on it, and Ctrl+R (Cmd+R) replies to it. The idea is from beepertui.
+- "Remind me" in a chat's menu can wait for a reply: "If no reply in 24 hours" or "in 3 days". The reminder goes away if someone writes first. The idea is from ChatLoom.
 
 ## 26.12.9
 
