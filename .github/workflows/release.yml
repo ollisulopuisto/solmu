@@ -30,9 +30,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Baked into the binary by settings.rs; releases built without the
-  # secret simply ship keyless and the picker asks for one.
-  SOLMU_GIPHY_KEY: ${{ secrets.ZAPFAST_GIPHY_KEY || secrets.FASTSAPP_GIPHY_KEY }}
 
 jobs:
   version:
@@ -95,14 +92,6 @@ jobs:
       attestations: write
     runs-on: macos-latest
     env:
-      # The package builder expects a base64 PKCS#12 certificate and its
-      # export password. Map the generic repository secrets to those names.
-      APPLE_CERTIFICATE_P12: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.P12_PASSWORD }}
-      APPLE_SIGNING_IDENTITY: "Developer ID Application: Olli Sulopuisto (LWSR8T5392)"
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_TEAM_ID: "LWSR8T5392"
-      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -124,6 +113,10 @@ jobs:
           echo "DMG_NAME=solmu-v$VERSION-macos-$ARCH.dmg" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Build selected Mac architectures
+        env:
+          # Baked into the binary by settings.rs; releases built without the
+          # secret simply ship keyless and the picker asks for one.
+          SOLMU_GIPHY_KEY: ${{ secrets.ZAPFAST_GIPHY_KEY || secrets.FASTSAPP_GIPHY_KEY }}
         run: bash packaging/macos/build-release.sh "$MACOS_ARCH"
       - name: Binary reports the build version
         run: test "$(macos-binary/solmu --version)" = "solmu $VERSION"
@@ -140,7 +133,18 @@ jobs:
           bash packaging/macos/bundle.sh macos-binary/solmu dist/macos-input/Solmu.app "$APP_VERSION" beeper
           cp README.md LICENSE THIRD-PARTY-NOTICES.md dist/macos-input/
 
+      # The only step that gets the Apple secrets: the build above runs code
+      # from every dependency.
       - name: Package, sign and notarize macOS app
+        env:
+          # The package builder expects a base64 PKCS#12 certificate and its
+          # export password. Map the generic repository secrets to those names.
+          APPLE_CERTIFICATE_P12: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: "Developer ID Application: Olli Sulopuisto (LWSR8T5392)"
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: "LWSR8T5392"
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           ruby packaging/macos/secure_native_packages.rb build \
             --version "$PACKAGE_VERSION" --target "$PACKAGE_TARGET" --defer-recipes \
