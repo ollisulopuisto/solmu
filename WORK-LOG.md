@@ -1,3 +1,13 @@
+## 2026-12-25: The wheel lays the window out once
+
+Branch `claude/one-layout-per-scroll`, on top of `claude/lighter-frames`. The
+scroll area applied the wheel after the rows were laid out, so `messages` in
+`src/ui/conversation.rs` asked for a second pass to show them there in the same
+frame. It now moves the view before the layout and takes the wheel from the
+scroll area. A step of `f32::MIN_POSITIVE` still tells the area that the user
+scrolled, so it lets go of the newest message. Scrolling 1,000 made-up messages
+takes 48,000 heap allocations per frame, before 85,000.
+
 ## 2026-12-25: Less work in each frame
 
 Branch `claude/lighter-frames`. A still window no longer copies chat names to
@@ -15,8 +25,7 @@ per frame with made-up data, before and after:
 | scrolling 1,000 messages | 354,000 | 85,000 |
 | searching all chats | 271,000 | 61,000 |
 
-What is left, largest first: each wheel turn lays the window out twice (next,
-`claude/one-layout-per-scroll`), every loaded message is measured when a chat
+What is left, largest first: every loaded message is measured when a chat
 opens or the window's width changes, the chat list copies every chat, search
 names are rebuilt in every frame, and the prepared texts are never evicted.
 

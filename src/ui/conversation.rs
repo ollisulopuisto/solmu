@@ -4649,7 +4649,38 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let mut pinned = false;
     let mut visible_day = None;
     crate::theme::shot_bars(ui);
-    let output = egui::ScrollArea::vertical()
+    // The wheel moves the view before the rows are laid out. The scroll area
+    // would move it after, and the whole window would have to be laid out
+    // again to show the rows there in the same frame.
+    let end_id = scroll_id.with("end");
+    let wheel = if view.reaction.is_none()
+        && ui.is_enabled()
+        && ui.rect_contains_pointer(list)
+        && ui.ctx().dragged_id().is_none()
+    {
+        ui.input(|input| input.smooth_scroll_delta.y)
+    } else {
+        0.0
+    };
+    let moved = ui
+        .ctx()
+        .data(|data| data.get_temp::<f32>(end_id))
+        .filter(|_| !first_show && wheel + carried != 0.0)
+        .map(|end| (offset - wheel - carried).clamp(0.0, end.max(0.0)))
+        .filter(|moved| *moved != offset);
+    let (offset, carried) = match moved {
+        Some(moved) => {
+            ui.input_mut(|input| input.smooth_scroll_delta.y = 0.0);
+            (moved, 0.0)
+        }
+        None => (offset, carried),
+    };
+    let area = egui::ScrollArea::vertical();
+    let area = match moved {
+        Some(moved) => area.vertical_scroll_offset(moved),
+        None => area,
+    };
+    let output = area
         .id_salt(("messages", &chat.id))
         .auto_shrink([false, false])
         .stick_to_bottom(view.reaction.is_none() && !hover_hold)
@@ -4666,6 +4697,13 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::new("message-actions-viewport"), viewport));
             *app.selection_view.lock().unwrap_or_else(|p| p.into_inner()) = Some(viewport);
+            // The rows already lie where the wheel took them. A step too small
+            // to move anything still tells the area to let go of the end.
+            let carried = if moved.is_some() {
+                f32::MIN_POSITIVE
+            } else {
+                carried
+            };
             if carried != 0.0 {
                 ui.scroll_with_delta_animation(
                     vec2(0.0, carried),
@@ -5537,6 +5575,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let at_bottom =
         output.state.offset.y + output.inner_rect.height() >= output.content_size.y - 24.0;
     ui.ctx().data_mut(|data| {
+        data.insert_temp(end_id, output.content_size.y - output.inner_rect.height());
         data.insert_temp(
             scroll_metrics_id(&chat.id),
             (output.state.offset.y, output.inner_rect.height()),
