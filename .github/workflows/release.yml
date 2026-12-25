@@ -30,9 +30,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Baked into the binary by settings.rs; releases built without the
-  # secret simply ship keyless and the picker asks for one.
-  SOLMU_GIPHY_KEY: ${{ secrets.ZAPFAST_GIPHY_KEY || secrets.FASTSAPP_GIPHY_KEY }}
 
 jobs:
   version:
@@ -41,7 +38,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Read the version and refuse a built one
@@ -75,9 +72,11 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: jdx/mr-boxington-action@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
           cache-generation: mac-test-v1
       - name: Build macOS demo
@@ -95,17 +94,11 @@ jobs:
       attestations: write
     runs-on: macos-latest
     env:
-      # The package builder expects a base64 PKCS#12 certificate and its
-      # export password. Map the generic repository secrets to those names.
-      APPLE_CERTIFICATE_P12: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.P12_PASSWORD }}
-      APPLE_SIGNING_IDENTITY: "Developer ID Application: Olli Sulopuisto (LWSR8T5392)"
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_TEAM_ID: "LWSR8T5392"
-      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Every build has its own Cargo version, so the bundle, the package and
       # `solmu --version` all report it unchanged, with no suffix.
       - name: Resolve version and DMG name
@@ -122,13 +115,17 @@ jobs:
           echo "PACKAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "DMG_NAME=solmu-v$VERSION-macos-$ARCH.dmg" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Build selected Mac architectures
+        env:
+          # Baked into the binary by settings.rs; releases built without the
+          # secret simply ship keyless and the picker asks for one.
+          SOLMU_GIPHY_KEY: ${{ secrets.ZAPFAST_GIPHY_KEY || secrets.FASTSAPP_GIPHY_KEY }}
         run: bash packaging/macos/build-release.sh "$MACOS_ARCH"
       - name: Binary reports the build version
         run: test "$(macos-binary/solmu --version)" = "solmu $VERSION"
 
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: '4.0'
       - name: Install native packaging
@@ -140,7 +137,18 @@ jobs:
           bash packaging/macos/bundle.sh macos-binary/solmu dist/macos-input/Solmu.app "$APP_VERSION" beeper
           cp README.md LICENSE THIRD-PARTY-NOTICES.md dist/macos-input/
 
+      # The only step that gets the Apple secrets: the build above runs code
+      # from every dependency.
       - name: Package, sign and notarize macOS app
+        env:
+          # The package builder expects a base64 PKCS#12 certificate and its
+          # export password. Map the generic repository secrets to those names.
+          APPLE_CERTIFICATE_P12: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: "Developer ID Application: Olli Sulopuisto (LWSR8T5392)"
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: "LWSR8T5392"
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           ruby packaging/macos/secure_native_packages.rb build \
             --version "$PACKAGE_VERSION" --target "$PACKAGE_TARGET" --defer-recipes \
@@ -176,7 +184,7 @@ jobs:
       # prereleases, and this release has no signed checksums until
       # promote.yml adds them.
       - name: Publish the build as a prerelease
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: v${{ env.VERSION }}
           target_commitish: ${{ github.sha }}
