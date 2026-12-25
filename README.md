@@ -122,3 +122,4 @@ Some features follow ideas from other projects. No code was taken from them.
 | Feature | Idea from |
 | --- | --- |
 | Reminders that wait for a reply | [ChatLoom](https://github.com/siudajakub/chatloom) |
+| Letters that pick a message from the keyboard | [beepertui](https://github.com/nkapila6/beepertui) |

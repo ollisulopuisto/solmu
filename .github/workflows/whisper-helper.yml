@@ -27,7 +27,9 @@ jobs:
         run: |
           echo "KEYCHAIN_PATH=$RUNNER_TEMP/whisper-signing.keychain-db" >> "$GITHUB_ENV"
           echo "CERTIFICATE_PATH=$RUNNER_TEMP/whisper-signing.p12" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Fetch pinned official runtime source
         run: |
           git init "$RUNNER_TEMP/whisper-source"
@@ -85,7 +87,7 @@ jobs:
           archive.with_suffix('.json').write_text(json.dumps(metadata, indent=2)+'\n')
           print(json.dumps(metadata, indent=2))
           PY
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: vars.FAST_BEEPER_UPLOAD_ARTIFACTS == 'true'
         with:
           name: optional-whisper-${{ matrix.arch }}

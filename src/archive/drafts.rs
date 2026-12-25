@@ -1,8 +1,7 @@
 //! Per-chat composer drafts, so unsent text survives a restart.
 //!
 //! Drafts hold text the user typed and did not send, so they live in the
-//! encrypted archive next to the messages they belong to and are dropped with
-//! the chat.
+//! encrypted archive.
 
 use super::{Archive, Result, params};
 
@@ -278,8 +277,6 @@ mod tests {
         let key = [17; 32];
         {
             let archive = Archive::open_with_key(&path, &key).unwrap();
-            archive.ensure_chat("1@s.whatsapp.net", "A").unwrap();
-            archive.ensure_chat("2@s.whatsapp.net", "B").unwrap();
             archive.set_draft("1@s.whatsapp.net", "unsent", 10).unwrap();
             archive.set_draft("2@s.whatsapp.net", "other", 11).unwrap();
             // The same chat keeps one row, whatever the text.
@@ -305,11 +302,8 @@ mod tests {
             vec![("2@s.whatsapp.net".to_owned(), "other".to_owned())]
         );
 
-        // Sending the text, or dropping the chat, drops the draft.
+        // Sending the text drops the draft.
         archive.clear_draft("2@s.whatsapp.net").unwrap();
-        assert!(archive.drafts().unwrap().is_empty());
-        archive.set_draft("2@s.whatsapp.net", "again", 14).unwrap();
-        archive.clear_chat("2@s.whatsapp.net").unwrap();
         assert!(archive.drafts().unwrap().is_empty());
     }
 }

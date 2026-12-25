@@ -138,3 +138,21 @@ pub fn tidy_quotes(text: &str) -> std::borrow::Cow<'_, str> {
     }
     std::borrow::Cow::Owned(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_separator_that_protects_a_marker_is_removed() {
+        assert_eq!(
+            without_literal_hints("run_\u{2063}widths *\u{2063}literal*\u{2063}"),
+            "run_widths *literal*"
+        );
+        assert_eq!(without_literal_hints("a\u{2063}b"), "a\u{2063}b");
+        assert_eq!(
+            without_literal_hints("a\u{2063}b *\u{2063}c"),
+            "a\u{2063}b *c"
+        );
+    }
+}

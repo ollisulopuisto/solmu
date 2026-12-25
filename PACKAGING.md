@@ -97,7 +97,7 @@ The macOS release job builds the app first, then uses
 `native-packages.yaml` and `packaging/macos/dmg.rb` to package it.
 The shared gem signs its owned input copy, notarizes the DMG, staples and validates
 Apple's ticket, and only then records final checksums. Configure these repository
-secrets, which the job exposes as environment variables:
+secrets, which only the signing step gets, as environment variables:
 
 - `APPLE_CERTIFICATE_P12`: base64 PKCS#12 Developer ID Application certificate and private key.
 - `APPLE_CERTIFICATE_PASSWORD`: the export password.
