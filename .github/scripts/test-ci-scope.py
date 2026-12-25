@@ -41,6 +41,11 @@ class ScopeTests(unittest.TestCase):
                 self.assertTrue(scope.classify([folder + '/' + name])['audit'])
         self.assertFalse(scope.classify(['harness/src/lib.rs'])['audit'])
 
+    def test_the_advisory_check_and_its_list_select_only_the_audit(self):
+        for path in ('.github/accepted-advisories.toml', '.github/scripts/check-advisories.py'):
+            self.assertEqual(scope.classify([path]),
+                             dict(portable=False, native=False, audit=True, nix=False), path)
+
     def test_apt_helper_changes_keep_native_validation(self):
         for path in ['.github/scripts/install-ubuntu-build-deps.py',
                      '.github/scripts/test-install-ubuntu-build-deps.py']:

@@ -25,6 +25,10 @@
   docs-only changes already select no builds.
 - Dependency advisories run for dependency changes, full manual CI and a small
   daily audit-only run. New advisories must be detected even without commits.
+  The check fails on every advisory that `.github/accepted-advisories.toml`
+  does not list with a date and a reason. On a pull request it fails only for
+  advisories the pull request brings in, so one published today turns the daily
+  run red and does not stop unrelated work.
 - `odd-hours.yml` runs the library tests across midnight, on a Finnish system
   and on a busy machine, weekly on main. It is not a merge gate; a failure is a
   test or the app to repair, not a run to repeat.

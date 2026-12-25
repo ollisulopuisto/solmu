@@ -21,6 +21,9 @@ FULL_TRIGGER = {'.github/workflows/ci.yml', '.github/scripts/ci-scope.py',
                 '.github/scripts/install-ubuntu-build-deps.py',
                 '.github/scripts/test-install-ubuntu-build-deps.py'}
 
+# The advisory check and the list it accepts need the audit, and no build.
+AUDIT_TRIGGER = {'.github/accepted-advisories.toml', '.github/scripts/check-advisories.py'}
+
 
 def ignored(path):
     """Paths that never select a build, mirroring classify's skips."""
@@ -55,7 +58,7 @@ def classify(paths, full=False):
     for path in paths:
         if path.startswith(('docs/',)) or path.endswith('.md'):
             continue
-        if path.endswith(('/Cargo.toml', '/Cargo.lock')):
+        if path.endswith(('/Cargo.toml', '/Cargo.lock')) or path in AUDIT_TRIGGER:
             flags['audit'] = True
         if path.startswith('contrib/beeper-tools/'):
             flags['portable'] = True

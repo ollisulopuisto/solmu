@@ -151,24 +151,25 @@ fn save_batch(folder: &Path, files: Vec<(PathBuf, String)>) -> Result<(), String
             .open(&destination)
             .map_err(|error| error.to_string())?;
         std::io::copy(&mut source, &mut output).map_err(|error| error.to_string())?;
+        crate::safety::mark_written(&destination);
     }
     Ok(())
 }
 
 fn safe_name(name: &str) -> String {
+    let name = crate::safety::visible_file_name(name);
     // Strip both Unix (/) and Windows (\) path separators to prevent cross-platform directory traversal
-    let leaf = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let leaf = name.rsplit(['/', '\\']).next().unwrap_or(&name);
     // A colon in any component selects an NTFS alternate data stream, even
     // after a reserved stem is replaced. Normalize it before preserving suffixes.
     let stream_safe = leaf.replace(':', "_");
-    let trimmed = stream_safe.trim();
+    // A leading dot would hide the saved file.
+    let trimmed = stream_safe
+        .trim()
+        .trim_start_matches(|character: char| character == '.' || character.is_whitespace());
     let sanitized = trimmed.trim_end_matches([' ', '.']);
     let stem = sanitized.split('.').next().unwrap_or(sanitized);
-    if sanitized.is_empty()
-        || sanitized == "."
-        || sanitized == ".."
-        || sanitized.chars().any(char::is_control)
-    {
+    if sanitized.is_empty() {
         "attachment".to_owned()
     } else if crate::safety::is_reserved_dos_name(stem) {
         // Windows treats CON.pdf as the CON device whatever the extension, so
@@ -213,9 +214,9 @@ fn copy(source: &Path, destination: &Path) -> Result<(), String> {
     {
         return Ok(());
     }
-    std::fs::copy(source, destination)
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    std::fs::copy(source, destination).map_err(|error| error.to_string())?;
+    crate::safety::mark_written(destination);
+    Ok(())
 }
 
 fn save_result(result: Result<(), String>) -> Event {
@@ -427,6 +428,92 @@ mod tests {
             Some(Event::Error(_))
         ));
         assert!(!handles(&Command::Shutdown));
+    }
+
+    #[test]
+    fn saved_names_show_their_real_ending() {
+        for (name, expected) in [
+            ("invoice\u{202e}fdp.zip", "invoicefdp.zip"),
+            ("\u{2067}report\u{2069}.pdf", "report.pdf"),
+            ("report.pdf\u{200e}", "report.pdf"),
+            ("report.pdf.\u{200f}", "report.pdf"),
+            ("two\nlines.pdf", "twolines.pdf"),
+            ("CON\u{200e}.txt", "attachment.txt"),
+            ("\u{202e}\u{202c}", "attachment"),
+        ] {
+            assert_eq!(safe_name(name), expected, "{name:?}");
+        }
+        let mut offered = None;
+        run_with_dialogs(
+            Command::SaveAttachmentAs {
+                source: PathBuf::from("unused"),
+                name: "invoice\u{202e}fdp.zip".into(),
+            },
+            |name| {
+                offered = Some(name.to_owned());
+                None
+            },
+            || None,
+        );
+        assert_eq!(offered.as_deref(), Some("invoicefdp.zip"));
+    }
+
+    /// A hidden file in the chosen folder would look like a save that did
+    /// nothing, and in a home folder it could be read as a settings file.
+    #[test]
+    fn saved_files_are_never_hidden() {
+        for (name, expected) in [
+            (".settings", "settings"),
+            ("folder/.settings.txt", "settings.txt"),
+            (".. .settings", "settings"),
+            ("\u{200e}.settings", "settings"),
+            (".._.._.settings", "_.._.settings"),
+            (".CON.txt", "attachment.txt"),
+            ("v1.2 notes.txt", "v1.2 notes.txt"),
+        ] {
+            assert_eq!(safe_name(name), expected, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn saved_files_are_marked_as_coming_from_outside() {
+        let marked = || crate::safety::MARKED.with_borrow_mut(std::mem::take);
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("chosen");
+        std::fs::create_dir(&folder).unwrap();
+        let source = root.path().join("source");
+        std::fs::write(&source, b"bytes").unwrap();
+        let save = || Command::SaveAttachmentAs {
+            source: source.clone(),
+            name: "one.pdf".into(),
+        };
+        marked();
+
+        let saved = folder.join("one.pdf");
+        assert!(matches!(
+            run(save(), Some(saved.clone())),
+            Some(Event::Info(_))
+        ));
+        assert_eq!(marked(), std::slice::from_ref(&saved));
+        assert_eq!(std::fs::read(&saved).unwrap(), b"bytes");
+
+        save_batch(
+            &folder,
+            vec![
+                (source.clone(), "two.pdf".into()),
+                (source.clone(), "three.pdf".into()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(marked(), [folder.join("two.pdf"), folder.join("three.pdf")]);
+        assert_eq!(std::fs::read(folder.join("two.pdf")).unwrap(), b"bytes");
+
+        // Nothing is written when the file is saved over itself.
+        assert!(matches!(
+            run(save(), Some(source.clone())),
+            Some(Event::Info(_))
+        ));
+        assert!(marked().is_empty());
     }
 
     #[test]

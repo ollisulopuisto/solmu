@@ -24,9 +24,8 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --share=ipc
-  # The GPU, and the cameras for video calls: Flatpak has no narrower
-  # permission for Video4Linux devices.
-  - --device=all
+  # The GPU.
+  - --device=dri
   # Sound: PulseAudio, which PipeWire also answers.
   - --socket=pulseaudio
   # WhatsApp and attachment downloads.

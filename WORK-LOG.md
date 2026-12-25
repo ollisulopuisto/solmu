@@ -10,6 +10,72 @@ favourites and startup view intact. The test helper `message` moved to
 `model::tests`. `docs/_reference/settings-and-files.md` still describes the old
 archive.
 
+## 2026-12-25: One slow request no longer holds up the scheduler
+
+Branch `claude/scheduler-slow-client`. `solmu-scheduler` serves requests and
+sends messages in one thread. Its five-second limit was per read, so a request
+that arrived in small pieces and never ended kept it waiting, and nothing
+scheduled went out. The limit is now for the whole request, the answer has one
+too, and draining requests stops after five seconds so the sends get their
+turn. An installed service changes only when it is updated.
+
+## 2026-12-25: Received files are marked as coming from outside
+
+Branch `claude/safe-files`. Attachments that Solmu downloads, saves or opens
+from its cache carry the system's mark for files from the internet
+(`safety::mark_written`, `mark_unmarked`): `com.apple.quarantine` on macOS and
+`Zone.Identifier` on Windows. The user's own files are not marked when opened,
+and a file that cannot be marked is still saved. Received names lose invisible
+direction and control characters (`safety::visible_file_name`) when they enter
+the app and again on saving; a saved name no longer starts with a dot. Files
+cached before this change get their mark when they are opened or saved.
+
+## 2026-12-25: What outside code can reach in CI
+
+Branch `claude/ci-supply-chain`. Every action in `.github/workflows` is pinned
+to a commit, with its version in a comment; a test keeps it so. In the release,
+only the signing step gets the Apple secrets, and only the build step the GIPHY
+key; the packaging workflow in another repository gets four named secrets, not
+all. Checkouts drop their token and write access is given per job. The advisory
+check can now fail (`.github/scripts/check-advisories.py`): a pull request for
+advisories it brings in, the daily run and `main` for any that
+`.github/accepted-advisories.toml` does not list. `serde_json`, `rustix` and
+`url` moved to fixed versions. Open: nothing updates the pins until Renovate is
+enabled for the repository, and the release still builds and signs on one
+machine.
+
+## 2026-12-25: No camera, and no libraries for calls
+
+Branch `claude/unused-crates`. Seven libraries in `Cargo.toml` were used by no
+code since calls went away: `async-channel`, `sonora`, `sonora-aec3`,
+`linuxvideo`, `nokhwa` (macOS and Windows), and direct lines for
+`openh264-sys2` and `libwebp-sys2`, which other crates still bring in.
+`Cargo.lock` loses 34 packages and gains or changes none. The Mac app also
+gives up its camera entitlement and its camera permission text, and `verify.sh`
+now refuses an app that has either; the Flatpak gets the GPU instead of every
+device. The guide in `docs/_guide` still describes calls; that is left for a
+change of its own.
+
+## 2026-12-24: Pick a message with a letter
+
+Branch `claude/message-labels`. Ctrl/Cmd+J puts a letter on every message in
+view, the newest first from the home row. The letter opens the reaction bar on
+its message, so the bar's own keys and Ctrl/Cmd+R act on it. Escape, another
+key, a press or a scroll takes the letters away. Not offered while a thread is
+open. The code is `src/ui/message_labels.rs`. The idea is from beepertui's
+labels (github.com/nkapila6/beepertui), which shows no licence; no code was
+read or copied.
+
+## 2026-12-24: Reminders that wait for a reply
+
+Branch `claude/remind-if-no-reply`. "Remind me" in the chat menu also offers
+"If no reply in 24 hours" and "If no reply in 3 days": Beeper drops the
+reminder if someone writes in the chat first (`dismissOnIncomingMessage`). The
+idea is from ChatLoom's reminders "only if they don't reply"
+(github.com/siudajakub/chatloom, AGPL-3.0); no code was read or copied. README
+now credits such ideas under "License and credits". The menu's texts and the
+answers to a reminder go through gettext.
+
 ## 2026-12-24: Version 26.12.9
 
 Branch `claude/bump-26-12-9`. Carries #801 (removing an account), #802 (retry

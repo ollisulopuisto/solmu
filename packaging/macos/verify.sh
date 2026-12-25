@@ -56,9 +56,8 @@ if not info.get("NSMicrophoneUsageDescription", "").strip():
     sys.exit("The release app is missing its microphone permission description")
 if entitlements.get("com.apple.security.device.audio-input") is not True:
     sys.exit("The signed release app is missing its audio-input entitlement")
-if not info.get("NSCameraUsageDescription", "").strip():
-    sys.exit("The release app is missing its camera permission description")
-if entitlements.get("com.apple.security.device.camera") is not True:
-    sys.exit("The signed release app is missing its camera entitlement")
-print("Verified microphone and camera permission metadata in the signed app")
+# Solmu never opens the camera, so the app must not be able to ask for it.
+if "NSCameraUsageDescription" in info or "com.apple.security.device.camera" in entitlements:
+    sys.exit("The release app asks for the camera, which it does not use")
+print("Verified microphone permission metadata in the signed app, and no camera")
 PY

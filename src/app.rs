@@ -7305,6 +7305,12 @@ impl App {
                         "This message had already been sent. It was not sent again.").into_owned(),
                     crate::backend::beeper::SENT_UNCLEAR => crate::i18n::gettext(self.locale,
                         "Could not tell whether this message was sent. Check the chat before sending it again.").into_owned(),
+                    crate::backend::beeper::REMINDER_SET => crate::i18n::gettext(self.locale,
+                        "Reminder set.").into_owned(),
+                    crate::backend::beeper::REMINDER_SET_UNLESS_REPLY => crate::i18n::gettext(self.locale,
+                        "Reminder set. It goes away if someone writes first.").into_owned(),
+                    crate::backend::beeper::REMINDER_CLEARED => crate::i18n::gettext(self.locale,
+                        "Reminder cleared.").into_owned(),
                     "Beeper reports that a message failed to send" => crate::i18n::gettext(self.locale,
                         "Beeper reports that a message failed to send").into_owned(),
                     "Beeper forward confirmation timed out; check history before retrying" => crate::i18n::gettext(self.locale,
@@ -7825,6 +7831,11 @@ impl App {
                     "This chat already has three pinned messages" => crate::i18n::gettext(
                         self.locale,
                         "This chat already has three pinned messages",
+                    )
+                    .into_owned(),
+                    crate::backend::beeper::REMINDER_FAILED => crate::i18n::gettext(
+                        self.locale,
+                        "Could not change the reminder. Try again.",
                     )
                     .into_owned(),
                     _ => message,
@@ -12480,6 +12491,11 @@ impl App {
             }
             Action::OpenFile(path) => {
                 let allowed = crate::safety::can_open_attachment(&path);
+                // Earlier versions downloaded files without a mark. The user's
+                // own files, shown in messages they sent, stay as they are.
+                if path.starts_with(&self.dirs.cache) && path.is_file() {
+                    crate::safety::mark_unmarked(&path);
+                }
                 if allowed && matches!(path.try_exists(), Ok(false)) {
                     self.attachment_missing(path);
                 } else if allowed && path.is_file() {
@@ -13942,9 +13958,15 @@ impl App {
                 self.page = Page::Settings;
                 self.settings_search = "Local AI".into();
             }
-            Action::SetBeeperReminder { chat, at } => {
-                self.backend.send(Command::SetBeeperReminder { chat, at })
-            }
+            Action::SetBeeperReminder {
+                chat,
+                at,
+                unless_reply,
+            } => self.backend.send(Command::SetBeeperReminder {
+                chat,
+                at,
+                unless_reply,
+            }),
             Action::RefreshScheduled => {
                 // The composer's schedule icon needs the queue (see
                 // `scheduled_refresh_due`); one request at a time.
@@ -14420,6 +14442,11 @@ impl App {
                     });
                     return;
                 }
+                if id == "chat-label-messages" {
+                    crate::ui::message_labels::toggle(self, ctx);
+                    return;
+                }
+                crate::ui::message_labels::close(ctx);
                 if id == "chat-react-menu" {
                     crate::ui::message_key_menu::react(self, ctx);
                     return;
@@ -33153,6 +33180,30 @@ mod tests {
                 .iter()
                 .any(|action| matches!(action, Action::OpenFolder(_)))
         );
+    }
+
+    /// A received file cached by an earlier version gets its mark when it is
+    /// opened. A message sent from here can show the user's own file, which
+    /// did not come from anyone else. Both files are of a kind Solmu shows in
+    /// its folder, so nothing is launched.
+    #[test]
+    fn opening_marks_a_cached_attachment_but_not_the_users_own_file() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _events) =
+            App::headless(AppDirs::under(&root.path().join("app")), Default::default());
+        let cache = app.account().dirs.media_cache_dir();
+        std::fs::create_dir_all(&cache).unwrap();
+        let received = cache.join("beeper-1.bin");
+        let own = root.path().join("own.bin");
+        for path in [&received, &own] {
+            std::fs::write(path, b"fixture").unwrap();
+        }
+        crate::safety::MARKED.with_borrow_mut(Vec::clear);
+        let ctx = egui::Context::default();
+        for path in [&own, &received, &cache.join("gone.bin")] {
+            app.apply(Action::OpenFile(path.clone()), &ctx);
+        }
+        assert_eq!(crate::safety::MARKED.with_borrow(Vec::clone), [received]);
     }
 
     /// #662: a file that is gone is not a safety question, and its folder
