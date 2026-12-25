@@ -76,6 +76,12 @@ enum LateToken {
 
 static LATE_TOKEN: std::sync::Mutex<LateToken> = std::sync::Mutex::new(LateToken::NotExpected);
 
+/// The answers to a reminder; the window translates them.
+pub const REMINDER_SET: &str = "Reminder set.";
+pub const REMINDER_SET_UNLESS_REPLY: &str = "Reminder set. It goes away if someone writes first.";
+pub const REMINDER_CLEARED: &str = "Reminder cleared.";
+pub const REMINDER_FAILED: &str = "Could not change the reminder. Try again.";
+
 /// The offline reason until the late token arrives.
 /// [`LinkStatus::cause`] knows it.
 pub const AWAITING_SERVER: &str = "No answer yet from the computer that runs Beeper";
@@ -372,12 +378,19 @@ struct SendAccepted {
     chat: String,
 }
 
+fn received_file_name<'de, D: serde::Deserializer<'de>>(
+    name: D,
+) -> Result<Option<String>, D::Error> {
+    let name = Option::<String>::deserialize(name)?;
+    Ok(name.map(|name| crate::safety::visible_file_name(&name)))
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BeeperAttachment {
     #[serde(rename = "type", default)]
     kind: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "received_file_name")]
     file_name: Option<String>,
     #[serde(default)]
     mime_type: Option<String>,
@@ -2158,6 +2171,7 @@ impl Api {
                 pending.clear();
             }
             output.flush().map_err(|_| "Media write failed")?;
+            crate::safety::mark_written(&temporary);
             std::fs::rename(&temporary, &path).map_err(|_| "Could not finish media file")?;
             Ok(path)
         })();
@@ -5409,7 +5423,16 @@ pub fn run_timed(
                 command @ (Command::ListScheduled { .. }
                 | Command::ScheduledAction { .. }
                 | Command::ScheduleSend { .. }) => scheduler.submit(command),
-                Command::SetBeeperReminder { chat, at } => {
+                Command::SetBeeperReminder {
+                    chat,
+                    at,
+                    unless_reply,
+                } => {
+                    let done = match (&at, unless_reply) {
+                        (None, _) => REMINDER_CLEARED,
+                        (_, true) => REMINDER_SET_UNLESS_REPLY,
+                        (_, false) => REMINDER_SET,
+                    };
                     let path = format!("/v1/chats/{}/reminders", encode_segment(&chat));
                     let result = if let Some(at) = at {
                         if jiff::Timestamp::from_str(&at).is_err() {
@@ -5418,13 +5441,16 @@ pub fn run_timed(
                             ));
                             continue;
                         }
-                        api.post(&path, serde_json::json!({"reminder":{"remindAt":at,"dismissOnIncomingMessage":false}}))
+                        api.post(&path, serde_json::json!({"reminder":{"remindAt":at,"dismissOnIncomingMessage":unless_reply}}))
                     } else {
                         api.mutate(reqwest::Method::DELETE, &path, None)
                     };
                     match result {
-                        Ok(()) => emit(Event::Info("Beeper accepted the reminder change; delivery depends on Beeper's reminder service".into())),
-                        Err(e) => emit(Event::Info(format!("Reminder change failed: {e}"))),
+                        Ok(()) => emit(Event::Info(done.into())),
+                        Err(e) => {
+                            log::warn!("reminder change failed: {e}");
+                            emit(Event::Error(REMINDER_FAILED.into()));
+                        }
                     }
                 }
                 command @ (Command::SetArchived(..) | Command::BatchArchive { .. }) => {
@@ -13485,26 +13511,29 @@ mod tests {
         tx.send(Command::SetBeeperReminder {
             chat: "work/chat".into(),
             at: Some("2026-10-28T14:00:00Z".into()),
+            unless_reply: false,
         })
         .unwrap();
         collect_until(
             &event_rx,
             Duration::from_secs(5),
-            &|e| matches!(e, Event::Info(text) if text.contains("accepted the reminder")),
+            &|e| matches!(e, Event::Info(text) if text == REMINDER_SET),
         );
         tx.send(Command::SetBeeperReminder {
             chat: "work/chat".into(),
             at: None,
+            unless_reply: false,
         })
         .unwrap();
         collect_until(
             &event_rx,
             Duration::from_secs(5),
-            &|e| matches!(e, Event::Info(text) if text.contains("accepted the reminder")),
+            &|e| matches!(e, Event::Info(text) if text == REMINDER_CLEARED),
         );
         tx.send(Command::SetBeeperReminder {
             chat: "work/chat".into(),
             at: Some("invalid".into()),
+            unless_reply: false,
         })
         .unwrap();
         collect_until(

@@ -44,7 +44,9 @@ jobs:
             arch: x86_64
             target: x86_64-apple-darwin
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Fetch pinned official runtime source
         run: bash packaging/whisper-helper/fetch-source.sh "$RUNNER_TEMP/whisper-source"
       - name: Build unsigned helper bundle
@@ -81,7 +83,9 @@ jobs:
             arch: aarch64
             target: aarch64-unknown-linux-gnu
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Fetch pinned official runtime source
         run: bash packaging/whisper-helper/fetch-source.sh "$RUNNER_TEMP/whisper-source"
       - name: Build and smoke-test unsigned helper in the Debian 12 baseline
@@ -120,10 +124,11 @@ jobs:
             libgl1-mesa-dev libasound2-dev libpipewire-0.3-dev \
             clang libclang-dev cmake perl
       - name: Check out the pinned #359 installer
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.INSTALLER_REVISION }}
           path: app
+          persist-credentials: false
       - name: Download and verify the pinned model fixture
         run: bash packaging/whisper-helper/download-model.sh "$RUNNER_TEMP/model/ggml-base.bin"
       - name: Real-app helper smoke test (#359 installer)
@@ -138,7 +143,7 @@ jobs:
       # Uploaded only after every build, metadata and installer verification
       # step has passed; the artifact is never a release.
       - name: Upload unsigned helper archive
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: optional-whisper-linux-${{ matrix.arch }}
           path: |
@@ -166,7 +171,9 @@ jobs:
             rust-host: aarch64-pc-windows-msvc
             target: aarch64-pc-windows-msvc
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Fetch pinned official runtime source
         shell: bash
         run: bash packaging/whisper-helper/fetch-source.sh "$RUNNER_TEMP/whisper-source"
@@ -198,10 +205,11 @@ jobs:
             Add-Content $env:GITHUB_PATH "$env:USERPROFILE\.cargo\bin"
           }
       - name: Check out the pinned #359 installer
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.INSTALLER_REVISION }}
           path: app
+          persist-credentials: false
       - name: Download and verify the pinned model fixture
         shell: pwsh
         run: |
@@ -237,7 +245,7 @@ jobs:
       # Uploaded only after every build, metadata and installer verification
       # step has passed; the artifact is never a release.
       - name: Upload unsigned helper archive
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: optional-whisper-windows-${{ matrix.arch_name }}
           path: |

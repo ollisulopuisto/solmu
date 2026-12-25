@@ -7,6 +7,12 @@ pub fn hover_actions_shot(id: &str) -> bool {
     id == "hover-actions-target" && SHOT_HOVER_ACTIONS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static SHOT_LABELS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether a capture shows the letters that pick a message.
+pub fn labels_shot() -> bool {
+    SHOT_LABELS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 static SHOT_CHAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Quick-look capture: 0 off, 1 first thread, 2 middle, 3 last, 4 middle opened to reply.
 static SHOT_QUICK_LOOK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -3760,6 +3766,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.conversations.get_mut(chat).unwrap().messages = rows;
                 app.open_chat = Some(chat.into());
                 app.scroll_to_bottom = true;
+            }
+            "message-labels" => {
+                SHOT_LABELS.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             "hover-actions" => {
                 SHOT_HOVER_ACTIONS.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -24640,6 +24649,139 @@ mod tests {
         assert!(!button_disabled(&mut app, &ctx, "Save contact"));
     }
 
+    /// A chat of four short messages with its composer in use.
+    fn chat_to_label() -> (App, egui::Context) {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let chat = SAMPLES[0].id;
+        app.open_chat = Some(chat.into());
+        let now = crate::util::now();
+        app.conversations.get_mut(chat).unwrap().messages = (0..4)
+            .map(|n| {
+                let id = format!("labelled-{n}");
+                let text = Content::text("A short message.");
+                message(chat, &id, n % 2 == 1, now - 60 * (4 - n), text)
+            })
+            .collect();
+        app.composer = "half a thought".into();
+        app.focus_composer = true;
+        for _ in 0..4 {
+            render(&mut app, &ctx);
+        }
+        (app, ctx)
+    }
+
+    /// The letter as the keyboard sends it: the key and its text.
+    fn typed(key: egui::Key) -> Vec<egui::Event> {
+        vec![
+            egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::Text(key.name().to_lowercase()),
+        ]
+    }
+
+    /// The letters drawn on these messages' bubbles, oldest message first.
+    fn letters(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+        fn texts(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match shape {
+                egui::Shape::Text(text) => out.push((
+                    text.galley.text().to_owned(),
+                    text.galley.rect.translate(text.pos.to_vec2()).center(),
+                )),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        let mut drawn = Vec::new();
+        for clipped in frame_sized(app, ctx, 780.0, Vec::new()) {
+            texts(&clipped.shape, &mut drawn);
+        }
+        drawn.retain(|(text, _)| text.len() == 1);
+        app.conversations[SAMPLES[0].id]
+            .messages
+            .iter()
+            .filter_map(|m| {
+                let bubble = crate::ui::reply_threads::bubble_rect(ctx, m)?;
+                let edge = egui::Rect::from_x_y_ranges(
+                    bubble.x_range().expand(12.0),
+                    bubble.top() - 12.0..=bubble.top() + 14.0,
+                );
+                drawn
+                    .iter()
+                    .find(|(_, at)| edge.contains(*at))
+                    .map(|(text, _)| text.clone())
+            })
+            .collect()
+    }
+
+    /// Ctrl/Cmd+J puts a letter on every message in view, and the letter
+    /// opens the reaction bar on its message, where Ctrl/Cmd+R replies to it.
+    #[test]
+    fn a_letter_picks_a_message_from_the_keyboard() {
+        let (mut app, ctx) = chat_to_label();
+        assert!(letters(&mut app, &ctx).is_empty());
+        press_key(&mut app, &ctx, egui::Key::J, egui::Modifiers::COMMAND);
+        assert_eq!(letters(&mut app, &ctx), ["F", "D", "S", "A"]);
+        frame_sized(&mut app, &ctx, 780.0, typed(egui::Key::D));
+        assert!(letters(&mut app, &ctx).is_empty());
+        assert!(crate::ui::conversation::open_reaction_bar(&ctx).is_some());
+        assert_eq!(app.composer, "half a thought");
+        press_key(&mut app, &ctx, egui::Key::R, egui::Modifiers::COMMAND);
+        let replied = app.reply_to.as_ref().map(|to| to.id.as_str());
+        assert_eq!(replied, Some("labelled-1"));
+        assert_eq!(app.composer, "half a thought");
+    }
+
+    /// Anything but a letter takes the letters away. Typing goes on after.
+    #[test]
+    fn the_letters_go_away_without_a_pick() {
+        for (key, with) in [
+            (egui::Key::Escape, egui::Modifiers::NONE),
+            (egui::Key::J, egui::Modifiers::COMMAND),
+            // No message has this letter.
+            (egui::Key::P, egui::Modifiers::NONE),
+        ] {
+            let (mut app, ctx) = chat_to_label();
+            press_key(&mut app, &ctx, egui::Key::J, egui::Modifiers::COMMAND);
+            assert_eq!(letters(&mut app, &ctx).len(), 4);
+            press_key(&mut app, &ctx, key, with);
+            assert!(letters(&mut app, &ctx).is_empty(), "{key:?}");
+            assert!(crate::ui::conversation::open_reaction_bar(&ctx).is_none());
+            assert!(app.open_chat.is_some(), "{key:?} leaves the chat open");
+            frame_sized(&mut app, &ctx, 780.0, typed(egui::Key::D));
+            assert!(app.composer.contains('d'), "{}", app.composer);
+        }
+        let (mut app, ctx) = chat_to_label();
+        press_key(&mut app, &ctx, egui::Key::J, egui::Modifiers::COMMAND);
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 40.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_sized(&mut app, &ctx, 780.0, vec![wheel]);
+        assert!(letters(&mut app, &ctx).is_empty());
+        // Letters nobody can see do not take what is typed.
+        let (mut app, ctx) = chat_to_label();
+        press_key(&mut app, &ctx, egui::Key::J, egui::Modifiers::COMMAND);
+        let chat = SAMPLES[0].id;
+        let text = Content::text("Another message.");
+        let newer = message(chat, "newer", false, crate::util::now(), text);
+        app.conversations.get_mut(chat).unwrap().messages = vec![newer];
+        for _ in 0..3 {
+            render(&mut app, &ctx);
+        }
+        frame_sized(&mut app, &ctx, 780.0, typed(egui::Key::D));
+        assert!(app.composer.contains('d'), "{}", app.composer);
+    }
+
     /// The chat list's menu offers Mute as one submenu, with WhatsApp's
     /// choices of how long; a muted chat offers Unmute alone.
     #[test]
@@ -24732,6 +24874,78 @@ mod tests {
             "a muted chat offers Unmute"
         );
         assert!(find(&shapes, "Mute").is_none(), "and no Mute submenu");
+    }
+
+    /// "Remind me" also offers reminders that go away if someone writes
+    /// first, and says so to Beeper.
+    #[test]
+    fn a_chat_reminder_can_wait_for_a_reply() {
+        fn texts(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match shape {
+                egui::Shape::Text(text) => out.push((
+                    text.galley.text().to_owned(),
+                    text.galley.rect.translate(text.pos.to_vec2()).center(),
+                )),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        for (label, hours, unless_reply) in [
+            ("In 24 hours", 24, false),
+            ("If no reply in 24 hours", 24, true),
+            ("If no reply in 3 days", 72, true),
+        ] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            render(&mut app, &ctx);
+            apply_flags(&mut app, Some("chat-menu-beeper"));
+            let (backend, mut commands) = crate::backend::Backend::recording();
+            app.backend = backend;
+            let mut pointer = Vec::new();
+            for row in ["Remind me", label] {
+                let mut found = None;
+                for _ in 0..4 {
+                    let shapes = frame_sized(&mut app, &ctx, 780.0, pointer.clone());
+                    let mut drawn = Vec::new();
+                    for clipped in &shapes {
+                        texts(&clipped.shape, &mut drawn);
+                    }
+                    found = drawn.into_iter().find(|(text, _)| text == row);
+                }
+                let (_, at) = found.unwrap_or_else(|| panic!("no \"{row}\" in the menu"));
+                pointer = vec![egui::Event::PointerMoved(at)];
+            }
+            let egui::Event::PointerMoved(pos) = pointer[0] else {
+                unreachable!()
+            };
+            for pressed in [true, false] {
+                let click = egui::Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame_sized(
+                    &mut app,
+                    &ctx,
+                    780.0,
+                    vec![egui::Event::PointerMoved(pos), click],
+                );
+            }
+            let sent = std::iter::from_fn(|| commands.try_recv().ok())
+                .find_map(|command| match command {
+                    crate::backend::Command::SetBeeperReminder {
+                        at, unless_reply, ..
+                    } => Some((at.unwrap(), unless_reply)),
+                    _ => None,
+                })
+                .expect("the reminder is sent");
+            assert_eq!(sent.1, unless_reply, "{label}");
+            let at: jiff::Timestamp = sent.0.parse().unwrap();
+            let wait = at.as_second() - crate::util::now();
+            assert!((wait - hours * 3600).abs() < 60, "{label}: {wait}");
+        }
     }
 
     /// Owner report: the chat list menu's "Assign section" did nothing. It
