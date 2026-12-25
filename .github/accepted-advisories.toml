@@ -3,11 +3,6 @@
 # check says when an entry is no longer needed.
 
 [[accepted]]
-id = "RUSTSEC-2024-0436"
-date = 2026-12-25
-reason = "paste is unmaintained, with no known fault. The camera library nokhwa uses it, only while compiling."
-
-[[accepted]]
 id = "RUSTSEC-2026-0192"
 date = 2026-12-25
 reason = "ttf-parser is unmaintained, with no known fault. winit uses it to draw window titles on Linux."

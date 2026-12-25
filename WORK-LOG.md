@@ -12,6 +12,28 @@ advisories it brings in, the daily run and `main` for any that
 enabled for the repository, and the release still builds and signs on one
 machine.
 
+## 2026-12-25: No camera, and no libraries for calls
+
+Branch `claude/unused-crates`. Seven libraries in `Cargo.toml` were used by no
+code since calls went away: `async-channel`, `sonora`, `sonora-aec3`,
+`linuxvideo`, `nokhwa` (macOS and Windows), and direct lines for
+`openh264-sys2` and `libwebp-sys2`, which other crates still bring in.
+`Cargo.lock` loses 34 packages and gains or changes none. The Mac app also
+gives up its camera entitlement and its camera permission text, and `verify.sh`
+now refuses an app that has either; the Flatpak gets the GPU instead of every
+device. The guide in `docs/_guide` still describes calls; that is left for a
+change of its own.
+
+## 2026-12-24: Pick a message with a letter
+
+Branch `claude/message-labels`. Ctrl/Cmd+J puts a letter on every message in
+view, the newest first from the home row. The letter opens the reaction bar on
+its message, so the bar's own keys and Ctrl/Cmd+R act on it. Escape, another
+key, a press or a scroll takes the letters away. Not offered while a thread is
+open. The code is `src/ui/message_labels.rs`. The idea is from beepertui's
+labels (github.com/nkapila6/beepertui), which shows no licence; no code was
+read or copied.
+
 ## 2026-12-24: Reminders that wait for a reply
 
 Branch `claude/remind-if-no-reply`. "Remind me" in the chat menu also offers
