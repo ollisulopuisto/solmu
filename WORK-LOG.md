@@ -1,3 +1,25 @@
+## 2026-12-25: Less work in each frame
+
+Branch `claude/lighter-frames`. A still window no longer copies chat names to
+compare them with linked people, measures closed menus, or looks up a chat's
+hidden messages once per message; the composer and the messages share one
+reply index per pass. `ui::tally` counts such work in tests. Heap allocations
+per frame with made-up data, before and after:
+
+| Scene | Before | After |
+| --- | --- | --- |
+| 300 chats, 10 linked people, 300 messages | 158,000 | 35,000 |
+| the same without linked people | 48,000 | 34,000 |
+| 1,000 chats | 485,000 | 94,000 |
+| 3,000 messages in the open chat | 214,000 | 60,000 |
+| scrolling 1,000 messages | 354,000 | 85,000 |
+| searching all chats | 271,000 | 61,000 |
+
+What is left, largest first: each wheel turn lays the window out twice (next,
+`claude/one-layout-per-scroll`), every loaded message is measured when a chat
+opens or the window's width changes, the chat list copies every chat, search
+names are rebuilt in every frame, and the prepared texts are never evicted.
+
 ## 2026-12-24: Reminders that wait for a reply
 
 Branch `claude/remind-if-no-reply`. "Remind me" in the chat menu also offers
