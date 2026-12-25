@@ -1186,6 +1186,10 @@ mod idle_tests {
             crate::settings::Settings::default(),
         );
         crate::demo::populate(&mut app);
+        // Only sections ask which linked person a chat belongs to.
+        let section = app.settings.flat_groups.create("Work").unwrap();
+        let member = super::flat_groups::member(&app, &app.chats[0]);
+        app.settings.flat_groups.add(section, member);
         let ctx = egui::Context::default();
         app.attach(&ctx);
         let mut frame = || {

@@ -489,6 +489,31 @@ pub struct UnreadDivider {
     pub placed: bool,
 }
 
+/// A row of the chat list, before it is copied to be drawn. A linked person's
+/// row speaks for all their chats.
+pub struct ListedChat<'a> {
+    pub chat: &'a Chat,
+    pub unread: bool,
+    pub last_activity: i64,
+}
+
+/// What a linked person's chats say together.
+struct PersonRow<'a> {
+    unread: u32,
+    marked_unread: bool,
+    last_activity: i64,
+    /// The newest message as the chats' own rows tell it.
+    last: Option<&'a crate::model::LastMessage>,
+    /// A loaded message as new as that, or newer: it is shown instead.
+    loaded: Option<&'a Message>,
+}
+
+impl PersonRow<'_> {
+    fn looks_unread(&self) -> bool {
+        self.unread > 0 || self.marked_unread
+    }
+}
+
 pub struct App {
     pub local_avatar_editor: Option<crate::ui::local_avatars::Editor>,
     pub beeper_signin: crate::beeper_signin::SignIn,
@@ -4304,7 +4329,16 @@ impl App {
     }
 
     fn later_contains(&self, list: &[crate::merged::Member], chat: &Chat) -> bool {
-        list.contains(&self.later_key(chat))
+        list.iter().any(|member| self.is_later_key(member, chat))
+    }
+
+    /// Whether `member` is the `later_key` of `chat`, without making the key:
+    /// the chat list asks this of every chat, on every frame.
+    fn is_later_key(&self, member: &crate::merged::Member, chat: &Chat) -> bool {
+        if chat.backend_origin.is_some() && chat.backend_account.is_some() {
+            return member.matches(chat);
+        }
+        member.origin.is_empty() && member.account == self.account().id.0 && member.chat == chat.id
     }
 
     /// The keys an older chat-level mark of this row can sit under: the
@@ -4504,12 +4538,11 @@ impl App {
 
     /// Whether any message of this chat carries the Needs me mark.
     pub fn has_saved_message(&self, chat: &Chat) -> bool {
-        let member = self.later_key(chat);
         self.settings
             .beeper
             .saved
             .iter()
-            .any(|saved| saved.member == member)
+            .any(|saved| self.is_later_key(&saved.member, chat))
     }
 
     /// Whether the chat list shows one flat list (with a group tag on each
@@ -4601,41 +4634,77 @@ impl App {
             .map(|chat| self.beeper_person_preview(chat))
             .collect()
     }
-    pub fn beeper_person_preview(&self, chat: &Chat) -> Chat {
-        let mut display = chat.clone();
-        if let Some(person) = self
+
+    /// The rows of the chat list, before any of them is copied to be drawn.
+    pub fn listed_chats(&self) -> Vec<ListedChat<'_>> {
+        self.visible_chats()
+            .into_iter()
+            .map(|chat| self.listed_chat(chat))
+            .collect()
+    }
+
+    /// What the row of `chat` says, a linked person's chats taken together.
+    pub fn listed_chat<'a>(&self, chat: &'a Chat) -> ListedChat<'a> {
+        let person = self.person_row(chat);
+        ListedChat {
+            chat,
+            unread: person
+                .as_ref()
+                .map_or(chat.looks_unread(), PersonRow::looks_unread),
+            last_activity: person.map_or(chat.last_activity, |row| row.last_activity),
+        }
+    }
+
+    /// The linked person `chat` belongs to, as one row: the unread counts of
+    /// all their unlocked chats and the newest message. `None` for a chat that
+    /// is not linked.
+    fn person_row<'a>(&'a self, chat: &'a Chat) -> Option<PersonRow<'a>> {
+        let person = self
             .settings
             .beeper
             .people
             .iter()
-            .find(|p| p.members.iter().any(|m| m.matches(chat)))
-        {
-            let members: Vec<_> = self
-                .chats
-                .iter()
-                .filter(|c| !c.locked && person.members.iter().any(|m| m.matches(c)))
-                .collect();
-            display.unread = members
+            .find(|p| p.members.iter().any(|m| m.matches(chat)))?;
+        let members: Vec<_> = self
+            .chats
+            .iter()
+            .filter(|c| !c.locked && person.members.iter().any(|m| m.matches(c)))
+            .collect();
+        let latest = members.iter().max_by_key(|c| c.last_activity);
+        let mut row = PersonRow {
+            unread: members
                 .iter()
                 .map(|c| c.unread)
-                .fold(0u32, u32::saturating_add);
-            display.marked_unread = members.iter().any(|c| c.marked_unread);
-            if let Some(latest) = members.iter().max_by_key(|c| c.last_activity) {
-                display.last_activity = latest.last_activity;
-                display.last = latest.last.clone();
-            }
-            let latest = members
-                .iter()
-                .flat_map(|c| {
-                    self.conversations
-                        .get(&c.id)
-                        .into_iter()
-                        .flat_map(|history| history.messages.iter())
-                })
-                .max_by_key(|m| m.timestamp);
-            if let Some(message) = latest.filter(|m| m.timestamp >= display.last_activity) {
-                display.last_activity = message.timestamp;
-                display.last = Some(crate::model::LastMessage {
+                .fold(0u32, u32::saturating_add),
+            marked_unread: members.iter().any(|c| c.marked_unread),
+            last_activity: latest.map_or(chat.last_activity, |c| c.last_activity),
+            last: latest.map_or(chat.last.as_ref(), |c| c.last.as_ref()),
+            loaded: None,
+        };
+        let loaded = members
+            .iter()
+            .flat_map(|c| {
+                self.conversations
+                    .get(&c.id)
+                    .into_iter()
+                    .flat_map(|history| history.messages.iter())
+            })
+            .max_by_key(|m| m.timestamp);
+        if let Some(message) = loaded.filter(|m| m.timestamp >= row.last_activity) {
+            row.last_activity = message.timestamp;
+            row.loaded = Some(message);
+        }
+        Some(row)
+    }
+
+    pub fn beeper_person_preview(&self, chat: &Chat) -> Chat {
+        let mut display = chat.clone();
+        if let Some(row) = self.person_row(chat) {
+            display.unread = row.unread;
+            display.marked_unread = row.marked_unread;
+            display.last_activity = row.last_activity;
+            display.last = match row.loaded {
+                Some(message) => Some(crate::model::LastMessage {
                     reaction: None,
                     from_me: message.from_me,
                     sender: message.sender.clone(),
@@ -4644,8 +4713,9 @@ impl App {
                     full: message.content.full_summary(),
                     labelled: message.content.labelled(),
                     status: message.status,
-                });
-            }
+                }),
+                None => row.last.cloned(),
+            };
             // The source badges already identify linked networks. A count suffix
             // competes with the person name in the narrow sidebar.
             display.network = None;
@@ -4973,6 +5043,9 @@ impl App {
         let needle = crate::util::search_key(self.search.trim());
         let locked = self.locked_folder_open();
         let filtering = !locked && !self.show_archived;
+        // An account's settings key is a text made for the purpose: once per
+        // account here, not once per chat.
+        let mut inboxes = HashMap::new();
         self.chats
             .iter()
             .filter(|chat| {
@@ -4993,12 +5066,14 @@ impl App {
                 matches!(queue, ChatFilter::ReplyLater | ChatFilter::ReadLater)
                     || !needle.is_empty()
                     || self.show_archived
-                    || match self
-                        .settings
-                        .beeper
-                        .account(chat.backend_settings_key().as_deref())
-                        .inbox
-                    {
+                    || match *inboxes
+                        .entry((&chat.backend_origin, &chat.backend_account))
+                        .or_insert_with(|| {
+                            self.settings
+                                .beeper
+                                .account(chat.backend_settings_key().as_deref())
+                                .inbox
+                        }) {
                         crate::settings::BeeperInbox::All => true,
                         crate::settings::BeeperInbox::Unread => chat.looks_unread(),
                         crate::settings::BeeperInbox::None => false,
@@ -5074,26 +5149,11 @@ impl App {
             chats.retain(|chat| self.mode_matches_at(chat, self.list_mode, now));
         }
         let favorites_order = self.favorites_order();
-        // beeper_person_preview clones the chat and, for linked people, scans
-        // every member conversation's messages, so calling it twice per sort
-        // comparison costs O(n log n) clones per frame. Compute each linked
-        // chat's adjusted activity once instead; unmatched chats keep their
-        // own last_activity, exactly as the preview returns them.
-        let person_activity: HashMap<ChatId, i64> = chats
+        // A linked person's activity means a look at all their chats and
+        // messages: once per row here, not twice per comparison.
+        let person_activity: HashMap<&ChatId, i64> = chats
             .iter()
-            .filter(|chat| {
-                self.settings
-                    .beeper
-                    .people
-                    .iter()
-                    .any(|p| p.members.iter().any(|m| m.matches(chat)))
-            })
-            .map(|chat| {
-                (
-                    chat.id.clone(),
-                    self.beeper_person_preview(chat).last_activity,
-                )
-            })
+            .filter_map(|chat| Some((&chat.id, self.person_row(chat)?.last_activity)))
             .collect();
         // Favorites - Beeper pins mirrored among them - keep their bar
         // order at the top of the list.
@@ -5171,8 +5231,10 @@ impl App {
             chats.sort_by_key(|chat| rank.get(&chat.id).copied().unwrap_or(usize::MAX));
         }
         // Newly listed chats take their place in the saved order too, so a
-        // later arrival cannot move them.
-        *shown = (view, chats.iter().map(|chat| chat.id.clone()).collect());
+        // later arrival cannot move them. Most frames change nothing.
+        if shown.0 != view || !shown.1.iter().eq(chats.iter().map(|chat| &chat.id)) {
+            *shown = (view, chats.iter().map(|chat| chat.id.clone()).collect());
+        }
         chats
     }
 
