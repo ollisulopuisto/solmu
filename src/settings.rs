@@ -456,6 +456,15 @@ pub struct Silence {
     pub muted_until: Option<i64>,
 }
 
+/// What was chosen here for one chat instead of the choice in Settings. The
+/// chat service knows neither, so its chat list never carries them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatChoice {
+    pub sound: Option<NotificationSound>,
+    pub voice_speed: Option<f32>,
+}
+
 /// Explicit engine choice. Missing settings preserve an existing Wyoming setup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -537,6 +546,8 @@ pub struct Settings {
     /// Beeper chats with a local Silence promise, keyed by chat id.
     #[serde(default)]
     pub silenced: BTreeMap<String, Silence>,
+    /// Chats with a sound or voice message speed of their own, by chat id.
+    pub chat_choices: BTreeMap<String, ChatChoice>,
     pub flat_groups: crate::flat_groups::Groups,
     /// Local-only, short-lived recipient groups for separate sends.
     pub ghost_groups: crate::ghost_groups::Ghosts,
@@ -819,6 +830,7 @@ impl Default for Settings {
             window_x: None,
             window_y: None,
             silenced: Default::default(),
+            chat_choices: Default::default(),
             window_maximized: false,
             unreadable: None,
         }

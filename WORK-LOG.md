@@ -1,3 +1,11 @@
+## 2026-12-25: A chat keeps its own sound and voice speed
+
+Branch `claude/keep-chat-choices`, on top of `claude/no-dead-controls`. A chat's
+own notification sound and voice message speed were sent to the old archive,
+which nothing answers any more, so the next reading of the chat list (15 s at
+most) took them away. They are now in `Settings::chat_choices` and put back on
+each chat that arrives, as `Settings::silenced` is. "Default" removes them.
+
 ## 2026-12-25: No controls that do nothing
 
 Branch `claude/no-dead-controls`. The Beeper backend ignores the commands of

@@ -5981,6 +5981,7 @@ impl App {
                 self.end_saved_view(&chats);
                 for chat in &mut chats {
                     self.apply_silence(chat);
+                    self.apply_choice(chat);
                 }
                 for chat in &chats {
                     if chat.unread == 0 {
@@ -8016,6 +8017,34 @@ impl App {
         }
     }
 
+    /// Gives a chat from the service the sound and voice speed chosen here.
+    fn apply_choice(&self, chat: &mut Chat) {
+        if let Some(choice) = self.settings.chat_choices.get(&chat.id) {
+            chat.notification_sound = choice.sound.clone();
+            chat.voice_speed = choice.voice_speed;
+        }
+    }
+
+    /// Changes what is chosen for one chat, and keeps it.
+    fn choose_for_chat(
+        &mut self,
+        chat: &ChatId,
+        change: impl FnOnce(&mut crate::settings::ChatChoice),
+    ) {
+        let choices = &mut self.settings.chat_choices;
+        let choice = choices.entry(chat.clone()).or_default();
+        change(choice);
+        let choice = choice.clone();
+        if choice == Default::default() {
+            choices.remove(chat);
+        }
+        if let Some(known) = self.chat_mut(chat) {
+            known.notification_sound = choice.sound;
+            known.voice_speed = choice.voice_speed;
+        }
+        self.mark_settings_dirty();
+    }
+
     fn defer_restored_linked_source(&mut self, chat: &Chat) {
         let linked = self.open_chat.as_deref().is_some_and(|open| {
             self.read_chat_ids_with_incoming(open, Some(chat))
@@ -8059,6 +8088,7 @@ impl App {
         let is_reading = live && reading && !awaiting_history && self.chat_view();
         let mut chat = chat;
         self.apply_silence(&mut chat);
+        self.apply_choice(&mut chat);
         if chat.unread == 0 {
             self.clear_chat_notifications(&chat.id);
             // Read on another device: the chat's next message may notify at once.
@@ -15108,10 +15138,7 @@ impl App {
                     .send(Command::SetGroupPicture { chat, jpeg: None });
             }
             Action::SetChatSound { chat, sound } => {
-                if let Some(known) = self.chat_mut(&chat) {
-                    known.notification_sound = sound.clone();
-                }
-                self.backend.send(Command::SetChatSound { chat, sound });
+                self.choose_for_chat(&chat, |choice| choice.sound = sound);
             }
             Action::PickChatSound(chat) => self.backend.send(Command::PickChatSound(chat)),
             Action::SetChatVoiceSpeed { chat, speed } => self.set_chat_voice_speed(chat, speed),
@@ -16374,12 +16401,8 @@ impl App {
     /// Settings.
     fn set_chat_voice_speed(&mut self, chat: ChatId, speed: Option<f32>) {
         let speed = speed.map(crate::audio::supported_speed);
-        if let Some(known) = self.chat_mut(&chat) {
-            known.voice_speed = speed;
-        }
+        self.choose_for_chat(&chat, |choice| choice.voice_speed = speed);
         self.sync_voice_speed();
-        self.backend
-            .send(Command::SetChatVoiceSpeed { chat, speed });
     }
 
     /// Plays the clip in the player at the speed of its own chat, which may
