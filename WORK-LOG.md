@@ -1,3 +1,11 @@
+## 2026-12-25: A lost attachment can be downloaded again
+
+Branch `claude/download-again`, on top of `claude/who-has-read`. When the file
+of an attachment was gone, Solmu said "Download it again" and sent
+`Command::AttachmentMissing`, which only the old WhatsApp backend answered. The
+message kept the path of the lost file, so there was no download button. The app
+now forgets the path itself, and the command is gone.
+
 ## 2026-12-25: Group invite links open in the browser
 
 Branch `claude/invite-links`, on top of `claude/favorite-stickers`. A

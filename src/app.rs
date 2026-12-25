@@ -15482,20 +15482,18 @@ impl App {
             self.locale,
             "This file is no longer on this computer. Download it again.",
         ));
-        let found = self.open_chat.as_ref().and_then(|chat| {
-            let shown = &self.conversations.get(chat)?.messages;
-            shown.iter().find_map(|message| {
-                let card = message.content.place_of_file(&path)?;
-                Some((chat.clone(), message.id.clone(), card))
-            })
-        });
-        if let Some((chat, message, card)) = found {
-            self.backend.send(Command::AttachmentMissing {
-                chat,
-                message,
-                card,
-                path,
-            });
+        // The message shows its download button again.
+        let shown = self
+            .open_chat
+            .clone()
+            .and_then(|chat| self.conversations.get_mut(&chat));
+        for message in shown.into_iter().flat_map(|chat| &mut chat.messages) {
+            if let Some(card) = message.content.place_of_file(&path)
+                && let Some(media) = message.content.media_at_mut(card)
+            {
+                media.path = None;
+                media.state = MediaState::Idle;
+            }
         }
     }
 
