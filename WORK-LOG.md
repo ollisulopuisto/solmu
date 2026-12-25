@@ -1,3 +1,13 @@
+## 2026-12-25: Asking for news no longer wakes the window
+
+Branch `claude/quiet-polls`, on top of `claude/one-layout-per-scroll`. While a
+chat is open, Solmu asks Beeper for new messages every three seconds, and each
+answer sent `BeeperLiveState` even when nothing had changed. Every event draws
+the window again, so an open chat never let it rest. The polls now remember what
+they last told about each chat (`State::told`) and tell only a change. The
+chat list (every 15 s) and the receipts (every 30 s) still send what they read
+each time.
+
 ## 2026-12-25: The wheel lays the window out once
 
 Branch `claude/one-layout-per-scroll`, on top of `claude/lighter-frames`. The
