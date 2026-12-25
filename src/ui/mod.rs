@@ -1213,7 +1213,9 @@ mod idle_tests {
             "menu measured",
             "hidden messages looked up",
         ];
-        work.map(super::tally::take);
+        for what in work {
+            super::tally::take(what);
+        }
         assert_eq!(frame(), 1, "a still window is laid out once");
         let [indexed, measured, looked_up] = work.map(super::tally::take);
         let open = app.open_chat.clone().unwrap();

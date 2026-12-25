@@ -1426,14 +1426,22 @@ fn starred_row(
     };
     let popup = egui::Popup::menu(&response)
         .open_memory(open)
-        .width(conversation::menu_width(
+        .frame(widgets::menu_frame(palette));
+    let popup = if widgets::menu_draws(
+        ui,
+        egui::Popup::default_response_id(&response),
+        right_clicked || force_menu,
+    ) {
+        popup.width(conversation::menu_width(
             ui,
             app.locale,
             &app.settings.reaction_emoji,
             &app.settings.pinned_reactions,
             message,
         ))
-        .frame(widgets::menu_frame(palette));
+    } else {
+        popup
+    };
     let popup = if force_menu {
         popup.at_position(bubble.left_top() + vec2(12.0, 8.0))
     } else {
@@ -1890,6 +1898,30 @@ fn favorite_chip(
         }
     }
     let menu_palette = palette;
+    let popup = egui::Popup::context_menu(&response).frame(widgets::menu_frame(&menu_palette));
+    let popup = if widgets::menu_draws(
+        ui,
+        egui::Popup::default_response_id(&response),
+        response.secondary_clicked() || held_open(app, chat),
+    ) {
+        popup.width(row_menu_width(app, ui, chat))
+    } else {
+        popup
+    };
+    #[cfg(any(test, feature = "demo"))]
+    let popup = if app.open_chat_menu.as_deref() == Some(chat.id.as_str()) {
+        popup
+            .open_memory(Some(egui::SetOpenCommand::Bool(true)))
+            .at_position(response.rect.left_top() + vec2(12.0, 8.0))
+    } else {
+        popup
+    };
+    popup.show(|ui| context_menu(app, ui, chat, &menu_palette));
+    response
+}
+
+/// The width of a chat row's menu.
+fn row_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
     // The favorite item is translated, so its width counts in the reader's
     // language.
     let favorite_label = if chat.favorite {
@@ -1897,7 +1929,7 @@ fn favorite_chip(
     } else {
         crate::i18n::gettext(app.locale, "Add to favorites")
     };
-    let menu_width = widgets::menu_width(
+    widgets::menu_width(
         ui,
         &[
             "Mark as read",
@@ -1927,20 +1959,18 @@ fn favorite_chip(
             true,
         ) + 24.0,
     )
-    .max(190.0);
-    let popup = egui::Popup::context_menu(&response)
-        .width(menu_width)
-        .frame(widgets::menu_frame(&menu_palette));
+    .max(190.0)
+}
+
+/// Demo and tests hold a row's menu open for a screenshot.
+fn held_open(app: &App, chat: &Chat) -> bool {
     #[cfg(any(test, feature = "demo"))]
-    let popup = if app.open_chat_menu.as_deref() == Some(chat.id.as_str()) {
-        popup
-            .open_memory(Some(egui::SetOpenCommand::Bool(true)))
-            .at_position(response.rect.left_top() + vec2(12.0, 8.0))
-    } else {
-        popup
-    };
-    popup.show(|ui| context_menu(app, ui, chat, &menu_palette));
-    response
+    return app.open_chat_menu.as_deref() == Some(chat.id.as_str());
+    #[cfg(not(any(test, feature = "demo")))]
+    {
+        let _ = (app, chat);
+        false
+    }
 }
 
 /// Section headers are virtual rows too: keyboard reveal and wheel scrolling
@@ -3254,47 +3284,16 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
         }
     }
     let menu_palette = palette;
-    // The favorite item is translated, so its width counts in the reader's
-    // language.
-    let favorite_label = if chat.favorite {
-        crate::i18n::gettext(app.locale, "Remove from favorites")
-    } else {
-        crate::i18n::gettext(app.locale, "Add to favorites")
-    };
-    let menu_width = widgets::menu_width(
+    let popup = egui::Popup::context_menu(&response).frame(widgets::menu_frame(&menu_palette));
+    let popup = if widgets::menu_draws(
         ui,
-        &[
-            "Mark as read",
-            "Mark as unread",
-            "Pin to top",
-            favorite_label.as_ref(),
-            "Unarchive",
-            &crate::i18n::gettext(app.locale, "Leave group"),
-            &crate::i18n::gettext(app.locale, "Leave channel"),
-            "Unlock chat",
-            "Copy number",
-            &crate::i18n::gettext(app.locale, "Clear chat"),
-            &crate::i18n::gettext(app.locale, "Delete chat"),
-        ],
-        true,
-    )
-    // Submenu rows also carry a chevron.
-    .max(
-        widgets::menu_width(
-            ui,
-            &[
-                &crate::i18n::gettext(app.locale, "Mute"),
-                "Notification sound",
-                "Voice message speed",
-                &crate::i18n::gettext(app.locale, "Labels"),
-            ],
-            true,
-        ) + 24.0,
-    )
-    .max(190.0);
-    let popup = egui::Popup::context_menu(&response)
-        .width(menu_width)
-        .frame(widgets::menu_frame(&menu_palette));
+        egui::Popup::default_response_id(&response),
+        response.secondary_clicked() || held_open(app, chat),
+    ) {
+        popup.width(row_menu_width(app, ui, chat))
+    } else {
+        popup
+    };
     #[cfg(any(test, feature = "demo"))]
     let popup = if app.open_chat_menu.as_deref() == Some(chat.id.as_str()) {
         popup
