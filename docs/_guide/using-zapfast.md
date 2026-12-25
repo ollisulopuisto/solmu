@@ -759,8 +759,7 @@ Click the chat header, or choose **Info** in its menu, to open the info panel
 beside the chat. It shows the picture, the number or the members, and the
 chat's actions. When WhatsApp lets you edit a group's info, rename it with the
 pencil beside its name and click its photo to change it. Clicking a
-`chat.whatsapp.com` invite link shows the group and joins it without leaving
-Solmu.
+`chat.whatsapp.com` invite link opens it in the browser.
 
 The details of a group you run (as one of its admins) also let you manage it,
 as WhatsApp's own apps do:
@@ -825,9 +824,8 @@ edit it or add to it before sending. The composer keeps whatever you were
 already typing, and a chat with unsent text of your own keeps it: a template
 never replaces a draft you wrote.
 
-A `chat.whatsapp.com` group invite link given to `solmu` shows the same
-invite as clicking it in a message: the group is looked up, and you choose
-whether to join.
+A `chat.whatsapp.com` group invite link given to `solmu` opens in WhatsApp
+Web, where you choose whether to join.
 
 When Solmu is already running the link brings its window forward on that
 chat rather than starting a second copy, and when it is not it starts and

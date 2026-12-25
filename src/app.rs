@@ -681,8 +681,6 @@ pub struct App {
     pub message_receipts: Option<crate::model::MessageReceipts>,
     /// The group message the backend is following receipts for.
     pub(crate) receipts_watch: Option<(ChatId, String)>,
-    /// The group invite link being previewed or joined.
-    pub invite: Option<crate::model::GroupInvite>,
     /// Where the unread messages began when the open chat was opened.
     pub unread_divider: Option<UnreadDivider>,
     /// Messages selected in a chat, in the chat's order.
@@ -1818,7 +1816,6 @@ impl App {
             chat_lock_check: Default::default(),
             message_receipts: None,
             receipts_watch: None,
-            invite: None,
             unread_divider: None,
             selection: None,
             selection_anchor: None,
@@ -2262,7 +2259,6 @@ impl App {
         self.pending.clear();
         self.pending_view_once = false;
         self.forget_unstaged_pictures();
-        self.invite = None;
         self.message_receipts = None;
         self.receipts_watch = None;
         self.unread_divider = None;
@@ -2698,7 +2694,7 @@ impl App {
                 ControlCommand::OpenInvite(code) => {
                     self.actions.push(Action::ShowWindow);
                     self.actions
-                        .push(Action::OpenUrl(format!("https://chat.whatsapp.com/{code}")));
+                        .push(Action::OpenUrl(format!("whatsapp://chat/?code={code}")));
                 }
                 ControlCommand::OpenChat(request) => {
                     // The chat is only visible in a window, so a run
@@ -7118,43 +7114,6 @@ impl App {
                         mention,
                         sound: crate::settings::NotificationSound::Custom(path),
                     });
-                }
-            }
-            Event::InvitePreview { code, result } => {
-                use crate::model::InviteState;
-                if let Some(invite) = self.invite.as_mut().filter(|invite| invite.code == code) {
-                    invite.state = match result {
-                        Ok(info) => InviteState::Ready(info),
-                        Err(error) => InviteState::Failed(error),
-                    };
-                }
-            }
-            Event::InviteJoined { code, result } => {
-                if self
-                    .invite
-                    .as_ref()
-                    .is_some_and(|invite| invite.code == code)
-                {
-                    match result {
-                        Ok((id, pending)) => {
-                            self.invite = None;
-                            if live && self.dialog == Some(Dialog::JoinGroup) {
-                                self.dialog = None;
-                            }
-                            if pending {
-                                self.toast(
-                                    "Request sent. An admin must approve it before you join.",
-                                );
-                            } else if live {
-                                self.actions.push(Action::OpenChat(id));
-                            }
-                        }
-                        Err(error) => {
-                            if let Some(invite) = self.invite.as_mut() {
-                                invite.state = crate::model::InviteState::Failed(error);
-                            }
-                        }
-                    }
                 }
             }
             Event::NewGroupPicture(result) => match result {
@@ -12492,13 +12451,8 @@ impl App {
             }
             Action::OpenUrl(url) => {
                 let url = self.link_action_url(&url);
-                if let Some(code) = crate::safety::group_invite_code(&url) {
-                    self.invite = Some(crate::model::GroupInvite {
-                        code: code.clone(),
-                        state: crate::model::InviteState::Loading,
-                    });
-                    self.dialog = Some(Dialog::JoinGroup);
-                    self.backend.send(Command::PreviewInvite(code));
+                if let Some(page) = crate::safety::group_invite_page(&url) {
+                    ctx.open_url(egui::OpenUrl::new_tab(page));
                 } else if let Some(request) = crate::target::parse(&url) {
                     // A WhatsApp send link in a message opens that chat here.
                     self.apply(Action::OpenWhatsApp(request), ctx);
@@ -14187,7 +14141,6 @@ impl App {
                 }
                 self.dialog = None;
                 self.forward_dialog_hidden = false;
-                self.invite = None;
                 self.forward_search.clear();
                 self.forward_recipients.clear();
                 self.forward_reviewing = false;
@@ -14384,25 +14337,6 @@ impl App {
             }
             Action::ToggleFoldAllGroups => {
                 self.flat_group_ui.fold = Some(crate::ui::flat_groups::Fold::Toggle);
-            }
-            Action::JoinGroup => {
-                use crate::model::InviteState;
-                let ready = self.invite.as_ref().and_then(|invite| match &invite.state {
-                    InviteState::Ready(info) => {
-                        Some((info.id.clone(), invite.code.clone(), info.clone()))
-                    }
-                    _ => None,
-                });
-                if let Some((id, code, info)) = ready {
-                    if self.chats.iter().any(|chat| chat.id == id) {
-                        self.invite = None;
-                        self.dialog = None;
-                        self.actions.push(Action::OpenChat(id));
-                    } else if let Some(invite) = self.invite.as_mut() {
-                        invite.state = InviteState::Joining(info);
-                        self.backend.send(Command::JoinInvite(code));
-                    }
-                }
             }
             Action::MuteAllChannels(mute) => {
                 let channels: Vec<ChatId> = self
@@ -16055,7 +15989,7 @@ impl App {
             }
             Deferred::Invite(code) => {
                 self.actions
-                    .push(Action::OpenUrl(format!("https://chat.whatsapp.com/{code}")));
+                    .push(Action::OpenUrl(format!("whatsapp://chat/?code={code}")));
             }
         }
     }

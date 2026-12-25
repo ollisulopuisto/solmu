@@ -2559,8 +2559,6 @@ pub enum Dialog {
         message: String,
         button: usize,
     },
-    /// Previews a group invite link before joining.
-    JoinGroup,
     /// The stickers of a pack shared in a chat, with a button to add it.
     StickerPack,
     /// Crops a picture into a sticker.
@@ -2649,32 +2647,6 @@ impl MessageReceipts {
         rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
         rows.into_iter().map(|(_, recipient)| recipient).collect()
     }
-}
-
-/// A group invite link being previewed or joined.
-#[derive(Clone, Debug, PartialEq)]
-pub struct GroupInvite {
-    pub code: String,
-    pub state: InviteState,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum InviteState {
-    Loading,
-    Ready(InviteInfo),
-    Joining(InviteInfo),
-    Failed(String),
-}
-
-/// What an invite link says about its group, without joining it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct InviteInfo {
-    pub id: ChatId,
-    pub subject: String,
-    pub description: Option<String>,
-    pub members: usize,
-    /// Admins approve new members before they join.
-    pub approval: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3347,8 +3319,6 @@ pub enum Action {
     ToggleSaved,
     /// Mutes (`true`) or unmutes every followed channel.
     MuteAllChannels(bool),
-    /// Joins the group of the invite being previewed.
-    JoinGroup,
     /// Gives the New chat dialog's contacts check boxes, to make a group.
     StartNewGroup,
     /// Picks someone for the new group, or lets them go.

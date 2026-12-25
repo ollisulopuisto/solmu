@@ -82,9 +82,16 @@ pub fn external_url(value: &str) -> Option<String> {
     }
 }
 
+/// Where the browser opens a group invite link, or `None` when `value` is not
+/// one. The invite's own page hands a `whatsapp:` link to the app registered
+/// for it, which can be Solmu, so such a link goes to WhatsApp Web.
+pub fn group_invite_page(value: &str) -> Option<String> {
+    let code = group_invite_code(value)?;
+    external_url(value).or_else(|| Some(format!("https://web.whatsapp.com/accept?code={code}")))
+}
+
 /// The code of a WhatsApp group invite link such as
-/// `https://chat.whatsapp.com/AbCd123` or `whatsapp://chat/?code=AbCd123`,
-/// which Solmu opens itself.
+/// `https://chat.whatsapp.com/AbCd123` or `whatsapp://chat/?code=AbCd123`.
 pub fn group_invite_code(value: &str) -> Option<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {

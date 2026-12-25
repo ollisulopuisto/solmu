@@ -18,6 +18,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- A WhatsApp group invite link opens in the browser. It used to open a window that never finished loading.
 - "Add to favorites" on a sticker keeps it for the sticker picker. It used to say so and keep nothing.
 - "Choose a file…" for a notification sound and "Choose image…" for the wallpaper work again. A wallpaper image you remove no longer comes back at the next start.
 - A notification sound or voice message speed chosen for one chat stays chosen. It used to go back to Default within seconds.

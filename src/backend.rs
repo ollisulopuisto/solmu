@@ -1257,15 +1257,6 @@ pub enum Command {
     /// Internal: the pictures of followed channels, or `None` when the list
     /// could not be read.
     ChannelPictures(Option<Vec<(ChatId, ChannelPicture)>>),
-    /// Looks up the group behind an invite code without joining.
-    PreviewInvite(String),
-    /// Joins the group behind an invite code.
-    JoinInvite(String),
-    /// Internal result of joining through an invite.
-    InviteJoined {
-        code: String,
-        result: Result<(ChatId, bool), String>,
-    },
     /// Ask GitHub whether a newer release exists.
     CheckForUpdates,
     InspectUpdate,
@@ -1659,17 +1650,6 @@ pub enum Event {
     NotificationSoundPicked {
         mention: bool,
         path: std::path::PathBuf,
-    },
-    /// The group behind an invite link.
-    InvitePreview {
-        code: String,
-        result: Result<crate::model::InviteInfo, String>,
-    },
-    /// Joining through an invite finished; `pending` means admins must
-    /// approve first.
-    InviteJoined {
-        code: String,
-        result: Result<(ChatId, bool), String>,
     },
     /// A picture picked for a group being created, staged as a JPEG.
     NewGroupPicture(Result<std::path::PathBuf, String>),
