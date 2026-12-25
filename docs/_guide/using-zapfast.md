@@ -189,7 +189,8 @@ again later.
 The sticker tab works like WhatsApp's: a row of tabs holds **Recent**
 (the clock), **Favorites** (the star), each of your packs, and **+** for
 adding more. Solmu adds **Received** (the speech bubble) after Favorites.
-Click a sticker to send it. Animated stickers play on hover.
+Click a sticker to add it to your message; it goes out with **Send**. Animated
+stickers play on hover.
 
 **Recent** holds the stickers you sent, not the ones you received.
 Right-click one to take it out of Recent here and on your phone. A sticker

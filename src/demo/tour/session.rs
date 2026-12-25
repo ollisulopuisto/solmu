@@ -133,10 +133,12 @@ pub fn respond(app: &mut App) {
                 }
                 app.picture_edit = None;
             }
-            Command::SendSticker {
+            Command::SendTypedMedia {
                 chat,
                 path,
+                kind: crate::backend::MediaKind::Sticker,
                 quoting,
+                ..
             } => {
                 let mut media = super::super::media(
                     "image/webp",

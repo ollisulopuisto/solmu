@@ -35,6 +35,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 - Ctrl+J (Cmd+J on macOS) shows a letter on each message in view. Type the letter to pick the message: the reaction bar opens on it, and Ctrl+R (Cmd+R) replies to it. The idea is from beepertui.
 - "Remind me" in a chat's menu can wait for a reply: "If no reply in 24 hours" or "in 3 days". The reminder goes away if someone writes first. The idea is from ChatLoom.
 - When a voice message is deleted, its transcript on this computer is deleted too. Transcripts of messages deleted earlier go when you open their chat.
+- A GIF or sticker you pick now waits in the message field, where you can add text, and goes out when you press Send. Before, that worked only in chats linked to a person; elsewhere a picked GIF disappeared.
 
 ## 26.12.9
 

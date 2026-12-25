@@ -11570,9 +11570,7 @@ impl App {
             {
                 self.reply_to = crate::ui::reply_threads::default_reply(self, ctx, chat);
             }
-            Action::SendGif(_) | Action::SendSticker(_) | Action::MakeSticker { send: true }
-                if self.reply_to.is_none() =>
-            {
+            Action::MakeSticker { send: true } if self.reply_to.is_none() => {
                 let target = media_destination
                     .as_deref()
                     .or(self.open_chat.as_deref())
@@ -13709,19 +13707,7 @@ impl App {
                 });
             }
             Action::SendSticker(path) => {
-                if media_destination.is_none() {
-                    if let Some(chat) = self.open_chat.clone() {
-                        let quoting = self.reply_to.take();
-                        self.backend.send(Command::SendSticker {
-                            chat,
-                            path,
-                            quoting,
-                        });
-                        self.picker = None;
-                        self.follow_outgoing();
-                        self.refocus_composer(ctx);
-                    }
-                } else if self.open_chat.is_some() {
+                if self.open_chat.is_some() {
                     let id = self.stage(Pending::Document(path));
                     self.attachment_kinds
                         .insert(id, crate::backend::MediaKind::Sticker);
@@ -13739,15 +13725,7 @@ impl App {
                 });
             }
             Action::SendGif(gif) => {
-                if media_destination.is_none() {
-                    if let Some(chat) = self.open_chat.clone() {
-                        let quoting = self.reply_to.take();
-                        self.backend.send(Command::SendGif { chat, gif, quoting });
-                        self.picker = None;
-                        self.follow_outgoing();
-                        self.refocus_composer(ctx);
-                    }
-                } else if let Some(owner) = self.open_chat.clone() {
+                if let Some(owner) = self.open_chat.clone() {
                     self.backend.send(Command::PrepareGif { owner, gif });
                     self.picker = None;
                     self.refocus_composer(ctx);

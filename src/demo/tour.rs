@@ -309,6 +309,10 @@ fn script() -> Vec<Cue> {
     add(18.0, Move(Sticker));
     add(18.5, Click(left));
     add(
+        19.3,
+        Key(egui::Key::Enter, Modifiers::NONE, "Enter · Send sticker"),
+    );
+    add(
         20.2,
         Key(egui::Key::ArrowDown, Modifiers::ALT, "Alt + ↓ · Next chat"),
     );
