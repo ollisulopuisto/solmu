@@ -10,6 +10,16 @@ now refuses an app that has either; the Flatpak gets the GPU instead of every
 device. The guide in `docs/_guide` still describes calls; that is left for a
 change of its own.
 
+## 2026-12-24: Reminders that wait for a reply
+
+Branch `claude/remind-if-no-reply`. "Remind me" in the chat menu also offers
+"If no reply in 24 hours" and "If no reply in 3 days": Beeper drops the
+reminder if someone writes in the chat first (`dismissOnIncomingMessage`). The
+idea is from ChatLoom's reminders "only if they don't reply"
+(github.com/siudajakub/chatloom, AGPL-3.0); no code was read or copied. README
+now credits such ideas under "License and credits". The menu's texts and the
+answers to a reminder go through gettext.
+
 ## 2026-12-24: Version 26.12.9
 
 Branch `claude/bump-26-12-9`. Carries #801 (removing an account), #802 (retry

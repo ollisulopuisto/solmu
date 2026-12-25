@@ -20,6 +20,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 - Solmu can no longer ask for the camera on a Mac. It never used it: the
   permission was left over from video calls.
+- "Remind me" in a chat's menu can wait for a reply: "If no reply in 24 hours" or "in 3 days". The reminder goes away if someone writes first. The idea is from ChatLoom.
 
 ## 26.12.9
 
