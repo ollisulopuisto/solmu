@@ -1546,12 +1546,35 @@ mod tests {
                 }
             };
             app.apply(action, &ctx);
+            if kind < 2 {
+                // Picking stages the GIF or sticker; the thread's latest
+                // message is looked up when it is sent.
+                assert!(app.reply_to.is_none(), "media kind {kind}");
+                if kind == 0 {
+                    app.apply_backend_event(
+                        crate::backend::Event::PreparedMedia {
+                            owner: "a".into(),
+                            kind: crate::backend::MediaKind::Gif,
+                            result: Ok("fixture.mp4".into()),
+                        },
+                        true,
+                    );
+                }
+                app.apply(
+                    Action::SendPending {
+                        account: app.account().id.clone(),
+                        chat: "a".into(),
+                        caption: "".into(),
+                        mentions: vec![],
+                    },
+                    &ctx,
+                );
+            }
             let expected = if kind == 5 { "1" } else { "2" };
             let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
             assert!(
                 sent.iter().any(|c| matches!(c,
-                    Command::SendGif { quoting: Some(q), .. } |
-                    Command::SendSticker { quoting: Some(q), .. } |
+                    Command::SendTypedMedia { quoting: Some(q), .. } |
                     Command::SendVoice { quoting: Some(q), .. } |
                     Command::SendLocation { quoting: Some(q), .. } |
                     Command::SendFiles { quoting: Some(q), .. } if q.id == expected
