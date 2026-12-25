@@ -25,8 +25,8 @@ class FlatpakPackaging(unittest.TestCase):
         self.assertIn("--persist=.local/state", source["finish-args"])
         self.assertIn("--talk-name=org.freedesktop.secrets", source["finish-args"])
         self.assertIn("--talk-name=org.freedesktop.Notifications", source["finish-args"])
-        # Video calls read the camera through Video4Linux.
-        self.assertIn("--device=all", source["finish-args"])
+        # The GPU only: nothing here reads a camera or another device.
+        self.assertEqual([arg for arg in source["finish-args"] if arg.startswith("--device=")], ["--device=dri"])
         self.assertFalse(any(arg.startswith("--filesystem=") for arg in source["finish-args"]))
         meta = ET.parse(HERE / f"{APP_ID}.metainfo.xml").getroot()
         self.assertEqual(meta.findtext("id"), APP_ID)

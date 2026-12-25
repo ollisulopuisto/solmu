@@ -195,6 +195,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_mention_names_us_by_number_by_privacy_id_or_as_everyone() {
+        let mention = |user: &str, id: &str| MentionRef {
+            user: user.into(),
+            id: id.into(),
+        };
+        let ours = ["15550001111@s.whatsapp.net", "98765@lid"];
+        assert!(names_us(&mention("x", "15550001111@s.whatsapp.net"), &ours));
+        assert!(names_us(&mention("98765", "unresolved"), &ours));
+        assert!(names_us(&everyone_ref(), &ours));
+        assert!(names_us(&everyone_ref(), &[]));
+        let other = mention("15550002222", "15550002222@s.whatsapp.net");
+        assert!(!names_us(&other, &ours));
+        assert!(!names_us(&mention("15550001111", ours[0]), &[]));
+    }
+
+    #[test]
     fn the_wire_token_is_a_whole_word() {
         assert!(has_everyone_token("Hello @all"));
         assert!(has_everyone_token("@all"));

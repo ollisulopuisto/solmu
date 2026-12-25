@@ -75,9 +75,11 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      - uses: jdx/mr-boxington-action@88acf2bb50552c7c508cbac13e5f8c576b95b1de # v1
+      - uses: jdx/mr-boxington-action@88acf2bb50552c7c508cbac13e5f8c576b95b1de # v1.7.3
         with:
           cache-generation: test-v1
       - name: Fetch explicitly selected signed helper and pinned test data
@@ -133,10 +135,10 @@ jobs:
       matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.13'
       - name: Linux native dependencies
@@ -190,7 +192,7 @@ jobs:
       # settings. Compilation still runs with this unset, without paid storage.
       - name: Downloadable binary and checksums
         if: vars.FAST_BEEPER_UPLOAD_ARTIFACTS == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Solmu-${{ matrix.target }}-${{ github.sha }}
           path: |
@@ -219,9 +221,11 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: jdx/mr-boxington-action@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
           cache-generation: test-v1
       - name: Long bubble behavior regressions
@@ -238,7 +242,7 @@ jobs:
             ./target/debug/solmu --demo-shot "$out/$page.png" --demo-size 1180x1200 --demo-page "$page" --demo-shot-delay 6000
           done
           ./target/debug/solmu --demo-shot "$out/collapse-narrow.png" --demo-size 760x1200 --demo-page collapse,light --demo-shot-delay 6000
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: long-bubble-shots
           path: ${{ runner.temp }}/long-bubble-shots/*.png
@@ -270,7 +274,7 @@ jobs:
           for page in avatar-info,light avatar-info,dark avatar-editor,dark avatar-editor,light avatar-custom,dark avatar-custom,light avatar-custom,rail,light avatar-image,rail,dark; do
             ./target/debug/solmu --demo-shot "$out/$page.png" --demo-size 1180x780 --demo-page "$page" --demo-shot-delay 6000
           done
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: local-avatar-shots
           path: ${{ runner.temp }}/local-avatar-shots/*.png
@@ -288,7 +292,7 @@ jobs:
           for page in message-menu-keys,light message-menu-keys,dark chat-menu,light chat-menu,dark; do
             ./target/debug/solmu --demo-shot "$out/$page.png" --demo-size 1180x780 --demo-page "$page" --demo-shot-delay 6000
           done
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: menu-key-shots
           path: ${{ runner.temp }}/menu-key-shots/*.png
@@ -451,7 +455,7 @@ jobs:
           shot chat-titlebar-700x600 700x600 chat --demo-titlebar
           # A short window scrolls the rail instead of losing its foot.
           shot chat-1180x300 1180x300 chat
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: layout-shots
           path: ${{ runner.temp }}/layout-shots/*.png
