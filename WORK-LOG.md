@@ -1,3 +1,12 @@
+## 2026-12-25: One slow request no longer holds up the scheduler
+
+Branch `claude/scheduler-slow-client`. `solmu-scheduler` serves requests and
+sends messages in one thread. Its five-second limit was per read, so a request
+that arrived in small pieces and never ended kept it waiting, and nothing
+scheduled went out. The limit is now for the whole request, the answer has one
+too, and draining requests stops after five seconds so the sends get their
+turn. An installed service changes only when it is updated.
+
 ## 2026-12-24: Version 26.12.9
 
 Branch `claude/bump-26-12-9`. Carries #801 (removing an account), #802 (retry
