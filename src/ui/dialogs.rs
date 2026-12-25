@@ -52,9 +52,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::TranscriptionLanguage { .. } => 380.0,
                 Dialog::UnlockLockedChats | Dialog::ConfirmLockChat(_) => 380.0,
-                Dialog::ConfirmDeleteChat(_) | Dialog::JoinGroup | Dialog::ConfirmStartOver => {
-                    380.0
-                }
+                Dialog::ConfirmDeleteChat(_) | Dialog::JoinGroup => 380.0,
                 Dialog::ConfirmClearChat(_) => 380.0,
                 Dialog::ConfirmDeleteMessage { .. } | Dialog::ConfirmDeleteSelection { .. } => {
                     380.0
@@ -147,7 +145,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::Forward { messages, .. } => forward(app, ui, &messages),
                 Dialog::JoinGroup => join_group(app, ui),
-                Dialog::ConfirmStartOver => confirm_start_over(app, ui),
                 Dialog::StickerPack => sticker_pack(app, ui),
                 Dialog::StickerMaker => sticker_maker(app, ui),
                 Dialog::MessageInfo { chat, message } => {
@@ -1562,27 +1559,6 @@ fn sticker_maker(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     });
-}
-
-fn confirm_start_over(app: &mut App, ui: &mut egui::Ui) {
-    let locale = app.locale;
-    confirm_destructive(
-        app,
-        ui,
-        &crate::i18n::gettext(locale, "Start over?"),
-        &[
-            &crate::i18n::gettext(
-                locale,
-                "Solmu keeps your unreadable archive as a separate file, creates a new one, and asks you to link again. Linking again brings back recent history from your phone. Afterwards, remove the old Solmu entry under Linked devices on your phone.",
-            ),
-            &crate::i18n::gettext(
-                locale,
-                "If you can restore the original keyring instead, choose Cancel and Try again: nothing is lost that way.",
-            ),
-        ],
-        &crate::i18n::gettext(locale, "Start over"),
-        [Action::StartOverArchive],
-    );
 }
 
 /// Formats localized deletion guidance for direct or selected messages and the chosen scope.

@@ -179,8 +179,6 @@ mod user_copy_tests;
 #[cfg(all(test, feature = "demo"))]
 mod whatsapp_links_tests;
 
-use std::collections::HashMap;
-
 use crate::app::{App, Conversation, Presence};
 use crate::backend::LinkStatus;
 use crate::model::{
@@ -7028,14 +7026,6 @@ fn call_bubbles_sample(app: &mut App) {
         .sort_by_key(|message| message.timestamp);
     app.open_chat = Some(chat.to_owned());
     app.scroll_to_bottom = true;
-}
-
-#[allow(dead_code)]
-fn contacts_by_id(app: &App) -> HashMap<&str, &Contact> {
-    app.contacts
-        .iter()
-        .map(|(id, contact)| (id.as_str(), contact))
-        .collect()
 }
 
 #[cfg(test)]
@@ -14854,7 +14844,7 @@ mod tests {
     /// Jonas is not. Remove asks first.
     #[test]
     fn the_member_menu_follows_each_members_role() {
-        use crate::group_admin::{MemberChange, member_changes};
+        use crate::group_admin::{MemberChange, Roles};
         fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
             match shape {
                 egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
@@ -14867,11 +14857,11 @@ mod tests {
         let chat = app.chat(FAMILY).unwrap().clone();
         let mira = "491702222222@s.whatsapp.net";
         assert_eq!(
-            member_changes(&chat, JONAS, &[ME]),
+            Roles::of(&chat).changes(JONAS, &[ME]),
             [MemberChange::Promote, MemberChange::Remove]
         );
         assert_eq!(
-            member_changes(&chat, mira, &[ME]),
+            Roles::of(&chat).changes(mira, &[ME]),
             [MemberChange::Demote, MemberChange::Remove]
         );
         let ctx = egui::Context::default();
@@ -20261,11 +20251,21 @@ mod tests {
             let mut app = app();
             let ctx = egui::Context::default();
             app.attach(&ctx);
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            let chat = app.open_chat.clone().unwrap();
             if !open {
                 app.open_chat = None;
             }
             ctx.memory_mut(|memory| memory.surrender_focus(field));
-            app.apply(Action::SendFiles(vec!["synthetic.pdf".into()]), &ctx);
+            app.apply_backend_event(
+                crate::backend::Event::Picked {
+                    chat,
+                    paths: vec!["synthetic.pdf".into()],
+                    documents: false,
+                },
+                true,
+            );
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
             assert_eq!(app.pending.is_empty(), !open);
             assert_eq!(ctx.memory(|memory| memory.has_focus(field)), open);
         }
@@ -32112,6 +32112,58 @@ mod long_chat_tests {
             .collect()
     }
 
+    /// The wheel moves the messages before they are laid out, so the window
+    /// is laid out once and already shows them where the wheel took them. Rows
+    /// seen for the first time may need another pass, so these were all seen.
+    #[test]
+    fn the_wheel_lays_the_window_out_once_and_moves_the_rows_at_once() {
+        let (mut app, ctx, chat, _clock) = long_chat();
+        let offset = || {
+            let id = crate::ui::conversation::scroll_metrics_id(&chat);
+            ctx.data(|data| data.get_temp::<(f32, f32)>(id)).unwrap().0
+        };
+        for _ in 0..6 {
+            frame(&mut app, &ctx, Vec::new());
+        }
+        for _ in 0..12 {
+            frame(&mut app, &ctx, wheel(100.0));
+        }
+        for _ in 0..12 {
+            frame(&mut app, &ctx, wheel(-100.0));
+        }
+        for _ in 0..6 {
+            frame(&mut app, &ctx, Vec::new());
+        }
+        assert!(app.at_bottom, "back at the newest message");
+        let mut before = painted_rows(&frame(&mut app, &ctx, Vec::new()));
+        for delta in [100.0, 100.0, 100.0, -100.0, 100.0, -100.0] {
+            let pass = ctx.cumulative_pass_nr();
+            let from = offset();
+            let after = painted_rows(&frame(&mut app, &ctx, wheel(delta)));
+            assert_eq!(
+                ctx.cumulative_pass_nr() - pass,
+                1,
+                "the wheel by {delta} lays the window out once"
+            );
+            let moved: Vec<f32> = before
+                .iter()
+                .filter_map(|(row, y)| Some(after.get(row)? - y))
+                .collect();
+            assert!(!moved.is_empty(), "some rows stay in view");
+            let scrolled = from - offset();
+            assert!(
+                scrolled * delta > 0.0 && scrolled.abs() >= 50.0,
+                "the view scrolled the way the wheel turned: {scrolled}"
+            );
+            assert!(
+                moved.iter().all(|moved| (moved - scrolled).abs() < 1.0),
+                "the rows show the scroll by {scrolled} in the same frame: {moved:?}"
+            );
+            before = after;
+        }
+        assert!(!app.at_bottom, "the wheel left the newest message");
+    }
+
     /// Where each row's text (`Row N ...`) is painted inside its clip rect.
     fn painted_rows(shapes: &[egui::epaint::ClippedShape]) -> std::collections::HashMap<i64, f32> {
         shapes
@@ -35775,7 +35827,7 @@ mod album_flush_tests {
 mod reaction_chip_tests {
     use super::tests::app;
     use super::*;
-    use crate::ui::conversation::{bubble_id, reaction_affordance_rect};
+    use crate::ui::conversation::bubble_id;
 
     /// Messages carrying the group-stacks sample's heart and thumbs-up chips.
     const REACTED: [usize; 2] = [1, 7];
@@ -35858,25 +35910,15 @@ mod reaction_chip_tests {
         }
     }
 
-    /// A given-reaction chip is 30 pt tall (owner, after the 26 pt review),
-    /// a little taller than the hover reaction control and under two body
-    /// text lines.
+    /// A given-reaction chip is 30 pt tall (owner, after the 26 pt review)
+    /// and under two body text lines.
     #[test]
     fn a_reaction_chip_is_thirty_points_tall() {
         each_reacted(|body_line, row| {
-            let control = reaction_affordance_rect(
-                row.bubble,
-                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(4000.0, 4000.0)),
-                false,
-            );
             for chip in row.chips {
                 assert!(
                     (chip.height() - 30.0).abs() < 0.5,
                     "chip {chip:?} is not 30 pt tall"
-                );
-                assert!(
-                    chip.height() > control.height(),
-                    "chip {chip:?} is not taller than the reaction control {control:?}"
                 );
                 assert!(
                     chip.height() <= 1.75 * body_line,

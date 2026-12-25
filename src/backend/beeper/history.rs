@@ -522,6 +522,7 @@ fn load_page(
                 chat: chat.clone(),
                 error,
             });
+            emit_deleted(chat, &page.items, emit);
             let mut messages: Vec<Message> = page
                 .items
                 .iter()
@@ -604,6 +605,7 @@ fn fetch_older(
                 chat: chat.clone(),
                 error,
             });
+            emit_deleted(chat, &page.items, emit);
             let mut messages: Vec<Message> = page
                 .items
                 .iter()
@@ -731,7 +733,10 @@ mod tests {
                         .unwrap()
                         .to_string();
                     let body = serde_json::json!({
-                        "items": [{"id": id, "chatID": chat, "senderID": "@bob:beeper.local", "senderName": "Bob", "timestamp": at, "text": "fixture", "type": "TEXT", "isSender": false}],
+                        "items": [
+                            {"id": id, "chatID": chat, "senderID": "@bob:beeper.local", "senderName": "Bob", "timestamp": at, "text": "fixture", "type": "TEXT", "isSender": false},
+                            {"id": format!("{chat}-deleted{page}"), "chatID": chat, "senderID": "@bob:beeper.local", "senderName": "Bob", "timestamp": at, "type": "TEXT", "isSender": false, "isDeleted": true},
+                        ],
                         "hasMore": true,
                         "oldestCursor": format!("c{page}"),
                         "newestCursor": "newest",
@@ -805,6 +810,19 @@ mod tests {
                 });
                 self.inner.release(id);
             }
+        }
+
+        /// The deleted messages the app was told about since the last call.
+        fn deleted(&self) -> Vec<String> {
+            self.events
+                .lock()
+                .unwrap()
+                .drain(..)
+                .filter_map(|event| match event {
+                    Event::MessageDeleted { id, .. } => Some(id),
+                    _ => None,
+                })
+                .collect()
         }
 
         /// Opening the chat: the app asks for its newest page again.
@@ -901,6 +919,21 @@ mod tests {
         );
         assert!(second.reached, "{:?}", second.error);
         assert_eq!(second.error, None);
+    }
+
+    #[test]
+    fn every_page_tells_which_of_its_messages_were_deleted() {
+        let history = History::start();
+        let session = Session::connect(&history);
+        session.open("a");
+        assert_eq!(session.deleted(), ["a-deleted0"], "opening the chat");
+        session.send(Command::FetchOlder {
+            chat: "a".into(),
+            explicit: false,
+        });
+        assert_eq!(session.deleted(), ["a-deleted1"], "fetching older ones");
+        session.jump("a", "a-m2", "a-m1");
+        assert_eq!(session.deleted(), ["a-deleted2"], "jumping to a result");
     }
 
     #[test]

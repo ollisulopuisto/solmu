@@ -1152,8 +1152,88 @@ fn window_chrome(app: &App, ui: &mut egui::Ui) {
     fastframe_titlebar::resize(ui);
 }
 
+/// Counts work a test wants done once, or not at all, in a frame. Only tests
+/// have it, and each test thread counts its own.
+#[cfg(test)]
+pub(crate) mod tally {
+    use std::{cell::RefCell, collections::HashMap};
+
+    thread_local! {
+        static COUNTS: RefCell<HashMap<&'static str, usize>> = RefCell::default();
+    }
+
+    pub fn add(what: &'static str) {
+        COUNTS.with_borrow_mut(|counts| *counts.entry(what).or_default() += 1);
+    }
+
+    /// How often `what` happened since the last time it was taken.
+    pub fn take(what: &'static str) -> usize {
+        COUNTS.with_borrow_mut(|counts| counts.remove(what).unwrap_or_default())
+    }
+}
+
 #[cfg(test)]
 mod idle_tests {
+    /// Reading a chat with nothing moving must not redo work whose result
+    /// nothing on screen uses: who each linked chat is for a drag that is not
+    /// happening, the width of a menu that is closed, and the hidden messages
+    /// of one chat over and over for each of its messages.
+    #[test]
+    fn a_still_window_does_not_redo_unused_work() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = crate::app::App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        crate::demo::populate(&mut app);
+        // Only sections ask which linked person a chat belongs to.
+        let section = app.settings.flat_groups.create("Work").unwrap();
+        let member = super::flat_groups::member(&app, &app.chats[0]);
+        app.settings.flat_groups.add(section, member);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut frame = || {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, 780.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output.platform_output.num_completed_passes
+        };
+        for _ in 0..12 {
+            frame();
+        }
+        let work = [
+            "people indexed",
+            "menu measured",
+            "hidden messages looked up",
+        ];
+        for what in work {
+            super::tally::take(what);
+        }
+        assert_eq!(frame(), 1, "a still window is laid out once");
+        let [indexed, measured, looked_up] = work.map(super::tally::take);
+        let open = app.open_chat.clone().unwrap();
+        let messages = app.conversations[&open].messages.len();
+        assert!(messages > 10, "the open chat has messages: {messages}");
+        assert_eq!(
+            (indexed, measured, looked_up),
+            (1, 0, 1),
+            "linked people once for the sections, no closed menu, one look at \
+             the hidden messages"
+        );
+    }
+
     use super::*;
 
     #[test]

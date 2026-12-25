@@ -777,12 +777,6 @@ fn denser(color: Color32, factor: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, alpha)
 }
 
-/// Converts HSL to color bytes for non-egui drawing.
-pub fn hsl_rgb(hue: f32, saturation: f32, lightness: f32) -> [u8; 3] {
-    let color = hsl(hue, saturation, lightness);
-    [color.r(), color.g(), color.b()]
-}
-
 fn hsl(hue: f32, saturation: f32, lightness: f32) -> Color32 {
     let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
     let sector = hue / 60.0;
@@ -1928,14 +1922,6 @@ pub fn link(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-pub fn section_title(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
-    text(ui, label, bold(17.0), palette.text)
-}
-
-pub fn subtle(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
-    text(ui, label, regular(13.0), palette.secondary)
-}
-
 /// Mixes two colors; `t = 1` returns `b`.
 pub fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
     let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
@@ -2077,6 +2063,7 @@ fn titlebar_preview_id() -> egui::Id {
 /// must not change, so only the room they take is previewed here; the demo
 /// binary's `--demo-titlebar` makes the choice for real.
 #[cfg(any(test, feature = "demo"))]
+#[cfg(test)]
 pub fn preview_titlebar(ctx: &egui::Context, footprint: fastframe_titlebar::Footprint) {
     ctx.data_mut(|data| data.insert_temp(titlebar_preview_id(), footprint));
 }

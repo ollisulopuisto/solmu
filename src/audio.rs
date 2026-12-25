@@ -32,7 +32,7 @@ mod output;
 /// What a call's speaker and microphone are called in the system's volume mixer.
 const CALL_STREAM: &str = "Call";
 
-pub use microphone::{Microphone, microphones};
+pub use microphone::Microphone;
 pub use output::{Output, open_output};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +175,7 @@ impl Player {
     }
 
     /// Current playback speed multiplier.
+    #[cfg(test)]
     pub fn speed(&self) -> f32 {
         self.speed
     }

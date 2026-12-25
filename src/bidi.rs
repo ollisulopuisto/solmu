@@ -687,11 +687,6 @@ pub(crate) fn is_strong_rtl(c: char) -> bool {
     matches!(map.get(c), BidiClass::RightToLeft | BidiClass::ArabicLetter)
 }
 
-/// Characters with Unicode bidi class R or AL.
-pub fn is_rtl(c: char) -> bool {
-    is_strong_rtl(c)
-}
-
 /// Checks every row against `unicode-bidi`'s reordered line for its paragraph.
 ///
 /// The drawn glyphs, left to right, must spell the reordered line, less the

@@ -7,8 +7,9 @@ use crate::{
 fn response(status: u16, state: &str, id: Option<&str>) -> (u16, String) {
     (status,serde_json::json!({"state":state,"message_id":id,"delivery_confirmed":false,"automatic_retry":false}).to_string())
 }
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-pub fn handle(
+fn handle(
     registry: &Registry,
     upstream: &mut dyn Upstream,
     journal: &WriteJournal,

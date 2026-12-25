@@ -21,6 +21,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 - A setting that Solmu does not know, for example after going back from a newer
   version, no longer resets all the others. If the settings of an account are
   damaged, read receipts and typing stay off until you turn them on.
+- Scrolling a chat takes less work, and so does a still window, above all with
+  many chats.
 - Other users of the same computer can no longer read pictures and voice
   messages waiting to be sent.
 - Solmu stays locked if its settings file is damaged or missing, and the same
@@ -32,6 +34,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
   permission was left over from video calls.
 - Ctrl+J (Cmd+J on macOS) shows a letter on each message in view. Type the letter to pick the message: the reaction bar opens on it, and Ctrl+R (Cmd+R) replies to it. The idea is from beepertui.
 - "Remind me" in a chat's menu can wait for a reply: "If no reply in 24 hours" or "in 3 days". The reminder goes away if someone writes first. The idea is from ChatLoom.
+- When a voice message is deleted, its transcript on this computer is deleted too. Transcripts of messages deleted earlier go when you open their chat.
 
 ## 26.12.9
 

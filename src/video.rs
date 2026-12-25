@@ -124,6 +124,7 @@ impl Clock {
         self.permille = (speed.max(0.0) * 1000.0).round() as u32;
     }
 
+    #[cfg(test)]
     pub fn running(&self) -> bool {
         self.since.is_some()
     }

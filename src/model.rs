@@ -249,16 +249,6 @@ impl ListMode {
             Self::NeedsMe => Self::Recent,
         }
     }
-
-    pub fn parse(key: &str) -> Option<Self> {
-        match key {
-            "recent" => Some(Self::Recent),
-            "unread" => Some(Self::Unread),
-            "recent-unread" => Some(Self::Recent),
-            "needs-me" => Some(Self::NeedsMe),
-            _ => None,
-        }
-    }
 }
 
 impl ListFilter {
@@ -682,20 +672,6 @@ impl Chat {
     /// what its members may be made. Only admins do.
     pub fn can_manage_group(&self) -> bool {
         self.is_group() && !self.left && self.admin
-    }
-
-    /// Whether `member` is one of the group's admins, as its metadata said.
-    pub fn is_group_admin(&self, member: &str) -> bool {
-        self.group_settings
-            .as_ref()
-            .is_some_and(|settings| settings.admins.iter().any(|id| id == member))
-    }
-
-    /// Whether `member` created the group, whom nobody can dismiss or remove.
-    pub fn is_group_creator(&self, member: &str) -> bool {
-        self.group_settings
-            .as_ref()
-            .is_some_and(|settings| settings.super_admins.iter().any(|id| id == member))
     }
 
     /// Whether we may mention everyone. A group of at most
@@ -1174,15 +1150,6 @@ pub enum Content {
 /// reaction or deletion is ever sent for them.
 pub const CALL_ENTRY_PREFIX: &str = "solmu-call-";
 
-/// The chat id the entries of calls joined through a call link are filed
-/// under. No chat has it: such a call belongs to none, so its entries show on
-/// the Calls page alone, never in the chat list.
-pub const CALL_LINK_CHAT: &str = "solmu-call-link";
-
-/// How far apart, in seconds, two entries for one call may be: the phone's
-/// call-log message and the call's record are stamped by different clocks.
-pub const CALL_ENTRY_WINDOW: i64 = 120;
-
 /// What became of a call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1222,22 +1189,6 @@ pub enum OnceMedia {
     Video,
     Voice,
     Audio,
-}
-
-impl OnceMedia {
-    /// The kind of view-once media `content` would be, if it is media that
-    /// can be sent to be viewed once.
-    pub fn of(content: &Content) -> Option<Self> {
-        match content {
-            Content::Image { .. } => Some(Self::Photo),
-            Content::Video { .. } => Some(Self::Video),
-            Content::Audio {
-                voice_note: true, ..
-            } => Some(Self::Voice),
-            Content::Audio { .. } => Some(Self::Audio),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1572,16 +1523,6 @@ impl Content {
         links
     }
 
-    /// Whether the info panel lists this message: a picture, a video, a
-    /// document, or text with a web link.
-    pub fn listable(&self) -> bool {
-        match self {
-            Self::Image { .. } | Self::Video { .. } | Self::Document { .. } => true,
-            Self::Text { .. } => !self.web_links().is_empty(),
-            _ => false,
-        }
-    }
-
     /// Whether [`Self::summary`] starts with a content label such as "Photo"
     /// rather than the message's own text.
     pub fn labelled(&self) -> bool {
@@ -1692,11 +1633,6 @@ impl Content {
         }
     }
 
-    /// Whether this stands in for a message this device could not open.
-    pub fn is_placeholder(&self) -> bool {
-        matches!(self, Self::Unsupported { .. } | Self::PhoneOnly { .. })
-    }
-
     pub fn media(&self) -> Option<&Media> {
         match self {
             Self::Image { media, .. }
@@ -1766,38 +1702,6 @@ impl Content {
             }
             Self::Video { gif: false, .. } => Some(GalleryKind::Video),
             _ => None,
-        }
-    }
-
-    /// Carries downloaded file paths over from `old` when rederiving content
-    /// from the raw protobuf: the main attachment and each carousel card's image.
-    pub fn keep_local_paths(&mut self, old: &Content) {
-        if let (Some(new), Some(old)) = (self.media_mut(), old.media()) {
-            new.path = old.path.clone();
-        }
-        if let (
-            Self::Image { motion: new, .. },
-            Self::Image {
-                motion: Some(old), ..
-            },
-        ) = (&mut *self, old)
-        {
-            *new = Some(old.clone());
-        }
-        if let (
-            Self::Interactive {
-                card: Some(new), ..
-            },
-            Self::Interactive {
-                card: Some(old), ..
-            },
-        ) = (self, old)
-        {
-            for (new, old) in new.carousel.iter_mut().zip(&old.carousel) {
-                if let (Some(new), Some(old)) = (&mut new.image, &old.image) {
-                    new.path = old.path.clone();
-                }
-            }
         }
     }
 
@@ -2049,6 +1953,12 @@ pub fn attachment_part(id: &str) -> (&str, usize) {
     }
 }
 
+/// Whether `message` is the one named by `id`, or the part of it showing one
+/// of its attachments: a deletion names the shared id once for all of them.
+pub fn is_message_or_part(message: &str, id: &str) -> bool {
+    message == id || attachment_part(message).0 == id
+}
+
 /// A motion photo's clip. Its download keys stay in the archive.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Motion {
@@ -2104,22 +2014,6 @@ impl StorageStats {
             .saturating_add(self.sticker_bytes)
             .saturating_add(self.other_bytes)
     }
-
-    /// Every cached file counted.
-    pub fn files_total(self) -> u64 {
-        self.images + self.videos + self.stickers + self.other
-    }
-
-    /// Filled width for `bytes` out of `total` on a track of `track` pixels.
-    /// Empty when there is nothing to measure, so an empty cache draws no
-    /// bar instead of dividing by zero.
-    pub fn bar_width(bytes: u64, total: u64, track: f32) -> f32 {
-        if total == 0 || track <= 0.0 {
-            0.0
-        } else {
-            track * (bytes as f32 / total as f32)
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2166,17 +2060,6 @@ impl Contact {
             .map(str::trim)
             .filter(|name| !name.is_empty())
     }
-
-    /// WhatsApp display name: address-book name or `~`-prefixed push name.
-    pub fn label(&self) -> Option<String> {
-        if let Some(name) = self.full_name.as_deref().filter(|name| !name.is_empty()) {
-            return Some(name.to_owned());
-        }
-        self.push_name
-            .as_deref()
-            .filter(|name| !name.is_empty())
-            .map(|name| format!("~{name}"))
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2184,13 +2067,6 @@ pub enum Page {
     Chats,
     Settings,
     Wallpaper,
-}
-
-/// Which side of a call this account was on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CallDirection {
-    Incoming,
-    Outgoing,
 }
 
 /// The tabs of the picker above the composer.
@@ -2685,8 +2561,6 @@ pub enum Dialog {
     },
     /// Previews a group invite link before joining.
     JoinGroup,
-    /// Confirms setting aside an archive whose key is gone.
-    ConfirmStartOver,
     /// The stickers of a pack shared in a chat, with a button to add it.
     StickerPack,
     /// Crops a picture into a sticker.
@@ -3005,8 +2879,6 @@ pub enum Action {
         chat: ChatId,
         explicit: bool,
     },
-    /// Requests messages older than the local archive, for the reader.
-    FetchOlder(ChatId),
     ReloadHistory {
         chat: ChatId,
         message: String,
@@ -3135,8 +3007,6 @@ pub enum Action {
     /// Turns the viewer's picture or clip a quarter, clockwise when true.
     /// A view only; the file is untouched.
     RotateImage(bool),
-    /// Scales the previewed image by a factor, as the wheel or a pinch asks.
-    ZoomImageBy(f32),
     /// Shows the previewed image at its original size.
     ImageActualSize,
     ZoomImageOut,
@@ -3192,15 +3062,12 @@ pub enum Action {
     /// Adds a chat to the forwarding dialog's recipients or removes it,
     /// within the forwarding limit. Nothing is sent.
     ToggleForwardRecipient(ChatId),
-    /// Shows the chosen recipients for confirmation (two or more).
-    ReviewForward,
     /// Returns from the confirmation to the recipient list, keeping it.
     BackToForwardSelection,
     /// Forwards to the chosen recipients: one at once, several after
     /// their confirmation.
     ConfirmForward,
     ForwardToSelected,
-    RetryComposedForward,
     RetryForwardRecipient {
         origin: String,
         account: String,
@@ -3276,7 +3143,6 @@ pub enum Action {
     },
     /// Opens or closes the composer tools menu.
     SetComposerTools(bool),
-    SendFiles(Vec<PathBuf>),
     /// Clipboard image as straight-alpha RGBA.
     PasteImage {
         width: usize,
@@ -3396,7 +3262,6 @@ pub enum Action {
     DeleteChat(ChatId),
     /// Clears a chat's messages here and on the phone, keeping the chat.
     ClearChat(ChatId),
-    SetPinned(ChatId, bool),
     /// Pins or unpins one message for everyone in the chat.
     SetMessagePinned {
         chat: ChatId,
@@ -3426,12 +3291,6 @@ pub enum Action {
     /// Marks a chat's latest message Needs me, or clears every such mark in
     /// the chat. A linked person's row covers all the linked chats.
     SetNeedsMe(ChatId, bool),
-    /// Flags a chat to reply to later, or clears the flag. Local only:
-    /// person-level, persisted in settings, never sent anywhere.
-    ToggleReplyLater(ChatId),
-    /// Flags a chat to read later, or clears the flag. Local only:
-    /// person-level, persisted in settings, never sent anywhere.
-    ToggleReadLater(ChatId),
     ShowDialog(Dialog),
     /// Open the date selector for the exact composer destination.
     OpenSendLater {
@@ -3440,7 +3299,6 @@ pub enum Action {
     },
     CloseDialog,
     ToggleSidebar,
-    ToggleFlatGroups,
     SetChatFilter(ChatFilter),
     /// Picks the chat list's mode (All, Unread or Needs me).
     SetListMode(ListMode),
@@ -3538,8 +3396,6 @@ pub enum Action {
     /// Focuses the chat-list search and leaves the open chat alone.
     FocusChatList,
     FocusSearch,
-    /// Focuses the search field on the Settings page.
-    FocusSettingsSearch,
     /// Filters the Settings page to the rows matching this text.
     SearchSettings(String),
     FocusComposer,
@@ -3569,7 +3425,6 @@ pub enum Action {
     /// Updates chat-list search text.
     Search(String),
     SearchMore,
-    SwitcherSearch(String),
     ChatSearchMore,
     StopLinkedSearch,
     /// Check for a newer release now and say what was found.
@@ -3673,7 +3528,6 @@ pub enum Action {
     /// Plays a notification sound once, as a preview.
     PreviewSound(crate::settings::NotificationSound),
     ZoomBy(f32),
-    ResetZoom,
     /// Hides everything behind the app lock, when a password is set.
     LockApp,
     /// Tries the password typed on the lock screen.
@@ -3692,8 +3546,6 @@ pub enum Action {
     /// Lets macOS put Solmu into App Nap, or keeps it running.
     SetAllowAppNap(bool),
     Reconnect,
-    /// Sets aside an archive whose key is gone and links again.
-    StartOverArchive,
     Quit,
     /// Shows the window, creating it when running headless.
     ShowWindow,
@@ -3707,8 +3559,6 @@ pub enum Action {
     SwitchAccount(AccountId),
     /// Starts linking another number beside the ones already here.
     AddAccount,
-    /// Leaves an account being added before it was linked.
-    CancelAddAccount,
     /// Deletes what is stored here for an account and takes it off the list.
     RemoveAccount(AccountId),
     /// Deletes one account's cached attachments, never its archive.
@@ -3766,15 +3616,6 @@ mod storage_tests {
         assert_eq!((stats.stickers, stats.sticker_bytes), (1, 3));
         assert_eq!((stats.other, stats.other_bytes), (2, 8));
         assert_eq!(stats.bytes_total(), 126);
-        assert_eq!(stats.files_total(), 6);
-    }
-
-    /// An empty cache draws no bar instead of dividing by zero.
-    #[test]
-    fn a_storage_bar_is_empty_when_there_is_nothing_to_measure() {
-        assert_eq!(StorageStats::bar_width(0, 0, 100.0), 0.0);
-        assert_eq!(StorageStats::bar_width(50, 0, 100.0), 0.0);
-        assert_eq!(StorageStats::bar_width(50, 100, 200.0), 100.0);
     }
 
     #[test]
@@ -3846,6 +3687,21 @@ pub(crate) mod tests {
         assert_eq!(attachment_part("m1#att"), ("m1#att", 0));
         assert_eq!(attachment_part("m1#attx"), ("m1#attx", 0));
         assert_eq!(attachment_part("#att2"), ("#att2", 0));
+        // A deletion naming the message reaches its parts, not its lookalikes.
+        for (message, reached) in [
+            ("m1", true),
+            ("m1#att3", true),
+            ("m1#att", false),
+            ("m10", false),
+        ] {
+            assert_eq!(
+                super::is_message_or_part(message, "m1"),
+                reached,
+                "{message}"
+            );
+        }
+        assert!(super::is_message_or_part("m1#att3", "m1#att3"));
+        assert!(!super::is_message_or_part("m1", "m1#att3"));
     }
 
     #[test]
@@ -3864,7 +3720,6 @@ pub(crate) mod tests {
         assert_eq!(read("\"Unread\""), ListMode::Unread);
         assert_eq!(read("\"RecentUnread\""), ListMode::Recent);
         assert_eq!(read("\"NeedsMe\""), ListMode::NeedsMe);
-        assert_eq!(ListMode::parse("recent-unread"), Some(ListMode::Recent));
         assert_eq!(read("\"Focus\""), ListMode::Recent);
         assert_eq!(read("\"Whatever\""), ListMode::Recent);
         assert_eq!(
@@ -4323,37 +4178,6 @@ pub(crate) mod tests {
         assert_eq!(unknown.remaining(), 0);
     }
 
-    /// Checks that content rederivation retains each downloaded interactive image path.
-    #[test]
-    fn rederived_interactive_content_keeps_every_downloaded_image() {
-        let image = |path: Option<&str>| Media {
-            mime: "image/jpeg".into(),
-            size: 1,
-            width: None,
-            height: None,
-            album: None,
-            path: path.map(PathBuf::from),
-            state: MediaState::Idle,
-        };
-        let content = |main: Option<&str>, cards: [Option<&str>; 2]| Content::Interactive {
-            text: String::new(),
-            card: Some(Box::new(InteractiveCard {
-                image: Some(image(main)),
-                carousel: cards
-                    .map(|path| InteractiveCard {
-                        image: Some(image(path)),
-                        ..Default::default()
-                    })
-                    .into(),
-                ..Default::default()
-            })),
-        };
-        let old = content(Some("/main.jpg"), [None, Some("/second.jpg")]);
-        let mut new = content(None, [None, None]);
-        new.keep_local_paths(&old);
-        assert_eq!(new, old);
-    }
-
     #[test]
     fn polls_validate_trimmed_questions_and_distinct_bounded_answers() {
         let mut draft = PollDraft {
@@ -4725,25 +4549,6 @@ pub(crate) mod tests {
         );
         assert_eq!(phone_of("12345@lid"), None);
         assert_eq!(phone_of("1-2@g.us"), None);
-    }
-
-    #[test]
-    fn labels_mark_names_people_chose_themselves() {
-        let saved = Contact {
-            id: "1".into(),
-            full_name: Some("Ada".into()),
-            first_name: None,
-            push_name: Some("ada l".into()),
-        };
-        assert_eq!(saved.label().as_deref(), Some("Ada"));
-        let stranger = Contact {
-            id: "2".into(),
-            full_name: None,
-            first_name: None,
-            push_name: Some("Bob".into()),
-        };
-        assert_eq!(stranger.label().as_deref(), Some("~Bob"));
-        assert_eq!(Contact::default().label(), None);
     }
 
     #[test]

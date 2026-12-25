@@ -107,16 +107,6 @@ impl Microphone {
         self.opened.0
     }
 
-    /// How much the input has captured, and its latency as the device reports it.
-    pub fn clock(&self) -> fastframe_audio::Clock {
-        self.input.clock()
-    }
-
-    /// The id of the device recording, which is the default's when a picked one was missing.
-    pub fn device_id(&self) -> &fastframe_audio::DeviceId {
-        self.input.device_id()
-    }
-
     /// Whether the microphone stopped recording what its reader expects: it could not be opened
     /// again, reopened in another format, or reported a fatal error. Drop it and open another.
     pub fn failed(&mut self) -> bool {
@@ -172,16 +162,4 @@ impl Iterator for Microphone {
             }
         }
     }
-}
-
-/// The microphones this machine offers, as `(id, name)`; nothing is opened.
-pub fn microphones() -> Result<Vec<(String, String)>, String> {
-    fastframe_audio::input_devices()
-        .map(|devices| {
-            devices
-                .into_iter()
-                .map(|device| (device.id.as_str().to_owned(), device.name))
-                .collect()
-        })
-        .map_err(|error| error.to_string())
 }

@@ -63,7 +63,6 @@ fn main() {
     assert_eq!(app.beeper_browse_networks(), vec!["Signal", "WhatsApp"]);
     app.beeper_network_filter = Some("WhatsApp".into());
     assert_eq!(app.visible_chats().len(), 3);
-    assert_eq!(app.beeper_browse_accounts().len(), 3);
     app.open_chat = Some("work".into());
     app.composer = "work draft must stay in work".into();
     app.select_beeper_scope(Some("WhatsApp".into()), None);
@@ -123,12 +122,9 @@ fn main() {
     app.chats[0].pinned = true;
     app.chats[1].pinned = true;
     app.beeper_network_filter = Some("Telegram".into());
-    assert_eq!(app.beeper_global_pins().len(), 2);
     assert!(app.visible_chats().is_empty());
-    assert_eq!(app.beeper_browse_accounts().len(), 1);
     app.beeper_accounts
         .insert("http://127.0.0.1:23373".into(), vec![]);
-    assert_eq!(app.beeper_browse_accounts().len(), 0);
     app.beeper_network_filter = None;
     app.search.clear();
     app.settings.beeper.people.push(solmu::merged::Person {
@@ -174,14 +170,6 @@ fn main() {
     let preview = app.beeper_person_preview(&app.chats[0]);
     assert_eq!(preview.last_activity, 9999999999);
     assert_eq!(preview.last.unwrap().summary, "Latest member message");
-    app.chats[2].pinned = true;
-    assert_eq!(
-        app.beeper_global_pins()
-            .iter()
-            .filter(|chat| chat.id == "personal" || chat.id == "signal")
-            .count(),
-        1
-    );
     app.settings.beeper.people[0].primary = Some(source.clone());
     let wire = serde_json::to_string(&app.settings).unwrap();
     let restored: Settings = serde_json::from_str(&wire).unwrap();

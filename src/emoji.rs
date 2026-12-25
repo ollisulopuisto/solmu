@@ -29,6 +29,7 @@ fn setup() {
 }
 
 /// Whether a colour emoji font is available.
+#[cfg(test)]
 pub fn available() -> bool {
     setup();
     fastframe_emoji::available()

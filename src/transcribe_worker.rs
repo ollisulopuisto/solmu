@@ -10,8 +10,12 @@
 //! renders only if the generation is still current - a delete, a clear,
 //! a re-transcribe after re-adding, or the worker's own drop (a settings
 //! respawn) invalidates the late result for good.
+//!
+//! One deleted message is different: it can arrive at any time, often many
+//! at once, so only the marking happens at once and the saved text goes on
+//! a thread of its own.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -44,6 +48,8 @@ pub struct Generations {
     accounts: HashMap<String, u64>,
     /// How many times everything was deleted.
     clears: u64,
+    /// The messages deleted since the start. Their ids never come back.
+    messages: HashSet<Key>,
 }
 
 impl Generations {
@@ -57,6 +63,16 @@ impl Generations {
                 .copied()
                 .unwrap_or(0),
         )
+    }
+
+    /// Whether the message was deleted, or the one it shows a part of.
+    fn message_deleted(&self, account: &str, chat: &str, message: &str) -> bool {
+        let deleted = |id: &str| {
+            self.messages
+                .contains(&(account.to_owned(), chat.to_owned(), id.to_owned()))
+        };
+        !self.messages.is_empty()
+            && (deleted(message) || deleted(crate::model::attachment_part(message).0))
     }
 }
 
@@ -75,7 +91,6 @@ pub enum Command {
         chat_id: String,
     },
     Clear,
-    Shutdown,
 }
 
 /// State the worker thread shares with its handle: statuses, deletion
@@ -88,6 +103,9 @@ pub struct Shared {
     /// Serializes store mutations against completions: a removal and a
     /// finishing job's check + put + status can never interleave.
     store_io: Arc<Mutex<()>>,
+    /// Deleted messages whose saved text still has to go. One thread works
+    /// through them and stops when none is left.
+    leaving: Arc<Mutex<VecDeque<Key>>>,
     /// False once the worker is dropped (respawn on a settings change):
     /// the old thread's late result is dropped instead of stored.
     alive: Arc<AtomicBool>,
@@ -123,8 +141,6 @@ pub struct Worker {
     shared: Arc<Shared>,
     /// The store search runs against; `None` on stub workers.
     store: Option<Store>,
-    /// Search memo: (store version, query, hits).
-    search_cache: SearchCache,
     scoped_search_cache: ScopedSearchCache,
     restored: RestoredCache,
     active_scans: Arc<AtomicUsize>,
@@ -134,8 +150,6 @@ pub struct Worker {
     recorded: Arc<Mutex<Vec<String>>>,
 }
 
-/// Search memo: (store version, query, hits).
-type SearchCache = Arc<Mutex<Option<(u64, String, Vec<Hit>)>>>;
 // Store-versioned restoration entries: None is in flight; Some(None) is absent.
 type RestoredCache = Arc<Mutex<VecDeque<(u64, Key, Option<Option<String>>)>>>;
 const SCOPED_CACHE_SLOTS: usize = 4;
@@ -168,7 +182,7 @@ impl Drop for ScanPermit {
     }
 }
 
-/// The loop: drain commands until Shutdown or the channel closes. `wake`
+/// The loop: drain commands until the channel closes. `wake`
 /// repaints the view after each status change.
 fn run(
     rx: Receiver<Command>,
@@ -182,6 +196,7 @@ fn run(
         generations,
         store_io,
         alive,
+        ..
     } = &*shared;
     let status = Arc::clone(status);
     let generations = Arc::clone(generations);
@@ -207,14 +222,17 @@ fn run(
                         job.chat_id.clone(),
                         job.message_id.clone(),
                     );
-                    let current = |generations: &Arc<Mutex<Generations>>| {
-                        generations
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .current(&account_id, &job.chat_id)
+                    let deleted = |generations: &Arc<Mutex<Generations>>| {
+                        let generations = generations.lock().unwrap_or_else(|p| p.into_inner());
+                        generations.current(&account_id, &job.chat_id) != generation
+                            || generations.message_deleted(
+                                &account_id,
+                                &job.chat_id,
+                                &job.message_id,
+                            )
                     };
-                    if current(&generations) != generation {
-                        // Its chat was deleted before the job even started.
+                    if deleted(&generations) {
+                        // It or its chat was deleted before the job started.
                         queue.finish(true);
                         continue;
                     }
@@ -229,7 +247,7 @@ fn run(
                     // wrote). The two orders are both final-correct.
                     let done = {
                         let _io = store_io.lock().unwrap_or_else(|p| p.into_inner());
-                        if !alive.load(Ordering::Relaxed) || current(&generations) != generation {
+                        if !alive.load(Ordering::Relaxed) || deleted(&generations) {
                             None
                         } else {
                             let result = result.and_then(|text| {
@@ -262,7 +280,6 @@ fn run(
                 // the view's repaint.
                 wake();
             }
-            Command::Shutdown => return,
         }
     }
 }
@@ -290,6 +307,7 @@ impl Worker {
             status: Arc::new(Mutex::new(HashMap::new())),
             generations: Arc::new(Mutex::new(Generations::default())),
             store_io: Arc::new(Mutex::new(())),
+            leaving: Arc::default(),
             alive: Arc::new(AtomicBool::new(true)),
         });
         let thread_shared = Arc::clone(&shared);
@@ -305,7 +323,6 @@ impl Worker {
             tx,
             shared,
             store: Some(store),
-            search_cache: Arc::new(Mutex::new(None)),
             scoped_search_cache: Arc::new(Mutex::new(VecDeque::new())),
             restored: Arc::new(Mutex::new(VecDeque::new())),
             active_scans: Arc::new(AtomicUsize::new(0)),
@@ -380,6 +397,84 @@ impl Worker {
         });
     }
 
+    /// Forgets what was written down from one deleted message, all of its
+    /// attachments included: the view and a job in flight at once, the saved
+    /// text soon after.
+    pub fn remove_message(&self, account_id: String, chat_id: String, message_id: String) {
+        let of_message = |(account, chat, message): &Key| {
+            *account == account_id
+                && *chat == chat_id
+                && crate::model::is_message_or_part(message, &message_id)
+        };
+        let key = (account_id.clone(), chat_id.clone(), message_id.clone());
+        if !self
+            .shared
+            .generations
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .messages
+            .insert(key.clone())
+        {
+            // History pages repeat a deletion each time they are read.
+            return;
+        }
+        self.shared
+            .status
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|key, _| !of_message(key));
+        self.restored
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|(_, key, _)| !of_message(key));
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let leaving = Arc::clone(&self.shared.leaving);
+        {
+            let mut leaving = leaving.lock().unwrap_or_else(|p| p.into_inner());
+            leaving.push_back(key);
+            if leaving.len() > 1 {
+                // The thread at work takes this one too.
+                return;
+            }
+        }
+        let store_io = Arc::clone(&self.shared.store_io);
+        let status = Arc::clone(&self.shared.status);
+        let wake = Arc::clone(&self.wake_search);
+        std::thread::spawn(move || {
+            let before = store.version();
+            let mut next = leaving
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .front()
+                .cloned();
+            while let Some((account, chat, message)) = next {
+                {
+                    let _io = store_io.lock().unwrap_or_else(|p| p.into_inner());
+                    if let Err(error) = store.remove(&account, &chat, &message) {
+                        log::warn!("could not remove a deleted message's transcript: {error}");
+                    }
+                    // A job that was just finishing may have shown its text.
+                    status.lock().unwrap_or_else(|p| p.into_inner()).retain(
+                        |(owner, place, id), _| {
+                            !(*owner == account
+                                && *place == chat
+                                && crate::model::is_message_or_part(id, &message))
+                        },
+                    );
+                }
+                // It leaves the line only now, so that no second thread starts.
+                let mut leaving = leaving.lock().unwrap_or_else(|p| p.into_inner());
+                leaving.pop_front();
+                next = leaving.front().cloned();
+            }
+            if store.version() != before {
+                wake();
+            }
+        });
+    }
+
     /// Logout/removal invalidates every queued/restoring result for this account.
     pub fn remove_account(&self, account: String) -> Result<(), String> {
         let _io = self
@@ -440,34 +535,6 @@ impl Worker {
         drop(_io);
         let _ = self.tx.send(Command::Clear);
         result.map(|_| ())
-    }
-
-    /// Local transcript search over the store, newest first. Cached on the
-    /// store version so repaints don't rescan disk; a deletion bumps the
-    /// version on the calling thread, so deleted transcripts leave the
-    /// results immediately. Callers scope the hits to their account.
-    pub fn search(&self, query: &str) -> Vec<Hit> {
-        let Some(store) = &self.store else {
-            return Vec::new();
-        };
-        let key = query.trim().to_owned();
-        if key.is_empty() {
-            return Vec::new();
-        }
-        let version = store.version();
-        {
-            let cache = self.search_cache.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some((cached_version, cached_key, hits)) = &*cache
-                && *cached_version == version
-                && *cached_key == key
-            {
-                return hits.clone();
-            }
-        }
-        let hits = store.search(&key, 50);
-        *self.search_cache.lock().unwrap_or_else(|p| p.into_inner()) =
-            Some((version, key, hits.clone()));
-        hits
     }
 
     /// Saved text only: never queues the engine or downloads audio. A
@@ -646,18 +713,20 @@ impl Worker {
             })
     }
 
-    /// Read/delete access to saved text without an engine or worker thread.
-    /// Its channel has no receiver, so it cannot ever start inference.
+    #[cfg(test)]
     pub fn archive(store: Store) -> Self {
         Self::archive_with_wake(store, || {})
     }
 
+    /// Read/delete access to saved text without an engine or worker thread.
+    /// Its channel has no receiver, so it cannot ever start inference.
     pub fn archive_with_wake(store: Store, wake: impl Fn() + Send + Sync + 'static) -> Self {
         let (tx, _rx) = channel();
         let shared = Arc::new(Shared {
             status: Arc::new(Mutex::new(HashMap::new())),
             generations: Arc::new(Mutex::new(Generations::default())),
             store_io: Arc::new(Mutex::new(())),
+            leaving: Arc::default(),
             alive: Arc::new(AtomicBool::new(true)),
         });
         let wake = Arc::new(wake);
@@ -666,7 +735,6 @@ impl Worker {
             tx,
             shared,
             store: Some(store),
-            search_cache: Arc::new(Mutex::new(None)),
             scoped_search_cache: Arc::new(Mutex::new(VecDeque::new())),
             restored: Arc::new(Mutex::new(VecDeque::new())),
             active_scans: Arc::new(AtomicUsize::new(0)),
@@ -702,7 +770,6 @@ impl Worker {
                         chat_id,
                     } => format!("remove-chat {chat_id} of {account_id}"),
                     Command::Clear => "clear".to_owned(),
-                    Command::Shutdown => "shutdown".to_owned(),
                 };
                 log.lock().unwrap_or_else(|p| p.into_inner()).push(line);
             }
@@ -713,10 +780,10 @@ impl Worker {
                 status: Arc::new(Mutex::new(pairs.into_iter().collect())),
                 generations: Arc::new(Mutex::new(Generations::default())),
                 store_io: Arc::new(Mutex::new(())),
+                leaving: Arc::default(),
                 alive: Arc::new(AtomicBool::new(true)),
             }),
             store: None,
-            search_cache: Arc::new(Mutex::new(None)),
             scoped_search_cache: Arc::new(Mutex::new(VecDeque::new())),
             restored: Arc::new(Mutex::new(VecDeque::new())),
             active_scans: Arc::new(AtomicUsize::new(0)),
@@ -824,6 +891,19 @@ impl Drop for Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the account's search finds once its scan of the store is done.
+    fn found(worker: &Worker, account: &str, query: &str) -> Arc<[Hit]> {
+        worker.saved_for_account(account, query);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while worker.saved_account_state(account, query).0 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+            worker.saved_for_account(account, query);
+        }
+        worker.saved_for_account(account, query)
+    }
+
     #[test]
     fn saved_voice_and_video_restore_after_worker_restart_and_stay_searchable() {
         let root = tempfile::tempdir().unwrap();
@@ -846,10 +926,10 @@ mod tests {
                 Status::Ready(_)
             ));
         }
-        assert_eq!(worker.search("note.ogg").len(), 2);
+        assert_eq!(found(&worker, "acc-1", "note.ogg").len(), 2);
         worker.remove_chat("acc-1".into(), "c1".into());
         assert_eq!(worker.get("acc-1", "c1", "voice"), None);
-        assert!(worker.search("note.ogg").is_empty());
+        assert!(found(&worker, "acc-1", "note.ogg").is_empty());
     }
 
     #[test]
@@ -1390,26 +1470,30 @@ mod tests {
         let (s, dir) = store();
         s.put("acc-1", "c1", "m10", "hei maailma").unwrap();
         let worker = Worker::stub_with_store(s);
-        assert_eq!(worker.search("maailma").len(), 1);
+        assert_eq!(found(&worker, "acc-1", "maailma").len(), 1);
         // No engine anywhere: the removal itself takes it out of search.
         worker.remove_chat("acc-1".into(), "c1".into());
-        assert!(worker.search("maailma").is_empty());
+        assert!(found(&worker, "acc-1", "maailma").is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn search_uses_the_store_and_caches() {
+    fn search_uses_the_store_and_sees_new_transcripts() {
         let (s, dir) = store();
         s.put("acc-1", "c1", "m11", "hei maailma").unwrap();
         let worker = Worker::stub_with_store(s.clone());
-        let hits = worker.search("maailma");
+        let hits = found(&worker, "acc-1", "maailma");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].message_id, "m11");
         // A new transcript invalidates the cache through the version bump.
         s.put("acc-1", "c1", "m12", "maailma again").unwrap();
-        assert_eq!(worker.search("maailma").len(), 2);
+        assert_eq!(found(&worker, "acc-1", "maailma").len(), 2);
         // A plain stub has no store and finds nothing.
-        assert!(Worker::stub([]).search("maailma").is_empty());
+        assert!(
+            Worker::stub([])
+                .saved_for_account("acc-1", "maailma")
+                .is_empty()
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 }

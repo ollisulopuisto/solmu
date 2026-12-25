@@ -11,6 +11,80 @@ or the file counts as damaged. A damaged account file is kept too, and leaves
 receipts and typing off, because nobody can tell what it said. New settings can
 use enums freely now; older versions that lack this still lose everything.
 
+## 2026-12-25: The chat list copies only the rows in view
+
+Branch `claude/visible-chats-only`, on top of `claude/one-layout-per-scroll`.
+The grouped list and the narrow list copied every listed chat in every frame,
+to have them at hand while the widgets change `App`. They now keep the ids, plan
+the sections from `App::listed_chats`, which borrows, and copy a chat when its
+row is on screen. Two smaller costs per chat are gone too: the account's
+settings key, which is a JSON text and now made once per account, and the
+identities for the sections, which are compared by reference.
+`tests/frame_cost.rs` holds the rule: a chat out of view costs less than 6
+allocations per frame (it was 28, and more with real names and messages).
+Search results were drawn one and all; `flat_groups::rows_in_view` now draws the
+visible ones there too. Heap allocations per frame with made-up data, before
+and after:
+
+| Scene | Before | After |
+| --- | --- | --- |
+| 300 chats | 35,000 | 10,000 |
+| 1,000 chats | 94,000 | 11,000 |
+| searching all of 300 chats | 61,000 | 18,000 |
+
+## 2026-12-25: Code nothing calls is gone
+
+Branch `claude/cull-uncalled`, on top of `claude/cull-old-archive`. The library
+is public, so the compiler does not report functions no program reaches. Actions
+nothing sends, drawing code nothing draws with and helpers nothing calls went,
+mostly left over from the WhatsApp connection, the call screen and earlier
+designs, with the tests and two examples that checked only them. Helpers only
+the tests need are now built only for tests. Found on the way and left for
+their own changes: transcripts of deleted messages stay saved and searchable,
+and `docs/queue-counts.md` and the guide still describe the Reply later and Read
+later shortcuts.
+
+## 2026-12-25: The wheel lays the window out once
+
+Branch `claude/one-layout-per-scroll`, on top of `claude/lighter-frames`. The
+scroll area applied the wheel after the rows were laid out, so `messages` in
+`src/ui/conversation.rs` asked for a second pass to show them there in the same
+frame. It now moves the view before the layout and takes the wheel from the
+scroll area. A step of `f32::MIN_POSITIVE` still tells the area that the user
+scrolled, so it lets go of the newest message. Scrolling 1,000 made-up messages
+takes 48,000 heap allocations per frame, before 85,000.
+
+## 2026-12-25: Less work in each frame
+
+Branch `claude/lighter-frames`. A still window no longer copies chat names to
+compare them with linked people, measures closed menus, or looks up a chat's
+hidden messages once per message; the composer and the messages share one
+reply index per pass. `ui::tally` counts such work in tests. Heap allocations
+per frame with made-up data, before and after:
+
+| Scene | Before | After |
+| --- | --- | --- |
+| 300 chats, 10 linked people, 300 messages | 158,000 | 35,000 |
+| the same without linked people | 48,000 | 34,000 |
+| 1,000 chats | 485,000 | 94,000 |
+| 3,000 messages in the open chat | 214,000 | 60,000 |
+| scrolling 1,000 messages | 354,000 | 85,000 |
+| searching all chats | 271,000 | 61,000 |
+
+What is left, largest first: every loaded message is measured when a chat
+opens or the window's width changes, and the prepared texts are never evicted.
+
+## 2026-12-25: A deleted voice message takes its transcript along
+
+Branch `claude/deleted-transcripts`. `Store::remove` was there for this but
+nothing called it, so the text of a deleted voice message stayed on disk and in
+the search. `Event::MessageDeleted` and a revoked message now go through
+`App::forget_transcript`, which also drops the language chosen for the message.
+A deletion can come at any time, so only the marking happens on the window's
+thread; the saved text goes on a thread of its own. The history pages told the
+app nothing about messages deleted while Solmu was closed. They now do
+(`emit_deleted`), so older leftovers go when their chat is read again.
+
 ## 2026-12-25: Private files are closed to other users
 
 Branch `claude/private-files`, on top of `claude/lock-stays-locked`.
