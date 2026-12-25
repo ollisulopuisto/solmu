@@ -73,6 +73,7 @@ pub mod scheduler;
 pub mod scheduler_api;
 pub mod scheduler_client;
 pub mod settings;
+pub mod settings_start;
 pub mod single_instance;
 pub mod snapshot;
 pub mod sticker_meta;

@@ -2,7 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use solmu::{app, backend, paths, settings, single_instance};
+use solmu::{app, backend, paths, single_instance};
 
 use clap::Parser;
 
@@ -385,7 +385,7 @@ fn run() -> eframe::Result<()> {
         name: "Solmu".into(),
         icon: Some("solmu".into()),
     });
-    let settings = settings::Settings::load(&dirs.settings_file());
+    let settings = solmu::settings_start::load(&dirs);
     // The drawn title bar (Windows and Linux): GNOME's button layout and
     // icons, read once, and the choice every window is made with.
     fastframe_titlebar::init();

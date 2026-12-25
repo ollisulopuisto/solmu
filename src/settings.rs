@@ -679,6 +679,10 @@ pub struct Settings {
     pub window_y: Option<f32>,
     /// Whether the window was maximized when it last closed.
     pub window_maximized: bool,
+    /// Set at start when these are the default settings because the settings
+    /// file could not be read.
+    #[serde(skip)]
+    pub unreadable: Option<crate::settings_start::Unreadable>,
 }
 
 /// The per-message override key: account, chat, and message, tab-joined so
@@ -818,6 +822,7 @@ impl Default for Settings {
             window_y: None,
             silenced: Default::default(),
             window_maximized: false,
+            unreadable: None,
         }
     }
 }

@@ -604,6 +604,10 @@
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
+    "src/settings_start.rs": {
+      "coverage": "full",
+      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
+    },
     "src/single_instance.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
@@ -1012,7 +1016,7 @@
     "src/account.rs": "7587c2fe115ed17f9dbea3c7793e130daf41dde504c2e637ccaec99732dd68c4",
     "src/animation.rs": "f1984252ecd8f81c7cdfd7db4eedc3fab8b6b5eae7874597e1e55a73c1f02199",
     "src/announcer.rs": "944409c311daae137df93987a966dd8dd55f057c9afe3da722729c269a7dba5c",
-    "src/app.rs": "7c52ab77fbb2842c919fa726df29199a8205127a0169aa933b12c0f7470bae3c",
+    "src/app.rs": "e496f9ae43f0057cddfaa968a78175ad5769b37e1aa1bb7ef90392d2bbd37672",
     "src/app_lock.rs": "68ea96cafc6f36e070a36d6bd9398fda274da153d22832488c337837861e67d8",
     "src/appearance.rs": "cd41099dffe17762fb8cbd77e1d782ebf74e7ac2a751d4be82d45a33329775f4",
     "src/archive/calls.rs": "08f0fd8e1fd85928b6a7356f1de1f9b08a715a2d7e2de21e08a77f52329f66b7",
@@ -1079,7 +1083,7 @@
     "src/i18n.rs": "d1663bbcbdef76b438aa4a2486e31fa061249d3e5004a81f4eacfc5253d16067",
     "src/image_cache.rs": "16942cf9c16af65e8a49343f2a00aefa649d2b8b17f3fa2f1440ed0c4ce11fc5",
     "src/image_preview.rs": "1dc6874a0f9df473990949b7f99ba34eaac503d50e9dd0812210649d5121ab73",
-    "src/lib.rs": "418a70c3c408b509e427759a36d90a300cce9f01ec5e3ae42cf4f963cfd406d3",
+    "src/lib.rs": "8176b10c6f2d4481881261c78875c320c06972cba33725f2b17f33a3be9fc0dc",
     "src/link_handler.rs": "0cb569602415ffa1d7a3d80bdebcecd5fecf5236be7bbf3c0edfdad3639a04ea",
     "src/link_policy.rs": "6f0a2ebaf914923819dc534f9c43bd309c67b6de7020b76cb489a0e1c44cdc6a",
     "src/link_preview.rs": "884eb437425bff1b292110628b809822b408a07bbca7c3bf9e604b3a6c5fe128",
@@ -1089,7 +1093,7 @@
     "src/local_avatars.rs": "e0dad591049006a5a946aa28f2014440cd8495b56f15ff994c99f3b12ca331ae",
     "src/local_whisper.rs": "3f193e489b978271908b0ced29573315a7621e697300c55699e552f9715c6b0a",
     "src/macos.rs": "09eff79741eda600a5a31129fea380b43421dfc318e6a0d0a618101595d0822a",
-    "src/main.rs": "c1e1a281e3a6fb0f32089b98241b64aaea12d6f47104b5abc6882dbf973235e0",
+    "src/main.rs": "5f7250308873c569c798bbafe0875591e7aff036b192f0f443f48c835596eb66",
     "src/markup.rs": "e7b18f4854e2e8f6cae7b18b3e64334c8500e1248eb0515656480fb6d8f33347",
     "src/markup/table.rs": "7d4c181443b1fa7597ef0b1e2fe7a1bf0fd6fc5f9b3ec2fe9f3c1dc89c9ad444",
     "src/media_pause.rs": "21c9fa7e5446a8fa4e8046f379c678ad6341f7e54e0afa575dace7c2269d05ec",
@@ -1104,7 +1108,7 @@
     "src/new_group.rs": "cde0bbfca8f919d74d2d644397157c0777386250b96141b9202949aa8c39f322",
     "src/notify.rs": "cd492f4a1176240de16c65099de3032b02a9326dfcd75f6d32c7ce93a20e0ca4",
     "src/opener.rs": "dbe4caa44f667b204b605652604bd549804fc6a1f3115d4b4bd1a431eb2729d8",
-    "src/paths.rs": "2b28179f7a4a697d45ad5d8446b31f6c07850e04d0e9c1122e1983fc9f3d9ac2",
+    "src/paths.rs": "1e82ac5a72c7ed66b97a27b5edc6060d42590b7275416d503b32d8473d6e7a4b",
     "src/pending_media.rs": "c554255a4a093215e590176b28b15cc0f01b01a0af66c805eb95f13901e6e64c",
     "src/perf.rs": "73a9a438350ff36876611f54d4b8d028c90c45a3f9db85ca1a611b64691cb05a",
     "src/picture_loader.rs": "3c57405a893df5e0f804955e56cc00ff1176bdd4d83860bbfa7d443dc915e8a8",
@@ -1124,7 +1128,8 @@
     "src/scheduler.rs": "b02e91b4fa62c1444b372598d680aff9186b5fefb838bf2089173958f6aceecc",
     "src/scheduler_api.rs": "c2d7c7f4e4072d3c4290e2fa4e9664730dbc620ee5d8a1dd34bba05ff89ba536",
     "src/scheduler_client.rs": "ca054a105b27c016df5f0a944806f5c1305cabb36b069cfc5b719173f7a6766a",
-    "src/settings.rs": "e56e78356b19a857d4a51e923ae6e08f80d2878878c1f238eaaa8afa3d6ef66e",
+    "src/settings.rs": "67fe7463d62c4e2fd2082640b7be3d6f9a2028d8c7fcea6ec3d9b64d50ba6b1a",
+    "src/settings_start.rs": "57eb957308884d0b17f891d1567c59fb2bef9d0f2b8970af6fad5b8b2e7216ee",
     "src/single_instance.rs": "3c5bad81db10e9e30c814f96ab5c1e65d07112e47e11658ac9c80bf64677b8bb",
     "src/snapshot.rs": "0fc6e1cc501cd9a233a452b8f4b33ee37f1b342ee27bbcc4284c2d9300075ea0",
     "src/sticker_meta.rs": "4d099c0d7b10243c9f46e1e352a1fefb00b36501da16c17b351935a9ade7c6ae",

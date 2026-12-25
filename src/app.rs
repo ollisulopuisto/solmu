@@ -35074,6 +35074,86 @@ mod app_lock_tests {
         assert_eq!(app.app_lock.form, None);
     }
 
+    /// Starts as `main` does, from what is on the disk.
+    fn started(dirs: &AppDirs) -> App {
+        App::headless(dirs.clone(), crate::settings_start::load(dirs)).0
+    }
+
+    fn submit(app: &mut App, ctx: &egui::Context, mode: FormMode, current: &str, new: &str) {
+        let mut form = Form::new(mode);
+        form.current = current.into();
+        form.new = new.into();
+        form.confirm = new.into();
+        app.app_lock.form = Some(form);
+        app.apply(Action::SubmitAppLockForm, ctx);
+        finish(app, ctx);
+        assert_eq!(app.app_lock.form, None, "accepted");
+        assert!(app.files.flush(Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn damaged_settings_leave_solmu_locked_and_the_password_opens_it() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        let ctx = egui::Context::default();
+        let mut app = started(&dirs);
+        assert!(!app.app_lock.is_locked());
+        submit(&mut app, &ctx, FormMode::Set, "", PASSWORD);
+        std::fs::write(dirs.settings_file(), "not settings").unwrap();
+
+        let mut app = started(&dirs);
+        assert!(app.app_lock.is_locked());
+        app.background_frame(&ctx);
+        assert!(app.app_lock.is_locked());
+        try_password(&mut app, &ctx, "wrong-password");
+        assert!(app.app_lock.is_locked());
+        try_password(&mut app, &ctx, PASSWORD);
+        assert!(!app.app_lock.is_locked());
+        assert_eq!(app.toasts.len(), 1, "says that the settings are new");
+
+        // A changed password counts from the moment it is saved.
+        submit(
+            &mut app,
+            &ctx,
+            FormMode::Change,
+            PASSWORD,
+            "second-password",
+        );
+        std::fs::write(dirs.settings_file(), "not settings").unwrap();
+        let mut app = started(&dirs);
+        try_password(&mut app, &ctx, PASSWORD);
+        assert!(app.app_lock.is_locked());
+        try_password(&mut app, &ctx, "second-password");
+        assert!(!app.app_lock.is_locked());
+
+        // Turned off, it stays off.
+        submit(&mut app, &ctx, FormMode::TurnOff, "second-password", "");
+        std::fs::write(dirs.settings_file(), "not settings").unwrap();
+        assert!(!started(&dirs).app_lock.is_locked());
+    }
+
+    #[test]
+    fn settings_left_in_place_are_not_saved_over() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        dirs.ensure().unwrap();
+        let damaged = "{\"app_lock_hash\": \"pbkdf2-sha256$6000";
+        std::fs::write(dirs.settings_file(), damaged).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = started(&dirs);
+        assert!(app.app_lock.is_locked());
+        try_password(&mut app, &ctx, PASSWORD);
+        assert!(app.app_lock.is_locked());
+        app.settings.zoom = 1.5;
+        app.mark_settings_dirty();
+        app.shutdown();
+        assert_eq!(
+            std::fs::read_to_string(dirs.settings_file()).unwrap(),
+            damaged
+        );
+        assert!(started(&dirs).app_lock.is_locked());
+    }
+
     #[test]
     fn the_lock_shortcut_needs_a_password() {
         let ctx = egui::Context::default();
