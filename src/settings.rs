@@ -958,9 +958,29 @@ impl Settings {
     /// The settings in `path`. A file whose contents are damaged is
     /// [`std::io::ErrorKind::InvalidData`]; the error never quotes them.
     pub fn read(path: &Path) -> std::io::Result<Self> {
+        Self::read_known(path).map(|(settings, _)| settings)
+    }
+
+    /// The settings in `path`, and whether this version knew every value in
+    /// it. The unknown ones are the default ones. The values that guard chats
+    /// must be known, or the file counts as damaged.
+    pub fn read_known(path: &Path) -> std::io::Result<(Self, bool)> {
         let contents = std::fs::read_to_string(path)?;
-        let mut settings = serde_json::from_str::<Self>(&contents)
-            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+        let damaged = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+        let (mut settings, whole): (Self, bool) =
+            crate::settings_start::read_known(&contents).ok_or_else(damaged)?;
+        if !whole {
+            #[derive(Deserialize)]
+            struct Guards {
+                #[serde(default, rename = "chat_lock_code")]
+                _code: Option<String>,
+                #[serde(default, rename = "chat_lock_code_hash")]
+                _code_check: Option<String>,
+                #[serde(default, rename = "app_lock_hash")]
+                _password_check: Option<String>,
+            }
+            serde_json::from_str::<Guards>(&contents).map_err(|_| damaged())?;
+        }
         settings.migrate();
         settings.fold_legacy_media_pause();
         if let Some(code) = settings.chat_lock_code.take() {
@@ -969,7 +989,7 @@ impl Settings {
                 log::warn!("could not replace the legacy locked-chat code: {error}");
             }
         }
-        Ok(settings)
+        Ok((settings, whole))
     }
 
     /// Replaces the settings file whole, never leaving it half written.
@@ -1147,6 +1167,9 @@ pub struct AccountSettings {
     /// The chip the Calls page last showed, kept only so older settings
     /// files still load; the native Calls page is gone.
     pub call_filter: Option<String>,
+    /// The file could not be read at this start.
+    #[serde(skip)]
+    pub unreadable: bool,
 }
 
 impl Default for AccountSettings {
@@ -1170,6 +1193,7 @@ impl Default for AccountSettings {
             list_mode: None,
             flat_list: std::collections::BTreeMap::new(),
             call_filter: None,
+            unreadable: false,
         }
     }
 }
@@ -1194,17 +1218,38 @@ impl AccountSettings {
             list_mode: None,
             flat_list: std::collections::BTreeMap::new(),
             call_filter: None,
+            unreadable: false,
         }
     }
 
+    /// The settings in `path`. Values this version does not know are the
+    /// default ones. A damaged file is kept under another name, and as nobody
+    /// can tell what it said, others are not told what the user reads and
+    /// types until the user says so again.
     pub fn load(path: &Path) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(contents) => serde_json::from_str(&contents).unwrap_or_else(|error| {
-                log::warn!("account settings are unreadable, using the defaults: {error}");
-                Self::default()
-            }),
-            Err(_) => Self::default(),
+        let contents = match std::fs::read_to_string(path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(_) => String::new(),
+        };
+        if let Some((settings, whole)) = crate::settings_start::read_known(&contents) {
+            if !whole {
+                log::warn!("some account settings are not known to this version");
+            }
+            return settings;
         }
+        log::warn!("the account settings cannot be read");
+        let quiet = Self {
+            send_read_receipts: false,
+            send_typing: false,
+            unreadable: true,
+            ..Self::default()
+        };
+        // Saved at once: with no file, the next start would tell others again.
+        if let Err(error) = crate::settings_start::move_aside(path).and_then(|_| quiet.save(path)) {
+            log::warn!("could not keep the damaged account settings: {error}");
+        }
+        quiet
     }
 
     /// Replaces the file whole, waiting for the disk: only before the
@@ -1597,6 +1642,57 @@ mod tests {
         assert!(!settings.enter_sends);
         assert!(settings.custom_theme_cache.is_none());
         assert_eq!(settings.custom_theme.as_deref(), Some("mine.json"));
+    }
+
+    /// An account's settings with receipts and typing off, as the file has them.
+    fn quiet_account() -> serde_json::Value {
+        serde_json::to_value(AccountSettings {
+            send_read_receipts: false,
+            send_typing: false,
+            notifications: false,
+            last_chat: Some("a".into()),
+            ..AccountSettings::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn an_unknown_value_leaves_an_accounts_other_settings_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        let mut newer = quiet_account();
+        newer["list_mode"] = "aurora".into();
+        newer["chat_queue"] = "aurora".into();
+        std::fs::write(&path, newer.to_string()).unwrap();
+        let read = AccountSettings::load(&path);
+        assert!(!read.send_read_receipts);
+        assert!(!read.send_typing);
+        assert!(!read.notifications);
+        assert_eq!(read.last_chat.as_deref(), Some("a"));
+        assert_eq!(read.chat_queue, None);
+    }
+
+    #[test]
+    fn a_damaged_account_file_sends_no_receipts_and_is_kept() {
+        let whole = quiet_account().to_string();
+        for damaged in [&whole[..whole.len() / 2], "", "null"] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("settings.json");
+            std::fs::write(&path, damaged).unwrap();
+            let read = AccountSettings::load(&path);
+            assert!(!read.send_read_receipts, "after {damaged:?}");
+            assert!(!read.send_typing, "after {damaged:?}");
+            // The next start does not tell others either.
+            assert!(!AccountSettings::load(&path).send_read_receipts);
+            let kept = std::fs::read_dir(root.path()).unwrap().any(|entry| {
+                std::fs::read_to_string(entry.unwrap().path()).is_ok_and(|text| text == damaged)
+            });
+            assert!(kept, "{damaged:?} is still there");
+        }
+        // Nothing to read is no damage.
+        let root = tempfile::tempdir().unwrap();
+        let fresh = AccountSettings::load(&root.path().join("settings.json"));
+        assert_eq!(fresh, AccountSettings::default());
     }
 
     #[test]

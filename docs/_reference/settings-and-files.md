@@ -343,6 +343,12 @@ opened stays where it is, and Solmu saves no settings over it. When the
 verifier itself is damaged and there is no second copy, no password works:
 Solmu names the file and changes nothing until it is restored.
 
+If only some values are not known, for example after you go back from a newer
+version, those get their default value and the rest stays. The file as it was is
+kept as `settings-unreadable.json` then too. When the settings of an account are
+damaged, Solmu keeps the file in the same way and turns off read receipts and
+typing for that account until you turn them on again.
+
 The app lock is independent of the locked-chats code: unlocking one never
 opens the other.
 

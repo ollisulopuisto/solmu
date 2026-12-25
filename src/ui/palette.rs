@@ -6,13 +6,11 @@ use egui::{Key, Modifiers, Sense, vec2};
 
 use super::{keys, theme, widgets};
 use crate::app::App;
-use crate::model::{Action, ChatFilter, ChatId, Dialog, Page};
+use crate::model::{Action, ChatFilter, Dialog, Page};
 
 /// One executable palette row.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PaletteRow {
-    /// Opens the chat.
-    Chat(ChatId),
     /// Applies a chat-list filter and shows the list.
     Filter(ChatFilter),
     /// Runs a fixed command.
@@ -115,7 +113,6 @@ impl PaletteRow {
     /// would run second and close that dialog again.
     fn queues_close(&self) -> bool {
         match self {
-            Self::Chat(_) => true,
             Self::Filter(_) => false,
             Self::Command(command) => !command.opens_dialog(),
         }
@@ -170,9 +167,6 @@ pub fn entries(app: &App, query: &str) -> Vec<PaletteEntry> {
 /// Executes a row: the matching existing action, then close.
 fn execute(app: &mut App, row: &PaletteRow) {
     match row {
-        PaletteRow::Chat(id) => {
-            app.actions.push(Action::OpenChat(id.clone()));
-        }
         PaletteRow::Filter(filter) => {
             app.beeper_unreplied = false;
             app.actions.push(Action::SetChatFilter(*filter));
@@ -440,7 +434,7 @@ mod tests {
         assert!(
             entries(&app, "")
                 .iter()
-                .all(|entry| !matches!(entry.row, PaletteRow::Chat(_)))
+                .all(|entry| entry.title != "Mikael")
         );
     }
 
@@ -537,12 +531,8 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_chat_or_settings_closes_the_palette() {
+    fn opening_settings_closes_the_palette() {
         let (_root, mut app) = app();
-        app.chats
-            .push(crate::model::Chat::new("1@example".into(), "Ada".into()));
-        pick(&mut app, &PaletteRow::Chat("1@example".into()));
-        assert_eq!(app.dialog, None);
         pick(&mut app, &PaletteRow::Command(PaletteCommand::Settings));
         assert_eq!(app.dialog, None);
         assert_eq!(app.page, Page::Settings);
@@ -613,7 +603,7 @@ mod tests {
         }
         let chats = entries(&app, "")
             .iter()
-            .filter(|e| matches!(e.row, PaletteRow::Chat(_)))
+            .filter(|entry| entry.title.starts_with("Chat "))
             .count();
         assert_eq!(chats, 0);
     }

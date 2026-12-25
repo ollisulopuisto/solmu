@@ -5539,7 +5539,6 @@ dependencies = [
  "fastframe-titlebar",
  "fastframe-tray",
  "fastframe-update",
- "gethostname",
  "getrandom 0.4.3",
  "http",
  "icu_normalizer",

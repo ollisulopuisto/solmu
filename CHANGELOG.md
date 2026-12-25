@@ -18,7 +18,11 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
-- Scrolling a chat takes less work, and so does a still window.
+- A setting that Solmu does not know, for example after going back from a newer
+  version, no longer resets all the others. If the settings of an account are
+  damaged, read receipts and typing stay off until you turn them on.
+- Scrolling a chat takes less work, and so does a still window, above all with
+  many chats.
 - Other users of the same computer can no longer read pictures and voice
   messages waiting to be sent.
 - Solmu stays locked if its settings file is damaged or missing, and the same

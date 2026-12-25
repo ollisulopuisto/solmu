@@ -8,6 +8,52 @@ they last told about each chat (`State::told`) and tell only a change. The
 chat list (every 15 s) and the receipts (every 30 s) still send what they read
 each time.
 
+## 2026-12-25: One unknown setting no longer costs the rest
+
+Branch `claude/settings-keep-the-rest`, on top of `claude/private-files`. A
+settings file with one value this version does not know, as after going back
+from a newer version, was refused whole: linked people, names and saved messages
+went with it, and an account's read receipts came back on.
+`settings_start::read_known` now leaves out only the unknown parts, also inside
+lists and accounts, and keeps the file as it was in `settings-unreadable.json`.
+The password checks of the app lock and of the locked chats must still be known,
+or the file counts as damaged. A damaged account file is kept too, and leaves
+receipts and typing off, because nobody can tell what it said. New settings can
+use enums freely now; older versions that lack this still lose everything.
+
+## 2026-12-25: The chat list copies only the rows in view
+
+Branch `claude/visible-chats-only`, on top of `claude/one-layout-per-scroll`.
+The grouped list and the narrow list copied every listed chat in every frame,
+to have them at hand while the widgets change `App`. They now keep the ids, plan
+the sections from `App::listed_chats`, which borrows, and copy a chat when its
+row is on screen. Two smaller costs per chat are gone too: the account's
+settings key, which is a JSON text and now made once per account, and the
+identities for the sections, which are compared by reference.
+`tests/frame_cost.rs` holds the rule: a chat out of view costs less than 6
+allocations per frame (it was 28, and more with real names and messages).
+Search results were drawn one and all; `flat_groups::rows_in_view` now draws the
+visible ones there too. Heap allocations per frame with made-up data, before
+and after:
+
+| Scene | Before | After |
+| --- | --- | --- |
+| 300 chats | 35,000 | 10,000 |
+| 1,000 chats | 94,000 | 11,000 |
+| searching all of 300 chats | 61,000 | 18,000 |
+
+## 2026-12-25: Code nothing calls is gone
+
+Branch `claude/cull-uncalled`, on top of `claude/cull-old-archive`. The library
+is public, so the compiler does not report functions no program reaches. Actions
+nothing sends, drawing code nothing draws with and helpers nothing calls went,
+mostly left over from the WhatsApp connection, the call screen and earlier
+designs, with the tests and two examples that checked only them. Helpers only
+the tests need are now built only for tests. Found on the way and left for
+their own changes: transcripts of deleted messages stay saved and searchable,
+and `docs/queue-counts.md` and the guide still describe the Reply later and Read
+later shortcuts.
+
 ## 2026-12-25: The wheel lays the window out once
 
 Branch `claude/one-layout-per-scroll`, on top of `claude/lighter-frames`. The
@@ -36,8 +82,7 @@ per frame with made-up data, before and after:
 | searching all chats | 271,000 | 61,000 |
 
 What is left, largest first: every loaded message is measured when a chat
-opens or the window's width changes, the chat list copies every chat, search
-names are rebuilt in every frame, and the prepared texts are never evicted.
+opens or the window's width changes, and the prepared texts are never evicted.
 
 ## 2026-12-25: A deleted voice message takes its transcript along
 
