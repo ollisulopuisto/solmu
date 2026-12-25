@@ -325,13 +325,6 @@ pub fn section_name(app: &App, chat: &Chat) -> String {
         .unwrap_or_else(|| crate::i18n::gettext(app.locale, "Other").into_owned())
 }
 
-/// "Section: Work" for the chat's home group, "Section: Other" when it has none.
-/// One label for the header chip and the pinned open-chat row (S2, S5).
-pub fn section_chip_label(app: &App, chat: &Chat) -> String {
-    let name = section_name(app, chat);
-    crate::i18n::gettext(app.locale, "Section: {name}").replace("{name}", &name)
-}
-
 /// The chat menu's "Assign section" submenu: every group at once, one click to
 /// pick (it opens on hover). A chat has one home group, so this replaces the
 /// current one; "Other" removes it. Same effect as the assign window.
@@ -1637,17 +1630,17 @@ mod tests {
     }
 
     #[test]
-    fn section_chip_label_names_the_home_group_or_other() {
+    fn section_name_is_the_home_group_or_other() {
         let (mut app, _root, a, b) = linked_pair();
         // Ungrouped chats read "Other".
-        assert_eq!(section_chip_label(&app, &a), "Section: Other");
+        assert_eq!(section_name(&app, &a), "Other");
         let work = app.settings.flat_groups.create("Work").unwrap();
         set_home(&mut app, &a, Some(work));
-        assert_eq!(section_chip_label(&app, &a), "Section: Work");
+        assert_eq!(section_name(&app, &a), "Work");
         // The linked alias shares the home, as the menu does.
-        assert_eq!(section_chip_label(&app, &b), "Section: Work");
+        assert_eq!(section_name(&app, &b), "Work");
         set_home(&mut app, &a, None);
-        assert_eq!(section_chip_label(&app, &b), "Section: Other");
+        assert_eq!(section_name(&app, &b), "Other");
     }
 
     #[test]

@@ -12,9 +12,8 @@ pub struct Appearance<'a> {
 pub struct Drawn {
     pub expanded: bool,
     pub total_lines: usize,
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub shown_lines: usize,
-    #[allow(dead_code)]
     pub toggle: Option<Response>,
 }
 
@@ -64,6 +63,7 @@ pub fn show(ui: &mut Ui, id: Id, text: &str, look: Appearance<'_>) -> Drawn {
     Drawn {
         expanded,
         total_lines,
+        #[cfg(test)]
         shown_lines,
         toggle,
     }
