@@ -37381,6 +37381,73 @@ mod conversation_palette_tests {
         assert!(!chat.muted(crate::util::now()));
     }
 
+    /// The chat list is read again every few seconds and knows nothing of what
+    /// was chosen here, so each reading took the choice away.
+    #[test]
+    fn a_chats_own_sound_and_voice_speed_outlive_the_next_chat_list() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        let (mut app, _events) = App::headless(dirs.clone(), Settings::default());
+        let ctx = egui::Context::default();
+        let own = |app: &App| {
+            let chat = app.chat("chat-1").unwrap();
+            (chat.notification_sound.clone(), chat.voice_speed)
+        };
+        let chosen = (Some(NotificationSound::Alert), Some(1.5));
+        app.chats = vec![beeper_chat("chat-1"), beeper_chat("chat-2")];
+        app.apply(
+            Action::SetChatSound {
+                chat: "chat-1".into(),
+                sound: chosen.0.clone(),
+            },
+            &ctx,
+        );
+        app.apply(
+            Action::SetChatVoiceSpeed {
+                chat: "chat-1".into(),
+                speed: chosen.1,
+            },
+            &ctx,
+        );
+        assert_eq!(own(&app), chosen);
+        let list = || vec![beeper_chat("chat-1"), beeper_chat("chat-2")];
+        app.apply_backend_event(Event::Chats(list()), true);
+        assert_eq!(own(&app), chosen, "after the list was read again");
+        app.apply_backend_event(Event::ChatUpdated(Box::new(beeper_chat("chat-1"))), true);
+        assert_eq!(own(&app), chosen, "after the chat changed");
+        let other = app.chat("chat-2").unwrap();
+        assert_eq!(
+            (&other.notification_sound, other.voice_speed),
+            (&None, None)
+        );
+
+        // A restart reads them back from the settings.
+        let saved = serde_json::to_string(&app.settings).unwrap();
+        let (mut later, _events) = App::headless(dirs, serde_json::from_str(&saved).unwrap());
+        later.apply_backend_event(Event::Chats(list()), true);
+        assert_eq!(own(&later), chosen, "after a restart");
+
+        // "Default" takes the choice back for good.
+        for app in [&mut app, &mut later] {
+            app.apply(
+                Action::SetChatSound {
+                    chat: "chat-1".into(),
+                    sound: None,
+                },
+                &ctx,
+            );
+            app.apply(
+                Action::SetChatVoiceSpeed {
+                    chat: "chat-1".into(),
+                    speed: None,
+                },
+                &ctx,
+            );
+            app.apply_backend_event(Event::Chats(list()), true);
+            assert_eq!(own(app), (None, None));
+        }
+    }
+
     #[test]
     fn an_expired_timed_mute_lapses_from_the_silence_promise() {
         let root = tempfile::tempdir().unwrap();
