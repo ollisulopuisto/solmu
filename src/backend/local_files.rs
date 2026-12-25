@@ -1,4 +1,4 @@
-//! Local attachment actions never need a Beeper connection. Decode/copy work
+//! Actions on local files never need a Beeper connection. Decode/copy work
 //! and native dialogs run off the UI thread; every failure returns an event.
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,7 @@ pub(super) fn handles(command: &Command) -> bool {
             | Command::PrepareClipboardImage(_)
             | Command::SaveAttachmentAs { .. }
             | Command::SaveAttachments { .. }
+            | Command::OpenLog(_)
     )
 }
 
@@ -39,6 +40,9 @@ pub(super) fn run(command: Command, picture_dir: Option<&Path>) -> Option<Event>
                     super::picture_edit::write_temporary(&source, width, height, crop, turns, dir)
                 });
             return Some(Event::PictureEdited { target, result });
+        }
+        Command::OpenLog(path) => {
+            return crate::opener::open_or_reveal(&path).err().map(Event::Error);
         }
         _ => {}
     }
