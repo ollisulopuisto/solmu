@@ -6,6 +6,14 @@ old WhatsApp backend, so it loaded for ever. `safety::group_invite_page` now
 gives the address for the browser. A `whatsapp:` invite goes to WhatsApp Web,
 because the invite's own page can hand it back to Solmu. The dialog, its
 commands, events and demo scene are gone.
+## 2026-12-25: Message info says who has read a group message
+
+Branch `claude/who-has-read`, on top of `claude/invite-links`. The window sent
+`Command::WatchReceipts`, which only the old WhatsApp backend answered, so it
+said "Loading…" for ever. The Beeper backend now asks for the message once and
+answers with the people its `seen` and `deliveredToUsers` name. A network that
+names nobody, or a failed request, falls back to the message's own state. The
+saved audience, "remaining" and "Played by" are gone: nothing supplies them.
 
 ## 2026-12-25: Favorite stickers are kept
 
