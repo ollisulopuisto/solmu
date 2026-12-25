@@ -33079,11 +33079,9 @@ mod tests {
     /// #662: a file that is gone is not a safety question, and its folder
     /// would not help. The bubble gets its download control back.
     #[test]
-    fn opening_a_missing_attachment_says_so_and_asks_to_mend_it() {
+    fn a_missing_attachment_can_be_downloaded_again() {
         let ctx = egui::Context::default();
         let mut app = app();
-        let (backend, mut commands, _events) = Backend::recording_with_events();
-        app.backend = backend;
         let path = PathBuf::from("/fixture/gone.jpg");
         let mut row = message("1@s.whatsapp.net", "m1", 1);
         row.content = Content::Image {
@@ -33117,13 +33115,11 @@ mod tests {
                 .iter()
                 .all(|toast| !toast.message.contains("For safety"))
         );
-        assert!(
-            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
-                command,
-                Command::AttachmentMissing { message, card: None, path: gone, .. }
-                    if message == "m1" && gone == path
-            ))
-        );
+        // The message offers the download again, as before the first one.
+        let row = app.conversations["1@s.whatsapp.net"].message("m1").unwrap();
+        let media = row.content.media().unwrap();
+        assert_eq!(media.path, None);
+        assert_eq!(media.state, MediaState::Idle);
     }
 
     #[test]
