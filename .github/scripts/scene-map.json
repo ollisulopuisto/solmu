@@ -1012,7 +1012,7 @@
     "src/account.rs": "7587c2fe115ed17f9dbea3c7793e130daf41dde504c2e637ccaec99732dd68c4",
     "src/animation.rs": "f1984252ecd8f81c7cdfd7db4eedc3fab8b6b5eae7874597e1e55a73c1f02199",
     "src/announcer.rs": "944409c311daae137df93987a966dd8dd55f057c9afe3da722729c269a7dba5c",
-    "src/app.rs": "7c52ab77fbb2842c919fa726df29199a8205127a0169aa933b12c0f7470bae3c",
+    "src/app.rs": "aae6671751241921b646739e7dd68241a327f0b7d89ad33baf9108330436877a",
     "src/app_lock.rs": "68ea96cafc6f36e070a36d6bd9398fda274da153d22832488c337837861e67d8",
     "src/appearance.rs": "cd41099dffe17762fb8cbd77e1d782ebf74e7ac2a751d4be82d45a33329775f4",
     "src/archive/calls.rs": "08f0fd8e1fd85928b6a7356f1de1f9b08a715a2d7e2de21e08a77f52329f66b7",
