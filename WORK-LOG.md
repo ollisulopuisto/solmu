@@ -1,3 +1,14 @@
+## 2026-12-25: A deleted voice message takes its transcript along
+
+Branch `claude/deleted-transcripts`. `Store::remove` was there for this but
+nothing called it, so the text of a deleted voice message stayed on disk and in
+the search. `Event::MessageDeleted` and a revoked message now go through
+`App::forget_transcript`, which also drops the language chosen for the message.
+A deletion can come at any time, so only the marking happens on the window's
+thread; the saved text goes on a thread of its own. The history pages told the
+app nothing about messages deleted while Solmu was closed. They now do
+(`emit_deleted`), so older leftovers go when their chat is read again.
+
 ## 2026-12-24: Reminders that wait for a reply
 
 Branch `claude/remind-if-no-reply`. "Remind me" in the chat menu also offers

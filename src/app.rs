@@ -6681,6 +6681,7 @@ impl App {
                     // deletion. The star it still holds would keep the row
                     // in the open list with nothing left to unstar.
                     self.forget_star(&message.chat, &message.id);
+                    self.forget_transcript(&message.chat, &message.id);
                     // Its pin goes with it, from the line and the mark.
                     if let Some(ids) = self.pins.get_mut(&message.chat) {
                         ids.remove(&message.id);
@@ -6883,8 +6884,7 @@ impl App {
             Event::MessageDeleted { chat, id } => {
                 // A bridge-level deletion names the shared message id: every
                 // split part of a multi-attachment message goes with it.
-                let gone =
-                    |message: &str| message == id || crate::model::attachment_part(message).0 == id;
+                let gone = |message: &str| crate::model::is_message_or_part(message, &id);
                 // The current message deleted, the list's cursor goes to the
                 // one after it, or before it when it was the newest, so the
                 // reader stays where they were rather than at the newest.
@@ -6969,6 +6969,7 @@ impl App {
                 for id in &removed {
                     self.forget_star(&chat, id);
                 }
+                self.forget_transcript(&chat, &id);
             }
             Event::ChatRemoved { chat } => {
                 self.forget_chat(&chat);
@@ -15840,6 +15841,23 @@ impl App {
             ids.remove(id);
         }
         self.reload_lists();
+    }
+
+    /// A deleted voice message takes along what was written down from it, and
+    /// the language chosen for it.
+    fn forget_transcript(&mut self, chat: &str, id: &str) {
+        let account = self.account().id.0.clone();
+        let prefix = format!("{account}\t{chat}\t");
+        if let Some(worker) = self.transcript_reader() {
+            worker.remove_message(account, chat.to_owned(), id.to_owned());
+        }
+        let languages = &mut self.settings.transcription_language_overrides;
+        let before = languages.len();
+        languages.retain(|key, _| {
+            !key.strip_prefix(&prefix)
+                .is_some_and(|message| crate::model::is_message_or_part(message, id))
+        });
+        self.settings_dirty |= languages.len() != before;
     }
 
     /// Chats pinned to the top, counted the way WhatsApp limits them.

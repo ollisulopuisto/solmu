@@ -4327,6 +4327,17 @@ fn flush_jump_pages(emit: &dyn Fn(Event), chat: &str, pending: &mut Vec<Message>
     });
 }
 
+/// A message deleted while Solmu was closed is in the history marked as
+/// deleted. What the app still keeps of it has to go.
+fn emit_deleted(chat: &str, items: &[BeeperMessage], emit: &dyn Fn(Event)) {
+    for message in items.iter().filter(|message| message.is_deleted) {
+        emit(Event::MessageDeleted {
+            chat: chat.into(),
+            id: message.id.clone(),
+        });
+    }
+}
+
 /// Walk the actual older-history cursors, retaining good pages on failure.
 /// Returns where the walk stopped when the page limit, not Beeper, ended it.
 fn load_until_message(
@@ -4385,6 +4396,7 @@ fn load_until_message(
                     }
                     state.has_more_older = page.has_more;
                 }
+                emit_deleted(chat, &page.items, emit);
                 let mapped: Vec<Message> = page
                     .items
                     .iter()
@@ -6951,12 +6963,7 @@ fn poll_newer(
                     .flat_map(|m| api.map_messages(m, chat))
                     .collect();
                 messages.sort_by_key(|m| m.timestamp);
-                for m in page.items.iter().filter(|m| m.is_deleted) {
-                    emit(Event::MessageDeleted {
-                        chat: chat.clone(),
-                        id: m.id.clone(),
-                    });
-                }
+                emit_deleted(chat, &page.items, emit);
                 if !messages.is_empty() {
                     let incoming = notification_rows(&messages);
                     emit(Event::Messages {

@@ -189,7 +189,7 @@ impl Store {
 
     pub fn remove_account(&self, account: &str) -> std::io::Result<()> {
         let result = if let Some(backend) = &self.encrypted {
-            let mut result = backend.remove(account, None, None);
+            let mut result = backend.remove(account, None);
             // Pending legacy plaintext goes too, or a later migration would
             // resurrect the removed account's transcripts.
             let path = self.root.join(encode(account));
@@ -238,37 +238,55 @@ impl Store {
         std::fs::read_to_string(self.file_for(account_id, chat_id, message_id)).ok()
     }
 
-    /// Removes one transcript, e.g. when its message is deleted.
+    /// Removes what was written down from a deleted message, all of its
+    /// attachments included. A message without a transcript changes nothing,
+    /// so searches need not run again.
     pub fn remove(&self, account_id: &str, chat_id: &str, message_id: &str) -> std::io::Result<()> {
+        let mut result = Ok(());
+        let mut removed = false;
         if let Some(backend) = &self.encrypted {
-            let mut result = backend.remove(account_id, Some(chat_id), Some(message_id));
-            // Pending legacy plaintext goes too, or a later migration would
-            // resurrect the deleted transcript.
-            match std::fs::remove_file(self.file_for(account_id, chat_id, message_id)) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    if result.is_ok() {
-                        result = Err(error);
-                    }
-                }
+            match backend.remove_message(account_id, chat_id, message_id) {
+                Ok(any) => removed = any,
+                Err(error) => result = Err(error),
             }
-            self.bump();
-            return result;
         }
-        match std::fs::remove_file(self.file_for(account_id, chat_id, message_id)) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e),
-        }?;
-        self.bump();
-        Ok(())
+        // Pending legacy plaintext goes too, or a later migration would
+        // resurrect the deleted transcript.
+        for file in self.files_of(account_id, chat_id, message_id) {
+            match std::fs::remove_file(file) {
+                Ok(()) => removed = true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => result = result.and(Err(error)),
+            }
+        }
+        if removed {
+            self.bump();
+        }
+        result
+    }
+
+    /// The transcript files of one message and of its attachments.
+    fn files_of(&self, account_id: &str, chat_id: &str, message_id: &str) -> Vec<PathBuf> {
+        let chat = self.root.join(encode(account_id)).join(encode(chat_id));
+        let Ok(entries) = std::fs::read_dir(chat) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str()?.strip_suffix(".txt"))
+                    .and_then(decode)
+                    .is_some_and(|id| crate::model::is_message_or_part(&id, message_id))
+            })
+            .collect()
     }
 
     /// Privacy control: removes every transcript of one chat.
     pub fn remove_chat(&self, account_id: &str, chat_id: &str) -> std::io::Result<()> {
         if let Some(backend) = &self.encrypted {
-            let mut result = backend.remove(account_id, Some(chat_id), None);
+            let mut result = backend.remove(account_id, Some(chat_id));
             // Pending legacy plaintext goes too, or a later migration would
             // resurrect the deleted chat's transcripts.
             let file = self.file_for(account_id, chat_id, "_");
@@ -309,7 +327,7 @@ impl Store {
             let mut accounts = backend.accounts();
             accounts.sort();
             for account in accounts {
-                if let Err(error) = backend.remove(&account, None, None)
+                if let Err(error) = backend.remove(&account, None)
                     && result.is_ok()
                 {
                     result = Err(error);

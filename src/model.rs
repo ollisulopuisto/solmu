@@ -2045,6 +2045,12 @@ pub fn attachment_part(id: &str) -> (&str, usize) {
     }
 }
 
+/// Whether `message` is the one named by `id`, or the part of it showing one
+/// of its attachments: a deletion names the shared id once for all of them.
+pub fn is_message_or_part(message: &str, id: &str) -> bool {
+    message == id || attachment_part(message).0 == id
+}
+
 /// A motion photo's clip. Its download keys stay in the archive.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Motion {
@@ -3814,6 +3820,21 @@ mod tests {
         assert_eq!(attachment_part("m1#att"), ("m1#att", 0));
         assert_eq!(attachment_part("m1#attx"), ("m1#attx", 0));
         assert_eq!(attachment_part("#att2"), ("#att2", 0));
+        // A deletion naming the message reaches its parts, not its lookalikes.
+        for (message, reached) in [
+            ("m1", true),
+            ("m1#att3", true),
+            ("m1#att", false),
+            ("m10", false),
+        ] {
+            assert_eq!(
+                super::is_message_or_part(message, "m1"),
+                reached,
+                "{message}"
+            );
+        }
+        assert!(super::is_message_or_part("m1#att3", "m1#att3"));
+        assert!(!super::is_message_or_part("m1", "m1#att3"));
     }
 
     #[test]
