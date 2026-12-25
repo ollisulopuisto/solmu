@@ -1071,7 +1071,7 @@
     "src/demo/tour/session.rs": "ffecb151160017b2932801a060d63d43cfe67f70aca3fdd8fbbd164bb54fd5a2",
     "src/demo/tour/whats_new.rs": "c29ecd55fd19ce4799f0fcd78aa0a862cdacaaa285516b39ed01ecb64cadae1a",
     "src/demo/tour.rs": "62d5c3326856bb899de7c4b2b1b6ce4e5f6ba9f63b8b33afba5803ab8f20153b",
-    "src/demo.rs": "6148bbd54ccb8a930df5c6cfbd29dfcf7041ffbc3943b27e0253e02d9415307d",
+    "src/demo.rs": "f474e44bb84fc97eeaf643bc5dc5264a00644ee3b4e4a42441cd23e82c2a6e33",
     "src/decode_guard.rs": "41b93257d399ee3fde7dc3785d8316e66388e46c4d3598150a156ce22e3023e4",
     "src/draft_state.rs": "4115f69f2b454e7fac6c0676612f42d29c8bc87666974cd8f64f22bb06d93197",
     "src/emoji.rs": "6395b4be787b193f1ed5e45e2b5cb40f4e3d7686e4b08204440a3fab64426708",
