@@ -1,3 +1,12 @@
+## 2026-12-25: Commands that nothing sends are gone
+
+Branch `claude/cull-commands`, on top of `claude/download-again`. `Command` had
+62 variants that no code sent and no backend answered, left from the old
+WhatsApp backend. They are removed with seven types only they used, a vote type
+in the archive, `is_beeper_mode`, a privacy name and a spinner. Nothing in the
+app changes. Commands that are sent but not answered, and events that never
+happen, are still there and need their own changes.
+
 ## 2026-12-25: A lost attachment can be downloaded again
 
 Branch `claude/download-again`, on top of `claude/who-has-read`. When the file

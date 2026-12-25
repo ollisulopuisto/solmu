@@ -26,14 +26,6 @@ pub const PINNED_CHATS: usize = 3;
 /// Chats a WhatsApp Premium ("Plus") account pins.
 pub const PLUS_PINNED_CHATS: usize = 20;
 
-/// Result of a deletion request, without protocol errors crossing the bridge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MessageRemovalOutcome {
-    Accepted,
-    /// The library cannot establish whether the write was accepted.
-    Uncertain,
-}
-
 /// Beeper connection state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkStatus {
@@ -254,14 +246,6 @@ mod tests {
 /// Oldest loaded message timestamp and id used as a page boundary.
 pub type PageKey = (i64, String);
 
-#[derive(Clone, Debug)]
-pub struct CreatedPoll {
-    pub id: String,
-    pub secret: Vec<u8>,
-    pub creator: String,
-    pub recipients: Vec<String>,
-}
-
 #[derive(Debug)]
 pub enum Command {
     BatchArchive {
@@ -281,35 +265,14 @@ pub enum Command {
         chat: ChatId,
         message: String,
     },
-    PollHistoryFailed {
-        chat: ChatId,
-        message: String,
-        requested: std::time::Instant,
-    },
     CreatePoll {
         chat: ChatId,
         draft: PollDraft,
-    },
-    PollCreated {
-        chat: ChatId,
-        draft: PollDraft,
-        result: Result<CreatedPoll, String>,
     },
     VotePoll {
         chat: ChatId,
         message: String,
         choices: Vec<usize>,
-    },
-    PollVoted {
-        chat: ChatId,
-        message: String,
-        choices: Vec<usize>,
-        at: i64,
-        result: Result<String, String>,
-    },
-    PollDecoded {
-        vote: crate::archive::PollVote,
-        choices: Option<Vec<usize>>,
     },
     /// One-click quoted send. Failures are reported without touching drafts.
     SendQuickReply {
@@ -384,19 +347,6 @@ pub enum Command {
     /// Follows one of our group messages' receipts while "Message info" is
     /// open, or stops following with `None`.
     WatchReceipts(Option<(ChatId, String)>),
-    /// Result of a private read-state update to the other linked devices.
-    ReadSyncFinished {
-        chat: ChatId,
-        through: i64,
-        success: bool,
-    },
-    /// Result of an unread mark sent to the other linked devices, keyed by
-    /// when the mark was made.
-    UnreadSyncFinished {
-        chat: ChatId,
-        marked_at: i64,
-        success: bool,
-    },
     /// Loads archived chat messages before an optional boundary.
     LoadChat {
         chat: ChatId,
@@ -506,19 +456,6 @@ pub enum Command {
     },
     /// Asks for the starred messages.
     LoadStarred,
-    /// Result of a star or unstar request.
-    Starred {
-        chat: ChatId,
-        message: String,
-        starred: bool,
-        /// Which attempt this answer belongs to. A later click or a phone
-        /// update wins, and this answer is ignored.
-        generation: u64,
-        /// The account that asked. A request that outlives its account must
-        /// not write the next one, whose generations start over.
-        session: u64,
-        result: Result<(), String>,
-    },
     /// Lists one chat's pictures, videos, documents and links for the info
     /// panel. `request` comes back with the answer, so a late answer to an
     /// earlier request is told apart from the one being waited for.
@@ -530,26 +467,6 @@ pub enum Command {
     EnsureChat {
         chat: ChatId,
         name: String,
-    },
-    /// Internal: the id a phone-history request went out under, which the
-    /// phone's answer names. `serial` is the worker's number for the request.
-    OlderSent {
-        chat: ChatId,
-        serial: u64,
-        request: String,
-    },
-    /// Internal result for a failed phone-history request.
-    OlderFailed {
-        chat: ChatId,
-        serial: u64,
-        error: String,
-    },
-    /// Internal group-metadata failure.
-    GroupInfoFailed {
-        chat: ChatId,
-        request_generation: u64,
-        /// Whether the server refusal is permanent.
-        permanent: bool,
     },
     PrepareEdit {
         chat: ChatId,
@@ -563,16 +480,6 @@ pub enum Command {
         text: String,
         mentions: Vec<String>,
     },
-    /// Internal: WhatsApp's answer to an edit sent from here. The archive
-    /// takes the new text only once WhatsApp accepts it.
-    EditSettled {
-        chat: ChatId,
-        id: String,
-        /// Orders edits sent from here, so a late answer to an older one
-        /// cannot replace a newer one.
-        generation: u64,
-        accepted: Result<(crate::model::Content, Vec<crate::model::MentionRef>), String>,
-    },
     Revoke {
         chat: ChatId,
         id: String,
@@ -580,13 +487,6 @@ pub enum Command {
     DeleteLocal {
         chat: ChatId,
         id: String,
-    },
-    /// Completion of the account's deletion sync, before removing our copy.
-    MessageDeletedForMe {
-        generation: u64,
-        chat: ChatId,
-        id: String,
-        outcome: MessageRemovalOutcome,
     },
     /// Selects files with the desktop picker for the composer. `documents`
     /// stages them to go as documents, pictures included.
@@ -665,33 +565,6 @@ pub enum Command {
     SaveSticker {
         path: PathBuf,
     },
-    /// Internal: the phone received one favorite change, or refused it.
-    FavoritePushed {
-        hash: String,
-        updated_at: i64,
-        result: Result<Vec<u8>, String>,
-    },
-    /// Internal: every queued favorite change was sent.
-    FavoritesPushed,
-    /// Internal: the one-time replay of the phone's favorites finished.
-    FavoritesRecovered {
-        complete: bool,
-    },
-    /// Internal: the one-time replay of the phone's contacts, for the first
-    /// names saved before Solmu kept them, finished.
-    FirstNamesRecovered {
-        complete: bool,
-    },
-    /// Internal: the one-time replay of the phone's stars, for those made
-    /// before Solmu followed them, finished.
-    StarsRecovered {
-        complete: bool,
-    },
-    /// Internal: a favorite from the phone finished downloading.
-    FavoriteFetched {
-        hash: String,
-        result: Result<PathBuf, String>,
-    },
     /// Takes a sticker out of Recent here and on the phone.
     RemoveRecentSticker {
         path: PathBuf,
@@ -700,20 +573,12 @@ pub enum Command {
     ForgetSticker {
         path: PathBuf,
     },
-    /// Imports a pack from a signal.art link.
-    ImportStickerUrl {
-        url: String,
-    },
-    /// Selects and imports a .wastickers or zip archive.
-    PickStickerArchive,
     /// Asks for an audio file to use as a notification sound.
     PickNotificationSound {
         mention: bool,
     },
     /// Asks for an audio file for one chat's notifications.
     PickChatSound(ChatId),
-    /// Asks for a folder for new downloads.
-    PickDownloadFolder,
     /// Asks for a wallpaper image and copies it into the state directory.
     PickWallpaperImage,
     /// Deletes the copied wallpaper image.
@@ -723,10 +588,6 @@ pub enum Command {
         name: Option<String>,
         about: Option<String>,
     },
-    /// Asks for a picture and makes it our profile picture.
-    PickProfilePicture,
-    /// Internal: a picked picture, cropped and encoded as JPEG.
-    SetProfilePicture(Vec<u8>),
     /// Renames a group on WhatsApp, for everyone in it.
     SetGroupName {
         chat: ChatId,
@@ -749,12 +610,6 @@ pub enum Command {
         request: u64,
         subject: String,
         members: Vec<ChatId>,
-        picture: Option<std::path::PathBuf>,
-    },
-    /// Internal: WhatsApp answered `CreateGroup`.
-    GroupCreated {
-        request: u64,
-        result: Result<CreatedGroup, crate::new_group::CreateFailure>,
         picture: Option<std::path::PathBuf>,
     },
     /// Asks for a group's invite link, answered by `Event::GroupInviteLink`;
@@ -782,23 +637,6 @@ pub enum Command {
         member: ChatId,
         change: crate::group_admin::MemberChange,
     },
-    /// Internal: WhatsApp answered one of the group management commands.
-    GroupManaged {
-        chat: ChatId,
-        answer: GroupAnswer,
-    },
-    /// Internal: WhatsApp answered a change to a group's name or photo.
-    GroupEdited {
-        chat: ChatId,
-        edit: GroupEdit,
-        result: Result<(), String>,
-    },
-    /// Internal: the server accepted a profile change.
-    ProfileSaved {
-        name: Option<String>,
-        about: Option<String>,
-        picture: bool,
-    },
     /// Where new downloads go; `None` is the cache.
     SetDownloadFolder(Option<std::path::PathBuf>),
     /// Whether archived chats stay archived when a new message arrives or is
@@ -825,18 +663,10 @@ pub enum Command {
     DeleteStickerPack {
         dir: PathBuf,
     },
-    /// Internal pack-import result. An empty error means the picker was canceled.
-    StickerPackImported {
-        result: Result<String, String>,
-    },
     /// Downloads a sticker pack shared in a chat so it can be viewed.
     ViewStickerPack {
         chat: ChatId,
         message: String,
-    },
-    /// Internal: a shared sticker pack finished downloading.
-    StickerPackViewed {
-        result: Result<(StickerPack, String), String>,
     },
     /// Copies a viewed pack into the packs here.
     AddStickerPack {
@@ -848,13 +678,6 @@ pub enum Command {
         chat: ChatId,
         dir: PathBuf,
     },
-    /// Chooses a picture to make a sticker from.
-    PickStickerPicture,
-    /// Internal: the chosen picture, its size, and whether it has see-through
-    /// pixels; or an empty error when the choice was cancelled.
-    StickerPicturePicked {
-        result: Result<(PathBuf, u32, u32, bool), String>,
-    },
     /// Makes a sticker from a picture, then adds it to favorites or, with a
     /// chat, sends it there.
     MakeSticker {
@@ -865,21 +688,10 @@ pub enum Command {
         chat: Option<ChatId>,
         quoting: Option<crate::model::ReplyTarget>,
     },
-    /// Internal: a made sticker, and where it goes.
-    StickerMade {
-        result: Result<PathBuf, String>,
-        chat: Option<ChatId>,
-        quoting: Option<crate::model::ReplyTarget>,
-    },
     /// Reads a staged picture's size, so the cropper can open on it.
     InspectPicture {
         target: crate::app::AttachmentId,
         path: PathBuf,
-    },
-    /// Internal: the inspected picture's size, or why it could not be read.
-    PictureInspected {
-        target: crate::app::AttachmentId,
-        result: Result<(u32, u32), String>,
     },
     /// Turns and crops a staged picture, writing the result beside the media
     /// cache so it can be sent in place of the original.
@@ -890,15 +702,6 @@ pub enum Command {
         height: u32,
         crop: crate::model::PictureCrop,
         turns: u8,
-    },
-    /// Internal: the edited picture, ready to replace the staged attachment.
-    PictureEdited {
-        target: crate::app::AttachmentId,
-        result: Result<PathBuf, String>,
-    },
-    /// Creates an empty local sticker pack under the given name.
-    CreateStickerPack {
-        name: String,
     },
     /// Files a sticker into a local pack by its content, or takes it out.
     /// The sticker's own file stays where it is.
@@ -915,14 +718,6 @@ pub enum Command {
         first_name: Option<String>,
         to_phone: bool,
     },
-    /// Internal contact-save result.
-    ContactSaved {
-        generation: u64,
-        id: String,
-        name: String,
-        first_name: Option<String>,
-        error: Option<String>,
-    },
     /// Checks a number, optionally saves it, and opens its chat.
     NewContact {
         request: u64,
@@ -930,16 +725,6 @@ pub enum Command {
         full_name: Option<String>,
         first_name: Option<String>,
         to_phone: bool,
-    },
-    /// Internal number-lookup result.
-    ContactChecked {
-        generation: u64,
-        request: u64,
-        phone: String,
-        full_name: Option<String>,
-        first_name: Option<String>,
-        to_phone: bool,
-        registered: Result<bool, String>,
     },
     /// Prepare a sticker locally before it joins the owning linked draft.
     PrepareSticker {
@@ -1034,42 +819,15 @@ pub enum Command {
     },
     /// Deletes a chat on the phone, then here once the phone agreed.
     DeleteChat(ChatId),
-    /// Whether the phone deleted a chat requested through `DeleteChat`.
-    ChatDeleted {
-        chat: ChatId,
-        deleted: bool,
-        through: i64,
-    },
     /// Clears a chat's messages on the phone, then here once the phone
     /// agreed. The chat itself stays.
     ClearChat(ChatId),
-    /// Whether the phone cleared a chat requested through `ClearChat`.
-    ChatCleared {
-        chat: ChatId,
-        cleared: bool,
-        through: i64,
-    },
     SetPinned(ChatId, bool),
     /// Pins or unpins one message for everyone in the chat.
     SetMessagePinned {
         chat: ChatId,
         message: String,
         pinned: bool,
-    },
-    /// Result of a pin or unpin request.
-    MessagePinned {
-        chat: ChatId,
-        message: String,
-        pinned: bool,
-        /// When the click was made. An older answer cannot overwrite a newer one.
-        at: i64,
-        /// Which attempt this answer belongs to.
-        generation: u64,
-        /// The link the request was sent on: an answer that outlives a
-        /// logout must not write the next account's archive.
-        session: u64,
-        expires_at: i64,
-        result: Result<(), String>,
     },
     /// Marks a chat as a favorite, or removes the mark. Persisted locally;
     /// Beeper has no favorites of its own to sync with.
@@ -1079,69 +837,15 @@ pub enum Command {
         chat: ChatId,
         position: usize,
     },
-    /// The phone answered a favorites list sent at `at` holding the queued
-    /// changes up to `through`.
-    FavoritesSent {
-        through: i64,
-        at: i64,
-        success: bool,
-    },
     /// Asks the backend to let this account go; `AccountRemoved` answers.
     RemoveAccount,
     Reconnect,
     /// Use this proxy setting and reconnect. Empty follows the environment.
     SetProxy(String),
-    /// Sets aside an unreadable archive and the linked session, then starts
-    /// over with a new archive and a new link.
-    StartOverArchive,
     /// Whether the person is looking at Solmu. While they are not, the
     /// linked phone keeps receiving push notifications.
     SetOnline(bool),
     Shutdown,
-    /// Internal send result.
-    Sent {
-        chat: ChatId,
-        id: String,
-        error: Option<String>,
-    },
-    /// Internal attachment-download result.
-    Downloaded {
-        card: Option<usize>,
-        chat: ChatId,
-        id: String,
-        result: Result<PathBuf, String>,
-    },
-    /// Internal motion-clip download result.
-    MotionDownloaded {
-        chat: ChatId,
-        id: String,
-        result: Result<PathBuf, String>,
-    },
-    /// Internal recent-sticker download result.
-    StickerFetched {
-        hash: String,
-        result: Result<PathBuf, String>,
-    },
-    /// Internal profile-picture result.
-    AvatarFetched {
-        id: String,
-        full: bool,
-        path: Option<PathBuf>,
-    },
-    /// Internal retryable profile-picture failure.
-    AvatarFailed {
-        id: String,
-        full: bool,
-    },
-    /// Internal account about-text result.
-    MeInfo {
-        about: Option<String>,
-    },
-    /// Internal GIPHY result.
-    GifResults {
-        query: String,
-        results: Result<Vec<Gif>, GifError>,
-    },
     /// Measures this account's media cache for Settings, answered by
     /// `Event::StorageStats` with the same `token`.
     LoadStorageStats {
@@ -1153,75 +857,11 @@ pub enum Command {
     ClearMediaCache {
         token: u64,
     },
-    /// Internal: a measurement made off the runtime, after a clear when
-    /// `cleared`.
-    StorageMeasured {
-        stats: Option<StorageStats>,
-        token: u64,
-        cleared: bool,
-    },
     /// Internal file-picker result.
     Picked {
         chat: ChatId,
         paths: Vec<PathBuf>,
         documents: bool,
-    },
-    /// Internal uploaded attachment ready for archiving and sending.
-    Outbound {
-        chat: ChatId,
-        row: Box<Message>,
-        raw: Vec<u8>,
-    },
-    /// Internal send audience. The sender waits for it to be archived.
-    GroupRecipients {
-        chat: ChatId,
-        id: String,
-        recipients: Vec<String>,
-        lids: Vec<(String, String)>,
-        stored: tokio::sync::mpsc::UnboundedSender<bool>,
-    },
-    /// Internal group metadata result.
-    GroupInfo {
-        chat: ChatId,
-        /// Metadata request operation that produced this reply.
-        request_generation: u64,
-        name: Option<String>,
-        description: String,
-        /// Description notice generation when this metadata was requested.
-        description_generation: u64,
-        participants: Vec<String>,
-        read_only: bool,
-        ephemeral_expiration: Option<u32>,
-        ephemeral_setting_timestamp: Option<i64>,
-        /// The chat's leave generation when this metadata was asked for. A
-        /// snapshot older than a confirmed leave cannot undo it.
-        leave_generation: u64,
-        /// Whether only admins may edit the group's name and photo.
-        info_locked: bool,
-        /// Whether we are an admin of the group.
-        admin: bool,
-        /// The chat's rename generation when this metadata was asked for. A
-        /// snapshot older than a rename made here cannot restore the old name.
-        subject_generation: u64,
-        /// The group's permissions and admins.
-        settings: crate::model::GroupSettings,
-        /// The chat's management generation when this metadata was asked
-        /// for. A snapshot older than a permission or member change made here
-        /// cannot undo it.
-        settings_generation: u64,
-    },
-    /// Internal pairing-code result.
-    PairCode {
-        result: Result<String, String>,
-    },
-    /// Internal account read-receipt setting.
-    ReceiptsPrivacy {
-        disabled: bool,
-    },
-    /// Full account privacy snapshot, or a failed fetch.
-    AccountPrivacy {
-        values: Vec<(crate::privacy::PrivacyKind, crate::privacy::PrivacyChoice)>,
-        failed: bool,
     },
     /// Asks the phone for the account privacy snapshot again.
     FetchAccountPrivacy,
@@ -1230,25 +870,6 @@ pub enum Command {
         kind: crate::privacy::PrivacyKind,
         choice: crate::privacy::PrivacyChoice,
     },
-    /// A confirmed SET for one category.
-    AccountPrivacySaved {
-        kind: crate::privacy::PrivacyKind,
-    },
-    /// A failed SET; the interface restores the last snapshot.
-    AccountPrivacyFailed {
-        kind: crate::privacy::PrivacyKind,
-    },
-    /// Internal: followed channels and whether each is muted on the server.
-    ChannelMutes(Vec<(String, bool)>),
-    /// Internal: every followed channel and the name the server gives it
-    /// (blank when it has none), from the query numbered `generation`.
-    ChannelNames {
-        generation: u64,
-        names: Vec<(String, String)>,
-    },
-    /// Internal: the pictures of followed channels, or `None` when the list
-    /// could not be read.
-    ChannelPictures(Option<Vec<(ChatId, ChannelPicture)>>),
     /// Ask GitHub whether a newer release exists.
     CheckForUpdates,
     InspectUpdate,
@@ -1809,78 +1430,6 @@ pub enum Event {
         chat: ChatId,
         saving: bool,
     },
-}
-
-/// A change to a group's info, as sent to WhatsApp.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum GroupEdit {
-    /// The new subject.
-    Name(String),
-    /// A new photo, or none.
-    Picture { removed: bool },
-}
-
-/// WhatsApp's answer to a group management command, read on the runtime and
-/// filed by the worker.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum GroupAnswer {
-    Link {
-        reset: bool,
-        result: Result<crate::group_admin::InviteLink, crate::group_admin::Failure>,
-    },
-    Added(Result<Vec<MemberAnswer>, crate::group_admin::Failure>),
-    Permission {
-        permission: crate::group_admin::Permission,
-        members: bool,
-        result: Result<(), crate::group_admin::Failure>,
-    },
-    Member {
-        member: ChatId,
-        change: crate::group_admin::MemberChange,
-        result: Result<Vec<MemberAnswer>, crate::group_admin::Failure>,
-    },
-}
-
-/// What WhatsApp said about one person in a member change.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MemberAnswer {
-    /// The person's canonical chat id.
-    pub id: ChatId,
-    /// WhatsApp's error code for them, such as "403"; `None` when accepted.
-    pub error: Option<String>,
-}
-
-/// A group WhatsApp created for `Command::CreateGroup`, read on the runtime
-/// and filed by the worker.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CreatedGroup {
-    /// The group's canonical chat id.
-    pub chat: ChatId,
-    pub subject: String,
-    /// The members under canonical chat ids, ourselves included.
-    pub participants: Vec<String>,
-    /// Whether we are an admin, as the creator is.
-    pub admin: bool,
-    pub info_locked: bool,
-    pub read_only: bool,
-    /// Its permissions and admins.
-    pub settings: crate::model::GroupSettings,
-    /// When WhatsApp made it, in Unix seconds.
-    pub created_at: i64,
-    /// The people picked whom WhatsApp did not add. Empty when the members
-    /// could not be confirmed.
-    pub unadded: Vec<ChatId>,
-}
-
-/// Where a channel's picture lives on WhatsApp's media servers, as the
-/// channel's metadata names it. Channels have no profile picture a contact
-/// lookup would find.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ChannelPicture {
-    /// The full-size picture's direct path.
-    pub full: Option<String>,
-    /// The small preview's direct path.
-    pub preview: Option<String>,
 }
 
 /// Why message search stopped before the oldest match. The app words it.

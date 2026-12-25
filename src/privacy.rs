@@ -76,19 +76,6 @@ impl PrivacyKind {
             Self::CallAdd => &[PrivacyChoice::Everyone, PrivacyChoice::Known],
         }
     }
-
-    /// A stable name for widget ids.
-    pub fn wire_name(self) -> &'static str {
-        match self {
-            Self::LastSeen => "last",
-            Self::Online => "online",
-            Self::Profile => "profile",
-            Self::About => "status",
-            Self::GroupAdd => "groupadd",
-            Self::ReadReceipts => "readreceipts",
-            Self::CallAdd => "calladd",
-        }
-    }
 }
 
 /// One account privacy value. Not every value is valid for every category.
