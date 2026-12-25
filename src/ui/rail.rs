@@ -127,10 +127,12 @@ impl Destination {
 
     /// Whether the rail offers this destination: Archived while chats are
     /// archived and Locked while chats are locked, as their chips used to.
+    /// Beeper has no starred messages.
     pub fn offered(self, app: &App) -> bool {
         match self {
             Self::Archived => app.archived_count() > 0 || app.show_archived,
             Self::Locked => app.locked_count() > 0 || app.locked_folder_open(),
+            Self::Starred => !app.on_beeper(),
             _ => true,
         }
     }

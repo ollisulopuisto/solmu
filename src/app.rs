@@ -823,8 +823,6 @@ pub struct App {
     pub sticker_search: String,
     /// Emojis each listed sticker is tagged with.
     pub sticker_emojis: std::collections::HashMap<PathBuf, Vec<String>>,
-    /// Text in the "New pack" field.
-    pub sticker_pack_name: String,
     /// The picture being made into a sticker.
     pub sticker_draft: Option<crate::model::StickerDraft>,
     /// The staged picture being cropped, while the cropper is open.
@@ -850,8 +848,6 @@ pub struct App {
     pub sticker_preview: Option<(StickerPack, String)>,
     /// Whether the viewed pack is still downloading.
     pub sticker_preview_pending: bool,
-    /// A pack just created here, selected once the backend lists it.
-    sticker_pack_created: Option<String>,
     /// The wheel step, and on Linux the touchpad's scale, glide and axis
     /// lock.
     pub(crate) scrolling: fastframe_scroll::Scrolling,
@@ -1892,8 +1888,6 @@ impl App {
             sticker_shelf: StickerShelf::default(),
             sticker_search: String::new(),
             sticker_emojis: std::collections::HashMap::new(),
-            sticker_pack_name: String::new(),
-            sticker_pack_created: None,
             sticker_preview: None,
             sticker_preview_pending: false,
             sticker_draft: None,
@@ -2243,7 +2237,6 @@ impl App {
         }
         self.sticker_shelf = StickerShelf::default();
         self.sticker_emojis.clear();
-        self.sticker_pack_created = None;
         self.account_menu = false;
         // The info panel shows the previous account's chat and its listing.
         self.close_info();
@@ -3706,6 +3699,31 @@ impl App {
                         .is_some_and(|own| chat.participants[0] == own)
                 })
         })
+    }
+
+    /// Whether the chats come through Beeper: always in the app, and in the
+    /// demo when it shows connected accounts.
+    pub fn on_beeper(&self) -> bool {
+        !self.backend.is_offline() || !self.beeper_accounts.is_empty()
+    }
+
+    /// The one-to-one chat we have with `person`, on the account of the chat
+    /// on screen. `None` for ourselves, and when more than one chat fits.
+    pub fn direct_chat_with(&self, person: &str) -> Option<&Chat> {
+        let account = self.chat(self.open_chat.as_deref()?)?;
+        let ours = self
+            .beeper_accounts
+            .values()
+            .flatten()
+            .any(|account| account.own_user_id.as_deref() == Some(person));
+        let mut found = self.chats.iter().filter(|chat| {
+            chat.kind == crate::model::ChatKind::Direct
+                && chat.backend_account == account.backend_account
+                && chat.backend_origin == account.backend_origin
+                && chat.participants.iter().any(|id| id == person)
+        });
+        let chat = found.next().filter(|chat| !ours && !chat.locked)?;
+        found.next().is_none().then_some(chat)
     }
 
     /// Whether a contact search for `needle`, already a search key, should
@@ -6775,24 +6793,11 @@ impl App {
                 self.stickers = recent;
                 self.stickers_received = received;
                 self.stickers_pending = false;
-                self.sticker_import_pending = false;
                 // The picker belongs to the account on screen.
                 if !live {
                     return;
                 }
                 self.sticker_emojis = emojis;
-                // Show a pack made here as soon as it exists. Packs list
-                // newest first, so the first match is the new one.
-                if let Some(name) = self.sticker_pack_created.take() {
-                    match self
-                        .sticker_packs
-                        .iter()
-                        .find(|pack| pack.local && pack.name == name)
-                    {
-                        Some(pack) => self.sticker_shelf = StickerShelf::Pack(pack.dir.clone()),
-                        None => self.sticker_pack_created = Some(name),
-                    }
-                }
                 // A pack deleted on another surface cannot stay selected.
                 if matches!(self.sticker_shelf, StickerShelf::Pack(_))
                     && self.selected_pack().is_none()
@@ -7073,11 +7078,7 @@ impl App {
                     sound: Some(crate::settings::NotificationSound::Custom(path)),
                 });
             }
-            Event::DownloadFolderPicked(path) => {
-                if live {
-                    self.actions.push(Action::SetDownloadFolder(Some(path)));
-                }
-            }
+            Event::DownloadFolderPicked(_) => {}
             Event::WallpaperImagePicked(Ok(path)) => {
                 // The copy may keep the earlier one's name: decode it anew.
                 self.account_mut().settings.wallpaper_image = Some(path);
@@ -7743,7 +7744,6 @@ impl App {
                 });
             }
             Event::Error(message) => {
-                self.sticker_import_pending = false;
                 // The worker sends the English catalog key. `gettext` only
                 // accepts a static key, so unknown errors stay as the worker
                 // wrote them.
@@ -13605,29 +13605,11 @@ impl App {
             Action::ForgetSticker(path) => {
                 self.backend.send(Command::ForgetSticker { path });
             }
-            Action::ImportStickerUrl(url) => {
-                self.sticker_import_pending = true;
-                self.sticker_link.clear();
-                self.backend.send(Command::ImportStickerUrl { url });
-            }
-            Action::PickStickerArchive => {
-                self.sticker_import_pending = true;
-                self.backend.send(Command::PickStickerArchive);
-            }
             Action::DeleteStickerPack(dir) => {
                 if self.sticker_shelf == StickerShelf::Pack(dir.clone()) {
                     self.sticker_shelf = StickerShelf::Recent;
                 }
                 self.backend.send(Command::DeleteStickerPack { dir });
-            }
-            Action::CreateStickerPack(name) => {
-                let name = name.trim().to_owned();
-                if !name.is_empty() {
-                    // The backend picks the folder; select the pack once the
-                    // next Stickers event lists it.
-                    self.sticker_pack_created = Some(name.clone());
-                    self.backend.send(Command::CreateStickerPack { name });
-                }
             }
             Action::SelectStickerShelf(shelf) => {
                 self.sticker_shelf = shelf;
@@ -13640,9 +13622,6 @@ impl App {
                     self.backend
                         .send(Command::ViewStickerPack { chat, message });
                 }
-            }
-            Action::PickStickerPicture => {
-                self.backend.send(Command::PickStickerPicture);
             }
             Action::MakeSticker { send } => {
                 if let Some(draft) = self.sticker_draft.take() {
@@ -13792,6 +13771,12 @@ impl App {
             }
             Action::LeaveGroup { chat, archive } => {
                 self.dialog = None;
+                if self
+                    .chat(&chat)
+                    .is_some_and(|known| known.backend_origin.is_some())
+                {
+                    return;
+                }
                 let ours: Vec<String> = self.our_ids().into_iter().map(str::to_owned).collect();
                 if let Some(known) = self.chat_mut(&chat) {
                     known.read_only = true;
@@ -14977,17 +14962,6 @@ impl App {
                     self.transcriber_address = address;
                 }
             }
-            Action::SetAccountPrivacy { kind, choice } => {
-                // The value lives on the phone: nothing is written without a
-                // connection and a snapshot to write against.
-                if self.is_connected()
-                    && self.account_privacy.editable()
-                    && self.account_privacy.begin_set(kind, choice)
-                {
-                    self.backend
-                        .send(Command::SetAccountPrivacy { kind, choice });
-                }
-            }
             Action::SetNotificationSound { mention, sound } => {
                 if mention {
                     self.settings.mention_sound = sound;
@@ -15001,11 +14975,6 @@ impl App {
                     .send(Command::PickNotificationSound { mention });
             }
             Action::PreviewSound(sound) => crate::notify::play_sound(sound),
-            Action::PickDownloadFolder => self.backend.send(Command::PickDownloadFolder),
-            Action::SetProfile { name, about } => {
-                self.backend.send(Command::SetProfile { name, about });
-            }
-            Action::PickProfilePicture => self.backend.send(Command::PickProfilePicture),
             Action::EditGroupName(name) => self.group_name_edit = Some(name),
             Action::CloseGroupName => self.group_name_edit = None,
             Action::SetGroupName { chat, name } => {
@@ -15146,22 +15115,6 @@ impl App {
             }
             Action::PickChatSound(chat) => self.backend.send(Command::PickChatSound(chat)),
             Action::SetChatVoiceSpeed { chat, speed } => self.set_chat_voice_speed(chat, speed),
-            Action::SetDownloadFolder(folder) => {
-                self.settings.download_folder = folder.clone();
-                self.mark_settings_dirty();
-                for account in &self.accounts {
-                    account
-                        .backend
-                        .send(Command::SetDownloadFolder(folder.clone()));
-                }
-            }
-            Action::SetKeepChatsArchived(keep) => {
-                self.settings.keep_chats_archived = keep;
-                self.mark_settings_dirty();
-                for account in &self.accounts {
-                    account.backend.send(Command::SetKeepChatsArchived(keep));
-                }
-            }
             Action::SetProxy(value) => {
                 let value = value.trim().to_owned();
                 if value == self.settings.proxy {
@@ -17480,7 +17433,6 @@ fn allowed_while_locked(action: &Action) -> bool {
             | Action::SettingsChanged
             | Action::SetChatSound { .. }
             | Action::SetNotificationSound { .. }
-            | Action::SetDownloadFolder(_)
     )
 }
 
@@ -21455,28 +21407,6 @@ mod tests {
         assert_eq!(app.notifications.shown.len(), 2);
     }
 
-    #[test]
-    fn global_settings_reach_every_account() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, mut commands) = two_accounts(directory.path());
-        let ctx = egui::Context::default();
-        let folder = directory.path().join("Downloads");
-        app.apply(Action::SetDownloadFolder(Some(folder.clone())), &ctx);
-        assert!(
-            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
-                command,
-                Command::SetDownloadFolder(Some(ref chosen)) if *chosen == folder
-            )),
-            "the hidden account downloads there too"
-        );
-        app.apply(Action::SetKeepChatsArchived(false), &ctx);
-        assert!(
-            std::iter::from_fn(|| commands.try_recv().ok())
-                .any(|command| matches!(command, Command::SetKeepChatsArchived(false))),
-            "the hidden account unarchives on new messages too"
-        );
-    }
-
     /// `solmu quit` takes the tray's Quit path, and does even behind the
     /// app lock, since quitting reveals nothing.
     #[test]
@@ -22555,33 +22485,6 @@ mod tests {
             received: Vec::new(),
             emojis: std::collections::HashMap::new(),
         }
-    }
-
-    #[test]
-    fn a_new_pack_is_selected_once_the_backend_lists_it() {
-        let root = tempfile::tempdir().unwrap();
-        let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
-        let ctx = egui::Context::default();
-        app.apply(Action::CreateStickerPack("   ".into()), &ctx);
-        app.apply(Action::CreateStickerPack("  Bom dia  ".into()), &ctx);
-        assert_eq!(app.sticker_shelf, StickerShelf::Recent, "no folder yet");
-        events.send(stickers_event(Vec::new())).unwrap();
-        app.handle_events();
-        assert_eq!(app.sticker_shelf, StickerShelf::Recent, "an update waits");
-        events
-            .send(stickers_event(vec![
-                local_pack("Bom dia", "/packs/Bom dia 2"),
-                local_pack("Bom dia", "/packs/Bom dia"),
-            ]))
-            .unwrap();
-        app.handle_events();
-        assert_eq!(
-            app.sticker_shelf,
-            StickerShelf::Pack(PathBuf::from("/packs/Bom dia 2")),
-            "the trimmed name picks the newest pack of that name"
-        );
-        app.apply(Action::SelectStickerShelf(StickerShelf::Favorites), &ctx);
-        assert_eq!(app.sticker_shelf, StickerShelf::Favorites);
     }
 
     #[test]

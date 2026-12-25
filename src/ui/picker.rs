@@ -1117,8 +1117,7 @@ struct StickerChoices {
     pack: Option<(PathBuf, PathBuf, bool)>,
 }
 
-/// The tab strip: Recent, Favorites, and Received, then every pack and the
-/// page for adding stickers.
+/// The tab strip: Recent, Favorites, and Received, then every pack.
 fn shelf_entries(packs: &[StickerPack]) -> Vec<StickerShelf> {
     let mut shelves = vec![
         StickerShelf::Recent,
@@ -1130,7 +1129,6 @@ fn shelf_entries(packs: &[StickerPack]) -> Vec<StickerShelf> {
             .iter()
             .map(|pack| StickerShelf::Pack(pack.dir.clone())),
     );
-    shelves.push(StickerShelf::Add);
     shelves
 }
 
@@ -1179,7 +1177,6 @@ fn shelf_strip(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                             StickerShelf::Recent => Some(Icon::Clock),
                             StickerShelf::Favorites => Some(Icon::Star),
                             StickerShelf::Received => Some(Icon::MessageCircle),
-                            StickerShelf::Add => Some(Icon::Plus),
                             StickerShelf::Pack(_) => None,
                         };
                         let color = if selected {
@@ -1204,7 +1201,6 @@ fn shelf_strip(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                         (StickerShelf::Recent, _) => gettext(locale, "Recent"),
                         (StickerShelf::Favorites, _) => gettext(locale, "Favorites"),
                         (StickerShelf::Received, _) => gettext(locale, "Received"),
-                        (StickerShelf::Add, _) => gettext(locale, "Add stickers"),
                         (StickerShelf::Pack(_), Some(pack)) => pack.name.clone().into(),
                         (StickerShelf::Pack(_), None) => "".into(),
                     };
@@ -1245,10 +1241,6 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     ui.add_space(2.0);
     let query = app.sticker_search.trim().to_owned();
     let shelf = app.sticker_shelf.clone();
-    if query.is_empty() && shelf == StickerShelf::Add {
-        add_page(app, ui, palette);
-        return;
-    }
     let local: Vec<StickerPack> = app
         .sticker_packs
         .iter()
@@ -1384,7 +1376,6 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                         sticker_grid(ui, palette, stickers, kind, &grid, &mut choices);
                     });
             }
-            StickerShelf::Add => {}
         }
     }
     if let Some(path) = choices.send {
@@ -1415,182 +1406,6 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     }
     if let Some(dir) = share_pack {
         app.actions.push(Action::ShareStickerPack(dir));
-    }
-}
-
-/// The page behind the strip's plus: import packs, start a pack, or make a
-/// sticker from a picture.
-fn add_page(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
-    let locale = app.locale;
-    egui::ScrollArea::vertical()
-        .id_salt("sticker-add")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.add_space(4.0);
-            theme::text(
-                ui,
-                gettext(locale, "Import a pack"),
-                theme::semibold(13.0),
-                palette.text,
-            );
-            theme::paragraph(
-                ui,
-                gettext(
-                    locale,
-                    "Paste a signal.art link from signalstickers.org, or open a .wastickers file.",
-                ),
-                theme::regular(12.5),
-                palette.secondary,
-            );
-            ui.add_space(4.0);
-            import_row(app, ui, palette);
-            ui.add_space(14.0);
-            theme::text(
-                ui,
-                gettext(locale, "Make your own"),
-                theme::semibold(13.0),
-                palette.text,
-            );
-            theme::paragraph(
-                ui,
-                gettext(
-                    locale,
-                    "Start a pack, then right-click any sticker to add it. Or turn a picture into a sticker.",
-                ),
-                theme::regular(12.5),
-                palette.secondary,
-            );
-            ui.add_space(4.0);
-            new_pack_row(app, ui, palette);
-            ui.add_space(6.0);
-            if theme::soft_button(
-                ui,
-                palette,
-                Some(Icon::Image),
-                &gettext(locale, "Make a sticker from a picture…"),
-                false,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::PickStickerPicture);
-            }
-        });
-}
-
-/// Names and creates a local pack.
-fn new_pack_row(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
-    let locale = app.locale;
-    let mut create = false;
-    ui.horizontal(|ui| {
-        let label = gettext(locale, "Create pack");
-        let button = theme::soft_button_width(ui, &label, true);
-        let field = Frame::new()
-            .fill(palette.surface)
-            .corner_radius(CornerRadius::same(theme::RADIUS))
-            .inner_margin(Margin::symmetric(10, 6))
-            .show(ui, |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.sticker_pack_name)
-                        .id(egui::Id::new("sticker-pack-name"))
-                        .hint_text(
-                            egui::RichText::new(gettext(locale, "New pack…"))
-                                .color(palette.dim)
-                                .font(theme::regular(13.0)),
-                        )
-                        .font(theme::regular(13.0))
-                        .text_color(palette.text)
-                        .frame(Frame::NONE)
-                        .desired_width(ui.available_width() - button - 26.0),
-                )
-            });
-        theme::focus_outline(
-            ui,
-            field.inner.id,
-            field.response.rect,
-            f32::from(theme::RADIUS),
-        );
-        if field.inner.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
-            create = true;
-        }
-        if theme::soft_button(ui, palette, Some(Icon::Plus), &label, false).clicked() {
-            create = true;
-        }
-    });
-    let name = app.sticker_pack_name.trim().to_owned();
-    if create && !name.is_empty() {
-        app.actions.push(Action::CreateStickerPack(name));
-        app.sticker_pack_name.clear();
-    }
-}
-
-/// Imports packs from pasted signal.art links or .wastickers files.
-fn import_row(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
-    let locale = app.locale;
-    let find = gettext(locale, "Find packs");
-    let open = gettext(locale, "Open file");
-    ui.horizontal(|ui| {
-        let spacing = ui.spacing().item_spacing.x;
-        let buttons = theme::soft_button_width(ui, &find, true)
-            + theme::soft_button_width(ui, &open, true)
-            + spacing * 2.0;
-        let field = Frame::new()
-            .fill(palette.surface)
-            .corner_radius(CornerRadius::same(theme::RADIUS))
-            .inner_margin(Margin::symmetric(10, 6))
-            .show(ui, |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.sticker_link)
-                        .id(egui::Id::new("sticker-link"))
-                        .hint_text(
-                            egui::RichText::new(gettext(locale, "Paste a signal.art link"))
-                                .color(palette.dim)
-                                .font(theme::regular(13.0)),
-                        )
-                        .font(theme::regular(13.0))
-                        .text_color(palette.text)
-                        .frame(Frame::NONE)
-                        .desired_width(ui.available_width() - buttons - 26.0),
-                )
-            });
-        theme::focus_outline(
-            ui,
-            field.inner.id,
-            field.response.rect,
-            f32::from(theme::RADIUS),
-        );
-        let field = field.inner;
-        let pasted = field.changed()
-            && crate::backend::sticker_import::looks_like_signal_url(app.sticker_link.trim());
-        let submitted = field.lost_focus()
-            && ui.input(|input| input.key_pressed(Key::Enter))
-            && !app.sticker_link.trim().is_empty();
-        if pasted || submitted {
-            app.actions
-                .push(Action::ImportStickerUrl(app.sticker_link.trim().to_owned()));
-        }
-        // Open the gallery where users can copy signal.art pack links.
-        if theme::soft_button(ui, palette, Some(Icon::ExternalLink), &find, false)
-            .on_hover_text(gettext(locale, "Browse signalstickers.org").as_ref())
-            .clicked()
-        {
-            app.actions
-                .push(Action::OpenUrl("https://signalstickers.org/".to_owned()));
-        }
-        if theme::soft_button(ui, palette, Some(Icon::FileText), &open, false).clicked() {
-            app.actions.push(Action::PickStickerArchive);
-        }
-    });
-    if app.sticker_import_pending {
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            theme::spinner(ui, 14.0, palette.accent);
-            theme::text(
-                ui,
-                gettext(locale, "Importing the pack…"),
-                theme::regular(12.5),
-                palette.secondary,
-            );
-        });
     }
 }
 

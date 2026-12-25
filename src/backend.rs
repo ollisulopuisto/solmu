@@ -19,7 +19,6 @@ pub mod beeper;
 mod linked_media;
 pub mod local_ai;
 mod local_files;
-pub(crate) mod sticker_import;
 pub(crate) mod sticker_store;
 mod update_commands;
 /// Chats a free account pins; the worker enforces the cap.

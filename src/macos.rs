@@ -172,7 +172,6 @@ fn build_menu() -> tray_icon::menu::Result<Menu> {
     go.append_items(&[
         &item("go-chats", "Chats", None),
         &registered("bookmarks"),
-        &item("go-starred", "Starred Messages", None),
         &item("go-archived", "Archived", None),
         &item("go-locked", "Locked", None),
         &Native::separator(),
@@ -194,9 +193,6 @@ fn build_menu() -> tray_icon::menu::Result<Menu> {
         &item("chat-forward", "Forward\u{2026}", None),
         &registered("scroll-bottom"),
         &registered("scroll-top"),
-        &Native::separator(),
-        &item("chat-clear", "Clear Chat\u{2026}", None),
-        &item("chat-leave", "Leave\u{2026}", None),
     ])?;
     let window = Submenu::new("Window", true);
     window.append_items(&[

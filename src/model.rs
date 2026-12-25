@@ -620,6 +620,10 @@ impl Chat {
     /// known id of ours, means the membership is not known yet, so the group
     /// still offers it. A channel stays leaveable until leaving marks it.
     pub fn can_leave(&self, ours: &[&str]) -> bool {
+        // Leaving has no endpoint in the Beeper Server API.
+        if self.backend_origin.is_some() {
+            return false;
+        }
         // A chat we already left has nothing to leave, even when the phone
         // never told us who was in it. `read_only` cannot say this on its own:
         // an announcement group we are still in carries it too.
@@ -2098,8 +2102,6 @@ pub enum StickerShelf {
     Received,
     /// One pack, by its folder.
     Pack(PathBuf),
-    /// Importing packs, starting one, or making a sticker.
-    Add,
 }
 
 /// A square region of a picture, in its pixels.
@@ -2480,8 +2482,6 @@ pub enum Dialog {
     CustomizeAvatar,
     /// Settings > Advanced: setting up translation with a model you run.
     Translation,
-    /// Settings > Privacy: who sees what of the account, per the phone.
-    AccountPrivacy,
     Shortcuts,
     About,
     ConfirmRemoveAccount(AccountId),
@@ -3187,14 +3187,8 @@ pub enum Action {
     ForgetSticker(PathBuf),
     /// Takes a sticker out of Recent.
     RemoveRecentSticker(PathBuf),
-    /// Imports a sticker pack from a signal.art link.
-    ImportStickerUrl(String),
-    /// Selects and imports a .wastickers or zip file.
-    PickStickerArchive,
     /// Deletes a pack directory.
     DeleteStickerPack(PathBuf),
-    /// Creates a local sticker pack.
-    CreateStickerPack(String),
     /// Shows one list in the sticker tab.
     SelectStickerShelf(StickerShelf),
     /// Opens a sticker pack shared in the open chat.
@@ -3203,8 +3197,6 @@ pub enum Action {
     AddStickerPack,
     /// Sends a pack to the open chat as a WhatsApp sticker pack.
     ShareStickerPack(PathBuf),
-    /// Chooses a picture for the sticker maker.
-    PickStickerPicture,
     /// Makes the drafted sticker, then sends it to the open chat or adds it
     /// to favorites.
     MakeSticker {
@@ -3464,11 +3456,6 @@ pub enum Action {
     DownloadLocalWhisper,
     CancelLocalWhisperDownload,
     RemoveLocalWhisperModel,
-    /// Writes one WhatsApp account privacy category on the phone.
-    SetAccountPrivacy {
-        kind: crate::privacy::PrivacyKind,
-        choice: crate::privacy::PrivacyChoice,
-    },
     /// Registers or removes the login entry that starts Solmu in the tray.
     SetStartWithSystem(bool),
     /// Asks macOS to open WhatsApp links in Solmu (`true`) or again in the
@@ -3496,15 +3483,6 @@ pub enum Action {
         chat: ChatId,
         speed: Option<f32>,
     },
-    /// Asks for a folder for new downloads.
-    PickDownloadFolder,
-    /// Changes our display name and About text; `None` keeps the current one.
-    SetProfile {
-        name: Option<String>,
-        about: Option<String>,
-    },
-    /// Asks for a picture and makes it our profile picture.
-    PickProfilePicture,
     /// Opens the group name editor in the group info dialog, starting from
     /// the current name.
     EditGroupName(String),
@@ -3519,10 +3497,6 @@ pub enum Action {
     PickGroupPicture(ChatId),
     /// Removes the group's photo.
     RemoveGroupPicture(ChatId),
-    /// Sets or resets (`None`) the folder for new downloads.
-    SetDownloadFolder(Option<PathBuf>),
-    /// Keeps archived chats archived when a new message comes, or not.
-    SetKeepChatsArchived(bool),
     /// Saves the proxy setting and reconnects. Empty follows the environment.
     SetProxy(String),
     /// Plays a notification sound once, as a preview.

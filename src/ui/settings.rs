@@ -8,7 +8,6 @@ use egui::{Align, CornerRadius, Layout, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use crate::app::App;
 use crate::i18n::Locale;
 use crate::model::{Action, Dialog, Page};
-use crate::privacy::{PrivacyChoice, PrivacyKind};
 use crate::settings::{Settings, SettingsPane, ThemeChoice, WallpaperColor};
 use crate::theme::{self, Icon, Palette};
 use crate::wallpaper;
@@ -741,56 +740,6 @@ pub fn translation_dialog(app: &mut App, ui: &mut egui::Ui) {
     local_ai_try(ui, app);
 }
 
-/// Who sees what of the account, as the phone keeps it: one menu per kind,
-/// editable while connected with a fresh reading.
-pub fn account_privacy_dialog(app: &mut App, ui: &mut egui::Ui) {
-    let locale = app.locale;
-    let palette = app.palette;
-    grid::style(ui);
-    ui.spacing_mut().item_spacing.y = 0.0;
-    let editable = app.is_connected() && app.account_privacy.editable();
-    let note = if app.account_privacy.fetch_failed {
-        Some(crate::i18n::gettext(
-            locale,
-            "Could not load your account privacy. Trying again when Solmu reconnects.",
-        ))
-    } else if !app.is_connected() {
-        Some(crate::i18n::gettext(
-            locale,
-            "Connect to WhatsApp to change your account privacy.",
-        ))
-    } else if !app.account_privacy.loaded {
-        Some(crate::i18n::gettext(
-            locale,
-            "Loading your account privacy…",
-        ))
-    } else {
-        None
-    };
-    if let Some(note) = note {
-        widgets::rich_text(ui, &note, theme::regular(13.0), palette.secondary);
-        ui.add_space(12.0);
-    }
-    for kind in PrivacyKind::ALL {
-        let Some(current) = app.account_privacy.get(kind) else {
-            continue;
-        };
-        let mut description = kind.hint(locale).into_owned();
-        // The people an Except list leaves out are chosen on the phone.
-        if current == PrivacyChoice::Except {
-            let note = crate::i18n::gettext(locale, "Change who is excluded on your phone.");
-            description = if description.is_empty() {
-                note.into_owned()
-            } else {
-                format!("{description} {note}")
-            };
-        }
-        widgets::setting_row(ui, &palette, &kind.label(locale), &description, |ui| {
-            ui.add_enabled_ui(editable, |ui| privacy_control(ui, app, kind));
-        });
-    }
-}
-
 /// Inventory is authoritative for identity/status; chat rows provide a fallback
 /// network label for older APIs that omit it. Never infer a connected status.
 /// An account panel widget's rect key, so interaction tests can find the
@@ -842,7 +791,7 @@ fn beeper_account_rows(
 
 /// Every pane, in toolbar order, with the rows this setup offers.
 fn panes(app: &App) -> Vec<Pane> {
-    let beeper = !app.backend.is_offline() || !app.beeper_accounts.is_empty();
+    let beeper = app.on_beeper();
     vec![
         Pane::new(SettingsPane::General, general(app)),
         Pane::new(SettingsPane::Appearance, appearance(app, beeper)),
@@ -948,7 +897,7 @@ fn general(app: &App) -> Vec<Group> {
         }
         None => translated(
             locale,
-            "For messages, media and updates. Empty uses ALL_PROXY or HTTPS_PROXY.",
+            "For updates and the speech model. Empty uses ALL_PROXY or HTTPS_PROXY.",
         ),
     };
     network.field(translated(locale, "Proxy"), description, move |ui, app| {
@@ -973,17 +922,14 @@ fn general(app: &App) -> Vec<Group> {
 
     let mut files = Group::default();
     let open_folder = crate::i18n::gettext(locale, "Open folder");
-    let custom = app.settings.download_folder.clone();
-    let media = custom
-        .clone()
-        .unwrap_or_else(|| app.account().dirs.media_cache_dir());
+    let media = app.account().dirs.media_cache_dir();
     files.path_field(
         translated(locale, "Downloads"),
         &media.clone(),
-        vec![
-            translated(locale, "Media cache (default download location)"),
-            translated(locale, "Change…"),
-        ],
+        vec![translated(
+            locale,
+            "Media cache (default download location)",
+        )],
         {
             let open_folder = open_folder.clone();
             move |ui, app| {
@@ -992,29 +938,6 @@ fn general(app: &App) -> Vec<Group> {
                 {
                     let _ = std::fs::create_dir_all(&media);
                     app.actions.push(Action::OpenFolder(media.clone()));
-                }
-                if theme::soft_button(
-                    ui,
-                    &palette,
-                    None,
-                    &crate::i18n::gettext(app.locale, "Change…"),
-                    false,
-                )
-                .clicked()
-                {
-                    app.actions.push(Action::PickDownloadFolder);
-                }
-                if custom.is_some()
-                    && theme::soft_button(
-                        ui,
-                        &palette,
-                        None,
-                        &crate::i18n::gettext(app.locale, "Use default"),
-                        false,
-                    )
-                    .clicked()
-                {
-                    app.actions.push(Action::SetDownloadFolder(None));
                 }
             }
         },
@@ -1288,29 +1211,6 @@ fn chats(app: &App) -> Vec<Group> {
         );
     }
 
-    let mut history = Group::default();
-    history.check(
-        translated(locale, "History"),
-        translated(locale, "Fetch older history"),
-        translated(
-            locale,
-            "Asks your phone in the background for older messages in the open, pinned and ten most recent chats.",
-        ),
-        Bind::Account(|settings| &mut settings.history_prefetch),
-    );
-    history.check(
-        Text::default(),
-        translated(locale, "Keep chats archived"),
-        translated(
-            locale,
-            "When off, a new message brings an archived chat back to the list.",
-        ),
-        Bind::Action(
-            app.settings.keep_chats_archived,
-            Action::SetKeepChatsArchived,
-        ),
-    );
-
     let mut reactions = Group::default();
     let mut keywords: Vec<Text> = (1..=Settings::QUICK_REACTION_SLOTS)
         .map(|slot| format!("Quick reaction {slot}").into())
@@ -1330,7 +1230,7 @@ fn chats(app: &App) -> Vec<Group> {
             }
         },
     );
-    vec![queues, writing, media, history, reactions]
+    vec![queues, writing, media, reactions]
 }
 
 /// Everything that decides when and how Solmu alerts.
@@ -1448,30 +1348,6 @@ fn privacy(app: &App, beeper: bool) -> Vec<Group> {
         Text::default(),
         Bind::Account(|settings| &mut settings.send_typing),
     );
-    let mut keywords = vec![translated(locale, "Account privacy")];
-    for kind in PrivacyKind::ALL {
-        keywords.push(Text {
-            shown: kind.label(locale),
-            source: kind.label(Locale::English),
-        });
-    }
-    others.keyed_field(
-        translated(locale, "Account privacy"),
-        translated(
-            locale,
-            "Who sees your last seen, profile photo and About, as your phone keeps it.",
-        ),
-        keywords,
-        |ui, app| {
-            if ui
-                .button(crate::i18n::gettext(app.locale, "Edit…"))
-                .clicked()
-            {
-                app.actions.push(Action::ShowDialog(Dialog::AccountPrivacy));
-            }
-        },
-    );
-
     let mut incognito = Group::default();
     if beeper {
         incognito.check(
@@ -1574,12 +1450,6 @@ fn accounts(app: &App, beeper: bool) -> Vec<Group> {
     let mut card = Group::default();
     card.block(
         vec![
-            translated(locale, "Your name"),
-            Text {
-                shown: crate::i18n::pgettext(locale, "profile", "About"),
-                source: "About".into(),
-            },
-            translated(locale, "Change profile picture"),
             translated(locale, "Add account"),
             translated(locale, "Remove this account"),
         ],
@@ -3086,7 +2956,7 @@ fn storage_usage(ui: &mut egui::Ui, app: &mut App) {
     );
 }
 
-/// Our profile, which can be edited in place, and adding or removing accounts.
+/// The account on screen, and adding or removing accounts.
 fn account(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let name = app.me_name.clone().unwrap_or_default();
@@ -3094,70 +2964,18 @@ fn account(app: &mut App, ui: &mut egui::Ui) {
     let phone = crate::model::phone_of(&me)
         .map(crate::util::phone)
         .unwrap_or_else(|| me.clone());
-    // The name and About being edited; `None` while not editing.
-    let draft_id = ui.id().with("profile_draft");
-    let mut draft: Option<(String, String)> = ui.data_mut(|data| data.get_temp(draft_id));
-    let mut submitted = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
         let picture = app.avatar_full(&me).or_else(|| app.avatar(&me));
-        let change_picture = crate::i18n::gettext(app.locale, "Change profile picture");
-        if widgets::clickable_avatar(
-            ui,
-            &palette,
-            &name,
-            &me,
-            56.0,
-            picture.as_deref(),
-            &change_picture,
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(change_picture.as_ref())
-        .clicked()
-        {
-            app.actions.push(Action::PickProfilePicture);
-        }
+        widgets::avatar(ui, &palette, &name, &me, 56.0, picture.as_deref());
         ui.vertical(|ui| {
             ui.set_width((ui.available_width() - 380.0).max(160.0));
-            if let Some((draft_name, draft_about)) = &mut draft {
-                submitted |= profile_field(
-                    ui,
-                    &palette,
-                    draft_name,
-                    &crate::i18n::gettext(app.locale, "Your name"),
-                    25,
-                );
-                ui.add_space(6.0);
-                submitted |= profile_field(
-                    ui,
-                    &palette,
-                    draft_about,
-                    &crate::i18n::pgettext(app.locale, "profile", "About"),
-                    139,
-                );
-                return;
-            }
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let shown = if name.is_empty() {
-                    crate::i18n::gettext(app.locale, "Linked device")
-                } else {
-                    name.clone().into()
-                };
-                theme::text(ui, shown, theme::semibold(16.0), palette.text);
-                if theme::icon_button(
-                    ui,
-                    Icon::Pencil,
-                    15.0,
-                    palette.secondary,
-                    palette.text,
-                    &crate::i18n::gettext(app.locale, "Edit your name and About"),
-                )
-                .clicked()
-                {
-                    draft = Some((name.clone(), app.me_about.clone().unwrap_or_default()));
-                }
-            });
+            let shown = if name.is_empty() {
+                crate::i18n::gettext(app.locale, "Linked device")
+            } else {
+                name.clone().into()
+            };
+            theme::text(ui, shown, theme::semibold(16.0), palette.text);
             theme::text(ui, &phone, theme::regular(13.0), palette.secondary);
             if let Some(about) = &app.me_about {
                 theme::paragraph(ui, about, theme::regular(13.0), palette.secondary);
@@ -3192,64 +3010,7 @@ fn account(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     });
-    if let Some((draft_name, draft_about)) = &draft {
-        ui.add_space(10.0);
-        let mut done = false;
-        ui.horizontal(|ui| {
-            ui.add_space(56.0 + 14.0);
-            let name = draft_name.trim();
-            let about = draft_about.trim();
-            let changed_name =
-                (!name.is_empty() && app.me_name.as_deref() != Some(name)).then(|| name.to_owned());
-            let changed_about =
-                (app.me_about.as_deref().unwrap_or_default() != about).then(|| about.to_owned());
-            let save = crate::i18n::gettext(app.locale, "Save");
-            if theme::pill_button(ui, &palette, &save, true).clicked() || submitted {
-                if changed_name.is_some() || changed_about.is_some() {
-                    app.actions.push(Action::SetProfile {
-                        name: changed_name,
-                        about: changed_about,
-                    });
-                }
-                done = true;
-            }
-            let cancel = crate::i18n::gettext(app.locale, "Cancel");
-            if theme::pill_button(ui, &palette, &cancel, false).clicked() {
-                done = true;
-            }
-        });
-        if done {
-            draft = None;
-        }
-    }
     ui.add_space(10.0);
-    ui.data_mut(|data| {
-        if let Some(draft) = draft {
-            data.insert_temp(draft_id, draft);
-        } else {
-            data.remove::<(String, String)>(draft_id);
-        }
-    });
-}
-
-/// A single-line profile text field with its caption above it. Returns
-/// whether Enter submitted it.
-fn profile_field(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    value: &mut String,
-    label: &str,
-    limit: usize,
-) -> bool {
-    theme::text(ui, label, theme::medium(12.5), palette.secondary);
-    let response = ui.add(
-        egui::TextEdit::singleline(value)
-            .font(theme::regular(14.0))
-            .text_color(palette.text)
-            .char_limit(limit)
-            .desired_width(ui.available_width()),
-    );
-    response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))
 }
 
 /// Title and description of the sound for new messages or for mentions and
@@ -3326,64 +3087,6 @@ fn sound_control(ui: &mut egui::Ui, app: &mut App, mention: bool) {
     {
         app.actions.push(Action::PreviewSound(current.clone()));
     }
-}
-
-/// One account privacy category's picker: what the phone holds, and the
-/// values it takes. While a write is in flight it is disabled, so a second
-/// pick cannot race the first.
-fn privacy_control(ui: &mut egui::Ui, app: &mut App, kind: PrivacyKind) {
-    let palette = app.palette;
-    let current = app.account_privacy.get(kind);
-    let locale = app.locale;
-    let selected = current.map_or(Cow::Borrowed("\u{2014}"), |choice| choice.label(locale));
-    let pending = app.account_privacy.pending(kind);
-    ui.add_enabled_ui(!pending, |ui| {
-        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-            let salt = format!("privacy_{}", kind.wire_name());
-            let response = egui::ComboBox::from_id_salt(salt)
-                .selected_text(" ")
-                .width(grid::MENU_WIDTH.min(ui.available_width()))
-                .show_ui(ui, |ui| {
-                    for choice in kind.choices() {
-                        if theme_option(
-                            ui,
-                            &palette,
-                            &choice.label(locale),
-                            current == Some(*choice),
-                        ) {
-                            app.actions.push(Action::SetAccountPrivacy {
-                                kind,
-                                choice: *choice,
-                            });
-                        }
-                    }
-                });
-            theme::reveal_focus(&response.response);
-            let rect = response.response.rect;
-            let text = widgets::line(
-                ui,
-                &selected,
-                theme::regular(14.0),
-                palette.text,
-                rect.width() - 36.0,
-                1,
-            );
-            text.paint(
-                ui,
-                egui::pos2(rect.left() + 8.0, rect.center().y - text.size().y / 2.0),
-                palette.text,
-            );
-            response.response.widget_info(|| {
-                let mut info = egui::WidgetInfo::labeled(
-                    egui::WidgetType::ComboBox,
-                    ui.is_enabled(),
-                    kind.label(locale),
-                );
-                info.current_text_value = Some(selected.to_string());
-                info
-            });
-        });
-    });
 }
 
 /// Theme filenames can contain emoji, so paint them through the shared line renderer.

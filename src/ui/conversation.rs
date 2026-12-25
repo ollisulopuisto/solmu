@@ -3045,22 +3045,23 @@ fn composer_tools_menu(app: &mut App, chat: &Chat, plus: &egui::Response) {
                 ) {
                     app.actions.push(Action::Attach { documents: true });
                 }
-                let send_location = crate::i18n::gettext(app.locale, "Send location");
-                if widgets::menu_item(
-                    ui,
-                    &app.conversation_palette(),
-                    Some(Icon::MapPin),
-                    &send_location,
-                ) {
-                    app.actions
-                        .push(Action::ShowDialog(Dialog::SendLocation(chat.id.clone())));
-                }
-                // Poll creation has no endpoint in the Beeper Server API,
-                // so for Beeper-served chats the entry could only fail
-                // after the draft; it stays for native WhatsApp chats,
-                // where it works. Keyed by the chat's own origin so a
-                // mixed-backend account setup keeps both correct.
+                // Sending a location and creating a poll have no endpoint in
+                // the Beeper Server API, so for Beeper-served chats the
+                // entries could only fail after the draft; they stay for
+                // native WhatsApp chats, where they work. Keyed by the
+                // chat's own origin so a mixed-backend account setup keeps
+                // both correct.
                 if chat.backend_origin.is_none() {
+                    let send_location = crate::i18n::gettext(app.locale, "Send location");
+                    if widgets::menu_item(
+                        ui,
+                        &app.conversation_palette(),
+                        Some(Icon::MapPin),
+                        &send_location,
+                    ) {
+                        app.actions
+                            .push(Action::ShowDialog(Dialog::SendLocation(chat.id.clone())));
+                    }
                     let create_poll = crate::i18n::gettext(app.locale, "Create poll");
                     if widgets::menu_item(
                         ui,
@@ -3907,6 +3908,8 @@ struct View<'a> {
     chat_palette: Palette,
     locale: crate::i18n::Locale,
     chat: &'a Chat,
+    /// Every chat, to find the one with a phone number in a message.
+    chats: &'a [Chat],
     me: Option<&'a str>,
     auto_download: bool,
     connected: bool,
@@ -4392,6 +4395,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         chat_palette: palette,
         locale: app.locale,
         chat,
+        chats: &app.chats,
         me: app.me.as_deref(),
         preview_worker: app.link_previews.as_ref(),
         local_previews: !app.window_hidden,
@@ -8016,7 +8020,9 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
         app.actions.push(Action::CloseChat);
     }
     let can_leave = chat.can_leave(&app.our_ids());
-    if can_leave || !linked {
+    // Clearing has no endpoint in the Beeper Server API either.
+    let can_clear = !linked && chat.backend_origin.is_none();
+    if can_leave || can_clear {
         widgets::menu_separator(ui, palette);
     }
     if can_leave && widgets::menu_item(ui, palette, Some(Icon::LogOut), leave_label.as_ref()) {
@@ -8027,7 +8033,7 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
     }
     // Clearing reaches the phone, so it waits for a
     // connection, as deleting does in the chat list.
-    if !linked
+    if can_clear
         && widgets::menu_item_enabled(
             ui,
             palette,
@@ -10960,6 +10966,7 @@ pub(crate) fn list_menu(
         chat_palette: app.conversation_palette(),
         locale: app.locale,
         chat,
+        chats: &app.chats,
         me: app.me.as_deref(),
         preview_worker: app.link_previews.as_ref(),
         local_previews: false,
@@ -11070,6 +11077,7 @@ pub(crate) fn linked_bubble(
         chat_palette: palette,
         locale: app.locale,
         chat,
+        chats: &app.chats,
         me: app.me.as_deref(),
         preview_worker: app.link_previews.as_ref(),
         local_previews: !app.window_hidden,
@@ -11491,8 +11499,9 @@ fn context_menu(
     } else {
         crate::i18n::gettext(view.locale, "Star")
     };
-    if !matches!(message.content, Content::Revoked)
-        && widgets::menu_item_bound(ui, &palette, Some(Icon::Star), &star_label, "message-star")
+    if view.chat.backend_origin.is_none()
+        && !matches!(message.content, Content::Revoked)
+        && widgets::menu_item(ui, &palette, Some(Icon::Star), &star_label)
     {
         actions.push(Action::SetStar {
             chat: chat.clone(),
@@ -11850,13 +11859,17 @@ fn context_menu(
             }));
             ui.close();
         }
-        if widgets::menu_item_enabled(
-            ui,
-            &palette,
-            Some(Icon::Refresh),
-            reload_label.as_ref(),
-            view.connected && !matches!(message.status, Delivery::Pending | Delivery::Failed),
-        ) {
+        // Beeper answers no such request, and the chat would wait for it
+        // instead of loading older messages.
+        if view.chat.backend_origin.is_none()
+            && widgets::menu_item_enabled(
+                ui,
+                &palette,
+                Some(Icon::Refresh),
+                reload_label.as_ref(),
+                view.connected && !matches!(message.status, Delivery::Pending | Delivery::Failed),
+            )
+        {
             actions.push(Action::ReloadHistory {
                 chat: chat.clone(),
                 message: message.id.clone(),
@@ -14470,6 +14483,8 @@ fn rich_body_full(
     let message_number = crate::i18n::gettext(view.locale, "Message");
     let copy_number = crate::i18n::gettext(view.locale, "Copy number");
     let menu_labels = [message_number.as_ref(), copy_number.as_ref()];
+    // Beeper cannot start a chat with a number, only open one that exists.
+    let beeper = view.chat.backend_origin.is_some();
     for (link_index, (range, url)) in laid.links.iter().enumerate() {
         let Some(phone) = url.strip_prefix("tel:") else {
             continue;
@@ -14522,13 +14537,27 @@ fn rich_body_full(
                     #[cfg(test)]
                     let message_rect =
                         Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 28.0));
-                    let message_clicked =
-                        widgets::menu_item(ui, &view.palette, None, message_number.as_ref());
+                    let request = crate::target::Request {
+                        chat: format!("{number}@s.whatsapp.net"),
+                        text: None,
+                    };
+                    let opens = !beeper
+                        || crate::target::whatsapp_matches(view.chats, &request)
+                            .iter()
+                            .any(|member| {
+                                view.chats
+                                    .iter()
+                                    .any(|chat| chat.id == member.chat && !chat.locked)
+                            });
+                    let message_clicked = opens
+                        && widgets::menu_item(ui, &view.palette, None, message_number.as_ref());
                     #[cfg(test)]
                     ui.ctx().data_mut(|data| {
                         data.insert_temp(link.id.with("test-message-action"), message_rect);
                     });
-                    if message_clicked {
+                    if message_clicked && beeper {
+                        actions.push(Action::OpenWhatsApp(request));
+                    } else if message_clicked {
                         actions.push(Action::NewContact {
                             phone: number.to_owned(),
                             first: String::new(),
@@ -21247,12 +21276,7 @@ mod tests {
         with_still_view(|view| {
             let message =
                 crate::model::tests::message("1@s.whatsapp.net", "older-menu-target", 0, false);
-            for (key, alt) in [
-                (Key::R, false),
-                (Key::S, true),
-                (Key::L, false),
-                (Key::P, true),
-            ] {
+            for (key, alt) in [(Key::R, false), (Key::L, false), (Key::P, true)] {
                 let modifiers = Modifiers {
                     command: true,
                     alt,
@@ -21290,8 +21314,6 @@ mod tests {
                 assert!(
                     actions.iter().any(|action| match action {
                         Action::Reply(id) => key == Key::R && id == "older-menu-target",
-                        Action::SetStar { message, .. } =>
-                            key == Key::S && message == "older-menu-target",
                         Action::SetMessagePinned { message, .. } =>
                             key == Key::P && message == "older-menu-target",
                         Action::ShowDialog(Dialog::Forward { messages, .. }) =>
@@ -21982,6 +22004,7 @@ mod tests {
             chat_palette: Palette::dark(),
             locale: app.locale,
             chat: &chat,
+            chats: &[],
             me: None,
             auto_download: app.settings.auto_download,
             connected: false,

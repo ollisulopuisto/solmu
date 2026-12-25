@@ -6364,7 +6364,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "sticker-search" => sticker_sample(app, crate::model::StickerShelf::Recent, "laugh"),
             "sticker-animated" => animated_sticker_sample(app),
-            "sticker-add" => sticker_sample(app, crate::model::StickerShelf::Add, ""),
             // A received sticker shown large, not yet a favorite.
             "sticker-view" => {
                 sticker_sample(app, crate::model::StickerShelf::Recent, "");
@@ -12380,7 +12379,6 @@ mod tests {
             "sticker-pack",
             "sticker-search",
             "sticker-animated",
-            "sticker-add",
             "sticker-view",
             "sticker-pack-message",
             "sticker-maker",
@@ -21251,56 +21249,6 @@ mod tests {
                 crate::backend::Command::SetAccountPrivacy { .. }
             )),
             "opening Settings must not write privacy"
-        );
-    }
-
-    #[test]
-    fn set_account_privacy_enqueues_the_phone_write() {
-        let mut app = app();
-        app.backend.record_demo_commands();
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        app.actions.push(crate::model::Action::SetAccountPrivacy {
-            kind: crate::privacy::PrivacyKind::Profile,
-            choice: crate::privacy::PrivacyChoice::Nobody,
-        });
-        render(&mut app, &ctx);
-        let commands = app.backend.take_demo_commands();
-        assert!(
-            commands.iter().any(|command| matches!(
-                command,
-                crate::backend::Command::SetAccountPrivacy {
-                    kind: crate::privacy::PrivacyKind::Profile,
-                    choice: crate::privacy::PrivacyChoice::Nobody,
-                }
-            )),
-            "picking a value writes it to the phone"
-        );
-        // A second pick waits for the first, and an Except list is never
-        // written from here.
-        for choice in [
-            crate::privacy::PrivacyChoice::Everyone,
-            crate::privacy::PrivacyChoice::Except,
-        ] {
-            app.actions.push(crate::model::Action::SetAccountPrivacy {
-                kind: crate::privacy::PrivacyKind::Profile,
-                choice,
-            });
-        }
-        app.actions.push(crate::model::Action::SetAccountPrivacy {
-            kind: crate::privacy::PrivacyKind::About,
-            choice: crate::privacy::PrivacyChoice::Except,
-        });
-        render(&mut app, &ctx);
-        assert!(
-            !app.backend
-                .take_demo_commands()
-                .iter()
-                .any(|command| matches!(
-                    command,
-                    crate::backend::Command::SetAccountPrivacy { .. }
-                )),
-            "nothing else is written"
         );
     }
 
