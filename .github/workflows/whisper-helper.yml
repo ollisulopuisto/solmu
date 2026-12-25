@@ -28,6 +28,8 @@ jobs:
           echo "KEYCHAIN_PATH=$RUNNER_TEMP/whisper-signing.keychain-db" >> "$GITHUB_ENV"
           echo "CERTIFICATE_PATH=$RUNNER_TEMP/whisper-signing.p12" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Fetch pinned official runtime source
         run: |
           git init "$RUNNER_TEMP/whisper-source"

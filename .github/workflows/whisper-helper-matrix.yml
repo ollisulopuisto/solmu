@@ -45,6 +45,8 @@ jobs:
             target: x86_64-apple-darwin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Fetch pinned official runtime source
         run: bash packaging/whisper-helper/fetch-source.sh "$RUNNER_TEMP/whisper-source"
       - name: Build unsigned helper bundle
@@ -82,6 +84,8 @@ jobs:
             target: aarch64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Fetch pinned official runtime source
         run: bash packaging/whisper-helper/fetch-source.sh "$RUNNER_TEMP/whisper-source"
       - name: Build and smoke-test unsigned helper in the Debian 12 baseline
@@ -124,6 +128,7 @@ jobs:
         with:
           ref: ${{ env.INSTALLER_REVISION }}
           path: app
+          persist-credentials: false
       - name: Download and verify the pinned model fixture
         run: bash packaging/whisper-helper/download-model.sh "$RUNNER_TEMP/model/ggml-base.bin"
       - name: Real-app helper smoke test (#359 installer)
@@ -167,6 +172,8 @@ jobs:
             target: aarch64-pc-windows-msvc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Fetch pinned official runtime source
         shell: bash
         run: bash packaging/whisper-helper/fetch-source.sh "$RUNNER_TEMP/whisper-source"
@@ -202,6 +209,7 @@ jobs:
         with:
           ref: ${{ env.INSTALLER_REVISION }}
           path: app
+          persist-credentials: false
       - name: Download and verify the pinned model fixture
         shell: pwsh
         run: |
