@@ -45,6 +45,15 @@ fn countdown_pacing(wait: Duration) -> (u64, Duration) {
 }
 
 fn password(app: &mut App, ui: &mut egui::Ui) {
+    if app.app_lock_lost() {
+        let text = gettext(
+            app.locale,
+            "Solmu could not read your settings, so it cannot check your password. Quit Solmu, restore this file from a backup, and start Solmu again: {path}",
+        )
+        .replace("{path}", &app.dirs.settings_file().display().to_string());
+        theme::paragraph(ui, text, theme::regular(13.5), app.palette.secondary);
+        return;
+    }
     // One automatic Touch ID prompt per lock; retries stay manual.
     if app.app_lock.touch_id_offered && !app.app_lock.touch_id_asked {
         app.actions.push(Action::TryTouchId);

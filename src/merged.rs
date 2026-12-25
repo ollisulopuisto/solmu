@@ -16,7 +16,11 @@ impl Member {
         })
     }
     pub fn matches(&self, chat: &Chat) -> bool {
-        Self::of(chat).as_ref() == Some(self)
+        // By reference: the chat list asks this of every chat, for every
+        // member of every linked person, on every frame.
+        chat.id == self.chat
+            && chat.backend_account.as_deref() == Some(self.account.as_str())
+            && chat.backend_origin.as_deref() == Some(self.origin.as_str())
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

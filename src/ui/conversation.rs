@@ -1201,6 +1201,23 @@ pub(crate) fn view_group(app: &mut App, ui: &mut egui::Ui, palette: &Palette, ch
     if info_button.clicked() {
         app.actions.push(Action::ToggleInfoSidebar);
     }
+    // Demo/test: hold this menu open for a screenshot.
+    #[cfg(any(test, feature = "demo"))]
+    if app.open_header_menu.as_deref() == Some(chat.id.as_str()) {
+        egui::Popup::open_id(ui.ctx(), more.id.with("popup"));
+    }
+    let menu = egui::Popup::menu(&more).frame(widgets::menu_frame(palette));
+    let menu = if widgets::menu_draws(ui, egui::Popup::default_response_id(&more), more.clicked()) {
+        menu.width(header_menu_width(app, ui, chat))
+    } else {
+        menu
+    };
+    menu.show(|ui| header_menu_items(app, ui, chat, palette));
+}
+
+/// The width of the chat header's menu.
+fn header_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
+    let info_label = crate::i18n::gettext(app.locale, "Info");
     // The item and the width that has to hold it are measured from the same
     // localized label: a translation wider than the English one would
     // otherwise be clipped.
@@ -1233,7 +1250,7 @@ pub(crate) fn view_group(app: &mut App, ui: &mut egui::Ui, palette: &Palette, ch
     let info_row = hinted(info_label.as_ref(), &info_hint);
     let archive_row = hinted(archive_label.as_ref(), &archive_hint);
     let close_row = hinted(close_label.as_ref(), &close_hint);
-    let width = widgets::menu_width(
+    widgets::menu_width(
         ui,
         &[
             info_row.as_str(),
@@ -1249,16 +1266,7 @@ pub(crate) fn view_group(app: &mut App, ui: &mut egui::Ui, palette: &Palette, ch
             close_row.as_str(),
         ],
         true,
-    );
-    // Demo/test: hold this menu open for a screenshot.
-    #[cfg(any(test, feature = "demo"))]
-    if app.open_header_menu.as_deref() == Some(chat.id.as_str()) {
-        egui::Popup::open_id(ui.ctx(), more.id.with("popup"));
-    }
-    egui::Popup::menu(&more)
-        .width(width)
-        .frame(widgets::menu_frame(palette))
-        .show(|ui| header_menu_items(app, ui, chat, palette));
+    )
 }
 
 /// Chat-level controls use the open chat's exact existing actions, not list selection.
@@ -4641,7 +4649,38 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let mut pinned = false;
     let mut visible_day = None;
     crate::theme::shot_bars(ui);
-    let output = egui::ScrollArea::vertical()
+    // The wheel moves the view before the rows are laid out. The scroll area
+    // would move it after, and the whole window would have to be laid out
+    // again to show the rows there in the same frame.
+    let end_id = scroll_id.with("end");
+    let wheel = if view.reaction.is_none()
+        && ui.is_enabled()
+        && ui.rect_contains_pointer(list)
+        && ui.ctx().dragged_id().is_none()
+    {
+        ui.input(|input| input.smooth_scroll_delta.y)
+    } else {
+        0.0
+    };
+    let moved = ui
+        .ctx()
+        .data(|data| data.get_temp::<f32>(end_id))
+        .filter(|_| !first_show && wheel + carried != 0.0)
+        .map(|end| (offset - wheel - carried).clamp(0.0, end.max(0.0)))
+        .filter(|moved| *moved != offset);
+    let (offset, carried) = match moved {
+        Some(moved) => {
+            ui.input_mut(|input| input.smooth_scroll_delta.y = 0.0);
+            (moved, 0.0)
+        }
+        None => (offset, carried),
+    };
+    let area = egui::ScrollArea::vertical();
+    let area = match moved {
+        Some(moved) => area.vertical_scroll_offset(moved),
+        None => area,
+    };
+    let output = area
         .id_salt(("messages", &chat.id))
         .auto_shrink([false, false])
         .stick_to_bottom(view.reaction.is_none() && !hover_hold)
@@ -4658,6 +4697,13 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::new("message-actions-viewport"), viewport));
             *app.selection_view.lock().unwrap_or_else(|p| p.into_inner()) = Some(viewport);
+            // The rows already lie where the wheel took them. A step too small
+            // to move anything still tells the area to let go of the end.
+            let carried = if moved.is_some() {
+                f32::MIN_POSITIVE
+            } else {
+                carried
+            };
             if carried != 0.0 {
                 ui.scroll_with_delta_animation(
                     vec2(0.0, carried),
@@ -5529,6 +5575,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let at_bottom =
         output.state.offset.y + output.inner_rect.height() >= output.content_size.y - 24.0;
     ui.ctx().data_mut(|data| {
+        data.insert_temp(end_id, output.content_size.y - output.inner_rect.height());
         data.insert_temp(
             scroll_metrics_id(&chat.id),
             (output.state.offset.y, output.inner_rect.height()),
@@ -8882,7 +8929,17 @@ fn bubble_frame(
     let link_target = ui
         .ctx()
         .data(|data| data.get_temp::<String>(link_target_id));
-    let width = if link_target.is_some() {
+    let opening = right_clicked || force_menu || reacting || keyboard_clicked;
+    let open = if opening {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else if bubble.clicked() {
+        Some(egui::SetOpenCommand::Bool(false))
+    } else {
+        None
+    };
+    let width = if link_target.is_some()
+        || !widgets::menu_draws(ui, egui::Popup::default_response_id(&bubble), opening)
+    {
         240.0
     } else {
         menu_width(
@@ -8892,13 +8949,6 @@ fn bubble_frame(
             view.pinned_reactions,
             menu_target,
         )
-    };
-    let open = if right_clicked || force_menu || reacting || keyboard_clicked {
-        Some(egui::SetOpenCommand::Bool(true))
-    } else if bubble.clicked() {
-        Some(egui::SetOpenCommand::Bool(false))
-    } else {
-        None
     };
     let popup = egui::Popup::menu(&bubble)
         .open_memory(open)
@@ -14457,9 +14507,15 @@ fn rich_body_full(
             });
             theme::reveal_focus(&link);
             let link = focus::phone_link(link);
+            let menu_id = link.id.with("popup");
+            let menu_width = if widgets::menu_draws(ui, menu_id, link.clicked()) {
+                widgets::menu_width(ui, &menu_labels, true)
+            } else {
+                0.0
+            };
             egui::Popup::menu(&link)
-                .id(link.id.with("popup"))
-                .width(widgets::menu_width(ui, &menu_labels, true))
+                .id(menu_id)
+                .width(menu_width)
                 .frame(widgets::menu_frame(&view.palette))
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
                 .show(|ui| {

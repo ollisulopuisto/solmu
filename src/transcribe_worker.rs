@@ -10,8 +10,12 @@
 //! renders only if the generation is still current - a delete, a clear,
 //! a re-transcribe after re-adding, or the worker's own drop (a settings
 //! respawn) invalidates the late result for good.
+//!
+//! One deleted message is different: it can arrive at any time, often many
+//! at once, so only the marking happens at once and the saved text goes on
+//! a thread of its own.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -44,6 +48,8 @@ pub struct Generations {
     accounts: HashMap<String, u64>,
     /// How many times everything was deleted.
     clears: u64,
+    /// The messages deleted since the start. Their ids never come back.
+    messages: HashSet<Key>,
 }
 
 impl Generations {
@@ -57,6 +63,16 @@ impl Generations {
                 .copied()
                 .unwrap_or(0),
         )
+    }
+
+    /// Whether the message was deleted, or the one it shows a part of.
+    fn message_deleted(&self, account: &str, chat: &str, message: &str) -> bool {
+        let deleted = |id: &str| {
+            self.messages
+                .contains(&(account.to_owned(), chat.to_owned(), id.to_owned()))
+        };
+        !self.messages.is_empty()
+            && (deleted(message) || deleted(crate::model::attachment_part(message).0))
     }
 }
 
@@ -87,6 +103,9 @@ pub struct Shared {
     /// Serializes store mutations against completions: a removal and a
     /// finishing job's check + put + status can never interleave.
     store_io: Arc<Mutex<()>>,
+    /// Deleted messages whose saved text still has to go. One thread works
+    /// through them and stops when none is left.
+    leaving: Arc<Mutex<VecDeque<Key>>>,
     /// False once the worker is dropped (respawn on a settings change):
     /// the old thread's late result is dropped instead of stored.
     alive: Arc<AtomicBool>,
@@ -177,6 +196,7 @@ fn run(
         generations,
         store_io,
         alive,
+        ..
     } = &*shared;
     let status = Arc::clone(status);
     let generations = Arc::clone(generations);
@@ -202,14 +222,17 @@ fn run(
                         job.chat_id.clone(),
                         job.message_id.clone(),
                     );
-                    let current = |generations: &Arc<Mutex<Generations>>| {
-                        generations
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .current(&account_id, &job.chat_id)
+                    let deleted = |generations: &Arc<Mutex<Generations>>| {
+                        let generations = generations.lock().unwrap_or_else(|p| p.into_inner());
+                        generations.current(&account_id, &job.chat_id) != generation
+                            || generations.message_deleted(
+                                &account_id,
+                                &job.chat_id,
+                                &job.message_id,
+                            )
                     };
-                    if current(&generations) != generation {
-                        // Its chat was deleted before the job even started.
+                    if deleted(&generations) {
+                        // It or its chat was deleted before the job started.
                         queue.finish(true);
                         continue;
                     }
@@ -224,7 +247,7 @@ fn run(
                     // wrote). The two orders are both final-correct.
                     let done = {
                         let _io = store_io.lock().unwrap_or_else(|p| p.into_inner());
-                        if !alive.load(Ordering::Relaxed) || current(&generations) != generation {
+                        if !alive.load(Ordering::Relaxed) || deleted(&generations) {
                             None
                         } else {
                             let result = result.and_then(|text| {
@@ -284,6 +307,7 @@ impl Worker {
             status: Arc::new(Mutex::new(HashMap::new())),
             generations: Arc::new(Mutex::new(Generations::default())),
             store_io: Arc::new(Mutex::new(())),
+            leaving: Arc::default(),
             alive: Arc::new(AtomicBool::new(true)),
         });
         let thread_shared = Arc::clone(&shared);
@@ -370,6 +394,84 @@ impl Worker {
         let _ = self.tx.send(Command::RemoveChat {
             account_id,
             chat_id,
+        });
+    }
+
+    /// Forgets what was written down from one deleted message, all of its
+    /// attachments included: the view and a job in flight at once, the saved
+    /// text soon after.
+    pub fn remove_message(&self, account_id: String, chat_id: String, message_id: String) {
+        let of_message = |(account, chat, message): &Key| {
+            *account == account_id
+                && *chat == chat_id
+                && crate::model::is_message_or_part(message, &message_id)
+        };
+        let key = (account_id.clone(), chat_id.clone(), message_id.clone());
+        if !self
+            .shared
+            .generations
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .messages
+            .insert(key.clone())
+        {
+            // History pages repeat a deletion each time they are read.
+            return;
+        }
+        self.shared
+            .status
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|key, _| !of_message(key));
+        self.restored
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|(_, key, _)| !of_message(key));
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let leaving = Arc::clone(&self.shared.leaving);
+        {
+            let mut leaving = leaving.lock().unwrap_or_else(|p| p.into_inner());
+            leaving.push_back(key);
+            if leaving.len() > 1 {
+                // The thread at work takes this one too.
+                return;
+            }
+        }
+        let store_io = Arc::clone(&self.shared.store_io);
+        let status = Arc::clone(&self.shared.status);
+        let wake = Arc::clone(&self.wake_search);
+        std::thread::spawn(move || {
+            let before = store.version();
+            let mut next = leaving
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .front()
+                .cloned();
+            while let Some((account, chat, message)) = next {
+                {
+                    let _io = store_io.lock().unwrap_or_else(|p| p.into_inner());
+                    if let Err(error) = store.remove(&account, &chat, &message) {
+                        log::warn!("could not remove a deleted message's transcript: {error}");
+                    }
+                    // A job that was just finishing may have shown its text.
+                    status.lock().unwrap_or_else(|p| p.into_inner()).retain(
+                        |(owner, place, id), _| {
+                            !(*owner == account
+                                && *place == chat
+                                && crate::model::is_message_or_part(id, &message))
+                        },
+                    );
+                }
+                // It leaves the line only now, so that no second thread starts.
+                let mut leaving = leaving.lock().unwrap_or_else(|p| p.into_inner());
+                leaving.pop_front();
+                next = leaving.front().cloned();
+            }
+            if store.version() != before {
+                wake();
+            }
         });
     }
 
@@ -624,6 +726,7 @@ impl Worker {
             status: Arc::new(Mutex::new(HashMap::new())),
             generations: Arc::new(Mutex::new(Generations::default())),
             store_io: Arc::new(Mutex::new(())),
+            leaving: Arc::default(),
             alive: Arc::new(AtomicBool::new(true)),
         });
         let wake = Arc::new(wake);
@@ -677,6 +780,7 @@ impl Worker {
                 status: Arc::new(Mutex::new(pairs.into_iter().collect())),
                 generations: Arc::new(Mutex::new(Generations::default())),
                 store_io: Arc::new(Mutex::new(())),
+                leaving: Arc::default(),
                 alive: Arc::new(AtomicBool::new(true)),
             }),
             store: None,

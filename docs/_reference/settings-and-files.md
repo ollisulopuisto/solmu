@@ -13,6 +13,7 @@ On Linux:
 | What | Where | Notes |
 | --- | --- | --- |
 | Settings | `~/.config/zapfast/settings.json` | JSON, safe to edit; the app lock password and the locked-chats code are kept only as salted verifiers |
+| App lock | `~/.local/state/solmu/app-lock` | A second copy of the app lock's salted verifier, used when the settings file cannot be read |
 | Account list | `~/.config/zapfast/accounts.json` | Which numbers are linked here and which one is showing |
 | Session keys | `~/.local/state/solmu/accounts/<id>/session.db` | Deleting it unlinks that number |
 | Message archive | `~/.local/state/solmu/accounts/<id>/archive.db` | Encrypted; the only copy of history WhatsApp will not send again |
@@ -77,8 +78,10 @@ locked keyring, or a folder already in the way), Solmu stops without moving
 anything and says why in its log.
 
 On Linux and macOS, Solmu restricts its configuration, state, and cache
-directories to your user (`0700`) and stops at startup if it cannot. Windows
-uses the permissions inherited from your user profile.
+directories to your user (`0700`) and stops at startup if it cannot. The
+settings, logs, databases and other files directly in them are readable by your
+user only (`0600`), also those left by earlier versions. Windows uses the
+permissions inherited from your user profile.
 
 ## Archive encryption
 
@@ -325,15 +328,22 @@ but stay unread, and notifications say only "New message", without the chat,
 sender, text, or picture. Clicking one opens the message after you unlock.
 Voice messages and videos stop, and a recording in progress is discarded.
 
-Wrong passwords make the next try wait, up to half a minute. **Forgot
-password? Unlink this computer** is the only way back in without it: it
-unlinks this computer and deletes the chats stored here. Any unlink, including
-one from your phone, turns the app lock off.
+Wrong passwords make the next try wait, up to half a minute. The lock screen
+has no other way in for someone who forgot the password.
 
 The app lock keeps people using this computer out of your chats; it encrypts
 nothing beyond the archive, and someone who can edit your files can remove it
 from `settings.json`, which keeps only a salted PBKDF2 verifier of the
-password. It is independent of the locked-chats code: unlocking one never
+password.
+
+If `settings.json` is damaged, missing or cannot be read, Solmu starts with the
+default settings but stays locked, and the same password unlocks it. A damaged
+file is kept beside it as `settings-unreadable.json`. A file that cannot be
+opened stays where it is, and Solmu saves no settings over it. When the
+verifier itself is damaged and there is no second copy, no password works:
+Solmu names the file and changes nothing until it is restored.
+
+The app lock is independent of the locked-chats code: unlocking one never
 opens the other.
 
 ## Updates

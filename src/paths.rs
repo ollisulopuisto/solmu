@@ -103,6 +103,13 @@ impl AppDirs {
         self.config.join("settings.json")
     }
 
+    /// The app lock's own copy of its password check, read when the settings
+    /// file cannot be. Kept with the state, so losing one folder leaves the
+    /// other.
+    pub fn app_lock_file(&self) -> PathBuf {
+        self.state.join("app-lock")
+    }
+
     /// Ordered list of account ids and the active one.
     pub fn accounts_file(&self) -> PathBuf {
         self.config.join("accounts.json")
@@ -274,16 +281,7 @@ impl AppDirs {
         // with private permissions (0o700 on Unix) to prevent local privilege escalation
         // or unauthorized IPC / socket access on multi-user systems.
         for dir in [&self.config, &self.state, &self.cache, &self.runtime] {
-            let mut builder = std::fs::DirBuilder::new();
-            builder.recursive(true);
-            // Create new directories privately, even with a permissive umask.
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            builder.create(dir)?;
-            restrict_directory(dir)?;
+            crate::private_files::own_folder(dir)?;
         }
         Ok(())
     }
@@ -299,15 +297,7 @@ pub struct AccountDirs {
 impl AccountDirs {
     pub fn ensure(&self) -> std::io::Result<()> {
         for dir in [&self.state, &self.cache] {
-            let mut builder = std::fs::DirBuilder::new();
-            builder.recursive(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            builder.create(dir)?;
-            restrict_directory(dir)?;
+            crate::private_files::own_folder(dir)?;
         }
         Ok(())
     }
@@ -364,18 +354,6 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
         }
         std::fs::rename(from, to)?;
     }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn restrict_directory(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-}
-
-#[cfg(not(unix))]
-fn restrict_directory(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
@@ -461,6 +439,52 @@ mod tests {
             );
             assert_eq!(std::fs::read(path.join("fixture")).unwrap(), b"preserved");
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_closes_files_from_earlier_versions_to_other_users() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let write = |path: &Path, mode: u32| {
+            std::fs::write(path, b"preserved").unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let root = root("existing-files");
+        let dirs = AppDirs::under(&root);
+        let account = dirs.account(&AccountId::first());
+        dirs.ensure().unwrap();
+        account.ensure().unwrap();
+        let files = [
+            dirs.settings_file(),
+            dirs.accounts_file(),
+            dirs.log_file(),
+            dirs.panic_log(),
+            account.settings_file(),
+            account.session_db(),
+            account.archive_db(),
+            account.wallpaper_file("jpg"),
+        ];
+        for path in &files {
+            write(path, 0o644);
+        }
+        let program = dirs.state.join("program");
+        write(&program, 0o755);
+        // A link's target is not Solmu's to change.
+        let outside = root.join("outside");
+        write(&outside, 0o644);
+        std::os::unix::fs::symlink(&outside, dirs.config.join("link")).unwrap();
+
+        dirs.ensure().unwrap();
+        account.ensure().unwrap();
+        for path in &files {
+            assert_eq!(mode(path), 0o600, "{}", path.display());
+            assert_eq!(std::fs::read(path).unwrap(), b"preserved");
+        }
+        assert_eq!(mode(&program), 0o700);
+        assert_eq!(mode(&outside), 0o644);
         std::fs::remove_dir_all(root).unwrap();
     }
 

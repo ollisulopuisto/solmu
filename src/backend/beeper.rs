@@ -1167,12 +1167,20 @@ fn take_temp_upload(path: &std::path::Path) -> bool {
 }
 
 /// Encodes pasted pixels into a temporary PNG for the upload pipeline.
-fn encode_pasted_image(width: u32, height: u32, rgba: &[u8]) -> Result<std::path::PathBuf, String> {
+pub(crate) fn encode_pasted_image(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> Result<std::path::PathBuf, String> {
     let image = image::RgbaImage::from_raw(width, height, rgba.to_vec())
         .ok_or("Clipboard image data is invalid")?;
     let bytes = encode_png(&image::DynamicImage::ImageRgba8(image))?;
-    let path = std::env::temp_dir().join(format!("pasted-image-{}.png", crate::util::now()));
-    std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    let path = crate::private_files::write_temporary(
+        &format!("pasted-image-{}-", crate::util::now()),
+        ".png",
+        &bytes,
+    )
+    .map_err(|error| error.to_string())?;
     register_temp_upload(&path);
     Ok(path)
 }
@@ -4335,6 +4343,17 @@ fn flush_jump_pages(emit: &dyn Fn(Event), chat: &str, pending: &mut Vec<Message>
     });
 }
 
+/// A message deleted while Solmu was closed is in the history marked as
+/// deleted. What the app still keeps of it has to go.
+fn emit_deleted(chat: &str, items: &[BeeperMessage], emit: &dyn Fn(Event)) {
+    for message in items.iter().filter(|message| message.is_deleted) {
+        emit(Event::MessageDeleted {
+            chat: chat.into(),
+            id: message.id.clone(),
+        });
+    }
+}
+
 /// Walk the actual older-history cursors, retaining good pages on failure.
 /// Returns where the walk stopped when the page limit, not Beeper, ended it.
 fn load_until_message(
@@ -4393,6 +4412,7 @@ fn load_until_message(
                     }
                     state.has_more_older = page.has_more;
                 }
+                emit_deleted(chat, &page.items, emit);
                 let mapped: Vec<Message> = page
                     .items
                     .iter()
@@ -6055,11 +6075,12 @@ pub fn run_timed(
                         .round()
                         .max(1.0) as u32;
                     let file = crate::voice::encode(&recording).and_then(|bytes| {
-                        let path = std::env::temp_dir()
-                            .join(format!("voice-note-{}.ogg", crate::util::now()));
-                        std::fs::write(&path, bytes)
-                            .map(|()| path)
-                            .map_err(|error| error.to_string())
+                        crate::private_files::write_temporary(
+                            &format!("voice-note-{}-", crate::util::now()),
+                            ".ogg",
+                            &bytes,
+                        )
+                        .map_err(|error| error.to_string())
                     });
                     match file {
                         Ok(path) => {
@@ -6959,12 +6980,7 @@ fn poll_newer(
                     .flat_map(|m| api.map_messages(m, chat))
                     .collect();
                 messages.sort_by_key(|m| m.timestamp);
-                for m in page.items.iter().filter(|m| m.is_deleted) {
-                    emit(Event::MessageDeleted {
-                        chat: chat.clone(),
-                        id: m.id.clone(),
-                    });
-                }
+                emit_deleted(chat, &page.items, emit);
                 if !messages.is_empty() {
                     let incoming = notification_rows(&messages);
                     emit(Event::Messages {

@@ -4371,6 +4371,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     app.app_lock.unlocked(false);
                 }
             }
+            // A password is set, but nothing readable says which.
+            "app-lock-lost" => {
+                app_lock_sample(app);
+                app.settings.app_lock_hash = Some(crate::app_lock::LOST.to_owned());
+            }
             // Settings with a password set and the form to change it open.
             "app-lock-settings" => {
                 app.settings.app_lock_hash = Some(crate::app_lock::verifier("demo-password"));
@@ -12220,6 +12225,7 @@ mod tests {
             "locked-setup",
             "app-lock",
             "app-lock-wrong",
+            "app-lock-lost",
             "app-lock-settings",
             "app-lock-setup",
             "new-chat",
@@ -32104,6 +32110,58 @@ mod long_chat_tests {
                 phase: egui::TouchPhase::Move,
             }))
             .collect()
+    }
+
+    /// The wheel moves the messages before they are laid out, so the window
+    /// is laid out once and already shows them where the wheel took them. Rows
+    /// seen for the first time may need another pass, so these were all seen.
+    #[test]
+    fn the_wheel_lays_the_window_out_once_and_moves_the_rows_at_once() {
+        let (mut app, ctx, chat, _clock) = long_chat();
+        let offset = || {
+            let id = crate::ui::conversation::scroll_metrics_id(&chat);
+            ctx.data(|data| data.get_temp::<(f32, f32)>(id)).unwrap().0
+        };
+        for _ in 0..6 {
+            frame(&mut app, &ctx, Vec::new());
+        }
+        for _ in 0..12 {
+            frame(&mut app, &ctx, wheel(100.0));
+        }
+        for _ in 0..12 {
+            frame(&mut app, &ctx, wheel(-100.0));
+        }
+        for _ in 0..6 {
+            frame(&mut app, &ctx, Vec::new());
+        }
+        assert!(app.at_bottom, "back at the newest message");
+        let mut before = painted_rows(&frame(&mut app, &ctx, Vec::new()));
+        for delta in [100.0, 100.0, 100.0, -100.0, 100.0, -100.0] {
+            let pass = ctx.cumulative_pass_nr();
+            let from = offset();
+            let after = painted_rows(&frame(&mut app, &ctx, wheel(delta)));
+            assert_eq!(
+                ctx.cumulative_pass_nr() - pass,
+                1,
+                "the wheel by {delta} lays the window out once"
+            );
+            let moved: Vec<f32> = before
+                .iter()
+                .filter_map(|(row, y)| Some(after.get(row)? - y))
+                .collect();
+            assert!(!moved.is_empty(), "some rows stay in view");
+            let scrolled = from - offset();
+            assert!(
+                scrolled * delta > 0.0 && scrolled.abs() >= 50.0,
+                "the view scrolled the way the wheel turned: {scrolled}"
+            );
+            assert!(
+                moved.iter().all(|moved| (moved - scrolled).abs() < 1.0),
+                "the rows show the scroll by {scrolled} in the same frame: {moved:?}"
+            );
+            before = after;
+        }
+        assert!(!app.at_bottom, "the wheel left the newest message");
     }
 
     /// Where each row's text (`Row N ...`) is painted inside its clip rect.

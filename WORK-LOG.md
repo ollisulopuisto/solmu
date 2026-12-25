@@ -10,6 +10,69 @@ their own changes: transcripts of deleted messages stay saved and searchable,
 and `docs/queue-counts.md` and the guide still describe the Reply later and Read
 later shortcuts.
 
+## 2026-12-25: The wheel lays the window out once
+
+Branch `claude/one-layout-per-scroll`, on top of `claude/lighter-frames`. The
+scroll area applied the wheel after the rows were laid out, so `messages` in
+`src/ui/conversation.rs` asked for a second pass to show them there in the same
+frame. It now moves the view before the layout and takes the wheel from the
+scroll area. A step of `f32::MIN_POSITIVE` still tells the area that the user
+scrolled, so it lets go of the newest message. Scrolling 1,000 made-up messages
+takes 48,000 heap allocations per frame, before 85,000.
+
+## 2026-12-25: Less work in each frame
+
+Branch `claude/lighter-frames`. A still window no longer copies chat names to
+compare them with linked people, measures closed menus, or looks up a chat's
+hidden messages once per message; the composer and the messages share one
+reply index per pass. `ui::tally` counts such work in tests. Heap allocations
+per frame with made-up data, before and after:
+
+| Scene | Before | After |
+| --- | --- | --- |
+| 300 chats, 10 linked people, 300 messages | 158,000 | 35,000 |
+| the same without linked people | 48,000 | 34,000 |
+| 1,000 chats | 485,000 | 94,000 |
+| 3,000 messages in the open chat | 214,000 | 60,000 |
+| scrolling 1,000 messages | 354,000 | 85,000 |
+| searching all chats | 271,000 | 61,000 |
+
+What is left, largest first: every loaded message is measured when a chat
+opens or the window's width changes, the chat list copies every chat, search
+names are rebuilt in every frame, and the prepared texts are never evicted.
+
+## 2026-12-25: A deleted voice message takes its transcript along
+
+Branch `claude/deleted-transcripts`. `Store::remove` was there for this but
+nothing called it, so the text of a deleted voice message stayed on disk and in
+the search. `Event::MessageDeleted` and a revoked message now go through
+`App::forget_transcript`, which also drops the language chosen for the message.
+A deletion can come at any time, so only the marking happens on the window's
+thread; the saved text goes on a thread of its own. The history pages told the
+app nothing about messages deleted while Solmu was closed. They now do
+(`emit_deleted`), so older leftovers go when their chat is read again.
+
+## 2026-12-25: Private files are closed to other users
+
+Branch `claude/private-files`, on top of `claude/lock-stays-locked`.
+`src/private_files.rs` is the one place that makes private folders and files;
+new code that writes private data should use it. The app's folders were
+already closed to others, but two kinds of files lay outside them: pictures and
+voice messages waiting to be sent, in the shared temporary folder, and the
+queue of `solmu-scheduler`. Files from earlier versions are closed at start. An
+installed scheduler changes only when it is updated.
+
+## 2026-12-25: The app lock stays on without readable settings
+
+Branch `claude/lock-stays-locked`. The app lock's password check was only in
+`settings.json`, so a damaged file started Solmu with the default settings and
+no lock, and the next save replaced the file. `src/settings_start.rs` reads the
+settings at start and keeps a second copy of the check in `app-lock` in the
+state folder. Readable settings always win over that copy. A damaged file is
+kept as `settings-unreadable.json`; one that cannot be opened is left alone and
+not saved over. The guide no longer describes the "Forgot password?" button,
+which is gone.
+
 ## 2026-12-25: The old message archive is gone
 
 Branch `claude/cull-old-archive`. Only drafts, the favourites bar and the

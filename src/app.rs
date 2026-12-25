@@ -1985,6 +1985,12 @@ impl App {
         // loaded settings from the first frame on.
         crate::energy::set_app_nap_allowed(app.settings.allow_app_nap);
         app.refresh_touch_id_offer();
+        // The lock screen says it itself when no password can unlock.
+        if let Some(unreadable) = &app.settings.unreadable
+            && !app.app_lock_lost()
+        {
+            app.toast_error(unreadable.message(app.locale));
+        }
         app
     }
 
@@ -6522,6 +6528,7 @@ impl App {
                     // deletion. The star it still holds would keep the row
                     // in the open list with nothing left to unstar.
                     self.forget_star(&message.chat, &message.id);
+                    self.forget_transcript(&message.chat, &message.id);
                     // Its pin goes with it, from the line and the mark.
                     if let Some(ids) = self.pins.get_mut(&message.chat) {
                         ids.remove(&message.id);
@@ -6724,8 +6731,7 @@ impl App {
             Event::MessageDeleted { chat, id } => {
                 // A bridge-level deletion names the shared message id: every
                 // split part of a multi-attachment message goes with it.
-                let gone =
-                    |message: &str| message == id || crate::model::attachment_part(message).0 == id;
+                let gone = |message: &str| crate::model::is_message_or_part(message, &id);
                 // The current message deleted, the list's cursor goes to the
                 // one after it, or before it when it was the newest, so the
                 // reader stays where they were rather than at the newest.
@@ -6810,6 +6816,7 @@ impl App {
                 for id in &removed {
                     self.forget_star(&chat, id);
                 }
+                self.forget_transcript(&chat, &id);
             }
             Event::ChatRemoved { chat } => {
                 self.forget_chat(&chat);
@@ -11165,6 +11172,12 @@ impl App {
     fn save_settings(&mut self) {
         self.settings_dirty = false;
         self.last_settings_save = Instant::now();
+        if matches!(
+            self.settings.unreadable,
+            Some(crate::settings_start::Unreadable::LeftAt(_))
+        ) {
+            return;
+        }
         if let Err(error) = self
             .settings
             .save_to(&self.files, &self.dirs.settings_file())
@@ -15575,6 +15588,23 @@ impl App {
         self.reload_lists();
     }
 
+    /// A deleted voice message takes along what was written down from it, and
+    /// the language chosen for it.
+    fn forget_transcript(&mut self, chat: &str, id: &str) {
+        let account = self.account().id.0.clone();
+        let prefix = format!("{account}\t{chat}\t");
+        if let Some(worker) = self.transcript_reader() {
+            worker.remove_message(account, chat.to_owned(), id.to_owned());
+        }
+        let languages = &mut self.settings.transcription_language_overrides;
+        let before = languages.len();
+        languages.retain(|key, _| {
+            !key.strip_prefix(&prefix)
+                .is_some_and(|message| crate::model::is_message_or_part(message, id))
+        });
+        self.settings_dirty |= languages.len() != before;
+    }
+
     /// Chats pinned to the top, counted the way WhatsApp limits them.
     fn pinned_count(&self) -> usize {
         self.chats
@@ -16026,7 +16056,7 @@ impl App {
                 }
                 self.settings.app_lock_hash = Some(verifier);
                 self.app_lock.note_input();
-                self.save_settings();
+                self.save_app_lock();
                 // A new password makes the saved Touch ID one stale; the
                 // next successful unlock saves the new one.
                 self.forget_touch_id_password();
@@ -16038,7 +16068,7 @@ impl App {
                     return;
                 }
                 self.settings.app_lock_hash = None;
-                self.save_settings();
+                self.save_app_lock();
                 self.forget_touch_id_password();
                 self.refresh_touch_id_offer();
                 self.toast(crate::i18n::gettext(self.locale, "App lock turned off"));
@@ -16053,8 +16083,24 @@ impl App {
         self.app_lock.deferred.clear();
         self.app_lock.release();
         if self.settings.app_lock_hash.take().is_some() {
-            self.save_settings();
+            self.save_app_lock();
         }
+    }
+
+    /// Saves the settings and, in its own file, the app lock's password check,
+    /// which keeps Solmu locked if the settings cannot be read later.
+    fn save_app_lock(&mut self) {
+        self.save_settings();
+        self.files.write(
+            &self.dirs.app_lock_file(),
+            crate::settings_start::lock_file_contents(self.settings.app_lock_hash.as_deref()),
+            fastframe_file::Access::Private,
+        );
+    }
+
+    /// Whether Solmu is locked with nothing left to check a password against.
+    pub fn app_lock_lost(&self) -> bool {
+        self.settings.app_lock_hash.as_deref() == Some(crate::app_lock::LOST)
     }
 
     /// Mirrors the unread chat count onto the taskbar icon, where the desktop
@@ -22155,7 +22201,7 @@ mod tests {
         assert!(app.files.flush(Duration::from_secs(10)));
         let (path, contents, access) = writes.try_recv().expect("written after the flush");
         assert_eq!(path, app.dirs.settings_file());
-        assert_eq!(access, fastframe_file::Access::Default);
+        assert_eq!(access, fastframe_file::Access::Private);
         let saved: serde_json::Value = serde_json::from_slice(&contents).unwrap();
         assert_eq!(saved["check_for_updates"], false);
     }
@@ -30308,6 +30354,131 @@ mod tests {
         );
     }
 
+    /// Waits up to five seconds for `done`.
+    fn soon(done: impl Fn() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !done() {
+            if std::time::Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        true
+    }
+
+    #[test]
+    fn a_deleted_message_takes_its_transcript_along() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, events) =
+            App::headless(AppDirs::under(directory.path()), Settings::default());
+        let account = app.account().id.0.clone();
+        let store =
+            crate::transcriber::Store::new(directory.path().join("saved"), 1 << 20).unwrap();
+        let notes = [
+            (account.as_str(), "voices", "m1"),
+            (account.as_str(), "voices", "m1#att2"),
+            (account.as_str(), "voices", "m10"),
+            (account.as_str(), "voices", "m2"),
+            (account.as_str(), "other", "m1"),
+            ("someone-else", "voices", "m1"),
+        ];
+        for (account, chat, id) in notes {
+            store.put(account, chat, id, "Meet at the station").unwrap();
+            app.settings.transcription_language_overrides.insert(
+                crate::settings::transcription_language_key(account, chat, id),
+                "fi".into(),
+            );
+        }
+        app.transcript_archive = Some(crate::transcribe_worker::Worker::archive(store.clone()));
+
+        // The chat is not open: a deletion can come at any time.
+        events
+            .send(Event::MessageDeleted {
+                chat: "voices".into(),
+                id: "m1".into(),
+            })
+            .unwrap();
+        app.handle_events();
+
+        assert!(
+            soon(|| store.get(&account, "voices", "m1").is_none()
+                && store.get(&account, "voices", "m1#att2").is_none()),
+            "the text of the deleted message and of its other attachment goes"
+        );
+        assert_eq!(
+            app.transcript_reader().unwrap().search("station").len(),
+            4,
+            "and leaves the search"
+        );
+        for (account, chat, id) in &notes[2..] {
+            let key = crate::settings::transcription_language_key(account, chat, id);
+            assert!(store.get(account, chat, id).is_some(), "{key} stays");
+            let languages = &app.settings.transcription_language_overrides;
+            assert!(languages.contains_key(&key), "the language of {key} stays");
+        }
+        assert_eq!(app.settings.transcription_language_overrides.len(), 4);
+    }
+
+    #[test]
+    fn a_note_deleted_while_it_is_transcribed_leaves_no_text() {
+        struct Gate(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+        impl crate::transcriber::Engine for Gate {
+            fn transcribe(&mut self, _: &std::path::Path, _: &str) -> Result<String, String> {
+                self.0.send(()).ok();
+                self.1.recv().ok();
+                Ok("Meet at the station".into())
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, events) =
+            App::headless(AppDirs::under(directory.path()), Settings::default());
+        let account = app.account().id.0.clone();
+        let store =
+            crate::transcriber::Store::new(directory.path().join("saved"), 1 << 20).unwrap();
+        let (started, has_started) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let worker = crate::transcribe_worker::Worker::spawn(
+            Box::new(Gate(started, released)),
+            store.clone(),
+            || {},
+        );
+        for id in ["deleted", "waiting", "kept"] {
+            worker.transcribe(
+                crate::transcriber::Job {
+                    message_id: id.into(),
+                    chat_id: "voices".into(),
+                    audio: "/tmp/note.ogg".into(),
+                    duration_secs: None,
+                    language: None,
+                },
+                account.clone(),
+                None,
+            );
+        }
+        app.transcriber = Some(worker);
+        has_started.recv().unwrap();
+        for id in ["deleted", "waiting"] {
+            events
+                .send(Event::MessageDeleted {
+                    chat: "voices".into(),
+                    id: id.into(),
+                })
+                .unwrap();
+        }
+        app.handle_events();
+        for _ in 0..3 {
+            release.send(()).unwrap();
+        }
+        assert!(soon(|| store.get(&account, "voices", "kept").is_some()));
+        for id in ["deleted", "waiting"] {
+            assert_eq!(store.get(&account, "voices", id), None, "{id}");
+            assert_eq!(
+                app.transcript_reader().unwrap().get(&account, "voices", id),
+                None
+            );
+        }
+    }
+
     #[test]
     fn locked_chats_transcripts_stay_out_of_plain_search() {
         let directory = tempfile::tempdir().unwrap();
@@ -34758,6 +34929,86 @@ mod app_lock_tests {
         finish(&mut app, &ctx);
         assert_eq!(app.settings.app_lock_hash, None);
         assert_eq!(app.app_lock.form, None);
+    }
+
+    /// Starts as `main` does, from what is on the disk.
+    fn started(dirs: &AppDirs) -> App {
+        App::headless(dirs.clone(), crate::settings_start::load(dirs)).0
+    }
+
+    fn submit(app: &mut App, ctx: &egui::Context, mode: FormMode, current: &str, new: &str) {
+        let mut form = Form::new(mode);
+        form.current = current.into();
+        form.new = new.into();
+        form.confirm = new.into();
+        app.app_lock.form = Some(form);
+        app.apply(Action::SubmitAppLockForm, ctx);
+        finish(app, ctx);
+        assert_eq!(app.app_lock.form, None, "accepted");
+        assert!(app.files.flush(Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn damaged_settings_leave_solmu_locked_and_the_password_opens_it() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        let ctx = egui::Context::default();
+        let mut app = started(&dirs);
+        assert!(!app.app_lock.is_locked());
+        submit(&mut app, &ctx, FormMode::Set, "", PASSWORD);
+        std::fs::write(dirs.settings_file(), "not settings").unwrap();
+
+        let mut app = started(&dirs);
+        assert!(app.app_lock.is_locked());
+        app.background_frame(&ctx);
+        assert!(app.app_lock.is_locked());
+        try_password(&mut app, &ctx, "wrong-password");
+        assert!(app.app_lock.is_locked());
+        try_password(&mut app, &ctx, PASSWORD);
+        assert!(!app.app_lock.is_locked());
+        assert_eq!(app.toasts.len(), 1, "says that the settings are new");
+
+        // A changed password counts from the moment it is saved.
+        submit(
+            &mut app,
+            &ctx,
+            FormMode::Change,
+            PASSWORD,
+            "second-password",
+        );
+        std::fs::write(dirs.settings_file(), "not settings").unwrap();
+        let mut app = started(&dirs);
+        try_password(&mut app, &ctx, PASSWORD);
+        assert!(app.app_lock.is_locked());
+        try_password(&mut app, &ctx, "second-password");
+        assert!(!app.app_lock.is_locked());
+
+        // Turned off, it stays off.
+        submit(&mut app, &ctx, FormMode::TurnOff, "second-password", "");
+        std::fs::write(dirs.settings_file(), "not settings").unwrap();
+        assert!(!started(&dirs).app_lock.is_locked());
+    }
+
+    #[test]
+    fn settings_left_in_place_are_not_saved_over() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        dirs.ensure().unwrap();
+        let damaged = "{\"app_lock_hash\": \"pbkdf2-sha256$6000";
+        std::fs::write(dirs.settings_file(), damaged).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = started(&dirs);
+        assert!(app.app_lock.is_locked());
+        try_password(&mut app, &ctx, PASSWORD);
+        assert!(app.app_lock.is_locked());
+        app.settings.zoom = 1.5;
+        app.mark_settings_dirty();
+        app.shutdown();
+        assert_eq!(
+            std::fs::read_to_string(dirs.settings_file()).unwrap(),
+            damaged
+        );
+        assert!(started(&dirs).app_lock.is_locked());
     }
 
     #[test]
