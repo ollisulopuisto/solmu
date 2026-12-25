@@ -1,3 +1,17 @@
+## 2026-12-25: What outside code can reach in CI
+
+Branch `claude/ci-supply-chain`. Every action in `.github/workflows` is pinned
+to a commit, with its version in a comment; a test keeps it so. In the release,
+only the signing step gets the Apple secrets, and only the build step the GIPHY
+key; the packaging workflow in another repository gets four named secrets, not
+all. Checkouts drop their token and write access is given per job. The advisory
+check can now fail (`.github/scripts/check-advisories.py`): a pull request for
+advisories it brings in, the daily run and `main` for any that
+`.github/accepted-advisories.toml` does not list. `serde_json`, `rustix` and
+`url` moved to fixed versions. Open: nothing updates the pins until Renovate is
+enabled for the repository, and the release still builds and signs on one
+machine.
+
 ## 2026-12-24: Version 26.12.9
 
 Branch `claude/bump-26-12-9`. Carries #801 (removing an account), #802 (retry
