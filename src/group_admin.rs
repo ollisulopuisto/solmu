@@ -32,16 +32,6 @@ impl Permission {
         Self::ApproveMembers,
     ];
 
-    /// A short name for the log.
-    pub fn kind(self) -> &'static str {
-        match self {
-            Self::EditInfo => "edit info",
-            Self::SendMessages => "send messages",
-            Self::AddMembers => "add members",
-            Self::ApproveMembers => "approve members",
-        }
-    }
-
     /// Whether the switch is on for `chat`: members may (or, for approval,
     /// admins approve). `None` until the metadata has said.
     pub fn value(self, chat: &Chat) -> Option<bool> {
@@ -89,23 +79,6 @@ pub enum MemberChange {
     Promote,
     Demote,
     Remove,
-}
-
-impl MemberChange {
-    pub fn kind(self) -> &'static str {
-        match self {
-            Self::Promote => "promote",
-            Self::Demote => "demote",
-            Self::Remove => "remove",
-        }
-    }
-}
-
-/// The changes the member menu offers for `member`: none for ourselves, for
-/// the creator, or unless we run the group. `ours` holds every id we may be
-/// listed under.
-pub fn member_changes(chat: &Chat, member: &str, ours: &[&str]) -> Vec<MemberChange> {
-    Roles::of(chat).changes(member, ours)
 }
 
 /// What the member list needs of a group to offer its menu, taken once per
@@ -190,26 +163,6 @@ pub enum Failure {
 }
 
 impl Failure {
-    pub fn kind(self) -> &'static str {
-        match self {
-            Self::Offline => "offline",
-            Self::Timeout => "timeout",
-            Self::Refused => "refused",
-            Self::RateLimited => "rate limited",
-            Self::Failed => "failed",
-        }
-    }
-
-    /// The failure an IQ error code stands for.
-    pub fn from_code(code: u16) -> Self {
-        match code {
-            401 | 403 => Self::Refused,
-            429 => Self::RateLimited,
-            408 | 504 => Self::Timeout,
-            _ => Self::Failed,
-        }
-    }
-
     /// What the toast says about a change that did not happen.
     pub fn message(self, locale: Locale) -> String {
         match self {
@@ -244,17 +197,6 @@ pub enum Refusal {
     Full,
     /// Anything else, such as a number not on WhatsApp.
     Other,
-}
-
-impl Refusal {
-    pub fn from_code(code: &str) -> Self {
-        match code {
-            "403" => Self::Privacy,
-            "408" => Self::RecentlyLeft,
-            "500" => Self::Full,
-            _ => Self::Other,
-        }
-    }
 }
 
 /// What WhatsApp did with an Add members request.
@@ -376,17 +318,29 @@ mod tests {
         });
         let ours = ["me@s.whatsapp.net"];
         assert_eq!(
-            member_changes(&chat, "1@s.whatsapp.net", &ours),
+            Roles::of(&chat).changes("1@s.whatsapp.net", &ours),
             [MemberChange::Demote, MemberChange::Remove]
         );
         assert_eq!(
-            member_changes(&chat, "2@s.whatsapp.net", &ours),
+            Roles::of(&chat).changes("2@s.whatsapp.net", &ours),
             [MemberChange::Promote, MemberChange::Remove]
         );
-        assert!(member_changes(&chat, "me@s.whatsapp.net", &ours).is_empty());
-        assert!(member_changes(&chat, "9@s.whatsapp.net", &ours).is_empty());
+        assert!(
+            Roles::of(&chat)
+                .changes("me@s.whatsapp.net", &ours)
+                .is_empty()
+        );
+        assert!(
+            Roles::of(&chat)
+                .changes("9@s.whatsapp.net", &ours)
+                .is_empty()
+        );
         chat.admin = false;
-        assert!(member_changes(&chat, "2@s.whatsapp.net", &ours).is_empty());
+        assert!(
+            Roles::of(&chat)
+                .changes("2@s.whatsapp.net", &ours)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -435,10 +389,5 @@ mod tests {
             ]
         );
         assert!(refused_messages(Locale::English, &[]).is_empty());
-        assert_eq!(Refusal::from_code("403"), Refusal::Privacy);
-        assert_eq!(Refusal::from_code("409"), Refusal::Other);
-        assert_eq!(Failure::from_code(403), Failure::Refused);
-        assert_eq!(Failure::from_code(429), Failure::RateLimited);
-        assert_eq!(Failure::from_code(500), Failure::Failed);
     }
 }

@@ -1,6 +1,5 @@
 //! Local list groups, never bridge labels or remote folders.
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 
 /// Exact local account and bridge identity. Chat ids alone are not identities.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -88,12 +87,6 @@ impl Groups {
         }
     }
 
-    pub fn remove(&mut self, id: u64, member: &Member) {
-        if let Some(group) = self.items.iter_mut().find(|g| g.id == id) {
-            group.members.retain(|m| m != member);
-        }
-    }
-
     /// Only group metadata is removed. There is no chat/backend argument.
     pub fn delete(&mut self, id: u64) {
         self.items.retain(|g| g.id != id);
@@ -115,10 +108,6 @@ impl Groups {
         let group = self.items.remove(from);
         self.items.insert(to, group);
         true
-    }
-
-    pub fn unread_total<'a>(&self, unread: impl IntoIterator<Item = &'a Member>) -> usize {
-        unread.into_iter().collect::<HashSet<_>>().len()
     }
 }
 
@@ -159,7 +148,6 @@ mod tests {
         assert!(!groups.add(a, chat.clone()));
         assert!(groups.add(b, chat.clone()));
         assert!(groups.items[0].members.is_empty());
-        assert_eq!(groups.unread_total([&chat, &chat]), 1);
         groups.delete(a);
         assert_eq!(groups.items[0].members, vec![chat]);
     }

@@ -121,7 +121,6 @@ impl AppDirs {
             "account id is not a safe folder name"
         );
         AccountDirs {
-            id: id.clone(),
             state: self.state.join("accounts").join(id.as_str()),
             cache: self.cache.join("accounts").join(id.as_str()),
         }
@@ -131,7 +130,6 @@ impl AppDirs {
     /// `accounts/<id>/`.
     pub fn as_account(&self) -> AccountDirs {
         AccountDirs {
-            id: AccountId::first(),
             state: self.state.clone(),
             cache: self.cache.clone(),
         }
@@ -239,11 +237,13 @@ impl AppDirs {
 
     /// whatsapp-rust device identity, Signal sessions, and state keys.
     /// Deleting this database unlinks the computer.
+    #[cfg(test)]
     pub fn session_db(&self) -> PathBuf {
         self.state.join("session.db")
     }
 
     /// Local message archive.
+    #[cfg(test)]
     pub fn archive_db(&self) -> PathBuf {
         self.state.join("archive.db")
     }
@@ -270,30 +270,10 @@ impl AppDirs {
         self.cache.join("avatars")
     }
 
-    /// Recent phone stickers keyed by file hash.
-    pub fn sticker_cache_dir(&self) -> PathBuf {
-        self.cache.join("stickers")
-    }
-
-    /// Saved stickers keyed by content hash. These are user data, not cache.
-    pub fn saved_sticker_dir(&self) -> PathBuf {
-        self.state.join("stickers")
-    }
-
     /// Solmu's copy of the chosen chat wallpaper image. User data, so it
     /// sits beside saved stickers rather than in the cache.
     pub fn wallpaper_file(&self, extension: &str) -> PathBuf {
         self.state.join(format!("wallpaper.{extension}"))
-    }
-
-    /// Cached profile-picture path. `full` selects the info-dialog size.
-    pub fn avatar_file(&self, id: &str, full: bool) -> PathBuf {
-        let stem: String = id
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect();
-        self.avatar_cache_dir()
-            .join(format!("{stem}{}.jpg", if full { "-full" } else { "" }))
     }
 
     pub fn ensure(&self) -> std::io::Result<()> {
@@ -310,7 +290,6 @@ impl AppDirs {
 /// Per-account session, archive, stickers, and caches.
 #[derive(Clone, Debug)]
 pub struct AccountDirs {
-    pub id: AccountId,
     pub state: PathBuf,
     pub cache: PathBuf,
 }
@@ -324,6 +303,7 @@ impl AccountDirs {
     }
 
     /// whatsapp-rust device identity. Deleting this database unlinks the account.
+    #[cfg(test)]
     pub fn session_db(&self) -> PathBuf {
         self.state.join("session.db")
     }
@@ -532,7 +512,7 @@ mod tests {
                 old.state.join("session.db-wal"),
                 old.archive_db(),
                 old.state.join("archive.db-wal"),
-                old.saved_sticker_dir().join("pack/sticker.webp"),
+                old.state.join("stickers/pack/sticker.webp"),
                 old.media_cache_dir().join("photo.jpg"),
             ] {
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -546,7 +526,7 @@ mod tests {
                 new.state.join("session.db-wal"),
                 new.archive_db(),
                 new.state.join("archive.db-wal"),
-                new.saved_sticker_dir().join("pack/sticker.webp"),
+                new.state.join("stickers/pack/sticker.webp"),
                 new.media_cache_dir().join("photo.jpg"),
             ] {
                 assert_eq!(std::fs::read(path).unwrap(), b"preserved");

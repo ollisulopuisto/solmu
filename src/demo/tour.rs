@@ -450,6 +450,7 @@ pub struct Tour {
 
 impl Tour {
     /// The launch tour.
+    #[cfg(test)]
     pub fn new(delay: Option<Duration>, trace_path: Option<PathBuf>) -> Self {
         Self::scripted(Script::Launch, delay, trace_path, None)
     }

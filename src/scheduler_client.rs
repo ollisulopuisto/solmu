@@ -51,16 +51,6 @@ impl SchedulerClient {
         })
     }
 
-    /// True when the sidecar answers. One cheap probe; UI calls this before
-    /// offering Send Later actions.
-    pub fn available(&self) -> bool {
-        self.http
-            .get(format!("{}/v1/health", self.base_url))
-            .send()
-            .map(|r| r.status().is_success())
-            .unwrap_or(false)
-    }
-
     pub fn list(&self) -> Result<Vec<ScheduledMessage>, String> {
         let body = self.get("/v1/scheduled")?;
         serde_json::from_str(&body).map_err(|e| format!("queue unreadable: {e}"))
@@ -132,17 +122,6 @@ impl SchedulerClient {
             }
             _ => Ok(Retried::Unclear),
         }
-    }
-
-    pub fn edit(&self, id: &str, text: Option<&str>, due_at: Option<i64>) -> Result<(), String> {
-        let mut payload = serde_json::json!({});
-        if let Some(text) = text {
-            payload["text"] = text.into();
-        }
-        if let Some(due_at) = due_at {
-            payload["due_at"] = due_at.into();
-        }
-        self.action(id, "edit", payload)
     }
 
     /// Skip the pending occurrence of a repeating series.
@@ -249,15 +228,6 @@ mod tests {
     }
 
     #[test]
-    fn available_reflects_health() {
-        let stub = stub(vec![ok(r#"{"ok":true}"#)]);
-        let client = SchedulerClient::new(&stub.base_url, "").unwrap();
-        assert!(client.available());
-        let down = SchedulerClient::new("http://127.0.0.1:1", "").unwrap();
-        assert!(!down.available());
-    }
-
-    #[test]
     fn add_posts_fields_and_returns_id() {
         let stub = stub(vec![ok(r#"{"id":"sl-1"}"#)]);
         let client = SchedulerClient::new(&stub.base_url, "").unwrap();
@@ -299,19 +269,12 @@ mod tests {
         ]);
         let client = SchedulerClient::new(&stub.base_url, "").unwrap();
         client.cancel("sl-1").unwrap();
-        client.edit("sl-1", None, Some(1_762_000_100)).unwrap();
         client.send_now("sl-1").unwrap();
         assert!(
             stub.requests
                 .recv()
                 .unwrap()
                 .starts_with("POST /v1/scheduled/sl-1/cancel ")
-        );
-        assert!(
-            stub.requests
-                .recv()
-                .unwrap()
-                .starts_with("POST /v1/scheduled/sl-1/edit ")
         );
         assert!(
             stub.requests

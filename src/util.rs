@@ -838,12 +838,6 @@ fn short_date_in(region: Option<Region>, locale: Locale, date: Date) -> String {
     }
 }
 
-/// A date with its weekday, as "Wednesday, 23 September 2026", in the UI
-/// language. [`regional_long_date`] follows the OS region instead.
-pub fn long_date(locale: Locale, date: Date) -> String {
-    long_date_in(None, locale, date)
-}
-
 /// A date with its weekday in the OS region's convention: "keskiviikko 23.
 /// syyskuuta 2026" in Finland, "Wednesday, September 23, 2026" in the US.
 pub fn regional_long_date(locale: Locale, date: Date) -> String {
@@ -1073,17 +1067,6 @@ pub fn call_length(locale: Locale, seconds: u64) -> String {
         .replace("{seconds}", &seconds.to_string())
 }
 
-/// A running call's clock, as the call screen counts it: `m:ss`, or
-/// `h:mm:ss` past an hour.
-pub fn call_duration(seconds: u64) -> String {
-    let (hours, minutes, seconds) = (seconds / 3600, seconds % 3600 / 60, seconds % 60);
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        format!("{minutes}:{seconds:02}")
-    }
-}
-
 /// Formats a phone number with a plus sign and country-appropriate grouping.
 pub fn phone(digits: &str) -> String {
     use std::borrow::Cow;
@@ -1238,11 +1221,6 @@ fn french_phone(digits: &str) -> Option<String> {
     Some(out)
 }
 
-/// The machine's hostname, or an empty string if it cannot be read.
-pub fn hostname() -> String {
-    gethostname::gethostname().to_string_lossy().into_owned()
-}
-
 /// Stable id-derived avatar hue.
 pub fn hue(seed: &str) -> f32 {
     let mut hash: u32 = 2_166_136_261;
@@ -1330,13 +1308,6 @@ pub fn tray_template_rgba(size: usize) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_call_length_reads_the_way_the_phone_shows_it() {
-        assert_eq!(super::call_duration(0), "0:00");
-        assert_eq!(super::call_duration(65), "1:05");
-        assert_eq!(super::call_duration(3600 + 2 * 60 + 3), "1:02:03");
-    }
-
     #[test]
     fn a_finished_call_length_reads_in_words() {
         use crate::i18n::Locale;
