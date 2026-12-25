@@ -19,10 +19,8 @@ pub enum OpenTarget {
 ///
 /// The viewer browses the chat's album, so it takes exactly what the album
 /// holds, decided by the same rule the album uses to decide what joins it: a
-/// photo it can decode, or a clip it can play. A clip is not an image, so
-/// `can_preview_image` alone would send it to the system player; a GIF is an
-/// inline animation and is deliberately not in the album, so it is not opened
-/// here either.
+/// photo it can decode, or a clip it can play. A GIF is an inline animation
+/// and is deliberately not in the album, so it is not opened here either.
 pub fn can_view(path: &Path) -> bool {
     crate::model::gallery_kind_for_path(path).is_some()
 }

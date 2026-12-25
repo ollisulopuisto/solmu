@@ -49,7 +49,7 @@ pub enum RowKind {
     /// Ordinary body text.
     Normal,
     /// A line inside a fenced code block: the block's index into
-    /// [`code_blocks`], so two adjacent fences stay two panels and each
+    /// [`code_block_details`], so two adjacent fences stay two panels and each
     /// Copy code button reaches its own block.
     Code(usize),
     /// A `> ` quoted line.
@@ -246,9 +246,9 @@ struct Span {
     mono: bool,
     /// A fenced code block's line, as opposed to inline `code`.
     block: bool,
-    /// The fenced block's index into [`code_blocks`]: every content line of
+    /// The fenced block's index into [`code_block_details`]: every content line of
     /// one fence shares it, adjacent fences stay distinct, and empty fences
-    /// (which [`code_blocks`] drops) consume no index. Meaningful only when
+    /// (which [`code_block_details`] drops) consume no index. Meaningful only when
     /// `block` is true.
     block_id: usize,
     link: Option<String>,
@@ -283,7 +283,7 @@ struct Built {
     big: bool,
     accessible_text: String,
     /// Character ranges of fenced code block lines in the job text, each
-    /// paired with its block's index into [`code_blocks`]. One fence emits
+    /// paired with its block's index into [`code_block_details`]. One fence emits
     /// one range per content line, so the index, not the range position,
     /// identifies the block.
     blocks: Vec<(usize, Range<usize>)>,
@@ -297,10 +297,8 @@ struct Built {
     table_breaks: Vec<usize>,
 }
 
-/// Lays text out within `max_width`. `grow_emoji` is false for text that
-/// rides inside another message's bubble, like a media caption: a caption
-/// that happens to be one emoji stays at body size, because the growth (and
-/// the bubble drop that pairs with it) belongs to standalone messages only.
+/// [`layout_balanced`] with plain first-fit line breaks.
+#[cfg(test)]
 pub fn layout(
     ui: &egui::Ui,
     text: &str,
@@ -319,6 +317,7 @@ pub fn layout(
     finish(ui, built, Some(unbroken), Some(copy_links), inserted)
 }
 
+#[cfg(test)]
 fn finish(
     ui: &egui::Ui,
     built: Built,
@@ -969,10 +968,13 @@ fn prepared_cache(ctx: &egui::Context) -> Arc<std::sync::Mutex<PreparedCache>> {
     })
 }
 
-/// Lays text out like [`layout`], but with line breaks from the wrap
+/// Lays text out within `max_width`, with line breaks from the wrap
 /// balancer (`crate::wrap`, private, so no doc link) instead of greedy first-fit: raggedness is
 /// minimised, Finnish words may hyphenate, and URLs stay whole when they
-/// fit the cap. The inserted hyphens and newlines are layout-time only;
+/// fit the cap. `grow_emoji` is false for text that rides inside another
+/// message's bubble, like a media caption: a caption that happens to be one
+/// emoji stays at body size, because the growth (and the bubble drop that
+/// pairs with it) belongs to standalone messages only. The inserted hyphens and newlines are layout-time only;
 /// [`Text::unbroken_text`] carries the text without them for copying.
 ///
 /// A body is prepared once per input set and then served from a cache: the
@@ -1221,14 +1223,9 @@ fn insert_breaks(built: &mut Built, breaks: &[crate::wrap::LineBreak]) -> Vec<(u
     inserted_ranges
 }
 
-/// Paints laid-out text at `pos`.
-pub fn paint(ui: &egui::Ui, text: &Text, pos: Pos2, fallback: Color32) {
-    ui.painter().galley(pos, text.galley.clone(), fallback);
-    emoji::paint(ui, &text.galley, pos, &text.shared.placements);
-}
-
 /// Paints selectable text. The response must sense clicks and drags. Set
 /// `visible` false for off-screen galleys kept only for selection state.
+#[cfg(test)]
 pub fn paint_selectable(
     ui: &egui::Ui,
     text: &Text,
@@ -1320,14 +1317,6 @@ pub fn plain(text: &str, mentions: &[Mention]) -> String {
         .into_iter()
         .map(|span| span.text)
         .collect()
-}
-
-/// Replaces mention ids with names without parsing other markup.
-pub fn name_mentions(text: &str, mentions: &[Mention]) -> String {
-    if mentions.is_empty() {
-        return text.to_owned();
-    }
-    plain(text, mentions)
 }
 
 /// Different recipients with the same name need distinct editable tokens.
@@ -1590,6 +1579,7 @@ fn panel_rect(
 }
 
 /// Geometry of each code panel (block index, rect), before painting.
+#[cfg(test)]
 pub fn code_panel_rects(
     body: Rect,
     origin: Pos2,
@@ -1711,7 +1701,7 @@ pub fn paint_code_hint(
 /// Paints the quiet inset panels behind each run of [`RowKind::Code`] or
 /// [`RowKind::Quote`] rows: a low-alpha fill across the body width plus a
 /// pale accent bar on the leading edge. Returns each code panel with its
-/// index into [`code_blocks`], so callers can make each panel copy its
+/// index into [`code_block_details`], so callers can make each panel copy its
 /// block. `clip_height` limits painting to the visible rows of a collapsed
 /// message, in galley coordinates like [`paint_selectable_height`].
 pub fn paint_row_panels(
@@ -1754,7 +1744,7 @@ pub struct CodeBlock {
 
 /// The exact contents of each fenced block, excluding metadata and prose.
 /// Unterminated blocks run to the end, matching their painted contents.
-#[cfg_attr(not(test), allow(dead_code))] // Compatibility helper for exact-content callers.
+#[cfg(test)]
 pub fn code_blocks(text: &str) -> Vec<String> {
     code_block_details(text)
         .into_iter()

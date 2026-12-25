@@ -85,6 +85,8 @@ struct State {
     new: Vec<Pending>,
     /// How the last read of the chat list ended, for the control worker.
     connected: Option<bool>,
+    /// What the app last heard about the live updates of each chat.
+    told: HashMap<ChatId, Option<String>>,
     closed: bool,
 }
 
@@ -149,6 +151,7 @@ impl Polls {
                 feed_refresh: false,
                 new: Vec::new(),
                 connected: None,
+                told: HashMap::new(),
                 closed: false,
             }),
             ready: Condvar::new(),
@@ -369,6 +372,18 @@ fn poll_messages(inner: &Inner, api: &Api, lanes: &Lanes, emit: &dyn Fn(Event)) 
             .filter(|chat| !state.dead.contains(chat))
             .collect()
     };
+    // Each event wakes the window, so "all is well" is told only once.
+    let emit = &|event: Event| {
+        if let Event::BeeperLiveState { chat, error } = &event
+            && locked(&inner.state)
+                .told
+                .insert(chat.clone(), error.clone())
+                .is_some_and(|last| last == *error)
+        {
+            return;
+        }
+        emit(event);
+    };
     for chat in targets {
         // A chat whose page is still loading is polled after it, from the
         // cursor that page leaves.
@@ -466,6 +481,7 @@ mod tests {
             feed_refresh: false,
             new: Vec::new(),
             connected: None,
+            told: HashMap::new(),
             closed: false,
         };
         state.timers.all_due();

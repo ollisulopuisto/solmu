@@ -154,11 +154,6 @@ impl Notifications {
         }
     }
 
-    /// Takes back a call's notification, and only that one.
-    pub fn clear_call(&mut self, account: &crate::model::AccountId, chat: &str) {
-        self.clear(account, &call_key(chat));
-    }
-
     /// Whether a notification for this chat may be shown at `now`. A chat
     /// whose notifications are `limited` is allowed once, then refused for
     /// `THROTTLE_WINDOW` counted from the notification that was shown;
@@ -597,18 +592,18 @@ mod tests {
         }
     }
 
-    /// Answering a call takes back its own notification and leaves a
-    /// message that arrived while it rang on the desktop.
+    /// Reading a chat takes back its message notifications and leaves the
+    /// chat's call notification on the desktop.
     #[test]
-    fn answering_a_call_leaves_its_chats_message_notifications_alone() {
+    fn reading_a_chat_leaves_its_call_notification_alone() {
         let mut notifications = Notifications::default();
         let one = account("1");
         let mut message = notifications.register(&one, "a");
         let mut call = notifications.register(&one, &call_key("a"));
-        notifications.clear_call(&one, "a");
-        assert_eq!(call.try_recv(), Ok(Stop::Close));
+        notifications.clear(&one, "a");
+        assert_eq!(message.try_recv(), Ok(Stop::Close));
         assert_eq!(
-            message.try_recv(),
+            call.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         );
     }

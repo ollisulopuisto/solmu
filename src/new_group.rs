@@ -168,21 +168,6 @@ pub enum CreateFailure {
 }
 
 impl CreateFailure {
-    /// A short name for the log, never anything about the group.
-    pub fn kind(self) -> &'static str {
-        match self {
-            Self::NoName => "no name",
-            Self::NameTooLong => "name too long",
-            Self::NoMembers => "no members",
-            Self::Offline => "offline",
-            Self::Timeout => "timeout",
-            Self::Refused => "refused",
-            Self::RateLimited => "rate limited",
-            Self::NotAccepted => "not accepted",
-            Self::Failed => "failed",
-        }
-    }
-
     /// What the toast says. Literal calls, so xgettext extracts each.
     pub fn message(self, locale: Locale) -> String {
         use crate::i18n::gettext;
@@ -219,17 +204,6 @@ impl CreateFailure {
             Self::Failed => gettext(locale, "Could not create the group. Try again.").into_owned(),
         }
     }
-
-    /// The failure an IQ error code stands for.
-    pub fn from_code(code: u16) -> Self {
-        match code {
-            401 | 403 => Self::Refused,
-            429 => Self::RateLimited,
-            400 | 406 | 409 => Self::NotAccepted,
-            408 | 504 => Self::Timeout,
-            _ => Self::Failed,
-        }
-    }
 }
 
 /// A group WhatsApp created, as the window hears of it.
@@ -239,16 +213,6 @@ pub struct Created {
     /// The people picked whom WhatsApp did not add (their privacy settings
     /// allow only some to add them), by canonical chat id.
     pub unadded: Vec<ChatId>,
-}
-
-/// The people picked who are not among the group's members. `members` are
-/// canonical ids, as the archive files them.
-pub fn unadded(requested: &[ChatId], members: &[String]) -> Vec<ChatId> {
-    requested
-        .iter()
-        .filter(|id| !members.contains(id))
-        .cloned()
-        .collect()
 }
 
 /// What the window says after creating a group some could not join.
@@ -352,24 +316,7 @@ mod tests {
     }
 
     #[test]
-    fn the_people_left_out_are_those_picked_and_not_listed() {
-        let requested = vec!["1@s.whatsapp.net".to_owned(), "2@s.whatsapp.net".to_owned()];
-        let members = vec![
-            "me@s.whatsapp.net".to_owned(),
-            "1@s.whatsapp.net".to_owned(),
-        ];
-        assert_eq!(unadded(&requested, &members), ["2@s.whatsapp.net"]);
-        assert!(unadded(&requested[..1], &members).is_empty());
-    }
-
-    #[test]
     fn error_codes_read_as_plain_reasons() {
-        assert_eq!(CreateFailure::from_code(403), CreateFailure::Refused);
-        assert_eq!(CreateFailure::from_code(401), CreateFailure::Refused);
-        assert_eq!(CreateFailure::from_code(429), CreateFailure::RateLimited);
-        assert_eq!(CreateFailure::from_code(406), CreateFailure::NotAccepted);
-        assert_eq!(CreateFailure::from_code(408), CreateFailure::Timeout);
-        assert_eq!(CreateFailure::from_code(500), CreateFailure::Failed);
         let limit = CreateFailure::NameTooLong.message(Locale::English);
         assert!(limit.contains(&GROUP_NAME_LIMIT.to_string()), "{limit}");
         assert_eq!(

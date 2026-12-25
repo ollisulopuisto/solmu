@@ -798,6 +798,7 @@ impl Proofreader {
     }
 
     /// Whether checking failed this session.
+    #[cfg(test)]
     pub fn disabled(&self) -> bool {
         self.disabled
     }

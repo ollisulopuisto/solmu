@@ -9852,14 +9852,16 @@ mod tests {
         });
         assert!(events.iter().any(|e|matches!(e,Event::Messages{older:true,complete:false,messages,..} if messages.is_empty())));
         // Prove that a background poll really occurred during this test.
-        let live_events = collect_until(
-            &event_rx,
-            Duration::from_secs(5),
-            &|e| matches!(e, Event::BeeperLiveState { chat, .. } if chat == "live-watch"),
-        );
-        assert!(live_events.iter().any(|e| {
-            matches!(e, Event::BeeperLiveState { chat, error: None } if chat == "live-watch")
-        }));
+        let start = Instant::now();
+        while !requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|path: &String| path.starts_with("/v1/chats/live-watch/messages"))
+        {
+            assert!(start.elapsed() < Duration::from_secs(5), "no poll");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         cmd_tx.send(Command::Shutdown).unwrap();
         worker.join().unwrap();
         done.store(true, Ordering::Relaxed);

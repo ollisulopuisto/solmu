@@ -1,8 +1,8 @@
 //! One-level local list groups. Every alias opens the original chat.
 use crate::{
-    app::App,
+    app::{App, ListedChat},
     flat_groups::Member,
-    model::{Action, Chat},
+    model::{Action, Chat, ChatId},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -34,93 +34,156 @@ pub struct State {
     pub built_rows: usize,
 }
 
-pub fn member(app: &App, chat: &Chat) -> Member {
-    Member {
-        account: app.account().id.0.clone(),
-        origin: chat.backend_origin.clone(),
-        bridge_account: chat.backend_account.clone(),
-        chat: chat.id.clone(),
+/// Who a chat is, borrowed from the chat or from a saved `Member`. The list
+/// asks for every chat on every frame, so asking must not copy.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Identity<'a> {
+    account: &'a str,
+    origin: Option<&'a str>,
+    bridge_account: Option<&'a str>,
+    chat: &'a str,
+}
+impl<'a> Identity<'a> {
+    fn of(app: &'a App, chat: &'a Chat) -> Self {
+        Self {
+            account: &app.account().id.0,
+            origin: chat.backend_origin.as_deref(),
+            bridge_account: chat.backend_account.as_deref(),
+            chat: &chat.id,
+        }
+    }
+    fn saved(member: &'a Member) -> Self {
+        Self {
+            account: &member.account,
+            origin: member.origin.as_deref(),
+            bridge_account: member.bridge_account.as_deref(),
+            chat: &member.chat,
+        }
+    }
+    fn to_member(self) -> Member {
+        Member {
+            account: self.account.into(),
+            origin: self.origin.map(Into::into),
+            bridge_account: self.bridge_account.map(Into::into),
+            chat: self.chat.into(),
+        }
     }
 }
 
-/// Build once per navigation/draw pass. No per-group full-chat scans.
-struct IdentityIndex {
-    linked: HashMap<crate::merged::Member, Vec<Member>>,
+pub fn member(app: &App, chat: &Chat) -> Member {
+    Identity::of(app, chat).to_member()
 }
-impl IdentityIndex {
-    fn new(app: &App) -> Self {
+
+/// A linked chat: its origin, its account and its id.
+type Linked<'a> = (&'a str, &'a str, &'a str);
+
+fn linked_key(chat: &Chat) -> Option<Linked<'_>> {
+    Some((
+        chat.backend_origin.as_deref()?,
+        chat.backend_account.as_deref()?,
+        &chat.id,
+    ))
+}
+
+/// Build once per navigation/draw pass. No per-group full-chat scans.
+struct IdentityIndex<'a> {
+    app: &'a App,
+    /// Each linked person's listed chats.
+    people: Vec<Vec<Identity<'a>>>,
+    /// The place in `people` of every linked chat.
+    linked: HashMap<Linked<'a>, usize>,
+}
+impl<'a> IdentityIndex<'a> {
+    fn new(app: &'a App) -> Self {
         #[cfg(test)]
         super::tally::add("people indexed");
+        let mut index = Self {
+            app,
+            people: Vec::new(),
+            linked: HashMap::new(),
+        };
+        let people = &app.settings.beeper.people;
+        if people.is_empty() {
+            return index;
+        }
         let available: HashMap<_, _> = app
             .chats
             .iter()
             .filter(|chat| !chat.locked)
-            .filter_map(|chat| crate::merged::Member::of(chat).map(|id| (id, member(app, chat))))
+            .filter_map(|chat| Some((linked_key(chat)?, Identity::of(app, chat))))
             .collect();
-        let mut linked = HashMap::new();
-        for person in &app.settings.beeper.people {
-            let members: Vec<_> = person
+        for (place, person) in people.iter().enumerate() {
+            let keys = person
                 .members
                 .iter()
-                .filter_map(|id| available.get(id).cloned())
-                .collect();
-            for id in &person.members {
+                .map(|id| (id.origin.as_str(), id.account.as_str(), id.chat.as_str()));
+            index.people.push(
+                keys.clone()
+                    .filter_map(|key| available.get(&key).copied())
+                    .collect(),
+            );
+            for key in keys {
                 // Existing lookup chose the first person containing an identity.
-                linked.entry(id.clone()).or_insert_with(|| members.clone());
+                index.linked.entry(key).or_insert(place);
             }
         }
-        Self { linked }
+        index
     }
-    fn identities(&self, app: &App, chat: &Chat) -> Vec<Member> {
-        if !chat.locked
-            && let Some(id) = crate::merged::Member::of(chat)
-            && let Some(members) = self.linked.get(&id)
-        {
-            return members.clone();
+    /// The chats of the linked person `chat` belongs to.
+    fn linked(&self, chat: &Chat) -> Option<&[Identity<'a>]> {
+        if chat.locked {
+            return None;
         }
-        vec![member(app, chat)]
+        let place = self.linked.get(&linked_key(chat)?)?;
+        Some(&self.people[*place])
+    }
+    fn identities(&self, chat: &Chat) -> Vec<Member> {
+        match self.linked(chat) {
+            Some(members) => members.iter().map(|key| key.to_member()).collect(),
+            None => vec![member(self.app, chat)],
+        }
     }
 }
 fn identities(app: &App, chat: &Chat) -> Vec<Member> {
-    IdentityIndex::new(app).identities(app, chat)
+    IdentityIndex::new(app).identities(chat)
 }
 /// Who each listed chat is. Only a chat dropped on a heading asks for this.
-fn listed_identities(app: &App, chats: &[Chat]) -> Vec<Vec<Member>> {
+fn listed_identities(app: &App, chats: &[ChatId]) -> Vec<Vec<Member>> {
     let index = IdentityIndex::new(app);
     chats
         .iter()
-        .map(|chat| index.identities(app, chat))
-        .collect()
-}
-/// Shared ordered membership plan. Exact identities are indexed once, and
-/// membership is joined via the index instead of scanning chats per group.
-fn membership_rows(app: &App, chats: &[&Chat]) -> Vec<Vec<usize>> {
-    let identities = IdentityIndex::new(app);
-    let mut aliases: HashMap<Member, Vec<usize>> = HashMap::new();
-    for (index, chat) in chats.iter().enumerate() {
-        for key in identities.identities(app, chat) {
-            aliases.entry(key).or_default().push(index);
-        }
-    }
-    let mut seen = HashSet::new();
-    app.settings
-        .flat_groups
-        .items
-        .iter()
-        .map(|group| {
-            let mut rows: Vec<_> = group
-                .members
-                .iter()
-                .filter_map(|key| aliases.get(key))
-                .flatten()
-                .copied()
-                .collect();
-            rows.sort_unstable();
-            rows.dedup();
-            rows.retain(|index| seen.insert(*index));
-            rows
+        .map(|id| {
+            app.chat(id)
+                .map(|chat| index.identities(chat))
+                .unwrap_or_default()
         })
         .collect()
+}
+/// Shared ordered membership plan: the rows of each saved group. A chat goes
+/// to the first group that holds any of its identities.
+fn membership_rows<'a>(app: &App, chats: impl Iterator<Item = &'a Chat>) -> Vec<Vec<usize>> {
+    let groups = &app.settings.flat_groups.items;
+    let mut rows = vec![Vec::new(); groups.len()];
+    if groups.is_empty() {
+        return rows;
+    }
+    let mut homes = HashMap::new();
+    for (place, group) in groups.iter().enumerate() {
+        for key in &group.members {
+            homes.entry(Identity::saved(key)).or_insert(place);
+        }
+    }
+    let index = IdentityIndex::new(app);
+    for (row, chat) in chats.enumerate() {
+        let own = Identity::of(app, chat);
+        let keys = index
+            .linked(chat)
+            .unwrap_or_else(|| std::slice::from_ref(&own));
+        if let Some(place) = keys.iter().filter_map(|key| homes.get(key)).min() {
+            rows[*place].push(row);
+        }
+    }
+    rows
 }
 
 fn belongs(group: &crate::flat_groups::Group, keys: &[Member]) -> bool {
@@ -139,13 +202,15 @@ enum Expander {
 
 /// One section of the grouped list in display order: its member rows, the
 /// rows on screen now, and the expander under them if any. Row numbers are
-/// indexes into the chats slice the plan was built from.
+/// indexes into the rows the plan was built from.
 struct Section {
     /// The group's id; `None` for Other.
     id: Option<u64>,
     name: String,
     /// Every member row, in list order.
     all: Vec<usize>,
+    /// The unread ones among them, for the heading.
+    unread: usize,
     /// The rows drawn and walked by the keyboard right now.
     shown: Vec<usize>,
     /// `shown` holds the unread subset: just-opened rows in it stay dimmed.
@@ -157,26 +222,26 @@ struct Section {
 /// a section with something unread - or just opened from it - lists only
 /// those rows, Other included. The unread test is the folded heading's:
 /// counted or marked, and never a muted chat.
-fn recent_filtered(app: &App, chats: &[&Chat], indices: &[usize]) -> Vec<usize> {
+fn recent_filtered(app: &App, rows: &[ListedChat], indices: &[usize]) -> Vec<usize> {
     let now = crate::util::now();
     indices
         .iter()
         .copied()
         .filter(|index| {
-            let chat = chats[*index];
-            (chat.looks_unread() && !chat.muted(now)) || app.unread_kept_contains(&chat.id)
+            let row = &rows[*index];
+            counts_unread(row, now) || app.unread_kept_contains(&row.chat.id)
         })
         .collect()
 }
 
 /// Sections in display order. Other modes keep the saved drag order; Recent
 /// sorts sections by their freshest chat - a new message lifts its section
-/// to the top - and keeps Other last. `activity` aligns with `chats`.
-fn plan_sections(app: &App, chats: &[&Chat], activity: &[i64]) -> Vec<Section> {
+/// to the top - and keeps Other last.
+fn plan_sections(app: &App, rows: &[ListedChat]) -> Vec<Section> {
     let recent = app.list_mode == crate::model::ListMode::Recent;
     let section = |id: Option<u64>, name: String, all: Vec<usize>| {
         let filtered = if recent {
-            recent_filtered(app, chats, &all)
+            recent_filtered(app, rows, &all)
         } else {
             Vec::new()
         };
@@ -193,6 +258,7 @@ fn plan_sections(app: &App, chats: &[&Chat], activity: &[i64]) -> Vec<Section> {
         Section {
             id,
             name,
+            unread: unread_count(all.iter().map(|index| &rows[*index])),
             all,
             shown,
             filtering,
@@ -204,14 +270,14 @@ fn plan_sections(app: &App, chats: &[&Chat], activity: &[i64]) -> Vec<Section> {
         .flat_groups
         .items
         .iter()
-        .zip(membership_rows(app, chats))
+        .zip(membership_rows(app, rows.iter().map(|row| row.chat)))
         .map(|(group, all)| section(Some(group.id), group.name.clone(), all))
         .collect();
     let grouped: HashSet<usize> = sections
         .iter()
         .flat_map(|section| section.all.iter().copied())
         .collect();
-    let other: Vec<usize> = (0..chats.len())
+    let other: Vec<usize> = (0..rows.len())
         .filter(|index| !grouped.contains(index))
         .collect();
     if recent {
@@ -221,7 +287,7 @@ fn plan_sections(app: &App, chats: &[&Chat], activity: &[i64]) -> Vec<Section> {
                 section
                     .all
                     .iter()
-                    .map(|index| activity[*index])
+                    .map(|index| rows[*index].last_activity)
                     .max()
                     .unwrap_or(i64::MIN),
             )
@@ -335,13 +401,6 @@ pub fn section_name(app: &App, chat: &Chat) -> String {
         .unwrap_or_else(|| crate::i18n::gettext(app.locale, "Other").into_owned())
 }
 
-/// "Section: Work" for the chat's home group, "Section: Other" when it has none.
-/// One label for the header chip and the pinned open-chat row (S2, S5).
-pub fn section_chip_label(app: &App, chat: &Chat) -> String {
-    let name = section_name(app, chat);
-    crate::i18n::gettext(app.locale, "Section: {name}").replace("{name}", &name)
-}
-
 /// The chat menu's "Assign section" submenu: every group at once, one click to
 /// pick (it opens on hover). A chat has one home group, so this replaces the
 /// current one; "Other" removes it. Same effect as the assign window.
@@ -435,16 +494,10 @@ pub fn navigation_chats(app: &App) -> Vec<&Chat> {
         return chats;
     }
     // The order list() draws: sections by freshest chat in Recent, and only
-    // the rows each section actually shows. Plan on the same projected rows
-    // list() draws - a linked person is her freshest, summed preview - then
-    // map row indexes back to the borrowed chats, one to one and in order.
-    let display: Vec<Chat> = chats
-        .iter()
-        .map(|chat| app.beeper_person_preview(chat))
-        .collect();
-    let display_refs: Vec<&Chat> = display.iter().collect();
-    let activity: Vec<i64> = display.iter().map(|chat| chat.last_activity).collect();
-    let sections = plan_sections(app, &display_refs, &activity);
+    // the rows each section actually shows. Plan on the same rows list()
+    // draws - a linked person is her freshest, summed preview.
+    let rows: Vec<ListedChat> = chats.iter().map(|chat| app.listed_chat(chat)).collect();
+    let sections = plan_sections(app, &rows);
     let mut ordered = Vec::with_capacity(chats.len());
     let mut seen = HashSet::new();
     // A folded group's rows are not on screen, so the keyboard skips them.
@@ -473,37 +526,33 @@ fn visible_range(
     let end = ((clip.bottom() - top) / row_height).ceil().max(0.0) as usize;
     first.min(count)..end.min(count).max(first.min(count))
 }
-fn virtual_aliases(
-    app: &mut App,
+/// Takes the room of `count` rows of `height`, scrolls to the row `reveal`
+/// names, and draws the rows in view.
+pub(super) fn rows_in_view(
     ui: &mut egui::Ui,
-    chats: &[&Chat],
-    salt: (&str, u64),
-    dim_kept: bool,
+    height: f32,
+    count: usize,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    reveal: Option<(usize, Option<egui::Align>)>,
+    mut row: impl FnMut(&mut egui::Ui, usize),
 ) {
-    let height = super::chats::chat_row_height(app.settings.beeper.compact_list);
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), height * chats.len() as f32),
+        egui::vec2(ui.available_width(), height * count as f32),
         egui::Sense::hover(),
     );
-    if ui.is_enabled()
-        && let Some(index) = app
-            .scroll_chat_into_view
-            .as_ref()
-            .and_then(|target| chats.iter().position(|chat| &chat.id == target))
-    {
+    if let Some((index, align)) = reveal {
         let row = egui::Rect::from_min_size(
             rect.min + egui::vec2(0.0, index as f32 * height),
             egui::vec2(rect.width(), height),
         );
-        ui.scroll_to_rect(row, Some(egui::Align::Center));
-        app.scroll_chat_into_view = None;
+        ui.scroll_to_rect(row, align);
     }
     // Outside the main chat cycle egui walks ordinary row widgets. Keep
     // their geometry while a row holds focus so Tab can reach the next row.
     let range = visible_range(
         rect.top(),
         height,
-        chats.len(),
+        count,
         ui.clip_rect().expand2(egui::vec2(0.0, height * 3.0)),
     );
     if range.is_empty() {
@@ -517,13 +566,36 @@ fn virtual_aliases(
         egui::UiBuilder::new().id_salt(salt).max_rect(visible),
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            for chat in &chats[range] {
-                ui.push_id(&chat.id, |ui| {
-                    draw_row(app, ui, chat, dim_kept);
-                });
+            for index in range {
+                row(ui, index);
             }
         },
     );
+}
+
+fn virtual_aliases(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    chats: &[&ChatId],
+    salt: (&str, u64),
+    dim_kept: bool,
+) {
+    let height = super::chats::chat_row_height(app.settings.beeper.compact_list);
+    let reveal = app
+        .scroll_chat_into_view
+        .as_ref()
+        .filter(|_| ui.is_enabled())
+        .and_then(|target| chats.iter().position(|id| *id == target));
+    if reveal.is_some() {
+        app.scroll_chat_into_view = None;
+    }
+    let reveal = reveal.map(|index| (index, Some(egui::Align::Center)));
+    rows_in_view(ui, height, chats.len(), salt, reveal, |ui, index| {
+        let id = chats[index];
+        if let Some(chat) = app.chat(id).map(|chat| app.beeper_person_preview(chat)) {
+            ui.push_id(id, |ui| draw_row(app, ui, &chat, dim_kept));
+        }
+    });
 }
 
 /// Height of a section's Show-all row.
@@ -717,14 +789,14 @@ fn jump_target(
     Some(visible[next])
 }
 
-/// Unread chats among `chats`: the same test Needs me uses, so a muted chat
+/// The unread test of a heading: the same one Needs me uses, so a muted chat
 /// does not count.
-fn unread_count(chats: &[&Chat]) -> usize {
+fn counts_unread(row: &ListedChat, now: i64) -> bool {
+    row.unread && !row.chat.muted(now)
+}
+fn unread_count<'a>(rows: impl Iterator<Item = &'a ListedChat<'a>>) -> usize {
     let now = crate::util::now();
-    chats
-        .iter()
-        .filter(|chat| chat.looks_unread() && !chat.muted(now))
-        .count()
+    rows.filter(|row| counts_unread(row, now)).count()
 }
 
 /// A fold-everything request queued for the list pass.
@@ -951,12 +1023,23 @@ pub fn controls(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
+/// The listed chats and the sections they fall in.
+fn plan(app: &App) -> (Vec<ChatId>, Vec<Section>) {
+    let rows = app.listed_chats();
+    let sections = plan_sections(app, &rows);
+    (
+        rows.iter().map(|row| row.chat.id.clone()).collect(),
+        sections,
+    )
+}
+
 pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
     #[cfg(any(test, feature = "demo"))]
     {
         app.flat_group_ui.built_rows = 0;
     }
-    let chats = app.beeper_display_chats();
+    // Only the ids: a chat is copied when its row is on screen.
+    let (chats, mut sections) = plan(app);
     // Membership plan owns row indexes; do not clone every saved Member just
     // to retain group heading metadata while widgets mutate App.
     let groups: Vec<_> = app
@@ -970,10 +1053,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
             members: Vec::new(),
         })
         .collect();
-    let chat_refs: Vec<&Chat> = chats.iter().collect();
-    let activity: Vec<i64> = chats.iter().map(|chat| chat.last_activity).collect();
     let recent = app.list_mode == crate::model::ListMode::Recent;
-    let mut sections = plan_sections(app, &chat_refs, &activity);
     let mut changed = false;
     ui.spacing_mut().item_spacing.y = 0.0;
     let mut area = egui::ScrollArea::vertical()
@@ -987,7 +1067,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
     // section's unread filter when the chat sits outside the filtered rows.
     if ui.is_enabled()
         && let Some(target) = app.scroll_chat_into_view.clone()
-        && let Some(index) = chat_refs.iter().position(|chat| chat.id == target)
+        && let Some(index) = chats.iter().position(|id| *id == target)
         && let Some(pos) = sections
             .iter()
             .position(|section| section.all.contains(&index))
@@ -1000,7 +1080,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
             recalc |= app.flat_group_ui.show_all.insert(id);
         }
         if recalc {
-            sections = plan_sections(app, &chat_refs, &activity);
+            sections = plan(app).1;
         }
     }
     let other_empty = sections.last().is_none_or(|section| section.all.is_empty());
@@ -1051,7 +1131,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
                 continue;
             }
             for index in &section.shown {
-                if &chat_refs[*index].id == target {
+                if &chats[*index] == target {
                     target_top = Some(top);
                 }
                 top += row_height;
@@ -1107,17 +1187,10 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
             let id = section.id.expect("sections before Other are groups");
             let heading = section.name.as_str();
             let folded = app.flat_group_ui.collapsed.contains(&Some(id));
-            let members: Vec<&Chat> = section.all.iter().map(|index| chat_refs[*index]).collect();
             // Recent's sections order themselves by activity: drag-reordering
             // headings stays for the modes that keep the saved order.
-            let response = section_header(
-                ui,
-                heading,
-                &app.palette,
-                folded,
-                unread_count(&members),
-                !recent,
-            );
+            let response =
+                section_header(ui, heading, &app.palette, folded, section.unread, !recent);
             if app.flat_group_ui.jump_pending == Some(Some(id)) {
                 ui.scroll_to_rect(response.rect, Some(egui::Align::Center));
                 response.request_focus();
@@ -1193,11 +1266,8 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
                 fold_menu(app, ui, &groups);
             });
             if !folded {
-                let shown: Vec<&Chat> = section
-                    .shown
-                    .iter()
-                    .map(|index| chat_refs[*index])
-                    .collect();
+                let shown: Vec<&ChatId> =
+                    section.shown.iter().map(|index| &chats[*index]).collect();
                 ui.push_id(("flat-group", id), |ui| {
                     virtual_aliases(app, ui, &shown, ("flat-group", id), section.filtering);
                 });
@@ -1208,15 +1278,8 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
         }
         if !other_hidden {
             let folded = app.flat_group_ui.collapsed.contains(&None);
-            let members: Vec<&Chat> = other.all.iter().map(|index| chat_refs[*index]).collect();
-            let response = section_header(
-                ui,
-                &other.name,
-                &app.palette,
-                folded,
-                unread_count(&members),
-                false,
-            );
+            let response =
+                section_header(ui, &other.name, &app.palette, folded, other.unread, false);
             if app.flat_group_ui.jump_pending == Some(None) {
                 ui.scroll_to_rect(response.rect, Some(egui::Align::Center));
                 response.request_focus();
@@ -1241,7 +1304,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
             }
             response.context_menu(|ui| fold_menu(app, ui, &groups));
             if !folded {
-                let shown: Vec<&Chat> = other.shown.iter().map(|index| chat_refs[*index]).collect();
+                let shown: Vec<&ChatId> = other.shown.iter().map(|index| &chats[*index]).collect();
                 virtual_aliases(app, ui, &shown, ("other", 0), other.filtering);
                 if other.expander.is_some() {
                     expander_row(app, ui, other);
@@ -1480,8 +1543,13 @@ mod tests {
         let read = Chat::new("b".into(), "B".into());
         let mut marked = Chat::new("c".into(), "C".into());
         marked.marked_unread = true;
-        assert_eq!(unread_count(&[&unread, &read, &marked]), 2);
-        assert_eq!(unread_count(&[]), 0);
+        let (app, _root) = recent_app(vec![unread, read, marked]);
+        let count = |chats: &[Chat]| {
+            let rows: Vec<_> = chats.iter().map(|chat| app.listed_chat(chat)).collect();
+            unread_count(rows.iter())
+        };
+        assert_eq!(count(&app.chats), 2);
+        assert_eq!(count(&[]), 0);
     }
 
     #[test]
@@ -1505,6 +1573,7 @@ mod tests {
         let section = |id: Option<u64>, empty: bool| Section {
             id,
             name: "s".into(),
+            unread: 0,
             all: if empty { Vec::new() } else { vec![0] },
             shown: Vec::new(),
             filtering: false,
@@ -1637,26 +1706,32 @@ mod tests {
         let family = app.settings.flat_groups.create("Family").unwrap();
         set_home(&mut app, &a, Some(work));
         let refs: Vec<&Chat> = app.chats.iter().collect();
-        assert_eq!(membership_rows(&app, &refs), vec![vec![0, 1], vec![]]);
+        assert_eq!(
+            membership_rows(&app, refs.iter().copied()),
+            vec![vec![0, 1], vec![]]
+        );
         // Choosing another group replaces the first; the alias follows.
         set_home(&mut app, &b, Some(family));
         let refs: Vec<&Chat> = app.chats.iter().collect();
-        assert_eq!(membership_rows(&app, &refs), vec![vec![], vec![0, 1]]);
+        assert_eq!(
+            membership_rows(&app, refs.iter().copied()),
+            vec![vec![], vec![0, 1]]
+        );
         assert!(matches!(app.actions.last(), Some(Action::SettingsChanged)));
     }
 
     #[test]
-    fn section_chip_label_names_the_home_group_or_other() {
+    fn section_name_is_the_home_group_or_other() {
         let (mut app, _root, a, b) = linked_pair();
         // Ungrouped chats read "Other".
-        assert_eq!(section_chip_label(&app, &a), "Section: Other");
+        assert_eq!(section_name(&app, &a), "Other");
         let work = app.settings.flat_groups.create("Work").unwrap();
         set_home(&mut app, &a, Some(work));
-        assert_eq!(section_chip_label(&app, &a), "Section: Work");
+        assert_eq!(section_name(&app, &a), "Work");
         // The linked alias shares the home, as the menu does.
-        assert_eq!(section_chip_label(&app, &b), "Section: Work");
+        assert_eq!(section_name(&app, &b), "Work");
         set_home(&mut app, &a, None);
-        assert_eq!(section_chip_label(&app, &b), "Section: Other");
+        assert_eq!(section_name(&app, &b), "Other");
     }
 
     #[test]
@@ -1666,7 +1741,10 @@ mod tests {
         set_home(&mut app, &a, Some(work));
         set_home(&mut app, &b, None);
         let refs: Vec<&Chat> = app.chats.iter().collect();
-        assert_eq!(membership_rows(&app, &refs), vec![Vec::<usize>::new()]);
+        assert_eq!(
+            membership_rows(&app, refs.iter().copied()),
+            vec![Vec::<usize>::new()]
+        );
         // Same result for a drop on the Other heading.
         set_home(&mut app, &a, Some(work));
         let target = member(&app, &a);
@@ -1674,7 +1752,10 @@ mod tests {
         assert!(sources.len() == 2);
         drop_on_other(&mut app.settings.flat_groups, &target, &sources);
         let refs: Vec<&Chat> = app.chats.iter().collect();
-        assert_eq!(membership_rows(&app, &refs), vec![Vec::<usize>::new()]);
+        assert_eq!(
+            membership_rows(&app, refs.iter().copied()),
+            vec![Vec::<usize>::new()]
+        );
         assert!(app.settings.flat_groups.items[0].members.is_empty());
     }
 
@@ -1763,7 +1844,7 @@ mod tests {
             .flat_groups
             .add(group, member(&app, &app.chats[2]));
         assert_eq!(
-            membership_rows(&app, &app.chats.iter().collect::<Vec<_>>()),
+            membership_rows(&app, app.chats.iter()),
             vec![vec![0, 1], vec![2]]
         );
     }
@@ -1959,9 +2040,8 @@ mod tests {
     }
 
     fn recent_plan(app: &App) -> Vec<Section> {
-        let refs: Vec<&Chat> = app.chats.iter().collect();
-        let activity: Vec<i64> = refs.iter().map(|chat| chat.last_activity).collect();
-        plan_sections(app, &refs, &activity)
+        let rows: Vec<_> = app.chats.iter().map(|chat| app.listed_chat(chat)).collect();
+        plan_sections(app, &rows)
     }
 
     #[test]
@@ -2265,13 +2345,10 @@ mod tests {
             .add(work, member(&app, &app.chats[2]));
         app.settings.flat_groups.grouped_view = true;
         // The drawn plan: the linked person shows as her summed preview.
-        let display = app.beeper_display_chats();
-        let refs: Vec<&Chat> = display.iter().collect();
-        let activity: Vec<i64> = refs.iter().map(|chat| chat.last_activity).collect();
-        let plan = plan_sections(&app, &refs, &activity);
-        let drawn: Vec<&str> = plan
+        let (listed, sections) = plan(&app);
+        let drawn: Vec<&str> = sections
             .iter()
-            .flat_map(|section| section.shown.iter().map(|index| refs[*index].id.as_str()))
+            .flat_map(|section| section.shown.iter().map(|index| listed[*index].as_str()))
             .collect();
         let keyboard: Vec<&str> = navigation_chats(&app)
             .iter()
@@ -2311,6 +2388,9 @@ mod tests {
             .flat_groups
             .add(two, member(&app, &app.chats[1]));
         let refs: Vec<&Chat> = app.chats.iter().collect();
-        assert_eq!(membership_rows(&app, &refs), vec![vec![0, 1], vec![]]);
+        assert_eq!(
+            membership_rows(&app, refs.iter().copied()),
+            vec![vec![0, 1], vec![]]
+        );
     }
 }

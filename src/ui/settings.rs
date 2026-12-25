@@ -716,7 +716,7 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui, chosen: SettingsPane) {
 fn search(app: &mut App, ui: &mut egui::Ui, width: f32) {
     let palette = app.palette;
     let mut text = app.settings_search.clone();
-    let response = widgets::search_field_sized(
+    widgets::search_field_sized(
         ui,
         &palette,
         egui::Id::new(SEARCH_ID),
@@ -728,10 +728,6 @@ fn search(app: &mut App, ui: &mut egui::Ui, width: f32) {
     );
     if text != app.settings_search {
         app.actions.push(Action::SearchSettings(text));
-    }
-    if app.focus_settings_search {
-        app.focus_settings_search = false;
-        response.request_focus();
     }
 }
 

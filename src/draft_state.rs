@@ -11,7 +11,6 @@ pub struct Parked {
 }
 #[derive(Default)]
 pub struct State {
-    pub recovery_min_chars: Option<usize>,
     pub resumed: Option<u64>,
     pub sent_removals: Vec<u64>,
     pub revision: u64,
@@ -347,6 +346,7 @@ impl State {
             self.sent_removals.clear();
         }
     }
+    #[cfg(test)]
     pub fn status(&self) -> &'static str {
         if !self.loaded {
             "Not saved here until restart"
@@ -736,17 +736,6 @@ mod tests {
             s.edit(&text, "", true);
             assert_eq!(s.recovery.is_some(), recover, "{text:?}");
         }
-        let mut s = State {
-            recovery_min_chars: Some(50),
-            ..Default::default()
-        };
-        s.edit(&"x".repeat(30), "", true);
-        assert!(s.recovery.is_some());
-        s.edit("two\nlines", "", true);
-        assert!(
-            s.recovery.is_some(),
-            "newline rule is independent of preference"
-        );
     }
     #[test]
     fn incremental_delete_uses_original_length_and_programmatic_clear_does_not_offer() {
