@@ -20246,11 +20246,21 @@ mod tests {
             let mut app = app();
             let ctx = egui::Context::default();
             app.attach(&ctx);
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            let chat = app.open_chat.clone().unwrap();
             if !open {
                 app.open_chat = None;
             }
             ctx.memory_mut(|memory| memory.surrender_focus(field));
-            app.apply(Action::SendFiles(vec!["synthetic.pdf".into()]), &ctx);
+            app.apply_backend_event(
+                crate::backend::Event::Picked {
+                    chat,
+                    paths: vec!["synthetic.pdf".into()],
+                    documents: false,
+                },
+                true,
+            );
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
             assert_eq!(app.pending.is_empty(), !open);
             assert_eq!(ctx.memory(|memory| memory.has_focus(field)), open);
         }

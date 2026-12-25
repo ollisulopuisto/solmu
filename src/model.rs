@@ -2679,8 +2679,6 @@ pub enum Dialog {
     },
     /// Previews a group invite link before joining.
     JoinGroup,
-    /// Confirms setting aside an archive whose key is gone.
-    ConfirmStartOver,
     /// The stickers of a pack shared in a chat, with a button to add it.
     StickerPack,
     /// Crops a picture into a sticker.
@@ -2999,8 +2997,6 @@ pub enum Action {
         chat: ChatId,
         explicit: bool,
     },
-    /// Requests messages older than the local archive, for the reader.
-    FetchOlder(ChatId),
     ReloadHistory {
         chat: ChatId,
         message: String,
@@ -3129,8 +3125,6 @@ pub enum Action {
     /// Turns the viewer's picture or clip a quarter, clockwise when true.
     /// A view only; the file is untouched.
     RotateImage(bool),
-    /// Scales the previewed image by a factor, as the wheel or a pinch asks.
-    ZoomImageBy(f32),
     /// Shows the previewed image at its original size.
     ImageActualSize,
     ZoomImageOut,
@@ -3186,15 +3180,12 @@ pub enum Action {
     /// Adds a chat to the forwarding dialog's recipients or removes it,
     /// within the forwarding limit. Nothing is sent.
     ToggleForwardRecipient(ChatId),
-    /// Shows the chosen recipients for confirmation (two or more).
-    ReviewForward,
     /// Returns from the confirmation to the recipient list, keeping it.
     BackToForwardSelection,
     /// Forwards to the chosen recipients: one at once, several after
     /// their confirmation.
     ConfirmForward,
     ForwardToSelected,
-    RetryComposedForward,
     RetryForwardRecipient {
         origin: String,
         account: String,
@@ -3270,7 +3261,6 @@ pub enum Action {
     },
     /// Opens or closes the composer tools menu.
     SetComposerTools(bool),
-    SendFiles(Vec<PathBuf>),
     /// Clipboard image as straight-alpha RGBA.
     PasteImage {
         width: usize,
@@ -3388,7 +3378,6 @@ pub enum Action {
     DeleteChat(ChatId),
     /// Clears a chat's messages here and on the phone, keeping the chat.
     ClearChat(ChatId),
-    SetPinned(ChatId, bool),
     /// Pins or unpins one message for everyone in the chat.
     SetMessagePinned {
         chat: ChatId,
@@ -3418,12 +3407,6 @@ pub enum Action {
     /// Marks a chat's latest message Needs me, or clears every such mark in
     /// the chat. A linked person's row covers all the linked chats.
     SetNeedsMe(ChatId, bool),
-    /// Flags a chat to reply to later, or clears the flag. Local only:
-    /// person-level, persisted in settings, never sent anywhere.
-    ToggleReplyLater(ChatId),
-    /// Flags a chat to read later, or clears the flag. Local only:
-    /// person-level, persisted in settings, never sent anywhere.
-    ToggleReadLater(ChatId),
     ShowDialog(Dialog),
     /// Open the date selector for the exact composer destination.
     OpenSendLater {
@@ -3432,7 +3415,6 @@ pub enum Action {
     },
     CloseDialog,
     ToggleSidebar,
-    ToggleFlatGroups,
     SetChatFilter(ChatFilter),
     /// Picks the chat list's mode (All, Unread or Needs me).
     SetListMode(ListMode),
@@ -3530,8 +3512,6 @@ pub enum Action {
     /// Focuses the chat-list search and leaves the open chat alone.
     FocusChatList,
     FocusSearch,
-    /// Focuses the search field on the Settings page.
-    FocusSettingsSearch,
     /// Filters the Settings page to the rows matching this text.
     SearchSettings(String),
     FocusComposer,
@@ -3561,7 +3541,6 @@ pub enum Action {
     /// Updates chat-list search text.
     Search(String),
     SearchMore,
-    SwitcherSearch(String),
     ChatSearchMore,
     StopLinkedSearch,
     /// Check for a newer release now and say what was found.
@@ -3665,7 +3644,6 @@ pub enum Action {
     /// Plays a notification sound once, as a preview.
     PreviewSound(crate::settings::NotificationSound),
     ZoomBy(f32),
-    ResetZoom,
     /// Hides everything behind the app lock, when a password is set.
     LockApp,
     /// Tries the password typed on the lock screen.
@@ -3684,8 +3662,6 @@ pub enum Action {
     /// Lets macOS put Solmu into App Nap, or keeps it running.
     SetAllowAppNap(bool),
     Reconnect,
-    /// Sets aside an archive whose key is gone and links again.
-    StartOverArchive,
     Quit,
     /// Shows the window, creating it when running headless.
     ShowWindow,
@@ -3699,8 +3675,6 @@ pub enum Action {
     SwitchAccount(AccountId),
     /// Starts linking another number beside the ones already here.
     AddAccount,
-    /// Leaves an account being added before it was linked.
-    CancelAddAccount,
     /// Deletes what is stored here for an account and takes it off the list.
     RemoveAccount(AccountId),
     /// Deletes one account's cached attachments, never its archive.

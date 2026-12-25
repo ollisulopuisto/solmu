@@ -333,53 +333,6 @@ fn single_line(
     crate::bidi::layout_job(ui, job)
 }
 
-/// The account being linked, when others are already here: a way back, and
-/// for a number the phone unlinked, a way to remove it.
-pub fn login_choices(app: &mut App, ui: &mut egui::Ui) {
-    if !app.has_several_accounts() {
-        return;
-    }
-    let palette = app.palette;
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        let back = if app.adding_account {
-            gettext(app.locale, "Cancel").into_owned()
-        } else {
-            gettext(app.locale, "Use another account").into_owned()
-        };
-        let remove = (!app.adding_account).then(|| gettext(app.locale, "Remove this account"));
-        let width = ui
-            .painter()
-            .layout_no_wrap(back.clone(), theme::medium(13.0), palette.link)
-            .size()
-            .x
-            + remove.as_ref().map_or(0.0, |remove| {
-                24.0 + ui
-                    .painter()
-                    .layout_no_wrap(remove.to_string(), theme::medium(13.0), palette.link)
-                    .size()
-                    .x
-            });
-        ui.add_space((ui.available_width() - width).max(0.0) / 2.0);
-        if theme::link(ui, &back, theme::medium(13.0), palette.link).clicked() {
-            if app.adding_account {
-                app.actions.push(Action::CancelAddAccount);
-            } else {
-                app.account_menu = true;
-            }
-        }
-        if let Some(remove) = remove {
-            ui.add_space(24.0);
-            if theme::link(ui, remove.as_ref(), theme::medium(13.0), palette.danger).clicked() {
-                let id = app.account().id.clone();
-                app.actions.push(Action::ShowDialog(
-                    crate::model::Dialog::ConfirmRemoveAccount(id),
-                ));
-            }
-        }
-    });
-}
-
 /// The switcher in the top-left corner of the linking screen, where there is
 /// no chat list, once more than one account is here.
 pub fn corner(app: &mut App, ctx: &egui::Context) {

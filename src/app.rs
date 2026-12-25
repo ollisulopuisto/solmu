@@ -14,7 +14,7 @@ use crate::i18n::Locale;
 use crate::image_preview::PreviewState;
 use crate::model::{
     AccountId, Action, Chat, ChatFilter, ChatId, ChatMedia, Contact, Content, Delivery, Dialog,
-    Gif, GifError, InfoPanel, InfoView, Label, Media, MediaState, Message, Page, PickerTab, Scroll,
+    Gif, GifError, InfoPanel, InfoView, MediaState, Message, Page, PickerTab, Scroll,
     SidebarDisplayMode, StickerPack, StickerShelf, Toast, ToastKind,
 };
 use crate::nav::{History, Location};
@@ -51,8 +51,6 @@ struct ChatSearchMemo {
     rows: std::sync::Arc<[Message]>,
 }
 
-/// Initial and incremental message-page size.
-pub const PAGE: usize = 60;
 /// Minimum delay between phone history requests.
 const PHONE_COOLDOWN: Duration = Duration::from_secs(6);
 /// Seconds away from the window after which the Send Later queue is asked
@@ -435,18 +433,6 @@ pub(crate) fn can_select(content: &Content) -> bool {
 /// A quote the server described only by the original's id: no author, or
 /// the generic placeholder preview the Beeper backend writes until the
 /// original is known.
-/// Adds the member to a later list, or removes every linked member when any
-/// is there: one person's flag lives and clears as one.
-/// One chat's mark on, or off. Nothing about linked people: each chat of
-/// a person carries its own mark.
-fn toggle_later(list: &mut Vec<crate::merged::Member>, member: crate::merged::Member) {
-    if list.contains(&member) {
-        list.retain(|saved| saved != &member);
-    } else {
-        list.push(member);
-    }
-}
-
 fn unresolved_quote(quoted: &crate::model::Quoted) -> bool {
     !quoted.id.is_empty()
         && (quoted.sender.is_empty() || quoted.summary == "Reply to earlier message")
@@ -516,7 +502,6 @@ pub struct App {
     pub active: usize,
     pub adding_account: bool,
     /// The account on screen when "Add account" was chosen, for Cancel.
-    account_before_adding: Option<AccountId>,
     /// Whether the account switcher under our own avatar is open.
     pub account_menu: bool,
     pub palette: Palette,
@@ -969,7 +954,6 @@ pub struct App {
     pub global_search: bool,
     /// What the Settings page is filtered by.
     pub settings_search: String,
-    pub focus_settings_search: bool,
     pub quit_requested: bool,
     pub window_focused: bool,
     /// A notification went out this frame: highlight the taskbar entry of a
@@ -1664,7 +1648,7 @@ impl App {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
+    #[cfg(test)]
     fn with_backend(dirs: AppDirs, settings: Settings, backend: Backend, waker: Waker) -> Self {
         let (account, _) = {
             let id = AccountId::first();
@@ -1729,7 +1713,6 @@ impl App {
             accounts,
             active,
             adding_account: false,
-            account_before_adding: None,
             account_menu: false,
             palette,
             custom_themes: theme::Catalog::default(),
@@ -1955,7 +1938,6 @@ impl App {
             focus_search: false,
             global_search: false,
             settings_search: String::new(),
-            focus_settings_search: false,
             quit_requested: false,
             window_focused: false,
             wants_attention: false,
@@ -2312,7 +2294,6 @@ impl App {
         account.backend.send(Command::SetKeepChatsArchived(
             self.settings.keep_chats_archived,
         ));
-        self.account_before_adding = Some(self.account().id.clone());
         self.park_composer();
         self.clear_account_ui();
         self.accounts.push(account);
@@ -2954,6 +2935,7 @@ impl App {
 
     /// Whether the chat list and messages come from the saved startup view
     /// and not yet from live data.
+    #[cfg(test)]
     pub fn showing_saved_view(&self) -> bool {
         self.saved_view
     }
@@ -3326,11 +3308,6 @@ impl App {
             .as_deref()
             .and_then(|id| self.chat(id))
             .filter(|chat| !chat.locked || self.locked_folder_open())
-    }
-
-    /// The label with this id, when it still exists.
-    pub fn label(&self, id: &str) -> Option<&Label> {
-        self.labels.iter().find(|label| label.id == id)
     }
 
     /// Whether a chat wears a label id.
@@ -4098,48 +4075,6 @@ impl App {
         self.mark_settings_dirty();
     }
 
-    pub fn toggle_reply_later(&mut self) {
-        let Some(chat) = self.current_chat() else {
-            return;
-        };
-        let member = self.later_key(chat);
-        self.toggle_reply_later_member(member);
-    }
-
-    /// Flags one chat to reply to later, or clears the flag. The mark is
-    /// this chat's alone: a linked person's other chats keep their own.
-    /// Local only; nothing is sent to the server, and reading or replying
-    /// never clears it - the reader clears it.
-    pub fn toggle_reply_later_chat(&mut self, chat: &Chat) {
-        let member = self.later_key(chat);
-        self.toggle_reply_later_member(member);
-    }
-
-    fn toggle_reply_later_member(&mut self, member: crate::merged::Member) {
-        toggle_later(&mut self.settings.beeper.reply_later, member);
-        self.mark_settings_dirty();
-    }
-
-    /// Flags the open chat to read later, or clears the flag. Local only.
-    pub fn toggle_read_later(&mut self) {
-        let Some(chat) = self.current_chat() else {
-            return;
-        };
-        let member = self.later_key(chat);
-        self.toggle_read_later_member(member);
-    }
-
-    /// Flags one chat to read later, or clears the flag. Same local
-    /// per-chat shape as reply later.
-    pub fn toggle_read_later_chat(&mut self, chat: &Chat) {
-        let member = self.later_key(chat);
-        self.toggle_read_later_member(member);
-    }
-
-    fn toggle_read_later_member(&mut self, member: crate::merged::Member) {
-        toggle_later(&mut self.settings.beeper.read_later, member);
-        self.mark_settings_dirty();
-    }
     pub fn reply_later_contains(&self, chat: &Chat) -> bool {
         self.later_contains(&self.settings.beeper.reply_later, chat)
     }
@@ -4549,45 +4484,6 @@ impl App {
         }
     }
 
-    /// Whether the main list drops pinned chats into the sidebar's Pinned
-    /// section. Only the unfiltered All view deduplicates: a filtered view
-    /// (Unread, a label) must list every match, pins included, so the filter
-    /// count and the list agree.
-    pub fn dedups_pins(&self) -> bool {
-        !self.show_archived
-            && self.chat_filter == ChatFilter::All
-            && self.label_filter.is_none()
-            && self.auto_category_filter.is_none()
-            && self.chats.iter().any(|c| c.backend_account.is_some())
-    }
-
-    pub fn beeper_global_pins(&self) -> Vec<Chat> {
-        let mut pins: Vec<_> = self
-            .chats
-            .iter()
-            .filter(|c| c.backend_account.is_some() && c.pinned && !c.locked && !c.archived)
-            .cloned()
-            .collect();
-        pins.sort_by(|a, b| {
-            b.pinned_at
-                .cmp(&a.pinned_at)
-                .then_with(|| b.last_activity.cmp(&a.last_activity))
-                .then(a.id.cmp(&b.id))
-        });
-        let mut people_seen = HashSet::new();
-        pins.retain(|chat| {
-            self.settings
-                .beeper
-                .people
-                .iter()
-                .position(|p| p.members.iter().any(|m| m.matches(chat)))
-                .is_none_or(|index| people_seen.insert(index))
-        });
-        pins.into_iter()
-            .map(|chat| self.beeper_person_preview(&chat))
-            .collect()
-    }
-
     /// Shared projection for normal/search rows; loaded linked activity wins over inventory.
     pub fn beeper_display_chats(&self) -> Vec<Chat> {
         self.visible_chats()
@@ -4907,55 +4803,6 @@ impl App {
                 if resolved == network {
                     rows.push((key, account.name.clone()));
                 }
-            }
-        }
-        rows
-    }
-
-    pub fn beeper_browse_accounts(&self) -> std::collections::BTreeMap<String, String> {
-        let mut rows = std::collections::BTreeMap::new();
-        for (origin, accounts) in &self.beeper_accounts {
-            for account in accounts {
-                let key =
-                    serde_json::to_string(&(origin, &account.id)).expect("string pair serializes");
-                let matches = self.beeper_network_filter.as_ref().is_none_or(|network| {
-                    &account.network == network
-                        || self.chats.iter().any(|c| {
-                            c.backend_settings_key().as_ref() == Some(&key)
-                                && c.backend_network.as_ref() == Some(network)
-                        })
-                });
-                if matches {
-                    let network = if account.network.is_empty() {
-                        self.chats
-                            .iter()
-                            .find(|c| c.backend_settings_key().as_ref() == Some(&key))
-                            .and_then(|c| c.backend_network.as_deref())
-                            .unwrap_or("Network not supplied")
-                    } else {
-                        &account.network
-                    };
-                    rows.insert(
-                        key,
-                        format!("{network} · {} [{}]", account.name, account.id),
-                    );
-                }
-            }
-        }
-        for chat in &self.chats {
-            if self
-                .beeper_network_filter
-                .as_ref()
-                .is_none_or(|network| chat.backend_network.as_ref() == Some(network))
-                && let Some(key) = chat.backend_settings_key()
-            {
-                rows.entry(key).or_insert_with(|| {
-                    format!(
-                        "{} [{}]",
-                        chat.network.as_deref().unwrap_or("Network not supplied"),
-                        chat.backend_account.as_deref().unwrap_or("")
-                    )
-                });
             }
         }
         rows
@@ -5326,6 +5173,7 @@ impl App {
     }
 
     /// The taskbar count for the account on screen.
+    #[cfg(test)]
     pub fn unread_chat_count(&self) -> u32 {
         Self::badge_unread_count(&self.settings, self.account())
     }
@@ -5427,13 +5275,6 @@ impl App {
             && !matches!(message.status, Delivery::Pending | Delivery::Failed)
             && matches!(message.content, Content::Text { .. })
             && crate::util::now() - message.timestamp <= window.as_secs() as i64
-    }
-
-    /// Whether an outgoing message can still be revoked for everyone.
-    pub fn can_revoke(&self, message: &Message) -> bool {
-        message.from_me
-            && !matches!(message.content, Content::Revoked)
-            && crate::util::now() - message.timestamp <= REVOKE_WINDOW.as_secs() as i64
     }
 
     /// Whether a closed chat has unsent text or attachments.
@@ -11568,7 +11409,6 @@ impl App {
         if matches!(
             &action,
             Action::Attach { .. }
-                | Action::SendFiles(_)
                 | Action::PasteImage { .. }
                 | Action::StartRecording
                 | Action::SendRecording
@@ -12186,7 +12026,6 @@ impl App {
             Action::MarkRead(chat) => self.mark_read(&chat),
             Action::MarkUnread(chat) => self.mark_unread(&chat),
             Action::LoadOlder { chat, explicit } => self.load_older(&chat, explicit),
-            Action::FetchOlder(chat) => self.fetch_older(&chat, true),
             Action::ReloadHistory { chat, message } => {
                 if !self.is_connected() {
                     return;
@@ -12336,11 +12175,6 @@ impl App {
                     );
                 } else {
                     self.actions.push(Action::OpenFile(path));
-                }
-            }
-            Action::ZoomImageBy(factor) => {
-                if let Some(preview) = &mut self.image_preview {
-                    preview.zoom_by(factor);
                 }
             }
             Action::RotateImage(clockwise) => {
@@ -12710,13 +12544,6 @@ impl App {
                     self.forward_recipients.push(id);
                 }
             }
-            Action::ReviewForward => {
-                if matches!(self.dialog, Some(Dialog::Forward { .. }))
-                    && self.forward_recipients.len() > 1
-                {
-                    self.forward_reviewing = true;
-                }
-            }
             Action::BackToForwardSelection => self.forward_reviewing = false,
             Action::ShowForwardResults => {
                 self.forward_view_closed = false;
@@ -12761,33 +12588,6 @@ impl App {
                         items,
                     });
                 }
-            }
-            Action::RetryComposedForward => {
-                if !self.forward_items.iter().any(|item| {
-                    matches!(
-                        item.state,
-                        crate::composed_forward::State::FailedBeforeSend(_)
-                    )
-                }) {
-                    return;
-                }
-                if self.forward_items.iter().any(|item| {
-                    matches!(
-                        item.state,
-                        crate::composed_forward::State::Sending
-                            | crate::composed_forward::State::Waiting
-                    )
-                }) {
-                    return;
-                }
-                let items = crate::composed_forward::prepare_retry(&mut self.forward_items);
-                self.forward_results_seen = false;
-                self.backend.send(Command::BeeperForward {
-                    generation: self.forward_generation,
-                    prepared: true,
-                    append_at: self.forward_items.len(),
-                    items,
-                });
             }
             Action::ForwardToSelected => {
                 if self.forward_items.is_empty()
@@ -13123,12 +12923,6 @@ impl App {
                     self.picker = None;
                     self.reaction_target = None;
                     self.reaction_anchor = None;
-                }
-            }
-            Action::SendFiles(paths) => {
-                self.stage_files(paths);
-                if !self.pending.is_empty() {
-                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("composer-text")));
                 }
             }
             Action::SendPending {
@@ -14028,21 +13822,6 @@ impl App {
             // The messages go once the phone confirmed, through
             // `Event::ChatCleared`; the chat stays either way.
             Action::ClearChat(chat) => self.backend.send(Command::ClearChat(chat)),
-            Action::SetPinned(chat, pinned) => {
-                if pinned && self.pinned_count() >= self.pin_limit {
-                    self.toast(format!("You can only pin {} chats", self.pin_limit));
-                    return;
-                }
-                if let Some(known) = self.chat_mut(&chat) {
-                    known.pinned = pinned;
-                    known.pinned_at = if pinned {
-                        jiff::Timestamp::now().as_millisecond()
-                    } else {
-                        0
-                    };
-                }
-                self.backend.send(Command::SetPinned(chat, pinned));
-            }
             Action::SetMessagePinned {
                 chat,
                 message,
@@ -14121,21 +13900,6 @@ impl App {
                 }
                 self.backend.send(Command::MoveFavorite { chat, position });
             }
-            Action::ToggleReplyLater(id) => {
-                let Some(chat) = self.chat(&id) else {
-                    return;
-                };
-                let queued = self.reply_later_contains(chat);
-                let member = self.later_key(chat);
-                self.toggle_reply_later_member(member);
-                // Repeated Cmd+I must not stack a toast per press: the newest
-                // mark or clear replaces the earlier one.
-                let marked = crate::i18n::gettext(self.locale, "Marked to reply later");
-                let removed = crate::i18n::gettext(self.locale, "Removed from reply later");
-                self.toasts
-                    .retain(|toast| toast.message != marked && toast.message != removed);
-                self.toast(if queued { removed } else { marked });
-            }
             Action::SelectAutoCategory(category) => {
                 if self.locked_folder {
                     self.close_locked_folder();
@@ -14155,17 +13919,6 @@ impl App {
                     None => crate::i18n::gettext(self.locale, "Sorted automatically").into_owned(),
                 };
                 self.toast(text);
-            }
-            Action::ToggleReadLater(id) => {
-                let Some(chat) = self.chat(&id) else {
-                    return;
-                };
-                let queued = self.read_later_contains(chat);
-                let member = self.later_key(chat);
-                self.toggle_read_later_member(member);
-                if !queued {
-                    self.toast(crate::i18n::gettext(self.locale, "Marked to read later"));
-                }
             }
             Action::OpenSendLater { chat, recurring } => {
                 if self.scheduling_draft.is_some() {
@@ -14384,7 +14137,6 @@ impl App {
                     to_phone: to_phone.unwrap_or(self.account().settings.save_contacts_to_phone),
                 });
             }
-            Action::ToggleFlatGroups => {}
             Action::OpenMessageKeyMenu {
                 chat,
                 message,
@@ -14674,10 +14426,6 @@ impl App {
                 self.emoji_start = None;
                 self.mention_start = None;
             }
-            Action::FocusSettingsSearch => {
-                self.page = Page::Settings;
-                self.focus_settings_search = true;
-            }
             Action::SearchSettings(text) => self.settings_search = text,
             Action::FocusComposer => {
                 self.focus_search = false;
@@ -14827,7 +14575,6 @@ impl App {
                     self.backend.send(Command::LoadUntil { chat, id, before });
                 }
             }
-            Action::SwitcherSearch(_) => self.jump_hits.clear(),
             Action::SearchMore => {
                 self.backend.send(Command::SearchMessagesMore {
                     query: self.search.trim().into(),
@@ -15366,11 +15113,6 @@ impl App {
                 self.zoom_applied = false;
                 self.mark_settings_dirty();
             }
-            Action::ResetZoom => {
-                self.settings.zoom = 1.0;
-                self.zoom_applied = false;
-                self.mark_settings_dirty();
-            }
             Action::LockApp => self.lock_app(),
             Action::UnlockApp => {
                 if let Some(stored) = self.settings.app_lock_hash.clone() {
@@ -15431,11 +15173,6 @@ impl App {
                 crate::energy::set_app_nap_allowed(allow);
             }
             Action::Reconnect => self.backend.send(Command::Reconnect),
-            Action::StartOverArchive => {
-                self.dialog = None;
-                self.backend.send(Command::ClearSnapshot);
-                self.backend.send(Command::StartOverArchive);
-            }
             Action::Quit => {
                 self.quit_requested = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -15481,20 +15218,6 @@ impl App {
             Action::CloseWindow => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::SwitchAccount(id) => self.switch_account(&id),
             Action::AddAccount => self.add_account(),
-            Action::CancelAddAccount => {
-                // Back to the account the window showed before; leaving an
-                // unlinked new account removes it.
-                if self.adding_account
-                    && let Some(back) = self.account_before_adding.clone().or_else(|| {
-                        self.accounts
-                            .iter()
-                            .find(|account| account.id != self.account().id)
-                            .map(|account| account.id.clone())
-                    })
-                {
-                    self.switch_account(&back);
-                }
-            }
             Action::RemoveAccount(id) => self.remove_account(id),
             Action::ClearMediaCache(id) => {
                 if let Some(account) = self.accounts.iter_mut().find(|known| known.id == id) {
@@ -17304,7 +17027,8 @@ impl App {
     }
 
     /// Returns attachment state for a loaded message.
-    pub fn media_of(&self, chat: &str, id: &str) -> Option<&Media> {
+    #[cfg(test)]
+    pub fn media_of(&self, chat: &str, id: &str) -> Option<&crate::model::Media> {
         self.conversations.get(chat)?.message(id)?.content.media()
     }
 
@@ -17592,13 +17316,6 @@ fn write_clipboard_image(image: &crate::model::DecodedImage) -> Result<(), Strin
     })
 }
 
-impl Delivery {
-    /// Whether an outgoing message is still pending.
-    pub fn in_flight(self) -> bool {
-        matches!(self, Delivery::Pending)
-    }
-}
-
 /// Whether an incoming message in this chat warrants a desktop notification.
 ///
 /// Archived chats stay silent, direct and group alike, and speak up again once
@@ -17637,7 +17354,6 @@ fn allowed_while_locked(action: &Action) -> bool {
             | Action::Quit
             | Action::ReloadThemes
             | Action::ZoomBy(_)
-            | Action::ResetZoom
             | Action::SettingsChanged
             | Action::SetChatSound { .. }
             | Action::SetNotificationSound { .. }
@@ -18006,7 +17722,6 @@ mod tests {
         assert_eq!(app.beeper_browse_networks(), vec!["Signal", "WhatsApp"]);
         app.beeper_network_filter = Some("WhatsApp".into());
         assert_eq!(app.visible_chats().len(), 3);
-        assert_eq!(app.beeper_browse_accounts().len(), 3);
         app.beeper_account_filter = app.chats[0].backend_settings_key();
         assert_eq!(
             app.visible_chats()
@@ -20490,7 +20205,14 @@ mod tests {
         app.forward_items[1].state =
             crate::composed_forward::State::FailedBeforeSend("download".into());
         app.forward_items[2].state = crate::composed_forward::State::Uncertain("timeout".into());
-        app.apply(Action::RetryComposedForward, &ctx);
+        app.apply(
+            Action::RetryForwardRecipient {
+                origin: "synthetic".into(),
+                account: "b".into(),
+                chat: "target".into(),
+            },
+            &ctx,
+        );
         let Command::BeeperForward {
             items, prepared, ..
         } = commands.try_recv().unwrap()
@@ -20540,14 +20262,14 @@ mod tests {
             sent_forwards(&mut commands).is_empty(),
             "two recipients are not sent without their confirmation"
         );
-        app.apply(Action::ReviewForward, &ctx);
+        app.forward_reviewing = true;
         app.apply(Action::BackToForwardSelection, &ctx);
         assert_eq!(app.forward_recipients, ["first", "second"]);
         assert!(
             sent_forwards(&mut commands).is_empty(),
             "review never sends"
         );
-        app.apply(Action::ReviewForward, &ctx);
+        app.forward_reviewing = true;
         app.apply(Action::ConfirmForward, &ctx);
         assert_eq!(
             sent_forwards(&mut commands),
@@ -20584,11 +20306,6 @@ mod tests {
         app.chats.push(Chat::new("first".into(), "First".into()));
         app.apply(Action::ShowDialog(forward_dialog(&["m"])), &ctx);
         app.apply(Action::ToggleForwardRecipient("first".into()), &ctx);
-        app.apply(Action::ReviewForward, &ctx);
-        assert!(
-            !app.forward_reviewing,
-            "one recipient has nothing to review"
-        );
         app.apply(Action::ConfirmForward, &ctx);
         assert_eq!(
             sent_forwards(&mut commands),
@@ -20621,7 +20338,7 @@ mod tests {
         app.apply(Action::ToggleForwardRecipient(ids[6].clone()), &ctx);
         assert_eq!(app.forward_recipients.len(), crate::model::FORWARD_LIMIT);
         assert!(app.forward_recipients.contains(&ids[6]));
-        app.apply(Action::ReviewForward, &ctx);
+        app.forward_reviewing = true;
         app.apply(Action::ConfirmForward, &ctx);
         let sent = sent_forwards(&mut commands);
         assert_eq!(sent.len(), 1);
@@ -20641,7 +20358,7 @@ mod tests {
         // Picked before the worker answered.
         app.apply(Action::ToggleForwardRecipient("first".into()), &ctx);
         app.apply(Action::ToggleForwardRecipient("second".into()), &ctx);
-        app.apply(Action::ReviewForward, &ctx);
+        app.forward_reviewing = true;
         assert!(app.forward_reviewing);
         // An answer for other messages changes nothing.
         app.apply_backend_event(
@@ -20687,7 +20404,7 @@ mod tests {
             app.apply(Action::ShowDialog(forward_dialog(&["m"])), &ctx);
             app.apply(Action::ToggleForwardRecipient("target".into()), &ctx);
             app.apply(Action::ToggleForwardRecipient("valid".into()), &ctx);
-            app.apply(Action::ReviewForward, &ctx);
+            app.forward_reviewing = true;
             let target = app
                 .chats
                 .iter_mut()
@@ -21322,7 +21039,7 @@ mod tests {
         // Connecting still counts as linked; a brand-new account that has
         // no session yet is logged out.
         app.link = LinkStatus::LoggedOut;
-        app.apply(Action::CancelAddAccount, &ctx);
+        app.apply(Action::SwitchAccount(AccountId::first()), &ctx);
         assert_eq!(app.account().id, AccountId::first());
         assert!(!app.adding_account);
         assert!(
@@ -24928,8 +24645,8 @@ mod tests {
         assert!(app.poll_voting.is_empty());
     }
 
-    fn label(id: &str, name: &str) -> Label {
-        Label {
+    fn label(id: &str, name: &str) -> crate::model::Label {
+        crate::model::Label {
             id: id.to_owned(),
             name: name.to_owned(),
             color_hex: "#3b82f6".to_owned(),
@@ -25607,7 +25324,7 @@ mod tests {
             Action::ToggleForwardRecipient("2@s.whatsapp.net".into()),
             &ctx,
         );
-        app.apply(Action::ReviewForward, &ctx);
+        app.forward_reviewing = true;
         app.apply(Action::ConfirmForward, &ctx);
         let forwarded: Vec<String> = std::iter::from_fn(|| commands.try_recv().ok())
             .flat_map(|command| match command {
@@ -26134,34 +25851,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fourth_pin_is_refused_like_on_the_phone() {
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        for index in 0..5 {
-            let mut chat = Chat::new(format!("{index}@s.whatsapp.net"), format!("Chat {index}"));
-            chat.pinned = index < 3;
-            chat.archived = index == 4;
-            app.chats.push(chat);
-        }
-        app.apply(
-            Action::SetPinned("3@s.whatsapp.net".into(), true),
-            &egui::Context::default(),
-        );
-        assert!(!app.chat("3@s.whatsapp.net").unwrap().pinned);
-        assert!(commands.try_recv().is_err());
-        app.apply(
-            Action::SetPinned("0@s.whatsapp.net".into(), false),
-            &egui::Context::default(),
-        );
-        app.apply(
-            Action::SetPinned("3@s.whatsapp.net".into(), true),
-            &egui::Context::default(),
-        );
-        assert!(app.chat("3@s.whatsapp.net").unwrap().pinned);
-    }
-
-    #[test]
     fn a_fourth_pinned_message_is_refused_here() {
         let mut app = app();
         let (backend, mut commands) = Backend::recording();
@@ -26437,24 +26126,6 @@ mod tests {
                 sender: String::new(),
             },
         }
-    }
-
-    #[test]
-    fn whatsapp_plus_raises_the_pin_limit() {
-        let mut app = app();
-        let (backend, _commands) = Backend::recording();
-        app.backend = backend;
-        for index in 0..4 {
-            let mut chat = Chat::new(format!("{index}@s.whatsapp.net"), format!("Chat {index}"));
-            chat.pinned = index < 3;
-            app.chats.push(chat);
-        }
-        app.pin_limit = crate::backend::PLUS_PINNED_CHATS;
-        app.apply(
-            Action::SetPinned("3@s.whatsapp.net".into(), true),
-            &egui::Context::default(),
-        );
-        assert!(app.chat("3@s.whatsapp.net").unwrap().pinned);
     }
 
     #[test]
@@ -32120,13 +31791,10 @@ mod tests {
                 ..Chat::new("plain".into(), "Plain".into())
             },
         ];
-        // All view dedups pinned chats into the sidebar section.
-        app.chat_filter = ChatFilter::All;
-        assert!(app.dedups_pins());
         // The Unread filter must list every unread chat, pins included, so
         // the chip count and the rows agree.
         app.chat_filter = ChatFilter::Unread;
-        assert!(!app.dedups_pins());
+        assert_eq!(app.visible_chats().len(), 2);
         assert_eq!(app.unread_chats(ChatFilter::Unread), 2);
     }
 
@@ -34159,7 +33827,7 @@ mod name_tests {
             content: Content::Image {
                 motion: None,
                 caption: Some("@987654321012345 looks sharp".into()),
-                media: Media {
+                media: crate::model::Media {
                     mime: "image/jpeg".into(),
                     size: 100,
                     width: None,
@@ -34644,7 +34312,6 @@ mod app_lock_tests {
         app.apply(Action::OpenChat(CHAT.into()), &ctx);
         app.apply(Action::Open(Page::Settings), &ctx);
         app.apply(Action::ShowDialog(Dialog::NewChat), &ctx);
-        app.apply(Action::StartOverArchive, &ctx);
         assert_eq!(app.open_chat, None);
         assert_eq!(app.page, Page::Chats);
         assert_eq!(app.dialog, None);
@@ -36015,27 +35682,6 @@ mod person_tests {
         assert_eq!(row.last_activity, 20, "the preview shows the latest member");
     }
 
-    #[test]
-    fn a_linked_person_pins_once() {
-        let mut app = app();
-        let mut wa = member_chat("ada-wa@s.whatsapp.net", "whatsapp", 0, 10);
-        wa.pinned = true;
-        wa.pinned_at = 1;
-        let mut tg = member_chat("ada-tg@telegram", "telegram", 0, 20);
-        tg.pinned = true;
-        tg.pinned_at = 2;
-        app.chats = vec![wa.clone(), tg.clone()];
-        app.settings.beeper.people.push(ada(vec![
-            Member::of(&wa).unwrap(),
-            Member::of(&tg).unwrap(),
-        ]));
-        assert_eq!(
-            app.beeper_global_pins().len(),
-            1,
-            "two pinned chats of one person pin once"
-        );
-    }
-
     fn message(chat: &str, id: &str, timestamp: i64) -> Message {
         Message {
             id: id.into(),
@@ -36640,35 +36286,15 @@ mod conversation_palette_tests {
         chat
     }
 
-    #[test]
-    fn later_flags_toggle_per_chat_and_clear_independently() {
-        let mut app = app();
-        app.chats = vec![later_chat("chat-1", 10)];
-        let ctx = egui::Context::default();
-        app.apply(Action::ToggleReplyLater("chat-1".into()), &ctx);
-        assert!(app.reply_later_contains(&app.chats[0]));
-        assert!(!app.read_later_contains(&app.chats[0]));
-        assert_eq!(app.settings.beeper.reply_later.len(), 1);
-        app.apply(Action::ToggleReadLater("chat-1".into()), &ctx);
-        assert!(app.read_later_contains(&app.chats[0]));
-        // Clearing one flag keeps the other, and says it was removed. The
-        // message replaces the earlier "Marked" toast rather than stacking.
-        let toasts = app.toasts.len();
-        let last = |app: &App| app.toasts.last().map(|toast| toast.message.clone());
-        app.apply(Action::ToggleReplyLater("chat-1".into()), &ctx);
-        assert!(!app.reply_later_contains(&app.chats[0]));
-        assert!(app.read_later_contains(&app.chats[0]));
-        assert_eq!(app.toasts.len(), toasts);
-        assert_eq!(last(&app).as_deref(), Some("Removed from reply later"));
-        // Repeated toggles alternate the message and never stack per press.
-        app.apply(Action::ToggleReplyLater("chat-1".into()), &ctx);
-        assert_eq!(app.toasts.len(), toasts);
-        assert_eq!(last(&app).as_deref(), Some("Marked to reply later"));
-        app.apply(Action::ToggleReplyLater("chat-1".into()), &ctx);
-        assert_eq!(app.toasts.len(), toasts);
-        assert_eq!(last(&app).as_deref(), Some("Removed from reply later"));
-        assert!(app.settings.beeper.reply_later.is_empty());
-        assert_eq!(app.settings.beeper.read_later.len(), 1);
+    /// A saved mark on one chat, as `Needs me` finds it in the settings.
+    fn mark_reply_later(app: &mut App, id: &str) {
+        let member = app.later_key(app.chat(id).unwrap());
+        app.settings.beeper.reply_later.push(member);
+    }
+
+    fn mark_read_later(app: &mut App, id: &str) {
+        let member = app.later_key(app.chat(id).unwrap());
+        app.settings.beeper.read_later.push(member);
     }
 
     #[test]
@@ -36679,9 +36305,8 @@ mod conversation_palette_tests {
             later_chat("chat-2", 9),
             later_chat("chat-3", 8),
         ];
-        let ctx = egui::Context::default();
-        app.apply(Action::ToggleReplyLater("chat-1".into()), &ctx);
-        app.apply(Action::ToggleReadLater("chat-2".into()), &ctx);
+        mark_reply_later(&mut app, "chat-1");
+        mark_read_later(&mut app, "chat-2");
         let ids = |app: &App| -> Vec<String> {
             app.visible_chats()
                 .iter()
@@ -36732,11 +36357,11 @@ mod conversation_palette_tests {
         chat.unread = 0;
         app.chats = vec![chat];
         let ctx = egui::Context::default();
-        app.apply(Action::ToggleReadLater("chat-1".into()), &ctx);
+        mark_read_later(&mut app, "chat-1");
         assert!(app.mode_matches_at(&app.chats[0], ListMode::NeedsMe, 101));
         app.apply(Action::SetNeedsMe("chat-1".into(), false), &ctx);
         assert!(!app.mode_matches_at(&app.chats[0], ListMode::NeedsMe, 101));
-        app.apply(Action::ToggleReadLater("chat-1".into()), &ctx);
+        mark_read_later(&mut app, "chat-1");
         assert!(app.mode_matches_at(&app.chats[0], ListMode::NeedsMe, 101));
     }
 
@@ -37142,8 +36767,7 @@ mod conversation_palette_tests {
         use crate::model::ListMode;
         let mut app = app();
         app.chats = vec![later_chat("chat-1", 10)];
-        let ctx = egui::Context::default();
-        app.apply(Action::ToggleReadLater("chat-1".into()), &ctx);
+        mark_read_later(&mut app, "chat-1");
         assert!(app.needs_me_at(&app.chats[0], crate::util::now()));
         let member = crate::merged::Member::of(&app.chats[0]).unwrap();
         app.apply_backend_event(
@@ -37187,8 +36811,7 @@ mod conversation_palette_tests {
         use crate::model::ListMode;
         let mut app = app();
         app.chats = vec![later_chat("chat-1", 10)];
-        let ctx = egui::Context::default();
-        app.apply(Action::ToggleReadLater("chat-1".into()), &ctx);
+        mark_read_later(&mut app, "chat-1");
         app.list_mode = ListMode::Unread;
         let member = crate::merged::Member::of(&app.chats[0]).unwrap();
         app.apply_backend_event(
@@ -37288,8 +36911,7 @@ mod conversation_palette_tests {
         let mut app = app();
         app.chats = vec![later_chat("chat-1", 10), later_chat("chat-2", 9)];
         app.settings.beeper.people = vec![later_person("Ada", ["chat-1", "chat-2"])];
-        let ctx = egui::Context::default();
-        app.apply(Action::ToggleReplyLater("chat-1".into()), &ctx);
+        mark_reply_later(&mut app, "chat-1");
         assert!(app.reply_later_contains(&app.chats[0]));
         assert!(
             !app.reply_later_contains(&app.chats[1]),
@@ -37304,9 +36926,8 @@ mod conversation_palette_tests {
         let path = root.join("settings.json");
         let mut app = app();
         app.chats = vec![later_chat("chat-1", 10)];
-        let ctx = egui::Context::default();
-        app.apply(Action::ToggleReplyLater("chat-1".into()), &ctx);
-        app.apply(Action::ToggleReadLater("chat-1".into()), &ctx);
+        mark_reply_later(&mut app, "chat-1");
+        mark_read_later(&mut app, "chat-1");
         app.settings.save(&path).unwrap();
         let loaded = Settings::load(&path);
         assert_eq!(loaded.beeper.reply_later.len(), 1);
@@ -37329,9 +36950,8 @@ mod conversation_palette_tests {
         let mut read = later_chat("chat-2", 9);
         read.unread = 0;
         app.chats = vec![unread, read];
-        let ctx = egui::Context::default();
-        app.apply(Action::ToggleReplyLater("chat-1".into()), &ctx);
-        app.apply(Action::ToggleReplyLater("chat-2".into()), &ctx);
+        mark_reply_later(&mut app, "chat-1");
+        mark_reply_later(&mut app, "chat-2");
         // Flagging never touches the unread state.
         assert_eq!(app.chats[0].unread, 2);
         // Unread chip: only the unread chat; Reply later: both flags,
@@ -37348,9 +36968,8 @@ mod conversation_palette_tests {
     fn sending_clears_both_later_marks() {
         let mut app = app();
         app.chats = vec![later_chat("chat-1", 10)];
-        let ctx = egui::Context::default();
-        app.apply(Action::ToggleReplyLater("chat-1".into()), &ctx);
-        app.apply(Action::ToggleReadLater("chat-1".into()), &ctx);
+        mark_reply_later(&mut app, "chat-1");
+        mark_read_later(&mut app, "chat-1");
         let member = crate::merged::Member::of(&app.chats[0]).unwrap();
         app.apply_backend_event(
             Event::BeeperSendConfirmed {
@@ -37372,8 +36991,7 @@ mod conversation_palette_tests {
         let mut chat = Chat::new("42@s.whatsapp.net".into(), "Ada".into());
         chat.last_activity = 10;
         app.chats = vec![chat];
-        let ctx = egui::Context::default();
-        app.apply(Action::ToggleReadLater("42@s.whatsapp.net".into()), &ctx);
+        mark_read_later(&mut app, "42@s.whatsapp.net");
         assert!(app.read_later_contains(&app.chats[0]));
         // The same chat id under another app account is unmarked: the key
         // is (app account, chat id), so accounts never share marks.
@@ -37752,7 +37370,7 @@ mod linked_attachment_tests {
                 rgba: vec![1, 2, 3, 255],
             },
         );
-        app.apply(Action::SendFiles(vec!["synthetic.pdf".into()]), &ctx);
+        app.stage_files(vec!["synthetic.pdf".into()]);
         assert_eq!(
             app.pending.len(),
             2,
@@ -39458,21 +39076,6 @@ mod snapshot_view_tests {
                 .take_demo_commands()
                 .iter()
                 .any(|c| matches!(c, crate::backend::Command::MarkRead { .. }))
-        );
-    }
-
-    #[test]
-    fn starting_over_removes_the_stored_snapshot() {
-        let (mut app, _root) = app();
-        recorded(&mut app);
-        let ctx = egui::Context::default();
-        app.apply(Action::StartOverArchive, &ctx);
-        assert!(
-            app.backend
-                .take_demo_commands()
-                .iter()
-                .any(|c| matches!(c, crate::backend::Command::ClearSnapshot)),
-            "the stored view goes with the archive"
         );
     }
 
