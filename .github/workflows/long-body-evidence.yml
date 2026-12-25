@@ -32,6 +32,8 @@ jobs:
           done
       - name: Restore old geometry and prove regression
         run: |
+          # The commit before the fix is on no branch, so the checkout lacks it.
+          git fetch --no-tags --depth=1 origin 40e876af5a4678060cc72d0d445f6524d14639e1
           python3 - <<'PY'
           from pathlib import Path
           import subprocess
