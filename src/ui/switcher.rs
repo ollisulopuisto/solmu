@@ -373,7 +373,7 @@ mod tests {
     fn message_only_matches_do_not_enter_the_name_switcher() {
         let (_root, mut app) = app();
         chat(&mut app, "public", "Ada", "WhatsApp");
-        let mut message = crate::archive::tests::message("public", "hit", 1000, false);
+        let mut message = crate::model::tests::message("public", "hit", 1000, false);
         message.content = crate::model::Content::text("coffee");
         app.jump_hits.push(message);
         assert!(entries(&app, "coffee").is_empty());

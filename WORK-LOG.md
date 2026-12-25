@@ -1,3 +1,15 @@
+## 2026-12-25: The old message archive is gone
+
+Branch `claude/cull-old-archive`. Only drafts, the favourites bar and the
+startup view still used `src/archive*`; the rest was the message store of the
+old WhatsApp backend, reached by nothing but its own tests. It went from 10,150
+to 1,645 lines, with 121 tests of removed code. New `drafts.db` files hold only
+the tables in use. Files from earlier versions keep every table and row, and
+files opened in both directions between this and 26.12.9 with drafts,
+favourites and startup view intact. The test helper `message` moved to
+`model::tests`. `docs/_reference/settings-and-files.md` still describes the old
+archive.
+
 ## 2026-12-25: One slow request no longer holds up the scheduler
 
 Branch `claude/scheduler-slow-client`. `solmu-scheduler` serves requests and

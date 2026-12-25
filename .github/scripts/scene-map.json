@@ -128,10 +128,6 @@
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
-    "src/archive/calls.rs": {
-      "coverage": "full",
-      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
-    },
     "src/archive/drafts.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
@@ -144,39 +140,7 @@
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
-    "src/archive/labels.rs": {
-      "coverage": "full",
-      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
-    },
-    "src/archive/pins.rs": {
-      "coverage": "full",
-      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
-    },
-    "src/archive/polls.rs": {
-      "coverage": "full",
-      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
-    },
-    "src/archive/receipts.rs": {
-      "coverage": "full",
-      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
-    },
-    "src/archive/reconcile.rs": {
-      "coverage": "full",
-      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
-    },
-    "src/archive/reconcile_tests.rs": {
-      "coverage": [],
-      "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
-    },
     "src/archive/snapshot.rs": {
-      "coverage": "full",
-      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
-    },
-    "src/archive/stars.rs": {
-      "coverage": "full",
-      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
-    },
-    "src/archive/stickers.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
@@ -1016,22 +980,14 @@
     "src/account.rs": "7587c2fe115ed17f9dbea3c7793e130daf41dde504c2e637ccaec99732dd68c4",
     "src/animation.rs": "f1984252ecd8f81c7cdfd7db4eedc3fab8b6b5eae7874597e1e55a73c1f02199",
     "src/announcer.rs": "944409c311daae137df93987a966dd8dd55f057c9afe3da722729c269a7dba5c",
-    "src/app.rs": "963f2f71ba5da463ef6c60ddfa58191a1cc6d1cadaa8cfbde071c71bc7649ae3",
+    "src/app.rs": "a65404d2aaa90815236cbb094a057e32ff4369c7b40eeb0c352aaa8d28a07e8c",
     "src/app_lock.rs": "68ea96cafc6f36e070a36d6bd9398fda274da153d22832488c337837861e67d8",
     "src/appearance.rs": "cd41099dffe17762fb8cbd77e1d782ebf74e7ac2a751d4be82d45a33329775f4",
-    "src/archive/calls.rs": "08f0fd8e1fd85928b6a7356f1de1f9b08a715a2d7e2de21e08a77f52329f66b7",
-    "src/archive/drafts.rs": "0a21a5245e58cd236ed8642643d7bee5afa7413375a53528675ecdffd7b17101",
+    "src/archive/drafts.rs": "aee6cfa0d2a606ccad14e5133109ef38257a112f8a8f9b7dda168d1359595e82",
     "src/archive/encryption.rs": "10827456b20fa9a61d4c53a6ebfcad6daddd97be531cbd131db9f73882922173",
-    "src/archive/favorites.rs": "7b7fded42c1189b9246240867bdc855378377edb056cfea5b66566f1415240e1",
-    "src/archive/labels.rs": "8ac2542d56ec7710912c01d97b6d7d5d7cddea092c045131562d9d67aec7c453",
-    "src/archive/pins.rs": "08c022d273d9e7ed848e10f0a71f4a50ab5733385d23ea184a186f2adcc601bc",
-    "src/archive/polls.rs": "1341693698e4cacabe51dbb88eb355d1b8bb57ca067c8b4993162133d640951e",
-    "src/archive/receipts.rs": "eece5fc443509bce4f8c5d44da0af7248d75d83e02b8e31fdd110d6050c69a96",
-    "src/archive/reconcile.rs": "957ffd2f53531cc80678a02b33fa7e433a6da6dc89a924ca1ddd66f68b7018d9",
+    "src/archive/favorites.rs": "e862360754197ab5c27b3241c3e8afc684eed2ff06786d188e33b7fd8f67e535",
     "src/archive/snapshot.rs": "35b57020537218c8d613d3fe625256911bfae64555d8d5827fd80e1d72e2eb0f",
-    "src/archive/stars.rs": "01829a925c2dacd96b3ea4326a95459c3b5b6f731995f1d9736393516cbb61c6",
-    "src/archive/stickers.rs": "ad1f66a7ac813be18af6a55dec877dd06e5928c4cf16c5061cf2f6d1e569f453",
-    "src/archive.rs": "183905bfbd9a03140cd93fbacb317aaa8655af148da4f3197e498b7b547053d1",
+    "src/archive.rs": "f771f8085aa8251d5c3440329027b4b9646d0bd52ce354dc97485438ed624402",
     "src/audience_queue.rs": "6837115e23b87850ff745a41528b8d6f2e5b59aa525dc13eb144ab76ee1c052a",
     "src/audio/microphone.rs": "f7ba12134063790dbaf6f2d5f8c1c560b8f915cc4916c9e43dabb27eb27f3925",
     "src/audio/output.rs": "13f3de703b2f9784bd14f6686a862f32e6436d0691a6ae09a7fee8dceec8fa56",
@@ -1067,7 +1023,7 @@
     "src/demo/tour/session.rs": "ffecb151160017b2932801a060d63d43cfe67f70aca3fdd8fbbd164bb54fd5a2",
     "src/demo/tour/whats_new.rs": "c29ecd55fd19ce4799f0fcd78aa0a862cdacaaa285516b39ed01ecb64cadae1a",
     "src/demo/tour.rs": "62d5c3326856bb899de7c4b2b1b6ce4e5f6ba9f63b8b33afba5803ab8f20153b",
-    "src/demo.rs": "0cb3bd9a963d785ddae6e34b630457af00709c24966d103157eac6658b86c1fa",
+    "src/demo.rs": "01f430f47d6f8260cb2255826cc435275e57401f8fb3cc954c6c4ed5495594c4",
     "src/decode_guard.rs": "41b93257d399ee3fde7dc3785d8316e66388e46c4d3598150a156ce22e3023e4",
     "src/draft_state.rs": "4115f69f2b454e7fac6c0676612f42d29c8bc87666974cd8f64f22bb06d93197",
     "src/emoji.rs": "6395b4be787b193f1ed5e45e2b5cb40f4e3d7686e4b08204440a3fab64426708",
@@ -1089,7 +1045,7 @@
     "src/link_preview.rs": "884eb437425bff1b292110628b809822b408a07bbca7c3bf9e604b3a6c5fe128",
     "src/linked_read.rs": "a349c4765fee397359a274b69649e6067b504b292f1885217fd14cbfef4ad970",
     "src/list_layout.rs": "fae72bf672b407306e9478a28f0b1e8ac6b5a220239dcea01f358f8b525fba86",
-    "src/literal_hints.rs": "174079a60836d864439796c98e152a8b8e09d3272f4394928f72347a5cb8f2f2",
+    "src/literal_hints.rs": "95cc592a69242b42db813f43319f6538bcd760f9742217b17680b4bfc72d05d2",
     "src/local_avatars.rs": "e0dad591049006a5a946aa28f2014440cd8495b56f15ff994c99f3b12ca331ae",
     "src/local_whisper.rs": "3f193e489b978271908b0ced29573315a7621e697300c55699e552f9715c6b0a",
     "src/macos.rs": "1f8e838da46db1d7e8869cec0acba693eaf8ac59c440b79961f49337f88fc3b7",
@@ -1099,9 +1055,9 @@
     "src/media_pause.rs": "21c9fa7e5446a8fa4e8046f379c678ad6341f7e54e0afa575dace7c2269d05ec",
     "src/media_tool_setup.rs": "eebbd76f917e33930c0142ba820afc86e77a75b9d0ac6c2402a017caf1757af5",
     "src/media_tools.rs": "94882819144d8e19c325d18df944f94274c2c07084048a69be911cf8562fadf8",
-    "src/mentions.rs": "66efe608efed23af301f4ef90c9fd06d9bebcbabfaec6328a1d077eddbcba2b6",
+    "src/mentions.rs": "f93d25f63fb14f8ef495ebcb089f7e44037751cabf9033a50027ed77504ad449",
     "src/merged.rs": "7278dce5652d611f70866b4f6804f0483ba3a4418719151f3cd2af9c8a02a340",
-    "src/model.rs": "ac8a8f6f4dcf7f6b70e3f3b1655e56e2b29311c7cfe33b1e5e1e712811119ea3",
+    "src/model.rs": "c77abd0ed3fa72251d007a03443d615f8028ade2de3024b4d7e42f5778759463",
     "src/model_presence.rs": "3a4b39e7da300de41580c7d597f8cee23fc76745195a47e4ae0957e0e74dff14",
     "src/motion.rs": "a98aa98d60e62777d0091f9430be465344ad218a66621bf8e486a32f39a8ec84",
     "src/nav.rs": "109c4c5e21fe64f8c6bc3b8f92803814484a22fc04ac59a877cf445265e3b928",
@@ -1148,8 +1104,8 @@
     "src/ui/batch_actions.rs": "025eda92d140e00f7b083d8aecc423fea3336fb3949825b06159cd22d3411b79",
     "src/ui/call_log.rs": "55d19b34f4b8478f1345d98a118e740a1400d4aaa7cf2097a14869926cb3badc",
     "src/ui/chats.rs": "2673ee9220b7d974b4207c8a5bc40a79f3722b12ae586ed8b6360ecae1bdf588",
-    "src/ui/conversation.rs": "603e0d74186fa4e1fb923707884108f3aa94ded99b72b1b83680d37ab507a217",
-"src/ui/conversation.rs": "603e0d74186fa4e1fb923707884108f3aa94ded99b72b1b83680d37ab507a217",
+    "src/ui/conversation.rs": "dcd03c6979c29b74c4dd14d01d49be0dc28cc0642e8bab08232cb450659d2d89",
+"src/ui/conversation.rs": "dcd03c6979c29b74c4dd14d01d49be0dc28cc0642e8bab08232cb450659d2d89",
     "src/ui/dialogs.rs": "674e0c730fd6eefa9cadbc2d58057ccc86239a44cdaef35401ce044d604e9429",
     "src/ui/flat_groups.rs": "644c4cadd4ff40dc2916975cee12725d79e4efe483bcf6a17ca8b649d1d8086f",
     "src/ui/focus.rs": "a357d478c8eddfeeef69359a233b1b517d39a5c50850d0060ad135711d30283c",
@@ -1177,12 +1133,12 @@
     "src/ui/pane.rs": "c9a4a0ef4ef2e962ebbbce0ac45e0df0c4bc25d56cf0455f872860a638872cf5",
     "src/ui/pending_picture_preview.rs": "11a88a7c901a6792278063b22fc24cee1915098792c4df05356dc8b1242fbe71",
     "src/ui/picker.rs": "e47c909c9a413f72721e490c794c893d6ede9d03c9efdd178635dc7a64ef68aa",
-    "src/ui/polls.rs": "1a6a97c6cdf9b1a6eb0111d4c0d0054e8c69d37027d20eef1045bee84cb1e3a5",
+    "src/ui/polls.rs": "03b38d32bf24c1cf1e20df8d0fae76f74e2f2f47e5ce9082f880bb884334ec6d",
     "src/ui/rail.rs": "381a33505ee951d8eec6f6814b90fb2bf3612f05045215236d33a328e570e50f",
     "src/ui/reply_tail.rs": "259dc2f36c0d5a4a6672863699ecb087e339b410e5846809ff98e208b39a0b05",
     "src/ui/reply_threads.rs": "21a212186f1a285b47c454577f91892f2b8ecf82e10f897d59791daf506888f3",
     "src/ui/send_later.rs": "2d990a2ce05a45aec644c010f6f3695087cf96de87690d6abd1c355389315340",
-    "src/ui/switcher.rs": "a5af37ba76d762481ba14d4a51541b71e73108014b2074e43d17fdbe79d28886",
+    "src/ui/switcher.rs": "4383e855e4688d12bcef7de3b27e91252fe20ebfe657afb7ca255198fb87c690",
     "src/ui/update.rs": "e193cd3224ff3ef21907c4a8f4c2a037f1c1964e5989cacafae68e26b2f89fc0",
     "src/ui/view_once.rs": "f3e2050d708016916b223b6af565d8f8c15bbbc5e7dc5a6376341d4b703c83b6",
     "src/ui/widgets.rs": "937eab3f265f74c38261edd06637c73a75a51b31092da37d08a4dd4ffd042fda",

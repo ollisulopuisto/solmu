@@ -6565,13 +6565,10 @@ fn pin_sample(app: &mut App) {
             .map_or(now, |message| message.timestamp);
         app.pins.entry(chat.into()).or_default().insert(id.into());
         rows.push(crate::archive::Pinned {
-            chat: chat.into(),
             id: id.into(),
             pinned_at: sent_at + after,
             expires_at: sent_at + 7 * 24 * 60 * 60,
             text: text.into(),
-            from_me: true,
-            sent_at,
             pinner: crate::archive::Pinner {
                 by_me: true,
                 sender: String::new(),
@@ -7745,13 +7742,10 @@ mod tests {
         app.chat_pins.insert(
             chat.into(),
             vec![crate::archive::Pinned {
-                chat: chat.into(),
                 id: "different-pinned-row".into(),
                 pinned_at: base.as_second() + 10,
                 expires_at: base.as_second() + 86400,
                 text: "Pinned note".into(),
-                from_me: false,
-                sent_at: base.as_second(),
                 pinner: crate::archive::Pinner {
                     by_me: true,
                     sender: String::new(),
@@ -10802,13 +10796,10 @@ mod tests {
         app.chat_pins.insert(
             chat.clone(),
             vec![crate::archive::Pinned {
-                chat: chat.clone(),
                 id: last,
                 pinned_at: at - 30,
                 expires_at: at + 7 * 24 * 60 * 60,
                 text: String::new(),
-                from_me: false,
-                sent_at: at,
                 pinner: crate::archive::Pinner {
                     by_me: true,
                     sender: String::new(),

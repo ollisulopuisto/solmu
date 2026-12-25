@@ -16954,7 +16954,7 @@ mod tests {
             let id = egui::Id::new("typing-grid");
             let editor = egui::Id::new("composer-text");
             let mut text = String::new();
-            let message = crate::archive::tests::message(&view.chat.id, "typing-grid", 0, false);
+            let message = crate::model::tests::message(&view.chat.id, "typing-grid", 0, false);
             hold(&mut app, view, &message);
             for step in 0..4 {
                 let events = if step == 3 {
@@ -17031,7 +17031,7 @@ mod tests {
             let id = egui::Id::new("lone-modifier-grid");
             let editor = egui::Id::new("composer-text");
             let mut text = String::new();
-            let message = crate::archive::tests::message(&view.chat.id, "lone-modifier", 0, false);
+            let message = crate::model::tests::message(&view.chat.id, "lone-modifier", 0, false);
             hold(&mut app, view, &message);
             for step in 0..5 {
                 let events = match step {
@@ -17138,7 +17138,7 @@ mod tests {
             let ctx = egui::Context::default();
             theme::install(&ctx);
             let id = egui::Id::new("modifier-grid");
-            let message = crate::archive::tests::message(&view.chat.id, "modifier-grid", 0, false);
+            let message = crate::model::tests::message(&view.chat.id, "modifier-grid", 0, false);
             hold(&mut app, view, &message);
             let chord = egui::Modifiers {
                 alt: true,
@@ -17211,7 +17211,7 @@ mod tests {
             let id = egui::Id::new("typing-grid");
             let editor = egui::Id::new("composer-text");
             let mut text = String::new();
-            let message = crate::archive::tests::message(&view.chat.id, "typing-grid", 0, false);
+            let message = crate::model::tests::message(&view.chat.id, "typing-grid", 0, false);
             hold(&mut app, view, &message);
             for step in 0..4 {
                 let events = if step == 3 {
@@ -18786,7 +18786,7 @@ mod tests {
         with_still_view(|view| {
             let ctx = egui::Context::default();
             theme::install(&ctx);
-            let message = crate::archive::tests::message(&view.chat.id, "empty-corner", 0, false);
+            let message = crate::model::tests::message(&view.chat.id, "empty-corner", 0, false);
             let pos = pos2(100.0, 80.0);
             let mut clicks = 0;
             for pressed in [None, None, None, Some(true), Some(false)] {
@@ -18834,7 +18834,7 @@ mod tests {
         with_still_view(|view| {
             let ctx = egui::Context::default();
             theme::install(&ctx);
-            let message = crate::archive::tests::message(&view.chat.id, "empty-corner", 0, false);
+            let message = crate::model::tests::message(&view.chat.id, "empty-corner", 0, false);
             let pos = pos2(250.0, 280.0);
             let mut clicks = 0;
             for pressed in [
@@ -18890,7 +18890,7 @@ mod tests {
         with_still_view(|view| {
             let ctx = egui::Context::default();
             theme::install(&ctx);
-            let message = crate::archive::tests::message(&view.chat.id, "reverse-tab", 0, false);
+            let message = crate::model::tests::message(&view.chat.id, "reverse-tab", 0, false);
             let id = egui::Id::new("reverse-bubble");
             let before = id.with("before");
             for step in 0..6 {
@@ -18942,7 +18942,7 @@ mod tests {
         with_still_view(|view| {
             let ctx = egui::Context::default();
             theme::install(&ctx);
-            let message = crate::archive::tests::message(&view.chat.id, "tab-grid", 0, false);
+            let message = crate::model::tests::message(&view.chat.id, "tab-grid", 0, false);
             let id = egui::Id::new("tab-grid-body");
             let area = id.with("hover-actions");
             let mut seen = std::collections::HashSet::new();
@@ -19014,7 +19014,7 @@ mod tests {
         with_still_view(|view| {
             let ctx = egui::Context::default();
             theme::install(&ctx);
-            let message = crate::archive::tests::message(&view.chat.id, "focus-leave", 0, true);
+            let message = crate::model::tests::message(&view.chat.id, "focus-leave", 0, true);
             let id = egui::Id::new("focus-leave");
             let mut active = false;
             for step in 0..8 {
@@ -19061,7 +19061,7 @@ mod tests {
         with_still_view(|view| {
             let ctx = egui::Context::default();
             theme::install(&ctx);
-            let message = crate::archive::tests::message(&view.chat.id, "no-legacy", 0, true);
+            let message = crate::model::tests::message(&view.chat.id, "no-legacy", 0, true);
             let bubble_rect = Rect::from_min_size(pos2(150.0, 80.0), vec2(200.0, 70.0));
             let old = reaction_affordance_rect(
                 bubble_rect,
@@ -19282,7 +19282,7 @@ mod tests {
     #[test]
     fn grouped_toolbar_routes_each_control_to_one_hovered_message() {
         with_still_view(|view| {
-            let message = crate::archive::tests::message(&view.chat.id, "toolbar-owner", 0, false);
+            let message = crate::model::tests::message(&view.chat.id, "toolbar-owner", 0, false);
             for (control, cell) in [0, super::super::hover_actions::PICKER]
                 .into_iter()
                 .enumerate()
@@ -19445,16 +19445,13 @@ mod tests {
         assert!(!reaction_affordance_visible(None, bubble, button));
     }
 
-    /// One pinned row, as the archive hands it over.
-    fn pinned(chat: &str, id: &str) -> crate::archive::Pinned {
+    /// One pinned row, as the backend hands it over.
+    fn pinned(id: &str) -> crate::archive::Pinned {
         crate::archive::Pinned {
-            chat: chat.to_owned(),
             id: id.to_owned(),
             pinned_at: 1,
             expires_at: i64::MAX,
             text: format!("message {id}"),
-            from_me: false,
-            sent_at: 1,
             pinner: crate::archive::Pinner {
                 by_me: true,
                 sender: String::new(),
@@ -19465,7 +19462,7 @@ mod tests {
     #[test]
     fn a_pin_notice_names_who_pinned_the_message() {
         let names = |id: &str, _: Option<&str>| id.split('@').next().unwrap_or(id).to_owned();
-        let mut row = pinned("1@s.whatsapp.net", "m1");
+        let mut row = pinned("m1");
         assert_eq!(
             pin_notice_label(crate::i18n::Locale::English, &row, &names),
             "You pinned a message"
@@ -19490,9 +19487,9 @@ mod tests {
 
     #[test]
     fn an_expired_pin_leaves_the_line_under_the_header() {
-        let mut gone = pinned("1@s.whatsapp.net", "m2");
+        let mut gone = pinned("m2");
         gone.expires_at = 1_000;
-        let mut live = pinned("1@s.whatsapp.net", "m1");
+        let mut live = pinned("m1");
         live.expires_at = 2_000;
 
         let rows = live_pins(&[gone, live.clone()], 1_500);
@@ -19512,7 +19509,7 @@ mod tests {
             crate::settings::Settings::default(),
         );
         let chat = Chat::new("1@s.whatsapp.net".into(), "Ada".into());
-        let mut row = pinned(&chat.id, "m1");
+        let mut row = pinned("m1");
         row.expires_at = crate::util::now() + 30;
         app.chat_pins.insert(chat.id.clone(), vec![row]);
         let ctx = egui::Context::default();
@@ -19536,10 +19533,7 @@ mod tests {
     fn a_pin_notice_sits_above_the_message_that_followed_its_pin() {
         // `chat_pins` hands the newest pin over first. A pin at 100 and one at
         // 500 belong above the messages at 200 and 600, one each.
-        let mut newest_first = vec![
-            pinned("1@s.whatsapp.net", "c"),
-            pinned("1@s.whatsapp.net", "a"),
-        ];
+        let mut newest_first = vec![pinned("c"), pinned("a")];
         newest_first[0].pinned_at = 500;
         newest_first[1].pinned_at = 100;
 
@@ -19559,11 +19553,7 @@ mod tests {
 
     #[test]
     fn the_pin_line_shows_the_newest_pin_and_a_click_walks_the_rest() {
-        let rows = vec![
-            pinned("1@s.whatsapp.net", "newest"),
-            pinned("1@s.whatsapp.net", "middle"),
-            pinned("1@s.whatsapp.net", "oldest"),
-        ];
+        let rows = vec![pinned("newest"), pinned("middle"), pinned("oldest")];
         // Nothing shown yet, or the shown pin gone: the newest.
         assert_eq!(shown_pin(&rows, None), 0);
         assert_eq!(shown_pin(&rows, Some("unpinned")), 0);
@@ -19597,10 +19587,8 @@ mod tests {
             crate::settings::Settings::default(),
         );
         let chat = Chat::new("1@s.whatsapp.net".into(), "Ada".into());
-        app.chat_pins.insert(
-            chat.id.clone(),
-            vec![pinned(&chat.id, "newest"), pinned(&chat.id, "older")],
-        );
+        app.chat_pins
+            .insert(chat.id.clone(), vec![pinned("newest"), pinned("older")]);
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0));
@@ -19658,7 +19646,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                let message = crate::archive::tests::message("1@s.whatsapp.net", "m1", 0, false);
+                let message = crate::model::tests::message("1@s.whatsapp.net", "m1", 0, false);
                 clock = clock_width(ui, crate::i18n::Locale::English, &message);
                 plain = footer_width(
                     ui,
@@ -19724,7 +19712,7 @@ mod tests {
         crate::theme::install(&ctx);
         with_still_view(|view| {
             let mut message =
-                crate::archive::tests::message("1@s.whatsapp.net", "time-only", 1000, false);
+                crate::model::tests::message("1@s.whatsapp.net", "time-only", 1000, false);
             message.content = Content::text("An old message");
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 footer(
@@ -19762,7 +19750,7 @@ mod tests {
         let ctx = egui::Context::default();
         with_still_view(|view| {
             let shapes = |pinned: bool| {
-                let message = crate::archive::tests::message("1@s.whatsapp.net", "m1", 0, false);
+                let message = crate::model::tests::message("1@s.whatsapp.net", "m1", 0, false);
                 let mut output = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(Rect::from_min_size(
@@ -19825,8 +19813,8 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                let from_them = crate::archive::tests::message("1@s.whatsapp.net", "m1", 0, false);
-                let from_me = crate::archive::tests::message("1@s.whatsapp.net", "m1", 0, true);
+                let from_them = crate::model::tests::message("1@s.whatsapp.net", "m1", 0, false);
+                let from_me = crate::model::tests::message("1@s.whatsapp.net", "m1", 0, true);
                 clock = clock_width(ui, crate::i18n::Locale::English, &from_them);
                 incoming = footer_width(
                     ui,
@@ -19966,10 +19954,9 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n");
             let mut first =
-                crate::archive::tests::message("1@s.whatsapp.net", "first-copy", 0, false);
+                crate::model::tests::message("1@s.whatsapp.net", "first-copy", 0, false);
             first.content = Content::text(&text);
-            let mut next =
-                crate::archive::tests::message("1@s.whatsapp.net", "next-copy", 60, false);
+            let mut next = crate::model::tests::message("1@s.whatsapp.net", "next-copy", 60, false);
             next.content = Content::text("Successor text");
             let draw = |events| {
                 view.copy_rows.unwrap().lock().unwrap().clear();
@@ -20060,7 +20047,7 @@ mod tests {
             let ctx = egui::Context::default();
             crate::theme::install(&ctx);
             with_still_view(|view| {
-                let mut message = crate::archive::tests::message(
+                let mut message = crate::model::tests::message(
                     "1@s.whatsapp.net",
                     "long-alignment",
                     0,
@@ -20123,7 +20110,7 @@ mod tests {
         with_still_view(|view| {
             for (total, folds) in [(24, false), (25, false), (26, true)] {
                 let text = (0..total).map(|_| "One row").collect::<Vec<_>>().join("\n");
-                let mut message = crate::archive::tests::message(
+                let mut message = crate::model::tests::message(
                     "1@s.whatsapp.net",
                     &format!("boundary-{total}"),
                     0,
@@ -20168,7 +20155,7 @@ mod tests {
             for (prose, folds) in [(3, None), (20, Some((25, 31)))] {
                 let intro = (0..prose).map(|_| "One row").collect::<Vec<_>>().join("\n");
                 let text = format!("{intro}\n\n{table}");
-                let mut message = crate::archive::tests::message(
+                let mut message = crate::model::tests::message(
                     "1@s.whatsapp.net",
                     &format!("table-fold-{prose}"),
                     0,
@@ -20214,7 +20201,7 @@ mod tests {
         with_still_view(|view| {
             let text = "Step | Owner | Notes\nOrder disks | Ada | see example.org/disks\nMigrate data | Grace | overnight";
             let mut message =
-                crate::archive::tests::message("1@s.whatsapp.net", "table-link", 0, false);
+                crate::model::tests::message("1@s.whatsapp.net", "table-link", 0, false);
             message.content = Content::text(text);
             let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 900.0));
             let draw = |events: Vec<egui::Event>| {
@@ -20290,7 +20277,7 @@ mod tests {
         with_still_view(|view| {
             let text = "Site | Bandwidth | Durability | Redundancy | Availability | Mirror\nexample.org/a | considerable | eleven nines | triple | guaranteed | example.org/b\nexample.org/c | moderate | nine nines | double | contractual | example.org/d";
             let mut message =
-                crate::archive::tests::message("1@s.whatsapp.net", "table-hits", 0, false);
+                crate::model::tests::message("1@s.whatsapp.net", "table-hits", 0, false);
             message.content = Content::text(text);
             let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 900.0));
             let mut output = ctx.run_ui(
@@ -20379,7 +20366,7 @@ mod tests {
         crate::theme::install(&ctx);
         with_still_view(|view| {
             let mut message =
-                crate::archive::tests::message("1@s.whatsapp.net", "long-body", 0, false);
+                crate::model::tests::message("1@s.whatsapp.net", "long-body", 0, false);
             let text = (1..=34)
                 .map(|row| {
                     if row == 12 {
@@ -20483,9 +20470,9 @@ mod tests {
                 .map(|index| format!("line {index}"))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let mut first = crate::archive::tests::message("1@s.whatsapp.net", "huge", 0, false);
+            let mut first = crate::model::tests::message("1@s.whatsapp.net", "huge", 0, false);
             first.content = Content::text(&long);
-            let mut second = crate::archive::tests::message("1@s.whatsapp.net", "after", 1, false);
+            let mut second = crate::model::tests::message("1@s.whatsapp.net", "after", 1, false);
             second.content = Content::text("the next message");
             if let Some(rows) = view.copy_rows {
                 rows.lock().unwrap().clear();
@@ -20542,7 +20529,7 @@ mod tests {
         with_still_view(|view| {
             let now = crate::util::now();
             let mut message =
-                crate::archive::tests::message("1@s.whatsapp.net", "own-menu-target", 0, true);
+                crate::model::tests::message("1@s.whatsapp.net", "own-menu-target", 0, true);
             message.timestamp = now - 10;
             let view = View { now, ..*view };
             let mut actions = Vec::new();
@@ -20571,8 +20558,7 @@ mod tests {
         crate::theme::install(&ctx);
         with_still_view(|view| {
             let now = crate::util::now();
-            let mut message =
-                crate::archive::tests::message("1@s.whatsapp.net", "own-old", 0, true);
+            let mut message = crate::model::tests::message("1@s.whatsapp.net", "own-old", 0, true);
             // Two hours old: past WhatsApp's 15 minutes, inside Signal's 24.
             message.timestamp = now - 2 * 3600;
             for (network, expected) in [
@@ -20621,7 +20607,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         with_still_view(|view| {
-            let message = crate::archive::tests::message("1@s.whatsapp.net", "voice", 0, true);
+            let message = crate::model::tests::message("1@s.whatsapp.net", "voice", 0, true);
             let text = "Transcript line\n".repeat(9);
             let id = egui::Id::new((
                 "local-transcript-expanded",
@@ -20709,7 +20695,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         with_still_view(|view| {
-            let message = crate::archive::tests::message("1@s.whatsapp.net", "voice", 0, true);
+            let message = crate::model::tests::message("1@s.whatsapp.net", "voice", 0, true);
             let worker = crate::transcribe_worker::Worker::stub([((view.transcription_account.to_owned(), view.chat.id.clone(), message.id.clone()), crate::transcribe_worker::Status::Ready("A long first line that wraps into a shorter second line to verify left alignment.".into()))]);
             let view = View {
                 transcriber: Some(&worker),
@@ -20765,7 +20751,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         with_still_view(|view| {
-            let message = crate::archive::tests::message("1@s.whatsapp.net", "hidden", 0, false);
+            let message = crate::model::tests::message("1@s.whatsapp.net", "hidden", 0, false);
             let hidden = HashSet::from([message.id.clone()]);
             let view = View {
                 hidden: Some(&hidden),
@@ -20813,7 +20799,7 @@ mod tests {
 
     #[test]
     fn overlap_cover_stays_in_bottom_padding_for_both_skins() {
-        let message = crate::archive::tests::message("1@s.whatsapp.net", "padding", 0, false);
+        let message = crate::model::tests::message("1@s.whatsapp.net", "padding", 0, false);
         for style in [theme::BubbleStyle::WhatsApp, theme::BubbleStyle::Messages] {
             let mut palette = theme::Palette::dark();
             palette.bubbles = style;
@@ -20919,7 +20905,7 @@ mod tests {
             ctx.enable_accesskit();
             crate::theme::install(&ctx);
             with_still_view(|view| {
-                let message = crate::archive::tests::message("1@s.whatsapp.net", "hidden", 0, own);
+                let message = crate::model::tests::message("1@s.whatsapp.net", "hidden", 0, own);
                 let hidden = HashSet::from([message.id.clone()]);
                 let view = View {
                     hidden: Some(&hidden),
@@ -21012,7 +20998,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         with_still_view(|view| {
-            let message = crate::archive::tests::message("1@s.whatsapp.net", "hidden", 0, false);
+            let message = crate::model::tests::message("1@s.whatsapp.net", "hidden", 0, false);
             let hidden = HashSet::from([message.id.clone()]);
             let view = View {
                 hidden: Some(&hidden),
@@ -21061,7 +21047,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         with_still_view(|view| {
-            let message = crate::archive::tests::message("1@s.whatsapp.net", "hidden", 0, false);
+            let message = crate::model::tests::message("1@s.whatsapp.net", "hidden", 0, false);
             let hidden = HashSet::from([message.id.clone()]);
             let view = View {
                 hidden: Some(&hidden),
@@ -21132,7 +21118,7 @@ mod tests {
 
     #[test]
     fn edit_preview_is_local_exact_own_text_and_keeps_the_original() {
-        let mut original = crate::archive::tests::message("1@s.whatsapp.net", "own-edit", 0, true);
+        let mut original = crate::model::tests::message("1@s.whatsapp.net", "own-edit", 0, true);
         original.content = Content::text("stored original");
         let display = edited_preview(&original, Some("own-edit"), Some("**new** text")).unwrap();
         assert!(
@@ -21150,7 +21136,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         with_still_view(|view| {
-            let message = crate::archive::tests::message("1@s.whatsapp.net", "own-edit", 0, true);
+            let message = crate::model::tests::message("1@s.whatsapp.net", "own-edit", 0, true);
             for (editing, expected) in [(Some("own-edit"), true), (None, false)] {
                 let view = View { editing, ..*view };
                 let mut actions = Vec::new();
@@ -21193,7 +21179,7 @@ mod tests {
     fn context_dock_entry_clicks_open_the_exact_message() {
         with_still_view(|view| {
             let message =
-                crate::archive::tests::message("1@s.whatsapp.net", "older-menu-target", 0, false);
+                crate::model::tests::message("1@s.whatsapp.net", "older-menu-target", 0, false);
             // The Reactions entry is gone (the quick six react from the hover bar and
             // the grid); its chord still acts on this menu's message, below.
             for (label, templates) in [("Quick Replies", true)] {
@@ -21251,7 +21237,7 @@ mod tests {
         crate::theme::install(&ctx);
         with_still_view(|view| {
             let message =
-                crate::archive::tests::message("1@s.whatsapp.net", "older-menu-target", 0, false);
+                crate::model::tests::message("1@s.whatsapp.net", "older-menu-target", 0, false);
             for (key, templates) in [(Key::T, false), (Key::Y, true)] {
                 let mut actions = Vec::new();
                 let mut output = ctx.run_ui(
@@ -21282,7 +21268,7 @@ mod tests {
         crate::theme::install(&ctx);
         with_still_view(|view| {
             let message =
-                crate::archive::tests::message("1@s.whatsapp.net", "older-menu-target", 0, false);
+                crate::model::tests::message("1@s.whatsapp.net", "older-menu-target", 0, false);
             for (key, alt) in [
                 (Key::R, false),
                 (Key::S, true),
@@ -21350,7 +21336,7 @@ mod tests {
         worker.seed_failure("test", "https://example.com/page");
         with_still_view_and(
             |view| {
-                let message = crate::archive::tests::message("1@s.whatsapp.net", "m1", 0, false);
+                let message = crate::model::tests::message("1@s.whatsapp.net", "m1", 0, false);
                 let mut actions = Vec::new();
                 let mut output = ctx.run_ui(
                     egui::RawInput {
@@ -21393,8 +21379,7 @@ mod tests {
                 crate::theme::install(&ctx);
                 let mut messages: Vec<_> = (0..2)
                     .map(|index| {
-                        let mut m =
-                            crate::archive::tests::message("album-chat", "pending", 0, false);
+                        let mut m = crate::model::tests::message("album-chat", "pending", 0, false);
                         m.id = format!("album-auto-{index}");
                         m.content = Content::Image {
                             caption: None,
@@ -21487,7 +21472,7 @@ mod tests {
         with_still_view_and(
             |view| {
                 let message =
-                    crate::archive::tests::message("1@s.whatsapp.net", "previews", 0, false);
+                    crate::model::tests::message("1@s.whatsapp.net", "previews", 0, false);
                 let mut actions = Vec::new();
                 let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                     assert!(local_link_previews(
@@ -21538,7 +21523,7 @@ mod tests {
                 let ctx = egui::Context::default();
                 theme::install(&ctx);
                 let mut message =
-                    crate::archive::tests::message(&view.chat.id, "chip-widths", 0, false);
+                    crate::model::tests::message(&view.chat.id, "chip-widths", 0, false);
                 for emoji in ["👍", "❤️", "😂", "😮", "🙏", "👀"].into_iter().take(count)
                 {
                     message.reactions.push(crate::model::Reaction {
@@ -21587,7 +21572,7 @@ mod tests {
             for own in [false, true] {
                 let ctx = egui::Context::default();
                 theme::install(&ctx);
-                let mut message = crate::archive::tests::message(&view.chat.id, "overlay", 0, own);
+                let mut message = crate::model::tests::message(&view.chat.id, "overlay", 0, own);
                 message.content =
                     Content::text("Mutta jääkiekkoässä Late Lauri Latukka on veteraani.");
                 let input = egui::RawInput {
@@ -21671,7 +21656,7 @@ mod tests {
                 tailed: true,
                 overlap_previous: None,
             };
-            let mut message = crate::archive::tests::message(&view.chat.id, "beside", 0, false);
+            let mut message = crate::model::tests::message(&view.chat.id, "beside", 0, false);
             message.content = Content::text(
                 "Mutta jääkiekkoässä Late Lauri Latukka on veteraani, katsokaa vain.",
             );
@@ -21719,7 +21704,7 @@ mod tests {
                 "room: beside the chips, not below them: {footer:?} vs {chip:?}"
             );
 
-            let mut crowded = crate::archive::tests::message(&view.chat.id, "crowded", 0, false);
+            let mut crowded = crate::model::tests::message(&view.chat.id, "crowded", 0, false);
             crowded.content = Content::text("On it.");
             for emoji in ["👍", "❤️", "😂", "😮", "🙏", "👀"] {
                 crowded.reactions.push(crate::model::Reaction {
@@ -21764,7 +21749,7 @@ mod tests {
         with_still_view(|view| {
             let ctx = egui::Context::default();
             theme::install(&ctx);
-            let mut message = crate::archive::tests::message(&view.chat.id, "chip-skin", 0, false);
+            let mut message = crate::model::tests::message(&view.chat.id, "chip-skin", 0, false);
             message.reactions = vec![
                 crate::model::Reaction {
                     sender: "them".into(),
@@ -21813,7 +21798,7 @@ mod tests {
         with_still_view(|view| {
             let ctx = egui::Context::default();
             theme::install(&ctx);
-            let mut message = crate::archive::tests::message(&view.chat.id, "own-marker", 0, false);
+            let mut message = crate::model::tests::message(&view.chat.id, "own-marker", 0, false);
             message.reactions = vec![
                 crate::model::Reaction {
                     sender: "me".into(),
@@ -21879,7 +21864,7 @@ mod tests {
             let ctx = egui::Context::default();
             theme::install(&ctx);
             let mut message =
-                crate::archive::tests::message(&view.chat.id, "large-reactions", 0, false);
+                crate::model::tests::message(&view.chat.id, "large-reactions", 0, false);
             for emoji in ["🫡", "👍", "❤️", "😂", "😮", "🙏"] {
                 message.reactions.push(crate::model::Reaction {
                     sender: "someone".into(),
@@ -21934,8 +21919,7 @@ mod tests {
         with_still_view(|view| {
             let ctx = egui::Context::default();
             theme::install(&ctx);
-            let mut ordinary =
-                crate::archive::tests::message(&view.chat.id, "plain-edge", 0, false);
+            let mut ordinary = crate::model::tests::message(&view.chat.id, "plain-edge", 0, false);
             ordinary.content = Content::text("Same body");
             let mut reply = ordinary.clone();
             reply.id = "reply-edge".into();
@@ -22058,7 +22042,7 @@ mod tests {
         crate::theme::install(&ctx);
         with_still_view(|view| {
             let shapes = |starred: bool| {
-                let message = crate::archive::tests::message("1@s.whatsapp.net", "m1", 0, false);
+                let message = crate::model::tests::message("1@s.whatsapp.net", "m1", 0, false);
                 let mut output = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(Rect::from_min_size(
@@ -22093,7 +22077,7 @@ mod tests {
         crate::theme::install(&ctx);
         with_still_view(|view| {
             let shapes = |starred: bool, pinned: bool| {
-                let message = crate::archive::tests::message("1@s.whatsapp.net", "m1", 0, false);
+                let message = crate::model::tests::message("1@s.whatsapp.net", "m1", 0, false);
                 let picture = Rect::from_min_size(egui::Pos2::ZERO, vec2(240.0, 180.0));
                 let mut output = ctx.run_ui(
                     egui::RawInput {
@@ -22409,7 +22393,7 @@ mod reaction_tests {
 
     #[test]
     fn tail_starts_each_source_sender_direction_and_day_run() {
-        let first = crate::archive::tests::message("source-a", "first", 1_700_000_000, false);
+        let first = crate::model::tests::message("source-a", "first", 1_700_000_000, false);
         let mut follower = first.clone();
         follower.id = "follower".into();
         follower.timestamp += 1;

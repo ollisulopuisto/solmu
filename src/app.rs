@@ -26203,11 +26203,7 @@ mod tests {
         );
         app.chat_pins.insert(
             chat.clone(),
-            vec![
-                pinned_row(&chat, "a"),
-                pinned_row(&chat, "b"),
-                pinned_row(&chat, "c"),
-            ],
+            vec![pinned_row("a"), pinned_row("b"), pinned_row("c")],
         );
         app.apply(
             Action::SetMessagePinned {
@@ -26303,8 +26299,7 @@ mod tests {
         app.backend = backend;
         let chat = "1@s.whatsapp.net";
         app.chats.push(Chat::new(chat.into(), "Fixture".into()));
-        app.chat_pins
-            .insert(chat.into(), vec![pinned_row(chat, "m1")]);
+        app.chat_pins.insert(chat.into(), vec![pinned_row("m1")]);
         app.pins
             .insert(chat.into(), ["m1".to_owned()].into_iter().collect());
 
@@ -26327,8 +26322,7 @@ mod tests {
         app.backend = backend;
         let chat = "1@s.whatsapp.net";
         app.chats.push(Chat::new(chat.into(), "Fixture".into()));
-        app.chat_pins
-            .insert(chat.into(), vec![pinned_row(chat, "m1")]);
+        app.chat_pins.insert(chat.into(), vec![pinned_row("m1")]);
 
         events
             .send(Event::ChatCleared {
@@ -26348,8 +26342,7 @@ mod tests {
         app.backend = backend;
         let chat = "1@s.whatsapp.net";
         app.chats.push(Chat::new(chat.into(), "Fixture".into()));
-        app.chat_pins
-            .insert(chat.into(), vec![pinned_row(chat, "m1")]);
+        app.chat_pins.insert(chat.into(), vec![pinned_row("m1")]);
         app.pins
             .insert(chat.into(), ["m1".to_owned()].into_iter().collect());
 
@@ -26368,11 +26361,7 @@ mod tests {
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
         let chat = "1@s.whatsapp.net".to_owned();
-        let mut rows = vec![
-            pinned_row(&chat, "a"),
-            pinned_row(&chat, "b"),
-            pinned_row(&chat, "c"),
-        ];
+        let mut rows = vec![pinned_row("a"), pinned_row("b"), pinned_row("c")];
         for row in &mut rows {
             row.expires_at = 1;
         }
@@ -26407,8 +26396,7 @@ mod tests {
         app.backend = backend;
         let chat = "1@s.whatsapp.net";
         app.chats.push(Chat::new(chat.into(), "Fixture".into()));
-        app.chat_pins
-            .insert(chat.into(), vec![pinned_row(chat, "m1")]);
+        app.chat_pins.insert(chat.into(), vec![pinned_row("m1")]);
         app.pins
             .insert(chat.into(), ["m1".to_owned()].into_iter().collect());
         let mut message = message(chat, "m1", 1);
@@ -26464,16 +26452,13 @@ mod tests {
         }
     }
 
-    /// One pinned row, as the archive hands it over.
-    fn pinned_row(chat: &str, id: &str) -> crate::archive::Pinned {
+    /// One pinned row, as the backend hands it over.
+    fn pinned_row(id: &str) -> crate::archive::Pinned {
         crate::archive::Pinned {
-            chat: chat.to_owned(),
             id: id.to_owned(),
             pinned_at: 1,
             expires_at: i64::MAX,
             text: format!("message {id}"),
-            from_me: false,
-            sent_at: 1,
             pinner: crate::archive::Pinner {
                 by_me: true,
                 sender: String::new(),
@@ -36908,7 +36893,7 @@ mod conversation_palette_tests {
         let messages: Vec<_> = (0..3)
             .map(|i| {
                 let mut message =
-                    crate::archive::tests::message("album-chat", &format!("image-{i}"), i, false);
+                    crate::model::tests::message("album-chat", &format!("image-{i}"), i, false);
                 message.content = Content::Image {
                     caption: None,
                     media: crate::model::Media {
@@ -36962,7 +36947,7 @@ mod conversation_palette_tests {
         let messages: Vec<_> = (0..400)
             .map(|i| {
                 let mut message =
-                    crate::archive::tests::message("big-chat", &format!("image-{i}"), i, false);
+                    crate::model::tests::message("big-chat", &format!("image-{i}"), i, false);
                 message.content = Content::Image {
                     caption: None,
                     media: crate::model::Media {
@@ -37002,7 +36987,7 @@ mod conversation_palette_tests {
         app.backend.record_demo_commands();
         app.account_mut().settings.auto_download = true;
         for i in 0..70 {
-            let mut m = crate::archive::tests::message("batch", &format!("img-{i}"), i, false);
+            let mut m = crate::model::tests::message("batch", &format!("img-{i}"), i, false);
             m.content = Content::Image {
                 caption: None,
                 motion: None,
@@ -37074,7 +37059,7 @@ mod conversation_palette_tests {
     fn automatic_image_download_respects_opt_out_and_existing_limits() {
         let mut app = app();
         app.backend.record_demo_commands();
-        let mut image = crate::archive::tests::message("images", "large", 0, false);
+        let mut image = crate::model::tests::message("images", "large", 0, false);
         image.content = Content::Image {
             caption: None,
             media: crate::model::Media {
@@ -37330,7 +37315,7 @@ mod conversation_palette_tests {
         app.beeper_unreplied = true;
         app.global_search = true;
         app.search = "chat".into();
-        app.search_hits = vec![crate::archive::tests::message("chat-1", "hit", 10, false)];
+        app.search_hits = vec![crate::model::tests::message("chat-1", "hit", 10, false)];
         assert_eq!(app.visible_chats().len(), 1);
         assert_eq!(app.scoped_search_hits().len(), 1);
     }
@@ -37733,7 +37718,7 @@ mod linked_attachment_tests {
         let (_root, mut app, ctx, _commands) = fixture();
         let mut messages = Vec::new();
         for id in ["a", "b", "c"] {
-            let mut message = crate::archive::tests::message("visible", id, 100, false);
+            let mut message = crate::model::tests::message("visible", id, 100, false);
             message.content = Content::Image {
                 caption: None,
                 media: crate::model::Media {
