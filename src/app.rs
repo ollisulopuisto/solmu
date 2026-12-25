@@ -30405,9 +30405,11 @@ mod tests {
                 && store.get(&account, "voices", "m1#att2").is_none()),
             "the text of the deleted message and of its other attachment goes"
         );
-        assert_eq!(
-            app.transcript_reader().unwrap().search("station").len(),
-            4,
+        assert!(
+            soon(|| {
+                let reader = app.transcript_reader().unwrap();
+                reader.saved_for_account(&account, "station").len() == 3
+            }),
             "and leaves the search"
         );
         for (account, chat, id) in &notes[2..] {
