@@ -1,0 +1,30 @@
+# Advisories that .github/scripts/check-advisories.py lets pass for now. Each
+# entry needs the advisory's id, the date it was accepted and the reason. The
+# check says when an entry is no longer needed.
+
+[[accepted]]
+id = "RUSTSEC-2024-0436"
+date = 2026-12-25
+reason = "paste is unmaintained, with no known fault. The camera library nokhwa uses it, only while compiling."
+
+[[accepted]]
+id = "RUSTSEC-2026-0192"
+date = 2026-12-25
+reason = "ttf-parser is unmaintained, with no known fault. winit uses it to draw window titles on Linux."
+
+# zbus 6 includes these three. zbus 5, which the desktop libraries still ask
+# for, needs them as separate crates.
+[[accepted]]
+id = "RUSTSEC-2026-0370"
+date = 2026-12-25
+reason = "zvariant is unmaintained, with no known fault. It is part of zbus 5 and goes with the move to zbus 6."
+
+[[accepted]]
+id = "RUSTSEC-2026-0371"
+date = 2026-12-25
+reason = "zbus_names is unmaintained, with no known fault. It is part of zbus 5 and goes with the move to zbus 6."
+
+[[accepted]]
+id = "RUSTSEC-2026-0372"
+date = 2026-12-25
+reason = "zvariant_derive is unmaintained, with no known fault. It is part of zbus 5 and goes with the move to zbus 6."

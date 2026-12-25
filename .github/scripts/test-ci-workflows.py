@@ -604,9 +604,12 @@ class WorkflowTests(unittest.TestCase):
         audit = '\n'.join(indented_blocks(workflow('ci.yml'), 'audit', 2))
         self.assertIn('name: Dependency advisories', audit)
         self.assertNotIn('continue-on-error', audit)
-        step = next(s for s in job_steps(workflow('ci.yml')) if 'check-advisories.py' in scripts(s))
-        self.assertIn('check-advisories.py', audit)
-        command = scripts(step).strip().replace('python ', 'echo ', 1)
+        [step] = [s for s in job_steps(workflow('ci.yml')) if 'scripts/check-advisories.py' in scripts(s)]
+        self.assertIn('scripts/check-advisories.py', audit)
+        # Only this one command is run, with `echo` in place of Python.
+        command = scripts(step).strip()
+        self.assertRegex(command, r'\Apython \.github/scripts/check-advisories\.py [^\n;&|]*\Z')
+        command = command.replace('python ', 'echo ', 1)
         for base, expected in [('HEAD^1', ['--base', 'HEAD^1']), ('', [])]:
             out = subprocess.check_output(['bash', '-eu', '-c', command], env=dict(os.environ, BASE=base))
             self.assertEqual(out.decode().split()[1:], expected)

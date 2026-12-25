@@ -58,6 +58,7 @@ jobs:
           python3 .github/scripts/test-release-scripts.py
           python3 .github/scripts/test-install-ubuntu-build-deps.py
           python3 .github/scripts/test-safe-to-swap.py
+          python3 .github/scripts/test-check-advisories.py
       - name: Select changed inputs
         id: scope
         env:
@@ -101,12 +102,13 @@ jobs:
     needs: [changes, portable]
     if: ${{ !cancelled() && !failure() && needs.changes.outputs.audit == 'true' }}
     name: Dependency advisories
-    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # The merge commit of a pull request and its first parent, the base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -117,8 +119,13 @@ jobs:
           echo '4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811  '"$RUNNER_TEMP/cargo-audit.tgz" | sha256sum --check
           tar xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/cargo-audit-x86_64-unknown-linux-musl-v0.23.0" >> "$GITHUB_PATH"
-      - name: Audit all locked dependencies (report only)
-        run: python .github/scripts/security-pilot-report.py --checks rust
+      # Fails on every advisory that .github/accepted-advisories.toml does not
+      # list. A pull request fails only for those it brings in: one published
+      # today must not stop it, and turns the daily run red instead.
+      - name: Check all locked dependencies
+        env:
+          BASE: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'HEAD^1' || '' }}
+        run: python .github/scripts/check-advisories.py ${BASE:+--base "$BASE"}
 
   quality:
     needs: [changes, portable]
