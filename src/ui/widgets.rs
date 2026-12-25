@@ -572,6 +572,8 @@ pub fn dialog_scroll_height(ui: &Ui) -> f32 {
 
 /// Minimum width needed for menu labels.
 pub fn menu_width(ui: &Ui, labels: &[&str], icons: bool) -> f32 {
+    #[cfg(test)]
+    super::tally::add("menu measured");
     let widest = labels
         .iter()
         .map(|label| {

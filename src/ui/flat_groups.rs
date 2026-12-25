@@ -49,6 +49,8 @@ struct IdentityIndex {
 }
 impl IdentityIndex {
     fn new(app: &App) -> Self {
+        #[cfg(test)]
+        super::tally::add("people indexed");
         let available: HashMap<_, _> = app
             .chats
             .iter()

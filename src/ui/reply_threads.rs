@@ -154,6 +154,8 @@ pub fn original(ctx: &egui::Context, m: &Message) -> Option<Original> {
     f.originals.get(&Key::of(m)).copied()
 }
 fn hidden(app: &App, chat: &str, id: &str) -> bool {
+    #[cfg(test)]
+    super::tally::add("hidden messages looked up");
     app.chat(chat).is_none_or(|c| {
         crate::hidden_messages::ids_in(&app.settings.beeper.hidden_messages, &app.later_key(c))
             .contains(id)
