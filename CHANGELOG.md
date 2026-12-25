@@ -18,6 +18,9 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Solmu can no longer ask for the camera on a Mac. It never used it: the
+  permission was left over from video calls.
+
 ## 26.12.9
 
 - On a Mac, Solmu opens even when the computer that runs Beeper does not answer. It shows your saved chats and connects by itself when that computer answers.
