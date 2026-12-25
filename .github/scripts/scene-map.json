@@ -1051,7 +1051,7 @@
     "src/link_handler.rs": "0cb569602415ffa1d7a3d80bdebcecd5fecf5236be7bbf3c0edfdad3639a04ea",
     "src/link_policy.rs": "6f0a2ebaf914923819dc534f9c43bd309c67b6de7020b76cb489a0e1c44cdc6a",
     "src/link_preview.rs": "884eb437425bff1b292110628b809822b408a07bbca7c3bf9e604b3a6c5fe128",
-    "src/linked_read.rs": "a349c4765fee397359a274b69649e6067b504b292f1885217fd14cbfef4ad970",
+    "src/linked_read.rs": "aa5e27a782a543399dd3ba04829816f89ebae4f47b6dc8e632edd6dd5c3c4cce",
     "src/list_layout.rs": "fae72bf672b407306e9478a28f0b1e8ac6b5a220239dcea01f358f8b525fba86",
     "src/literal_hints.rs": "95cc592a69242b42db813f43319f6538bcd760f9742217b17680b4bfc72d05d2",
     "src/local_avatars.rs": "2d273be118df1512bd362c398e1c6303752a02b908ce284bd9ce6f020d0c09e7",

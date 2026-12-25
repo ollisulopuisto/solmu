@@ -1,3 +1,10 @@
+## 2026-12-25: A test's token no longer meets the counter
+
+Branch `claude/steady-token-test`. `linked_read` tests compared new tokens with
+a fixed 17, but every test in the process draws tokens from the same counter,
+so the seventeenth request could fail the test. They now hold a token the
+counter does not reach.
+
 ## 2026-12-25: Less work in each frame
 
 Branch `claude/lighter-frames`. A still window no longer copies chat names to
