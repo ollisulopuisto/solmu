@@ -976,12 +976,12 @@ impl Settings {
     /// Waits for the disk, so never on the thread that draws the window:
     /// there, [`Self::save_to`].
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        fastframe_file::write(path, self.contents()?)
+        fastframe_file::write_private(path, self.contents()?)
     }
 
     /// Hands the settings file to `files`, which replaces it off this thread.
     pub fn save_to(&self, files: &fastframe_file::Writer, path: &Path) -> std::io::Result<()> {
-        files.write(path, self.contents()?, fastframe_file::Access::Default);
+        files.write(path, self.contents()?, fastframe_file::Access::Private);
         Ok(())
     }
 
@@ -1211,13 +1211,13 @@ impl AccountSettings {
     /// window's thread is running (the first account's migration).
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let contents = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        fastframe_file::write(path, contents)
+        fastframe_file::write_private(path, contents)
     }
 
     /// Hands the file to `files`, which replaces it off this thread.
     pub fn save_to(&self, files: &fastframe_file::Writer, path: &Path) -> std::io::Result<()> {
         let contents = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        files.write(path, contents, fastframe_file::Access::Default);
+        files.write(path, contents, fastframe_file::Access::Private);
         Ok(())
     }
 }
@@ -1273,7 +1273,7 @@ impl AccountRoster {
     /// Hands the file to `files`, which replaces it off this thread.
     pub fn save_to(&self, files: &fastframe_file::Writer, path: &Path) -> std::io::Result<()> {
         let contents = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        files.write(path, contents, fastframe_file::Access::Default);
+        files.write(path, contents, fastframe_file::Access::Private);
         Ok(())
     }
 
@@ -1723,6 +1723,33 @@ mod tests {
         assert_eq!(Settings::load(&settings_path), settings);
         assert_eq!(AccountSettings::load(&account_path), account);
         assert_eq!(AccountRoster::load(&roster_path).unwrap(), roster);
+    }
+
+    /// The proxy's password is among the settings.
+    #[cfg(unix)]
+    #[test]
+    fn every_settings_file_is_saved_for_this_user_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let files = fastframe_file::Writer::new();
+        let paths = ["a", "b", "c", "d", "e"].map(|name| dir.path().join(name));
+        for path in &paths {
+            std::fs::write(path, "from an earlier version").unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        Settings::default().save(&paths[0]).unwrap();
+        Settings::default().save_to(&files, &paths[1]).unwrap();
+        AccountSettings::default().save(&paths[2]).unwrap();
+        AccountSettings::default()
+            .save_to(&files, &paths[3])
+            .unwrap();
+        AccountRoster::default().save_to(&files, &paths[4]).unwrap();
+        assert!(files.flush(std::time::Duration::from_secs(10)));
+        let modes = paths.map(|path| {
+            let mode = std::fs::metadata(path).unwrap().permissions().mode();
+            mode & 0o777
+        });
+        assert_eq!(modes, [0o600; 5]);
     }
 
     #[test]

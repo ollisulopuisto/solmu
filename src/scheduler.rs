@@ -18,7 +18,7 @@
 //!   no silent late sends.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -146,7 +146,7 @@ impl Queue {
         let tmp = tmp_path(path);
         let bytes = serde_json::to_vec_pretty(self)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        fs::write(&tmp, &bytes)?;
+        crate::private_files::create_file(&tmp)?.write_all(&bytes)?;
         // Flush directory metadata too where possible; rename is the part
         // that makes the swap atomic on every supported platform.
         fs::rename(&tmp, path)?;
@@ -917,6 +917,27 @@ mod tests {
         // A missing file is an empty queue.
         let missing = dir.join("nope.json");
         assert_eq!(Queue::load(&missing).unwrap().items.len(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_queue_is_saved_for_this_user_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("queue.json");
+        let mut queue = Queue::default();
+        queue.add(item("a", ts(60))).unwrap();
+        // The queue of an earlier version, and what a stopped save left.
+        for old in [&path, &tmp_path(&path)] {
+            fs::write(old, "earlier").unwrap();
+            fs::set_permissions(old, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        queue.save(&path).unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(Queue::load(&path).unwrap().items.len(), 1);
     }
 
     fn series(id: &str, due: i64) -> ScheduledMessage {

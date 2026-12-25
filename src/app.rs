@@ -22456,7 +22456,7 @@ mod tests {
         assert!(app.files.flush(Duration::from_secs(10)));
         let (path, contents, access) = writes.try_recv().expect("written after the flush");
         assert_eq!(path, app.dirs.settings_file());
-        assert_eq!(access, fastframe_file::Access::Default);
+        assert_eq!(access, fastframe_file::Access::Private);
         let saved: serde_json::Value = serde_json::from_slice(&contents).unwrap();
         assert_eq!(saved["check_for_updates"], false);
     }

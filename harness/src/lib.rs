@@ -20,6 +20,7 @@ pub mod paths;
 pub mod perf;
 pub mod pending_media;
 pub mod privacy;
+pub mod private_files;
 pub mod recurrence;
 pub mod read_sync;
 pub mod run_widths;

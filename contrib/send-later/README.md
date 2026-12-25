@@ -83,7 +83,8 @@ and it is never resent automatically.
 
 ## Queue durability and safety
 
-- The queue lives in `queue.json` next to the token file, saved
+- The queue lives in `queue.json` next to the token file, readable by
+  your user only (0600, also after an earlier version), saved
   atomically (temp file + rename) after every change.
 - A send attempt that ends without an answer (timeout, crash) becomes
   `uncertain` and is NEVER resent automatically - reconcile in the chat
