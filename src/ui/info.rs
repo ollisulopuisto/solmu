@@ -341,10 +341,8 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     let linked = local_chat
         .as_ref()
         .map(|chat| super::merged::linked_count(app, chat));
-    // A group's name and photo, when WhatsApp lets us change them. Nothing is
-    // offered while a change is on its way.
-    let saving = app.group_saving.contains(id);
-    let group_editable = shown.can_edit_info && !saving;
+    // A group's name and photo, when WhatsApp lets us change them.
+    let group_editable = shown.can_edit_info;
     let mut renaming = app.group_name_edit.take().filter(|_| group_editable);
     let mut group_action = None;
     ui.vertical_centered(|ui| {
@@ -564,14 +562,6 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                 crate::util::phone(phone),
                 theme::regular(13.5),
                 palette.secondary,
-            );
-        }
-        if saving {
-            theme::text(
-                ui,
-                crate::i18n::gettext(app.locale, "Saving…"),
-                theme::regular(12.5),
-                palette.dim,
             );
         }
         if shown.group && shown.members > 0 {
@@ -2410,7 +2400,6 @@ fn permissions_view(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                 .collect()
         })
         .unwrap_or_default();
-    let saving = app.group_saving.contains(chat);
     let mut changed = None;
     egui::ScrollArea::vertical()
         .id_salt(("group-permissions", chat))
@@ -2433,19 +2422,9 @@ fn permissions_view(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                             theme::text(ui, heading, theme::medium(12.5), palette.secondary);
                         }
                         let stop = TAB_STOP + index as u8;
-                        if let Some(members) =
-                            permission_row(app, ui, *permission, *value, !saving, stop)
-                        {
+                        if let Some(members) = permission_row(app, ui, *permission, *value, stop) {
                             changed = Some((*permission, members));
                         }
-                    }
-                    if saving {
-                        theme::text(
-                            ui,
-                            crate::i18n::gettext(locale, "Saving…"),
-                            theme::regular(12.5),
-                            palette.dim,
-                        );
                     }
                 });
         });
@@ -2465,7 +2444,6 @@ fn permission_row(
     ui: &mut egui::Ui,
     permission: crate::group_admin::Permission,
     value: Option<bool>,
-    enabled: bool,
     stop: u8,
 ) -> Option<bool> {
     let palette = app.palette;
@@ -2495,7 +2473,7 @@ fn permission_row(
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             let mut on = value.unwrap_or(false);
             let response = ui
-                .add_enabled_ui(enabled && value.is_some(), |ui| {
+                .add_enabled_ui(value.is_some(), |ui| {
                     widgets::switch(ui, &palette, &mut on).tab_stop(Stop::InfoControl(stop))
                 })
                 .inner;

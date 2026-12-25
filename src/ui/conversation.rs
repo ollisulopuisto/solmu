@@ -3913,9 +3913,7 @@ struct View<'a> {
     me: Option<&'a str>,
     auto_download: bool,
     connected: bool,
-    account_receipts_off: bool,
     poll_voting: &'a HashSet<(ChatId, String)>,
-    interactive_pending: &'a HashSet<(ChatId, String)>,
     /// Whether this chat is selecting whole messages.
     selecting: bool,
     anchor: Option<&'a str>,
@@ -4405,9 +4403,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         transcription_account: &app.account().id.0,
         auto_download: app.account().settings.auto_download,
         connected: app.link.is_connected(),
-        account_receipts_off: app.account_receipts_off,
         poll_voting: &app.poll_voting,
-        interactive_pending: &app.interactive_sending,
         selecting: app
             .selection
             .as_ref()
@@ -5402,12 +5398,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                             // while ours are off reads as delivered, as drawn.
                             let status = last
                                 .from_me
-                                .then(|| {
-                                    crate::a11y::status_word(
-                                        view.locale,
-                                        shown_delivery(&view, last),
-                                    )
-                                })
+                                .then(|| crate::a11y::status_word(view.locale, last.status))
                                 .flatten();
                             let time = crate::util::clock(last.timestamp);
                             // Whether the file is there to open, still coming, or why not;
@@ -7200,7 +7191,7 @@ fn bubble(
                 let starred = view.starred.is_some_and(|ids| ids.contains(&last.id));
                 let pinned = view.pins.is_some_and(|ids| ids.contains(&last.id));
                 let saved = view.saved.is_some_and(|ids| ids.contains(&last.id));
-                let status = shown_delivery(view, last);
+                let status = last.status;
                 let visible_status = last.from_me
                     && !matches!(status, Delivery::None | Delivery::Unknown)
                     && (!view.hide_grouped_status || not_sent(last));
@@ -8638,11 +8629,7 @@ fn bubble_frame(
         }
     });
     let last = album.and_then(|items| items.last()).unwrap_or(message);
-    let outside_view = View {
-        palette: outside_palette,
-        ..*view
-    };
-    let status = shown_delivery(&outside_view, last);
+    let status = last.status;
     // A missing receipt is inspectable but not a floating dash on every row.
     if last.from_me && status == Delivery::Unknown {
         ui.interact(
@@ -10272,35 +10259,6 @@ fn time_over_picture(message: &Message) -> bool {
     matches!(message.content, Content::Image { caption: None, .. })
 }
 
-/// The ticks a message in this view shows (see [`display_delivery`]).
-fn shown_delivery(view: &View<'_>, message: &Message) -> Delivery {
-    display_delivery(
-        message.status,
-        message.from_me,
-        view.chat.kind,
-        view.account_receipts_off,
-    )
-}
-
-/// A DM read receipt is not visible in WhatsApp when our account has read
-/// receipts off. Keep the archived status intact, but match that display here.
-pub(super) fn display_delivery(
-    status: Delivery,
-    from_me: bool,
-    chat_kind: crate::model::ChatKind,
-    account_receipts_off: bool,
-) -> Delivery {
-    if account_receipts_off
-        && chat_kind == crate::model::ChatKind::Direct
-        && from_me
-        && status == Delivery::Read
-    {
-        Delivery::Delivered
-    } else {
-        status
-    }
-}
-
 /// Whether a picture stands without a bubble, as Messages draws a photo
 /// with nothing else in its message: it takes the bubble's round shape
 /// itself. A quote or the forwarded label keeps the bubble around it.
@@ -10428,7 +10386,7 @@ fn footer(
             palette.text,
         )
     });
-    let status = shown_delivery(view, message);
+    let status = message.status;
     let has_tick = message.from_me
         && !matches!(status, Delivery::None | Delivery::Unknown)
         && (!view.hide_grouped_status || not_sent(message));
@@ -10977,7 +10935,6 @@ pub(crate) fn list_menu(
         auto_download: app.settings.auto_download,
         connected: app.link.is_connected(),
         poll_voting: &app.poll_voting,
-        interactive_pending: &app.interactive_sending,
         // Nothing scrolls, highlights, or selects in a list row.
         anchor: None,
         open_menu: None,
@@ -10996,7 +10953,6 @@ pub(crate) fn list_menu(
         player: &app.player,
         voice_speed: app.voice_speed_in(Some(&chat.id)),
         video: &app.video,
-        account_receipts_off: app.account_receipts_off,
         copy_rows: Some(app.copy_rows.as_ref()),
         selecting: false,
         motion_playing: None,
@@ -11088,7 +11044,6 @@ pub(crate) fn linked_bubble(
         auto_download: app.account().settings.auto_download,
         connected: app.link.is_connected(),
         poll_voting: &app.poll_voting,
-        interactive_pending: &app.interactive_sending,
         // Nothing scrolls, highlights, or selects in a list row.
         anchor: None,
         open_menu: None,
@@ -11114,7 +11069,6 @@ pub(crate) fn linked_bubble(
         player: &app.player,
         voice_speed: app.voice_speed_in(Some(&chat.id)),
         video: &app.video,
-        account_receipts_off: app.account_receipts_off,
         copy_rows: Some(app.copy_rows.as_ref()),
         selecting: false,
         motion_playing: None,
@@ -13581,13 +13535,7 @@ fn interactive_buttons(
             || match &button.action {
                 InteractiveAction::Copy(_) => true,
                 InteractiveAction::Reply | InteractiveAction::Select(_) => {
-                    view.connected
-                        && view.chat.can_send()
-                        && !message.from_me
-                        && !message.edited
-                        && !view
-                            .interactive_pending
-                            .contains(&(message.chat.clone(), message.id.clone()))
+                    view.connected && view.chat.can_send() && !message.from_me && !message.edited
                 }
                 InteractiveAction::Unavailable => false,
             };
@@ -13709,13 +13657,7 @@ fn interactive_buttons(
             choice,
         };
         if !enabled {
-            let reason = if sends
-                && view
-                    .interactive_pending
-                    .contains(&(message.chat.clone(), message.id.clone()))
-            {
-                "Sending reply…"
-            } else if sends && !view.connected {
+            let reason = if sends && !view.connected {
                 "Connect to WhatsApp to reply"
             } else if sends && !view.chat.can_send() {
                 "This conversation is read-only"
@@ -18303,54 +18245,6 @@ mod tests {
     }
 
     #[test]
-    fn account_read_receipt_privacy_hides_read_ticks_only_in_outgoing_dms() {
-        use crate::model::ChatKind;
-
-        assert_eq!(
-            display_delivery(Delivery::Read, true, ChatKind::Direct, true),
-            Delivery::Delivered
-        );
-        assert_eq!(
-            display_delivery(Delivery::Played, true, ChatKind::Direct, true),
-            Delivery::Played
-        );
-        assert_eq!(
-            display_delivery(Delivery::Read, true, ChatKind::Group, true),
-            Delivery::Read
-        );
-        assert_eq!(
-            display_delivery(Delivery::Read, false, ChatKind::Direct, true),
-            Delivery::Read
-        );
-        assert_eq!(
-            display_delivery(Delivery::Read, true, ChatKind::Direct, false),
-            Delivery::Read
-        );
-    }
-
-    #[test]
-    fn account_privacy_preserves_non_read_states_and_broadcasts() {
-        use crate::model::ChatKind;
-        for status in [
-            Delivery::None,
-            Delivery::Pending,
-            Delivery::Sent,
-            Delivery::Delivered,
-            Delivery::Played,
-            Delivery::Failed,
-        ] {
-            assert_eq!(
-                display_delivery(status, true, ChatKind::Direct, true),
-                status
-            );
-        }
-        assert_eq!(
-            display_delivery(Delivery::Read, true, ChatKind::Broadcast, true),
-            Delivery::Read
-        );
-    }
-
-    #[test]
     fn batch_revoke_requires_every_selected_message_to_be_eligible() {
         let now = crate::util::now();
         let first = Message {
@@ -22009,7 +21903,6 @@ mod tests {
             auto_download: app.settings.auto_download,
             connected: false,
             poll_voting: &app.poll_voting,
-            interactive_pending: &app.interactive_sending,
             anchor: None,
             open_menu: None,
             reaction: None,
@@ -22026,7 +21919,6 @@ mod tests {
             player: &app.player,
             voice_speed: app.settings.voice_speed,
             video: &app.video,
-            account_receipts_off: false,
             copy_rows: Some(app.copy_rows.as_ref()),
             selecting: false,
             motion_playing: None,

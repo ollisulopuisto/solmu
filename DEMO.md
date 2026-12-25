@@ -103,8 +103,8 @@ with `app-lock` (the password is `demo-password`), `app-lock-wrong`,
 (`new-contact-number` with a formatted number and no name); `new-group` New
 chat's New group with two people picked and a search, `new-group-name` the
 group being named, and `new-group-creating` it on its way; `group-info`,
-`group-info-rename`, `group-info-saving`, and `group-info-locked` a group's
-editable info; `meta-ai` a Meta AI reply with code and a table;
+`group-info-rename`, and `group-info-locked` a group's editable info;
+`meta-ai` a Meta AI reply with code and a table;
 `run-reply-other` and `run-reply-own` three of your messages in a run with
 a reply to the middle one, from the other person or from you;
 `reply-threads` a one-to-one chat taking turns with replies both ways, some

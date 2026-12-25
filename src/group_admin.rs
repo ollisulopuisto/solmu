@@ -8,7 +8,7 @@
 use std::fmt;
 
 use crate::i18n::{Locale, gettext};
-use crate::model::{Chat, ChatId};
+use crate::model::Chat;
 
 /// One of WhatsApp's "Group permissions".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -186,74 +186,6 @@ impl Failure {
     }
 }
 
-/// Why WhatsApp would not add one person, from its per-person error code.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Refusal {
-    /// Their privacy settings let only some people add them (403).
-    Privacy,
-    /// They left the group recently and cannot be added back yet (408).
-    RecentlyLeft,
-    /// The group has no more room (500).
-    Full,
-    /// Anything else, such as a number not on WhatsApp.
-    Other,
-}
-
-/// What WhatsApp did with an Add members request.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Added {
-    pub chat: ChatId,
-    /// The people now in the group, by canonical chat id.
-    pub added: Vec<ChatId>,
-    /// The people WhatsApp would not add, with why.
-    pub refused: Vec<(ChatId, Refusal)>,
-}
-
-/// The toasts that tell who could not be added, one per reason, given each
-/// person's name.
-pub fn refused_messages(locale: Locale, refused: &[(String, Refusal)]) -> Vec<String> {
-    let mut said = Vec::new();
-    for reason in [
-        Refusal::Privacy,
-        Refusal::RecentlyLeft,
-        Refusal::Full,
-        Refusal::Other,
-    ] {
-        let names: Vec<&str> = refused
-            .iter()
-            .filter(|(_, why)| *why == reason)
-            .map(|(name, _)| name.as_str())
-            .collect();
-        if names.is_empty() {
-            continue;
-        }
-        let template = match reason {
-            Refusal::Privacy => gettext(
-                locale,
-                "{names} could not be added to the group. Their privacy settings may not allow it. You can send them the invite link.",
-            ),
-            Refusal::RecentlyLeft => gettext(
-                locale,
-                "{names} left the group recently and cannot be added back yet.",
-            ),
-            Refusal::Full => gettext(locale, "The group is full. {names} could not be added."),
-            Refusal::Other => gettext(locale, "{names} could not be added to the group."),
-        };
-        said.push(template.replace("{names}", &names.join(", ")));
-    }
-    said
-}
-
-/// What the toast says once a member change is accepted.
-pub fn changed_message(locale: Locale, change: MemberChange, name: &str) -> String {
-    match change {
-        MemberChange::Promote => gettext(locale, "{name} is now a group admin."),
-        MemberChange::Demote => gettext(locale, "{name} is no longer a group admin."),
-        MemberChange::Remove => gettext(locale, "{name} was removed from the group."),
-    }
-    .replace("{name}", name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,25 +301,5 @@ mod tests {
         assert!(InviteLink::new("https://example.com/AbC123".into()).is_none());
         assert!(InviteLink::new("https://chat.whatsapp.com/".into()).is_none());
         assert!(InviteLink::new("https://chat.whatsapp.com/a/../b".into()).is_none());
-    }
-
-    #[test]
-    fn refusals_are_told_by_name_one_toast_per_reason() {
-        let said = refused_messages(
-            Locale::English,
-            &[
-                ("Ada".into(), Refusal::Privacy),
-                ("Grace".into(), Refusal::Privacy),
-                ("Tom".into(), Refusal::RecentlyLeft),
-            ],
-        );
-        assert_eq!(
-            said,
-            [
-                "Ada, Grace could not be added to the group. Their privacy settings may not allow it. You can send them the invite link.",
-                "Tom left the group recently and cannot be added back yet.",
-            ]
-        );
-        assert!(refused_messages(Locale::English, &[]).is_empty());
     }
 }

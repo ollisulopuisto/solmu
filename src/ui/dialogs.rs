@@ -223,15 +223,10 @@ fn interactive_list(app: &mut App, ui: &mut egui::Ui, chat: &str, message: &str,
     };
     let available = row.as_ref().is_some_and(|row| !row.from_me && !row.edited)
         && app.chat(chat).is_some_and(|chat| chat.can_send());
-    let pending = app
-        .interactive_sending
-        .contains(&(chat.to_owned(), message.to_owned()));
-    let enabled = available && app.link.is_connected() && !pending;
+    let enabled = available && app.link.is_connected();
     if !enabled {
         let reason = if !available {
             crate::i18n::gettext(app.locale, "This list can no longer receive replies.")
-        } else if pending {
-            crate::i18n::gettext(app.locale, "Sending reply…")
         } else {
             crate::i18n::gettext(app.locale, "Connect to WhatsApp to reply")
         };
@@ -668,9 +663,8 @@ fn forward(app: &mut App, ui: &mut egui::Ui, messages: &[String]) {
 
     let row_height = 52.0;
     let max_height = (footer_rect.top() - ui.cursor().top() - 8.0).max(1.0);
-    // With room for one recipient a click swaps it; otherwise a full list
-    // takes no more.
-    let full = app.forward_limit > 1 && app.forward_recipients.len() >= app.forward_limit;
+    // A full list takes no more.
+    let full = app.forward_recipients.len() >= crate::model::FORWARD_LIMIT;
 
     let list = egui::ScrollArea::vertical()
         .id_salt("forward-chats")
@@ -896,29 +890,15 @@ fn forward_footer(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     // This UI lays out bottom-up: the note sits above the action row.
-    let full = app.forward_limit > 1 && app.forward_recipients.len() >= app.forward_limit;
-    let limit = if app.forward_limit == 1 {
-        Some(
-            crate::i18n::gettext(
-                app.locale,
-                "Messages forwarded many times can be sent to one chat at a time",
-            )
-            .into_owned(),
+    let full = app.forward_recipients.len() >= crate::model::FORWARD_LIMIT;
+    if full {
+        let limit = crate::i18n::ngettext(
+            app.locale,
+            "You can forward to up to {count} chat",
+            "You can forward to up to {count} chats",
+            crate::model::FORWARD_LIMIT as u32,
         )
-    } else if full {
-        Some(
-            crate::i18n::ngettext(
-                app.locale,
-                "You can forward to up to {count} chat",
-                "You can forward to up to {count} chats",
-                app.forward_limit as u32,
-            )
-            .replace("{count}", &app.forward_limit.to_string()),
-        )
-    } else {
-        None
-    };
-    if let Some(limit) = limit {
+        .replace("{count}", &crate::model::FORWARD_LIMIT.to_string());
         ui.add(
             egui::Label::new(
                 egui::RichText::new(limit)

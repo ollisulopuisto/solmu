@@ -2658,16 +2658,6 @@ pub enum Scroll {
 /// How many chats a message may be forwarded to at once, as on WhatsApp.
 pub const FORWARD_LIMIT: usize = 5;
 
-/// The forwarding limit for messages: one chat when any of them was
-/// forwarded many times, [`FORWARD_LIMIT`] otherwise.
-pub fn forward_limit(frequently_forwarded: bool) -> usize {
-    if frequently_forwarded {
-        1
-    } else {
-        FORWARD_LIMIT
-    }
-}
-
 /// Actions queued by views and applied after drawing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {

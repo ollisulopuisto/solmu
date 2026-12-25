@@ -20,8 +20,3 @@ pub enum PrivacyChoice {
     SameAsLastSeen,
     Known,
 }
-
-/// Harness stub: account.rs only holds a default Snapshot.
-/// Real: solmu src/privacy.rs.
-#[derive(Clone, Debug, Default)]
-pub struct Snapshot;

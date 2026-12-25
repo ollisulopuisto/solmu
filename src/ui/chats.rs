@@ -3227,14 +3227,8 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
             if last.from_me && last.reaction.is_none() {
                 let tick_rect =
                     Rect::from_center_size(pos2(x + 8.0, line_y + 8.0), Vec2::splat(16.0));
-                let delivery = super::conversation::display_delivery(
-                    last.status,
-                    last.from_me,
-                    chat.kind,
-                    app.account_receipts_off,
-                );
-                widgets::ticks(ui, &palette, tick_rect, delivery);
-                x += advance_after_ticks(delivery);
+                widgets::ticks(ui, &palette, tick_rect, last.status);
+                x += advance_after_ticks(last.status);
             } else if chat.is_group() && last.reaction.is_none() {
                 let sender = app.display_name_or(&last.sender, last.sender_name.as_deref());
                 let first = app.short_name(&last.sender, &sender);

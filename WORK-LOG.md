@@ -1,3 +1,31 @@
+## 2026-12-25: Events that never happen are gone
+
+Branch `claude/cull-events`, on top of `claude/cull-commands`. `Event` had 34
+variants that no code makes, left from the old WhatsApp backend. Sixteen are
+removed: `InteractiveReplyState`, `PollCreated`, `PollVoted`, `ForwardLimit`,
+`ChatMedia`, `Motion`, `SyncProgress`, `ReceiptsPrivacy`, `AccountPrivacy`,
+`AccountPrivacySaved`, `AccountPrivacyFailed`, `DownloadFolderPicked`,
+`GroupMembersAdded`, `GroupPermissionSaved`, `GroupMemberChanged` and
+`GroupSaving`. What only they could set went too: "Sending reply…", the percent
+in the history banner, "Saving…" in a group's info, forwarding to one chat only,
+and read ticks hidden by the account's privacy. Nothing in the app changes: the
+Beeper backend never sent them. The viewer's tests now send
+`BeeperViewerMedia`, which is what the backend answers.
+
+Eighteen stay. Each needs its own change, because its screen or its tests must
+go or change with it:
+
+- `Stars`, `StarChanged`, `StarredList`, `Pins`, `PinChanged`, `Typing`,
+  `Presence`: the starred list, the pin line, "typing…" and "online" draw from
+  them, and the demo shows them.
+- `ChatUpdated`, `ChatRemoved`, `ChatCleared`, `ContactReady`, `ContactFailed`,
+  `ChatSharedChanged`: many tests of other behaviour use them.
+- `StickerPicture`, `StickerPackPreview`, `NewGroupPicture`, `GroupCreated`,
+  `GroupInviteLink`: the sticker maker, the pack dialog, New group and the
+  invite link row need them.
+
+`Snapshot` looked unused, but `src/archive/snapshot.rs` makes it.
+
 ## 2026-12-25: Commands that nothing sends are gone
 
 Branch `claude/cull-commands`, on top of `claude/download-again`. `Command` had

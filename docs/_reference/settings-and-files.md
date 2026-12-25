@@ -235,10 +235,7 @@ match and marks the matching rows. About Solmu is in the command palette
 **Privacy**
 
 - **Send read receipts**: the blue ticks others see, subject to the account
-  setting below. When account read receipts are off, read ticks are also hidden
-  on outgoing direct messages in the conversation, chat list, and Message info,
-  as on the phone. Group receipts and voice-message played receipts are
-  unaffected.
+  setting below.
 - **Show when you are typing**: send typing and recording state.
 - **Automatically fetch link previews**: off by default. Visible HTTPS links in
   the unlocked focused conversation can be fetched directly from their websites.
