@@ -1201,6 +1201,23 @@ pub(crate) fn view_group(app: &mut App, ui: &mut egui::Ui, palette: &Palette, ch
     if info_button.clicked() {
         app.actions.push(Action::ToggleInfoSidebar);
     }
+    // Demo/test: hold this menu open for a screenshot.
+    #[cfg(any(test, feature = "demo"))]
+    if app.open_header_menu.as_deref() == Some(chat.id.as_str()) {
+        egui::Popup::open_id(ui.ctx(), more.id.with("popup"));
+    }
+    let menu = egui::Popup::menu(&more).frame(widgets::menu_frame(palette));
+    let menu = if widgets::menu_draws(ui, egui::Popup::default_response_id(&more), more.clicked()) {
+        menu.width(header_menu_width(app, ui, chat))
+    } else {
+        menu
+    };
+    menu.show(|ui| header_menu_items(app, ui, chat, palette));
+}
+
+/// The width of the chat header's menu.
+fn header_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
+    let info_label = crate::i18n::gettext(app.locale, "Info");
     // The item and the width that has to hold it are measured from the same
     // localized label: a translation wider than the English one would
     // otherwise be clipped.
@@ -1233,7 +1250,7 @@ pub(crate) fn view_group(app: &mut App, ui: &mut egui::Ui, palette: &Palette, ch
     let info_row = hinted(info_label.as_ref(), &info_hint);
     let archive_row = hinted(archive_label.as_ref(), &archive_hint);
     let close_row = hinted(close_label.as_ref(), &close_hint);
-    let width = widgets::menu_width(
+    widgets::menu_width(
         ui,
         &[
             info_row.as_str(),
@@ -1249,16 +1266,7 @@ pub(crate) fn view_group(app: &mut App, ui: &mut egui::Ui, palette: &Palette, ch
             close_row.as_str(),
         ],
         true,
-    );
-    // Demo/test: hold this menu open for a screenshot.
-    #[cfg(any(test, feature = "demo"))]
-    if app.open_header_menu.as_deref() == Some(chat.id.as_str()) {
-        egui::Popup::open_id(ui.ctx(), more.id.with("popup"));
-    }
-    egui::Popup::menu(&more)
-        .width(width)
-        .frame(widgets::menu_frame(palette))
-        .show(|ui| header_menu_items(app, ui, chat, palette));
+    )
 }
 
 /// Chat-level controls use the open chat's exact existing actions, not list selection.
@@ -8916,7 +8924,17 @@ fn bubble_frame(
     let link_target = ui
         .ctx()
         .data(|data| data.get_temp::<String>(link_target_id));
-    let width = if link_target.is_some() {
+    let opening = right_clicked || force_menu || reacting || keyboard_clicked;
+    let open = if opening {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else if bubble.clicked() {
+        Some(egui::SetOpenCommand::Bool(false))
+    } else {
+        None
+    };
+    let width = if link_target.is_some()
+        || !widgets::menu_draws(ui, egui::Popup::default_response_id(&bubble), opening)
+    {
         240.0
     } else {
         menu_width(
@@ -8926,13 +8944,6 @@ fn bubble_frame(
             view.pinned_reactions,
             menu_target,
         )
-    };
-    let open = if right_clicked || force_menu || reacting || keyboard_clicked {
-        Some(egui::SetOpenCommand::Bool(true))
-    } else if bubble.clicked() {
-        Some(egui::SetOpenCommand::Bool(false))
-    } else {
-        None
     };
     let popup = egui::Popup::menu(&bubble)
         .open_memory(open)
@@ -14491,9 +14502,15 @@ fn rich_body_full(
             });
             theme::reveal_focus(&link);
             let link = focus::phone_link(link);
+            let menu_id = link.id.with("popup");
+            let menu_width = if widgets::menu_draws(ui, menu_id, link.clicked()) {
+                widgets::menu_width(ui, &menu_labels, true)
+            } else {
+                0.0
+            };
             egui::Popup::menu(&link)
-                .id(link.id.with("popup"))
-                .width(widgets::menu_width(ui, &menu_labels, true))
+                .id(menu_id)
+                .width(menu_width)
                 .frame(widgets::menu_frame(&view.palette))
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
                 .show(|ui| {

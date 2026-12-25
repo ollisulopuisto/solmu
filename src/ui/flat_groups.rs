@@ -49,6 +49,8 @@ struct IdentityIndex {
 }
 impl IdentityIndex {
     fn new(app: &App) -> Self {
+        #[cfg(test)]
+        super::tally::add("people indexed");
         let available: HashMap<_, _> = app
             .chats
             .iter()
@@ -81,6 +83,14 @@ impl IdentityIndex {
 }
 fn identities(app: &App, chat: &Chat) -> Vec<Member> {
     IdentityIndex::new(app).identities(app, chat)
+}
+/// Who each listed chat is. Only a chat dropped on a heading asks for this.
+fn listed_identities(app: &App, chats: &[Chat]) -> Vec<Vec<Member>> {
+    let index = IdentityIndex::new(app);
+    chats
+        .iter()
+        .map(|chat| index.identities(app, chat))
+        .collect()
 }
 /// Shared ordered membership plan. Exact identities are indexed once, and
 /// membership is joined via the index instead of scanning chats per group.
@@ -351,22 +361,24 @@ pub fn assign_menu_labeled(app: &mut App, ui: &mut egui::Ui, chat: &Chat, label:
 /// hover, with the submenu arrow added after the button's text.
 pub fn assign_menu_button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, button: egui::Button<'_>) {
     let locale = app.locale;
-    let targets = identities(app, chat);
-    let current = app
-        .settings
-        .flat_groups
-        .items
-        .iter()
-        .find(|group| belongs(group, &targets))
-        .map(|group| group.id);
-    let groups: Vec<(u64, String)> = app
-        .settings
-        .flat_groups
-        .items
-        .iter()
-        .map(|group| (group.id, group.name.clone()))
-        .collect();
+    // Worked out only while the menu is open: the button itself needs none
+    // of it, and one is on screen in every frame.
     let content = |ui: &mut egui::Ui| {
+        let targets = identities(app, chat);
+        let current = app
+            .settings
+            .flat_groups
+            .items
+            .iter()
+            .find(|group| belongs(group, &targets))
+            .map(|group| group.id);
+        let groups: Vec<(u64, String)> = app
+            .settings
+            .flat_groups
+            .items
+            .iter()
+            .map(|group| (group.id, group.name.clone()))
+            .collect();
         let mut choice: Option<Option<u64>> = None;
         for (id, name) in &groups {
             if ui.selectable_label(current == Some(*id), name).clicked() {
@@ -958,11 +970,6 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
             members: Vec::new(),
         })
         .collect();
-    let identity_index = IdentityIndex::new(app);
-    let keys: Vec<Vec<Member>> = chats
-        .iter()
-        .map(|c| identity_index.identities(app, c))
-        .collect();
     let chat_refs: Vec<&Chat> = chats.iter().collect();
     let activity: Vec<i64> = chats.iter().map(|chat| chat.last_activity).collect();
     let recent = app.list_mode == crate::model::ListMode::Recent;
@@ -1151,6 +1158,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
                 }
             }
             if let Some(target) = response.dnd_release_payload::<Member>() {
+                let keys = listed_identities(app, &chats);
                 // A stale drag from another account must not mutate the current view.
                 if keys.iter().any(|row| row.contains(target.as_ref()))
                     && !section
@@ -1225,6 +1233,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, to_top: bool) {
             }
             if let Some(target) = response.dnd_release_payload::<Member>() {
                 // Dropping a chat on Other takes it out of its group.
+                let keys = listed_identities(app, &chats);
                 if let Some(sources) = keys.iter().find(|row| row.contains(target.as_ref())) {
                     drop_on_other(&mut app.settings.flat_groups, target.as_ref(), sources);
                     changed = true;

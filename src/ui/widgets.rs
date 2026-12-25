@@ -570,8 +570,17 @@ pub fn dialog_scroll_height(ui: &Ui) -> f32 {
         .max(100.0)
 }
 
+/// Whether the menu at `id` draws in this pass. Its width matters only then,
+/// and measuring every label for the closed menu of every row costs each
+/// frame for nothing.
+pub fn menu_draws(ui: &Ui, id: egui::Id, opening: bool) -> bool {
+    opening || egui::Popup::is_id_open(ui.ctx(), id)
+}
+
 /// Minimum width needed for menu labels.
 pub fn menu_width(ui: &Ui, labels: &[&str], icons: bool) -> f32 {
+    #[cfg(test)]
+    super::tally::add("menu measured");
     let widest = labels
         .iter()
         .map(|label| {

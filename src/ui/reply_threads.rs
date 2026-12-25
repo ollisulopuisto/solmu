@@ -1,6 +1,9 @@
 //! Local, loaded-history reply relationships. No network lookup or persisted history changes.
 pub use crate::reply_graph::Key;
-use crate::{app::App, model::Message};
+use crate::{
+    app::App,
+    model::{Chat, Message},
+};
 use std::collections::{HashMap, HashSet};
 impl Key {
     fn of(m: &Message) -> Self {
@@ -154,27 +157,69 @@ pub fn original(ctx: &egui::Context, m: &Message) -> Option<Original> {
     f.originals.get(&Key::of(m)).copied()
 }
 fn hidden(app: &App, chat: &str, id: &str) -> bool {
-    app.chat(chat).is_none_or(|c| {
-        crate::hidden_messages::ids_in(&app.settings.beeper.hidden_messages, &app.later_key(c))
-            .contains(id)
-    })
+    app.chat(chat)
+        .is_none_or(|c| hidden_in(app, c).contains(id))
 }
-pub fn begin(app: &App, ui: &egui::Ui, ids: &[String]) {
-    let messages: Vec<_> = ids
+/// The messages hidden in one chat. Look them up once for all its messages.
+fn hidden_in<'a>(app: &'a App, chat: &Chat) -> HashSet<&'a str> {
+    #[cfg(test)]
+    super::tally::add("hidden messages looked up");
+    crate::hidden_messages::ids_in(&app.settings.beeper.hidden_messages, &app.later_key(chat))
+}
+/// How the loaded messages answer each other.
+struct Index {
+    replies: HashMap<Key, Vec<Key>>,
+    parents: HashMap<Key, Key>,
+    originals: HashMap<Key, Original>,
+}
+fn index_loaded(app: &App, ids: &[String]) -> Index {
+    let mut messages: Vec<&Message> = Vec::new();
+    for chat in ids
         .iter()
         .filter_map(|id| app.chat(id).filter(|c| !c.locked))
-        .flat_map(|c| {
-            app.conversations.get(&c.id).into_iter().flat_map(|v| {
-                v.messages.iter().filter(|m| {
-                    !hidden(app, &c.id, &m.id)
-                        && !matches!(m.content, crate::model::Content::Revoked)
-                })
-            })
-        })
-        .collect();
+    {
+        let Some(conversation) = app.conversations.get(&chat.id) else {
+            continue;
+        };
+        let hidden = hidden_in(app, chat);
+        messages.extend(conversation.messages.iter().filter(|m| {
+            !hidden.contains(m.id.as_str()) && !matches!(m.content, crate::model::Content::Revoked)
+        }));
+    }
     let (replies, parents) = index(&messages);
     let originals = originals(app, &messages, &parents);
+    Index {
+        replies,
+        parents,
+        originals,
+    }
+}
+pub fn begin(app: &App, ui: &egui::Ui, ids: &[String]) {
     let scope = scope(app, ids);
+    // The composer is drawn before the messages, which set up their frame
+    // again. Nothing loads in between, so they keep the index it made, and a
+    // tooltip it deferred in this pass waits for their `finish`.
+    let pass = ui.ctx().cumulative_pass_nr();
+    let earlier = frame(ui.ctx()).and_then(|shared| {
+        let mut f = shared.lock().unwrap_or_else(|e| e.into_inner());
+        (f.pass == pass).then(|| std::mem::take(&mut *f))
+    });
+    let (tip, made) = match earlier {
+        Some(f) => (
+            f.tip,
+            (f.scope == scope && f.ids == ids).then_some(Index {
+                replies: f.replies,
+                parents: f.parents,
+                originals: f.originals,
+            }),
+        ),
+        None => (None, None),
+    };
+    let Index {
+        replies,
+        parents,
+        originals,
+    } = made.unwrap_or_else(|| index_loaded(app, ids));
     #[cfg(feature = "demo")]
     if crate::demo::reply_thread() {
         let marker = scope.with("demo-seeded");
@@ -207,13 +252,6 @@ pub fn begin(app: &App, ui: &egui::Ui, ids: &[String]) {
         .as_ref()
         .map(|root| chain(root, &parents))
         .unwrap_or_default();
-    // The composer is drawn before the messages, which set up their frame
-    // again: a tooltip it deferred in this pass waits for their `finish`.
-    let pass = ui.ctx().cumulative_pass_nr();
-    let tip = frame(ui.ctx()).and_then(|shared| {
-        let mut f = shared.lock().unwrap_or_else(|e| e.into_inner());
-        if f.pass == pass { f.tip.take() } else { None }
-    });
     ui.ctx().data_mut(|d| {
         d.insert_temp(
             frame_id(),
