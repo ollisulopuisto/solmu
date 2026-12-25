@@ -189,6 +189,7 @@ fn build_menu() -> tray_icon::menu::Result<Menu> {
         &Native::separator(),
         &item("chat-quote-reply", "Quote Reply", None),
         &registered("message-react-menu"),
+        &registered("message-labels"),
         &registered("message-template-menu"),
         &item("chat-forward", "Forward\u{2026}", None),
         &registered("scroll-bottom"),

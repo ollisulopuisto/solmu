@@ -229,6 +229,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     paint_bar_feedback(ui.ctx());
+    let viewport = ui
+        .ctx()
+        .data(|d| d.get_temp::<Rect>(egui::Id::new("message-actions-viewport")));
+    #[cfg(feature = "demo")]
+    if crate::demo::labels_shot()
+        && ui.input(|i| i.time) > 1.0
+        && !super::message_labels::is_open(ui.ctx())
+    {
+        super::message_labels::open(app, ui.ctx());
+    }
+    if let Some(viewport) = viewport {
+        super::message_labels::paint(app, ui.ctx(), viewport);
+    }
     if ui.input(|i| !i.pointer.primary_down()) {
         ui.ctx()
             .data_mut(|d| d.remove::<egui::Pos2>(egui::Id::new("grid-modified-press")));
@@ -5968,7 +5981,7 @@ fn hover_snapshot_id() -> egui::Id {
 fn hover_snapshot(ctx: &egui::Context) -> Option<HoverSnapshot> {
     ctx.data(|d| d.get_temp::<HoverSnapshot>(hover_snapshot_id()))
 }
-fn dismiss_reaction_bar(ctx: &egui::Context) {
+pub(crate) fn dismiss_reaction_bar(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<HoverSnapshot>(hover_snapshot_id()));
 }
 
@@ -6045,6 +6058,17 @@ pub(crate) fn in_full_view(ctx: &egui::Context, message: &Message) -> bool {
             view.top() <= bubble.top() && bubble.bottom() <= view.bottom()
         })
 }
+/// Whether enough of the message showed in the last frame for its bar to open.
+pub(crate) fn in_view(ctx: &egui::Context, message: &Message) -> bool {
+    let viewport = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new("message-actions-viewport")));
+    super::reply_threads::bubble_rect(ctx, message)
+        .zip(viewport)
+        .is_some_and(|(bubble, view)| enough_in_view(bubble, view.shrink2(vec2(12.0, 2.0))))
+}
+/// The whole message, or as much of a tall one as fits.
+fn enough_in_view(bubble: Rect, view: Rect) -> bool {
+    bubble.intersect(view).height() >= bubble.height().min(view.height() / 2.0) - 1.0
+}
 /// Opens the bar on this message as soon as it is drawn.
 pub(crate) fn request_reaction_bar(ctx: &egui::Context, chat: String, message: String) {
     let since = ctx.input(|i| i.time);
@@ -6084,7 +6108,7 @@ pub(crate) fn open_bar_on_highlight(app: &App, ctx: &egui::Context) -> bool {
 }
 
 /// A quiet line on the bar and on a message the bar is not open on yet.
-fn quiet_line(palette: &Palette) -> Color32 {
+pub(crate) fn quiet_line(palette: &Palette) -> Color32 {
     theme::blend(palette.surface_active, palette.secondary, 0.4)
 }
 
@@ -6675,7 +6699,11 @@ fn grouped_hover_actions(
     use super::hover_actions::{self, Geometry};
     // A context menu owns foreground input. Its Reply must not compete with
     // a still-held bar bound to the album row's first member.
-    if !ui.is_enabled() || egui::Popup::is_any_open(ui.ctx()) || view.selecting {
+    if !ui.is_enabled()
+        || egui::Popup::is_any_open(ui.ctx())
+        || view.selecting
+        || super::message_labels::is_open(ui.ctx())
+    {
         return false;
     }
     let existing = hover_snapshot(ui.ctx());
@@ -6708,10 +6736,7 @@ fn grouped_hover_actions(
             geometry.cell(hover_actions::PICKER),
         )
     });
-    // The whole message, or as much of a tall one as fits.
-    let in_view = bubble.rect.intersect(bounds).height()
-        >= bubble.rect.height().min(bounds.height() / 2.0) - 1.0;
-    let requested = in_view
+    let requested = enough_in_view(bubble.rect, bounds)
         && !in_thread_pass()
         && reaction_bar_requested(ui.ctx(), &message.chat, &message.id);
     #[cfg(feature = "demo")]

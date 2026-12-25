@@ -67,8 +67,6 @@ skrifa = "0.44"
 # Decodes JPEG, PNG, WebP, and GIF images.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs", "net", "io-util", "process"] }
-# Queue between the call's audio streams and the engine.
-async-channel = "2.5"
 http = "1"
 # Encodes HTTP proxy credentials. Already included through several crates.
 base64 = "0.23"
@@ -112,9 +110,6 @@ emojis = "0.9"
 resvg = { version = "0.45", default-features = false }
 
 openh264 = "0.9"
-# The encoder option a call's camera uses to change its bitrate mid-stream,
-# which openh264 does not wrap. Already included through openh264.
-openh264-sys2 = { version = "0.9", default-features = false }
 mp4 = "0.14"
 # rodio decodes and mixes; fastframe-audio plays and records, so neither of
 # rodio's own device features is on. The crmne/rodio fork (branch `zapfast`)
@@ -127,13 +122,6 @@ rodio = { git = "https://github.com/crmne/rodio", rev = "742090d57a4c83b23bd990b
 # The ring a microphone's samples cross from the audio thread to the reader,
 # which never waits or allocates on the audio thread. Already in the tree.
 rtrb = "0.3"
-# Echo cancellation for calls: WebRTC's audio processing (AEC3, its noise
-# suppressor and AGC2) ported to Rust, so it builds wherever Rust does with no
-# C++, meson or system library. Its C++ test suite runs against the port.
-sonora = "0.2"
-# AEC3 itself, driven directly with a configuration for speakers in a room,
-# which sonora's pipeline does not take. Already included through sonora.
-sonora-aec3 = "0.2"
 # rodio's own copy, named to decode a video's AAC track that `mp4` reads:
 # symphonia 0.5's MP4 reader refuses the sound of WhatsApp's videos (#265).
 symphonia = { version = "0.5.5", default-features = false, features = ["aac"] }
@@ -143,9 +131,6 @@ ogg = "0.9"
 # Bundle WebP so native trial binaries do not depend on a runner's Homebrew
 # libraries or require users to install libwebp separately.
 webp-animation = { version = "0.10", features = ["static"] }
-# Encodes stickers made from pictures as still lossy WebP. Already included
-# through webp-animation, whose animation encoder always writes an animation.
-libwebp-sys2 = { version = "0.2", features = ["1_2"] }
 # Shared foundation of Carmine's egui apps (github.com/crmne/fastframe). Every
 # crate comes from the same revision.
 # Bundled gettext catalogs: lookups and system language detection.
@@ -252,9 +237,6 @@ zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-c
 # Pauses MPRIS media players while recording or playing voice messages.
 # Already in the tree through fastframe-notifications and fastframe-tray.
 zbus = { version = "5.19", default-features = false, features = ["blocking-api", "tokio"] }
-# The camera for video calls, through Video4Linux, in Rust: no build-time
-# bindings, so building on Linux needs nothing new.
-linuxvideo = "0.3.5"
 # Tells a Wayland window, which the compositor can blur behind the Messages
 # theme, from an X11 one. Already in the tree through eframe.
 raw-window-handle = "0.6"
@@ -282,8 +264,6 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 raw-window-handle = "0.6"
 # Reads the locale's clock format.
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSDateFormatter", "NSError", "NSFileManager", "NSFormatter", "NSLocale", "NSString", "NSProcessInfo", "NSNotification", "NSURL"] }
-# The camera for video calls, through AVFoundation.
-nokhwa = { version = "0.10.11", default-features = false, features = ["input-avfoundation"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1.1", default-features = false }
@@ -291,8 +271,6 @@ windows-native-keyring-store = { version = "1.1", default-features = false }
 windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Globalization"] }
 # Accesses the native window handle for the Messages theme's Mica backdrop.
 raw-window-handle = "0.6"
-# The camera for video calls, through Media Foundation.
-nokhwa = { version = "0.10.11", default-features = false, features = ["input-msmf"] }
 # Pauses other apps' media through the system media transport controls while
 # recording or playing voice messages. The same version cpal already uses.
 windows = { version = "0.62", features = ["Media_Control", "Foundation_Collections", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_Com", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging"] }
