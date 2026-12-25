@@ -151,23 +151,6 @@ impl Encrypted {
             Snapshot::default()
         }
     }
-    /// Search hits carry the full transcript text, unclipped and uncapped; the
-    /// store sorts the merged accounts and applies the caller's limit itself.
-    pub fn search(&self, query: &str, account: &str, chat: Option<&str>) -> Vec<Hit> {
-        let needle = crate::util::search_key(query.trim());
-        self.with(account, |c| {
-            let mut statement = c.prepare("SELECT chat,message,text,modified FROM local_transcripts WHERE (?1 IS NULL OR chat=?1) ORDER BY modified DESC, chat, message").map_err(io)?;
-            let rows = statement.query_map(params![chat], |row| Ok(Hit { account_id: account.into(),chat_id: row.get(0)?,message_id: row.get(1)?,text:row.get(2)?,modified:row.get(3)? })).map_err(io)?;
-            let mut hits = Vec::new();
-            for row in rows {
-                let hit = row.map_err(io)?;
-                if !crate::util::search_key(&hit.text).contains(&needle) { continue; }
-                hits.push(hit);
-            }
-            Ok(hits)
-        })
-        .unwrap_or_default()
-    }
     /// One account transaction is committed and re-read before any source file
     /// is removed. Interrupted migration is safe to repeat; rows win on conflict.
     /// Migrates each legacy account directory independently: one failing
