@@ -75,6 +75,7 @@ impl Locale {
     /// its language subtag, so `pt-PT` and `pt_BR` both resolve to Portuguese.
     /// Chinese is the exception: its script decides, so a reader who asked for
     /// Traditional does not get Simplified characters and the other way round.
+    #[cfg(test)]
     pub fn from_system(identifier: &str) -> Option<Locale> {
         fastframe_i18n::LanguageTag::parse(identifier).and_then(|tag| Self::from_tag(&tag))
     }

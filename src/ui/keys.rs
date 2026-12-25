@@ -2119,7 +2119,6 @@ pub(crate) fn guard_native_menu(app: &App, actions: Vec<Action>) -> Vec<Action> 
                         | Action::FocusSearch
                         | Action::ToggleSidebar
                         | Action::ToggleInfoSidebar
-                        | Action::ToggleFlatGroups
                 ),
             }
         })
@@ -2193,6 +2192,7 @@ pub fn menu_actions(app: &App, ctx: &egui::Context, id: &str) -> Vec<Action> {
 
 /// The muda accelerator string for a binding, for the menu keys the
 /// registry carries: letters name their `Key` code, digits their `Digit`.
+#[cfg(test)]
 pub fn menu_accelerator(modifiers: Modifiers, key: Key) -> Option<String> {
     let mut parts = Vec::new();
     if modifiers.command {

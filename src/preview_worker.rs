@@ -110,7 +110,7 @@ impl Worker {
         );
         Self::trim(&mut shared);
     }
-    #[cfg(any(test, feature = "demo"))]
+    #[cfg(test)]
     pub fn seed_failure(&self, account: &str, url: &str) {
         let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
         shared.entries.insert(

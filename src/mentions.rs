@@ -13,8 +13,6 @@ use crate::model::MentionRef;
 pub const ALL_USER: &str = "all";
 /// Stored mention id. It has no `@`, so it is never parsed as a chat.
 pub const ALL_ID: &str = "mention-all";
-/// `non_jid_mentions` bit that notifies everyone.
-pub const ALL_FLAG: u32 = 1;
 /// At this size and below, every member who can post may mention everyone.
 pub const OPEN_LIMIT: usize = 32;
 
@@ -46,29 +44,6 @@ pub fn push_everyone(mentions: &mut Vec<MentionRef>) {
     if !mentions.iter().any(is_everyone) {
         mentions.push(everyone_ref());
     }
-}
-
-/// Appends [`ALL_ID`] once, beside real participant JIDs.
-pub fn push_everyone_id(ids: &mut Vec<String>) {
-    if !ids.iter().any(|id| id == ALL_ID) {
-        ids.push(ALL_ID.to_owned());
-    }
-}
-
-/// Whether the context requests an everyone notification.
-pub fn flagged(bits: Option<u32>) -> bool {
-    bits.is_some_and(|bits| bits & ALL_FLAG != 0)
-}
-
-/// Sets bit 1 without clearing any other bit.
-pub fn with_flag(bits: Option<u32>) -> u32 {
-    bits.unwrap_or(0) | ALL_FLAG
-}
-
-/// Clears bit 1. `None` stays `None`, and a zero result is dropped.
-pub fn without_flag(bits: Option<u32>) -> Option<u32> {
-    let cleared = bits.unwrap_or(0) & !ALL_FLAG;
-    (cleared != 0).then_some(cleared)
 }
 
 /// One-word alias for the interface language. English is `all`.
@@ -273,17 +248,5 @@ mod tests {
         assert_eq!(everyone_alias(Locale::ChineseTraditional), "所有人");
         assert_eq!(everyone_alias(Locale::Turkish), "herkes");
         assert_eq!(everyone_alias(Locale::Indonesian), "semua");
-    }
-
-    #[test]
-    fn the_flag_keeps_other_bits() {
-        assert_eq!(with_flag(None), 1);
-        assert_eq!(with_flag(Some(2)), 3);
-        assert_eq!(without_flag(Some(1)), None);
-        assert_eq!(without_flag(Some(3)), Some(2));
-        assert_eq!(without_flag(None), None);
-        assert!(flagged(Some(1)));
-        assert!(!flagged(Some(2)));
-        assert!(!flagged(None));
     }
 }

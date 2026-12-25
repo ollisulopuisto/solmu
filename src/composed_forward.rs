@@ -26,6 +26,7 @@ pub struct Item {
 }
 
 /// Reset only failures known to have happened before a message POST.
+#[cfg(test)]
 pub fn retry_failed(items: &mut [Item]) {
     for item in items {
         if matches!(item.state, State::FailedBeforeSend(_)) {
@@ -36,6 +37,7 @@ pub fn retry_failed(items: &mut [Item]) {
 
 /// Retry only pre-submit failures, retaining the original event indices.
 /// Never pass accepted/uncertain rows through queue admission or replanning.
+#[cfg(test)]
 pub fn prepare_retry(items: &mut [Item]) -> Vec<(usize, Item)> {
     items
         .iter_mut()

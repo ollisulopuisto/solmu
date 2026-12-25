@@ -2,7 +2,7 @@
 //!
 //! Playing samples faster by feeding them to the sink at a higher rate
 //! sharpens the voice, which the phone client does not do: it compresses the
-//! time and keeps the speaker's pitch. `speed_up` does that compression once,
+//! time and keeps the speaker's pitch. `speed_up_unless` does that compression once,
 //! offline, with waveform-similarity overlap-add (WSOLA): the clip is cut
 //! into overlapping frames, the frames most similar to the natural
 //! continuation of the output are picked, and they are overlap-added back at
@@ -22,15 +22,16 @@ const SEARCH: usize = 448;
 /// speech while comparing far fewer samples.
 const STEP: usize = 8;
 
-/// Compresses mono samples by `factor` (above 1) without changing the pitch.
-///
-/// The result's length is the input's length divided by `factor`, rounded.
-pub fn speed_up(samples: &[f32], factor: f32) -> Vec<f32> {
+#[cfg(test)]
+fn speed_up(samples: &[f32], factor: f32) -> Vec<f32> {
     speed_up_unless(samples, factor, &AtomicBool::new(false)).expect("never cancelled")
 }
 
-/// Like `speed_up`, but gives up with `None` as soon as `cancelled` is set,
-/// so a compression nobody will play stops scanning a long clip.
+/// Compresses mono samples by `factor` (above 1) without changing the pitch.
+/// Gives up with `None` as soon as `cancelled` is set, so a compression nobody
+/// will play stops scanning a long clip.
+///
+/// The result's length is the input's length divided by `factor`, rounded.
 pub fn speed_up_unless(samples: &[f32], factor: f32, cancelled: &AtomicBool) -> Option<Vec<f32>> {
     // Only finite speed-ups compress; anything else plays as recorded.
     if !(factor.is_finite() && factor > 1.0) {
@@ -144,7 +145,7 @@ fn best_alignment(dec: &[f32], nominal: usize, previous: usize) -> isize {
 /// Compresses interleaved sound by `factor` as it is read, for playback
 /// that cannot wait for, or hold, the whole track: a video's sound.
 ///
-/// The same overlap-add as [`speed_up`], with the similarity search run on
+/// The same overlap-add as [`speed_up_unless`], with the similarity search run on
 /// the average of the channels and the chosen frame copied from every
 /// channel, so stereo stays stereo and its channels stay aligned. Only the
 /// frames the next search can reach are held, a few thousand per channel.

@@ -19,6 +19,18 @@ and after:
 | 1,000 chats | 94,000 | 11,000 |
 | searching all of 300 chats | 61,000 | 18,000 |
 
+## 2026-12-25: Code nothing calls is gone
+
+Branch `claude/cull-uncalled`, on top of `claude/cull-old-archive`. The library
+is public, so the compiler does not report functions no program reaches. Actions
+nothing sends, drawing code nothing draws with and helpers nothing calls went,
+mostly left over from the WhatsApp connection, the call screen and earlier
+designs, with the tests and two examples that checked only them. Helpers only
+the tests need are now built only for tests. Found on the way and left for
+their own changes: transcripts of deleted messages stay saved and searchable,
+and `docs/queue-counts.md` and the guide still describe the Reply later and Read
+later shortcuts.
+
 ## 2026-12-25: The wheel lays the window out once
 
 Branch `claude/one-layout-per-scroll`, on top of `claude/lighter-frames`. The

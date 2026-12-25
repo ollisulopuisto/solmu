@@ -4,7 +4,7 @@
 //! the setting is empty. `http://`, `socks5://`, and `socks5h://` proxies
 //! are supported, with an optional `user:password@`.
 
-use std::sync::{OnceLock, RwLock};
+use std::sync::RwLock;
 
 const ENV_VARS: [&str; 4] = ["ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy"];
 
@@ -157,38 +157,18 @@ fn from_env(host: &str) -> Option<Proxy> {
         })
 }
 
-struct Configured {
-    setting: String,
-    agent: Option<ureq::Agent>,
-}
-
-fn configured() -> &'static RwLock<Configured> {
-    static CONFIGURED: OnceLock<RwLock<Configured>> = OnceLock::new();
-    CONFIGURED.get_or_init(|| {
-        RwLock::new(Configured {
-            setting: String::new(),
-            agent: None,
-        })
-    })
-}
+/// The Settings value in use.
+static CONFIGURED: RwLock<String> = RwLock::new(String::new());
 
 /// Applies the Settings value. An invalid value is ignored, so Settings
 /// validates before saving.
 pub fn configure(setting: &str) {
-    let mut configured = configured().write().unwrap_or_else(|e| e.into_inner());
-    if configured.setting != setting.trim() {
-        configured.setting = setting.trim().to_owned();
-        configured.agent = None;
-    }
+    *CONFIGURED.write().unwrap_or_else(|e| e.into_inner()) = setting.trim().to_owned();
 }
 
 /// The proxy chosen in Settings, if any.
 pub fn from_settings() -> Option<Proxy> {
-    let setting = configured()
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .setting
-        .clone();
+    let setting = CONFIGURED.read().unwrap_or_else(|e| e.into_inner()).clone();
     (!setting.is_empty())
         .then(|| Proxy::parse(&setting).ok())
         .flatten()
@@ -209,22 +189,6 @@ pub fn ureq_proxy() -> Option<ureq::Proxy> {
         }
         None => ureq::Proxy::try_from_env(),
     }
-}
-
-/// A shared HTTP agent that uses [`ureq_proxy`].
-pub fn agent() -> ureq::Agent {
-    if let Some(agent) = &configured().read().unwrap_or_else(|e| e.into_inner()).agent {
-        return agent.clone();
-    }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .proxy(ureq_proxy())
-        .build()
-        .into();
-    configured()
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .agent = Some(agent.clone());
-    agent
 }
 
 /// The Settings proxy as a reqwest proxy. reqwest reads the environment

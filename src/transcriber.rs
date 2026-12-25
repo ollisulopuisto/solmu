@@ -28,15 +28,6 @@ pub struct Job {
     pub language: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum JobState {
-    #[default]
-    Pending,
-    Running,
-    Done,
-    Failed,
-}
-
 /// The speech engine. Implemented per local backend (whisper.cpp CLI,
 /// Wyoming service, parakeet-mlx); never a cloud endpoint.
 pub trait Engine {
@@ -97,14 +88,7 @@ impl JobQueue {
         }
     }
 
-    /// A crash with a job running requeues it once, at the front: audio is
-    /// idempotent to re-read, unlike a sent message.
-    pub fn recover(&mut self) {
-        if let Some(job) = self.running.take() {
-            self.pending.push_front(job);
-        }
-    }
-
+    #[cfg(test)]
     pub fn pending_len(&self) -> usize {
         self.pending.len()
     }
@@ -538,103 +522,6 @@ pub struct Hit {
     pub modified: i64,
 }
 
-impl Store {
-    /// Local transcript search: transcripts whose normalized text contains
-    /// the normalized query, newest first, capped at `limit` hits. Text
-    /// never leaves the machine; matching uses the same normalization as
-    /// chat search, and hits carry the real account/chat/message ids.
-    pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
-        self.search_scoped(query, limit, None)
-    }
-
-    /// Filter account/chat before the cap, so another chat cannot hide hits.
-    /// An empty scoped query returns saved transcripts for the Voice panel.
-    pub fn search_scoped(
-        &self,
-        query: &str,
-        limit: usize,
-        scope: Option<(&str, &str)>,
-    ) -> Vec<Hit> {
-        if let Some(backend) = &self.encrypted {
-            let needle = crate::util::search_key(query.trim());
-            // Match the file store: an unscoped empty query returns nothing;
-            // only the Voice panel's scoped empty query lists transcripts.
-            if needle.is_empty() && scope.is_none() {
-                return Vec::new();
-            }
-            let mut hits = Vec::new();
-            let accounts = scope
-                .map(|(a, _)| vec![a.to_owned()])
-                .unwrap_or_else(|| backend.accounts());
-            for account in accounts {
-                hits.extend(backend.search(query, &account, scope.map(|(_, c)| c)));
-            }
-            hits.sort_by_key(|hit| std::cmp::Reverse(hit.modified));
-            hits.truncate(limit);
-            return hits;
-        }
-        let needle = crate::util::search_key(query.trim());
-        let mut hits = Vec::new();
-        if !needle.is_empty() || scope.is_some() {
-            for account in subdirs(&self.root) {
-                let Some(account_id) = decode(&account) else {
-                    continue;
-                };
-                if scope.is_some_and(|(wanted, _)| wanted != account_id) {
-                    continue;
-                }
-                for chat in subdirs(&self.root.join(&account)) {
-                    let Some(chat_id) = decode(&chat) else {
-                        continue;
-                    };
-                    if scope.is_some_and(|(_, wanted)| wanted != chat_id) {
-                        continue;
-                    }
-                    let dir = self.root.join(&account).join(&chat);
-                    let Ok(entries) = std::fs::read_dir(&dir) else {
-                        continue;
-                    };
-                    for entry in entries.flatten() {
-                        let name = entry.file_name();
-                        let Some(name) = name.to_str() else {
-                            continue;
-                        };
-                        let Some(stem) = name.strip_suffix(".txt") else {
-                            continue;
-                        };
-                        let Some(message_id) = decode(stem) else {
-                            continue;
-                        };
-                        let Ok(text) = std::fs::read_to_string(entry.path()) else {
-                            continue;
-                        };
-                        if !crate::util::search_key(&text).contains(&needle) {
-                            continue;
-                        }
-                        let modified = entry
-                            .metadata()
-                            .ok()
-                            .and_then(|meta| meta.modified().ok())
-                            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                            .map(|duration| duration.as_secs() as i64)
-                            .unwrap_or(0);
-                        hits.push(Hit {
-                            account_id: account_id.clone(),
-                            chat_id: chat_id.clone(),
-                            message_id,
-                            text,
-                            modified,
-                        });
-                    }
-                }
-            }
-        }
-        hits.sort_by_key(|hit| std::cmp::Reverse(hit.modified));
-        hits.truncate(limit);
-        hits
-    }
-}
-
 /// Converts mono f32 samples (-1..=1) at `from_rate` into Wyoming's wire
 /// format: 16 kHz mono signed 16-bit little-endian. The app's voice
 /// decode already yields mono 48 kHz, so the usual path is a clean 3:1
@@ -684,6 +571,7 @@ impl Store {
     /// A bounded display snapshot, not a second archive. Search all ordinary
     /// source files before applying the result cap; retain only bounded text.
     /// Oversized external files are skipped and the partial-state notice stays on.
+    #[cfg(test)]
     pub fn snapshot(&self, query: &str, account: &str, chat: &str) -> Snapshot {
         self.snapshot_while(query, account, chat, || true)
     }
@@ -993,16 +881,6 @@ mod tests {
     }
 
     #[test]
-    fn crash_requeues_running_job_once_at_front() {
-        let mut q = JobQueue::new(10);
-        q.push(job("m1"));
-        q.push(job("m2"));
-        q.claim();
-        q.recover();
-        assert_eq!(q.claim().unwrap().message_id, "m1");
-    }
-
-    #[test]
     fn language_prefers_message_then_global_then_none() {
         assert_eq!(
             resolve_language(Some("fi"), Some("en")).as_deref(),
@@ -1090,27 +968,25 @@ mod tests {
             .put("acc-2", "358401-987@g.us", "m!1", "MAAILMA again")
             .unwrap();
 
-        let hits = store.search("maailma", 50);
-        assert_eq!(hits.len(), 2);
-        // Real, decoded ids come back for navigation, per account and chat.
-        assert!(hits.iter().any(|hit| {
-            hit.account_id == "acc-1"
-                && hit.chat_id == "358401-987@g.us"
-                && hit.message_id == "m!1"
-                && hit.text.contains("Hei maailma")
-        }));
-        assert!(hits.iter().any(|hit| hit.account_id == "acc-2"));
+        let search =
+            |account: &str, query: &str| store.account_snapshot_while(query, account, || true).hits;
+        // Real, decoded ids come back for navigation, for that account only.
+        let hits = search("acc-1", "maailma");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].account_id, "acc-1");
+        assert_eq!(hits[0].chat_id, "358401-987@g.us");
+        assert_eq!(hits[0].message_id, "m!1");
+        assert!(hits[0].text.contains("Hei maailma"));
+        assert_eq!(search("acc-2", "maailma").len(), 1);
 
-        // No match, blank query, and the cap all behave.
-        assert!(store.search("absent", 50).is_empty());
-        assert!(store.search("   ", 50).is_empty());
-        assert_eq!(store.search("maailma", 1).len(), 1);
+        // No match and a blank query find nothing.
+        assert!(search("acc-1", "absent").is_empty());
+        assert!(search("acc-1", "   ").is_empty());
 
         // Deletion takes a transcript out of search.
         store.remove_chat("acc-1", "358401-987@g.us").unwrap();
-        let hits = store.search("maailma", 50);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].account_id, "acc-2");
+        assert!(search("acc-1", "maailma").is_empty());
+        assert_eq!(search("acc-2", "maailma").len(), 1);
         std::fs::remove_dir_all(&dir).ok();
     }
 

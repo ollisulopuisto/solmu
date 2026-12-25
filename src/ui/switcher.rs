@@ -12,7 +12,6 @@ pub struct SwitcherEntry {
     pub title: String,
     pub detail: String,
     pub id: ChatId,
-    pub current: bool,
 }
 
 /// The recent chats matching a query, most recent last. Pure over app
@@ -61,7 +60,6 @@ pub fn entries(app: &App, query: &str) -> Vec<SwitcherEntry> {
             title,
             detail,
             id: id.clone(),
-            current,
         });
     }
     out
@@ -340,11 +338,7 @@ mod tests {
         );
         app.chats[0].locked = true;
         assert!(entries(&app, "lauri").is_empty());
-        assert!(
-            !super::super::palette::entries(&app, "lauri")
-                .iter()
-                .any(|entry| matches!(&entry.row, super::super::palette::PaletteRow::Chat(_)))
-        );
+        assert!(super::super::palette::entries(&app, "lauri").is_empty());
     }
 
     #[test]
@@ -451,8 +445,7 @@ mod tests {
         chat(&mut app, "2@example", "Boris", "IRC");
         app.open_chat = Some("2@example".into());
         let rows = entries(&app, "");
-        assert!(!rows[0].current);
-        assert!(rows[1].current);
+        assert!(!rows[0].detail.contains("current"));
         assert_eq!(rows[1].detail, "IRC · current");
     }
 

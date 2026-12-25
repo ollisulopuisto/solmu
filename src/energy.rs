@@ -36,7 +36,6 @@ fn sync() {
 /// Whether Solmu must hold the power assertion: only while a window is shown,
 /// and never when the setting allows App Nap. Kept as its own function so the
 /// policy is testable.
-#[allow(dead_code)]
 pub(crate) fn assertion_required(allow_app_nap: bool, window_visible: bool) -> bool {
     !allow_app_nap && window_visible
 }
