@@ -2,7 +2,7 @@
 //! and native dialogs run off the UI thread; every failure returns an event.
 use std::path::{Path, PathBuf};
 
-use super::{Command, Event};
+use super::{Command, Event, sticker_store};
 
 pub(super) fn handles(command: &Command) -> bool {
     matches!(
@@ -19,10 +19,13 @@ pub(super) fn handles(command: &Command) -> bool {
             | Command::PickChatSound(_)
             | Command::PickWallpaperImage
             | Command::RemoveWallpaperImage
+            | Command::SaveSticker { .. }
+            | Command::ForgetSticker { .. }
     )
 }
 
-/// `picture_dir` holds edited pictures and `state` the wallpaper's copy.
+/// `picture_dir` holds edited pictures; `state` holds the wallpaper's copy and
+/// the favorite stickers.
 pub(super) fn run(
     command: Command,
     picture_dir: Option<&Path>,
@@ -52,6 +55,20 @@ pub(super) fn run(
         }
         Command::OpenLog(path) => {
             return crate::opener::open_or_reveal(&path).err().map(Event::Error);
+        }
+        Command::SaveSticker { path } => {
+            let dir = state?.join("stickers");
+            return Some(Event::FavoriteStickers {
+                added: true,
+                result: sticker_store::save(&dir, &path).map(|()| sticker_store::files(&dir)),
+            });
+        }
+        Command::ForgetSticker { path } => {
+            let dir = state?.join("stickers");
+            return Some(Event::FavoriteStickers {
+                added: false,
+                result: sticker_store::forget(&dir, &path).map(|()| sticker_store::files(&dir)),
+            });
         }
         Command::PickNotificationSound { .. }
         | Command::PickChatSound(_)

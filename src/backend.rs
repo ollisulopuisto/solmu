@@ -1586,6 +1586,11 @@ pub enum Event {
     /// A shared sticker pack, ready to view, with its publisher; or why it
     /// could not be opened.
     StickerPackPreview(Result<(StickerPack, String), String>),
+    /// The favorite stickers after one was added or removed, or why it was not.
+    FavoriteStickers {
+        added: bool,
+        result: Result<Vec<PathBuf>, String>,
+    },
     /// Favorite stickers, packs, recent stickers, and stickers others sent,
     /// for the picker, with the emojis each sticker is tagged with.
     Stickers {
@@ -2036,7 +2041,7 @@ pub struct Backend {
     offline: bool,
     local_events: Option<(std::sync::mpsc::Sender<Event>, Waker)>,
     local_picture_dir: Option<PathBuf>,
-    /// Where the wallpaper's copy is kept.
+    /// Where the wallpaper's copy and the favorite stickers are kept.
     local_state: Option<PathBuf>,
     gif_search: Option<linked_media::SearchQueue>,
     /// Stamps each command sent to the worker, for `SOLMU_PERF`.

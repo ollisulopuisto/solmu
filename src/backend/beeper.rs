@@ -4500,25 +4500,6 @@ fn history_cursor(
 }
 
 /// Received cache entries must not be relabeled as saved favorites.
-fn local_sticker_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let mut files = std::fs::read_dir(dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .take(512)
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_file()
-                && p.extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("webp"))
-        })
-        .collect::<Vec<_>>();
-    files.sort();
-    files.dedup();
-    files
-}
-
 pub fn run(
     cfg: BeeperConfig,
     dirs: AccountDirs,
@@ -6023,10 +6004,10 @@ pub fn run_timed(
                 }
                 Command::RecentStickers => {
                     emit(Event::Stickers {
-                        favorites: local_sticker_files(&dirs.saved_sticker_dir()),
+                        favorites: super::sticker_store::files(&dirs.saved_sticker_dir()),
                         packs: Vec::new(),
                         recent: Vec::new(),
-                        received: local_sticker_files(&dirs.sticker_cache_dir()),
+                        received: super::sticker_store::files(&dirs.sticker_cache_dir()),
                         emojis: Default::default(),
                     });
                 }

@@ -1,3 +1,14 @@
+## 2026-12-25: Favorite stickers are kept
+
+Branch `claude/favorite-stickers`, on top of `claude/choose-files-again`. "Add to
+favorites" said "Added to favorites" at once, but only the old WhatsApp backend
+kept the sticker. `src/backend/sticker_store.rs` now copies it into the
+account's folder and removes it again, from `local_files.rs`, so no connection
+is needed. `Event::FavoriteStickers` answers, and the app says it only then. A
+sticker that is not WebP is kept as one; the copy has the hash of the original
+as its name, which is how a favorite is recognised in a chat. An animated
+sticker in another format keeps its first frame.
+
 ## 2026-12-25: Choosing a sound or a wallpaper works again
 
 Branch `claude/choose-files-again`, on top of `claude/open-the-log`. "Choose a

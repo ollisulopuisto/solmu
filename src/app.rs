@@ -6782,6 +6782,23 @@ impl App {
                     }
                 }
             }
+            Event::FavoriteStickers { added, result } => match result {
+                Ok(favorites) => {
+                    self.stickers_saved = favorites;
+                    if added && live {
+                        self.toast(crate::i18n::gettext(self.locale, "Added to favorites"));
+                    }
+                }
+                Err(error) => {
+                    // One literal per branch, so both reach the catalogs.
+                    let message = if added {
+                        crate::i18n::gettext(self.locale, "Could not add to favorites")
+                    } else {
+                        crate::i18n::gettext(self.locale, "Could not remove from favorites")
+                    };
+                    self.toast_error(format!("{message}: {error}"));
+                }
+            },
             Event::Stickers {
                 favorites,
                 packs,
@@ -13626,7 +13643,6 @@ impl App {
             Action::CloseMentions => self.mention_start = None,
             Action::SaveSticker(path) => {
                 self.backend.send(Command::SaveSticker { path });
-                self.toast(crate::i18n::gettext(self.locale, "Added to favorites"));
             }
             Action::RemoveRecentSticker(path) => {
                 self.stickers.retain(|recent| *recent != path);
@@ -25621,6 +25637,40 @@ mod tests {
         // Escape ends both.
         app.apply(Action::CancelSelection, &ctx);
         assert!(app.selection.is_none() && app.sweep.is_none());
+    }
+
+    #[test]
+    fn a_sticker_is_called_a_favorite_only_once_it_is_kept() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let said = |app: &App| {
+            app.toasts
+                .iter()
+                .map(|toast| toast.message.to_string())
+                .collect::<Vec<_>>()
+        };
+        app.apply(Action::SaveSticker("made-up.webp".into()), &ctx);
+        assert_eq!(said(&app), Vec::<String>::new());
+        let kept = vec![std::path::PathBuf::from("kept.webp")];
+        app.apply_backend_event(
+            Event::FavoriteStickers {
+                added: true,
+                result: Ok(kept.clone()),
+            },
+            true,
+        );
+        assert_eq!(app.stickers_saved, kept);
+        assert_eq!(said(&app), ["Added to favorites"]);
+        app.toasts.clear();
+        app.apply_backend_event(
+            Event::FavoriteStickers {
+                added: true,
+                result: Err("no space".into()),
+            },
+            true,
+        );
+        assert_eq!(app.stickers_saved, kept);
+        assert_eq!(said(&app), ["Could not add to favorites: no space"]);
     }
 
     #[test]
