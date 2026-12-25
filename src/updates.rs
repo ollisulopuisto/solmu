@@ -11,8 +11,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 pub use fastframe_update::{
-    CHECK_INTERVAL, DownloadState, Installation, Kind, Prepared, Release, Source, Unsupported,
-    Updater,
+    CHECK_INTERVAL, DownloadState, Installation, Kind, Prepared, Release, Source, Updater,
 };
 use fastframe_update::{MacConfig, MacTarget, ReqwestTransport, UpdateConfig};
 

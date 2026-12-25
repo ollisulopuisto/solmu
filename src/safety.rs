@@ -82,17 +82,6 @@ pub fn external_url(value: &str) -> Option<String> {
     }
 }
 
-/// Image formats decoded by Solmu's in-process preview.
-pub fn can_preview_image(path: &Path) -> bool {
-    let Some(extension) = path.extension().and_then(|value| value.to_str()) else {
-        return false;
-    };
-    matches!(
-        extension.to_ascii_lowercase().as_str(),
-        "jpg" | "jpeg" | "png" | "gif" | "webp"
-    )
-}
-
 /// The code of a WhatsApp group invite link such as
 /// `https://chat.whatsapp.com/AbCd123` or `whatsapp://chat/?code=AbCd123`,
 /// which Solmu opens itself.
@@ -169,32 +158,6 @@ fn is_valid_group_invite_code(code: &str) -> bool {
         && code
             .chars()
             .all(|character| character.is_ascii_alphanumeric())
-}
-
-/// A WhatsApp call link such as `https://call.whatsapp.com/voice/AbCd123`:
-/// its token, and whether it is a video call's (`/video/`) rather than a
-/// voice call's (`/voice/`, or `/audio/` as whatsapp-rust writes it).
-/// Solmu joins these itself.
-pub fn call_link(value: &str) -> Option<(String, bool)> {
-    let url = reqwest::Url::parse(value.trim()).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !url.host_str()?.eq_ignore_ascii_case("call.whatsapp.com")
-    {
-        return None;
-    }
-    let mut segments = url.path_segments()?.filter(|segment| !segment.is_empty());
-    let video = match segments.next()? {
-        "voice" | "audio" => false,
-        "video" => true,
-        _ => return None,
-    };
-    let token = segments.next()?;
-    (segments.next().is_none()
-        && (8..=64).contains(&token.len())
-        && token
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_')))
-    .then(|| (token.to_owned(), video))
 }
 
 /// Only common document/media formats go to their desktop application.
@@ -274,36 +237,6 @@ pub fn can_open_attachment(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn call_links_are_recognised_and_nothing_else() {
-        let token = "AbCdEf1234567890";
-        assert_eq!(
-            call_link(&format!("https://call.whatsapp.com/voice/{token}")),
-            Some((token.to_owned(), false))
-        );
-        assert_eq!(
-            call_link(&format!("https://call.whatsapp.com/audio/{token}?utm=1")),
-            Some((token.to_owned(), false))
-        );
-        assert_eq!(
-            call_link(&format!("https://CALL.whatsapp.com/video/{token}/")),
-            Some((token.to_owned(), true))
-        );
-        for link in [
-            "https://call.whatsapp.com/",
-            "https://call.whatsapp.com/voice/",
-            "https://call.whatsapp.com/voice/short",
-            "https://call.whatsapp.com/screen/AbCdEf1234567890",
-            "https://call.whatsapp.com.evil.example/voice/AbCdEf1234567890",
-            "https://call.whatsapp.com/voice/AbCdEf1234567890/extra",
-            "https://call.whatsapp.com/voice/AbCd%20Ef1234567890",
-            "https://chat.whatsapp.com/AbCdEf1234567890",
-            "whatsapp://call.whatsapp.com/voice/AbCdEf1234567890",
-        ] {
-            assert_eq!(call_link(link), None, "{link}");
-        }
-    }
 
     #[test]
     fn group_invite_links_are_recognised_and_nothing_else() {
@@ -422,28 +355,6 @@ mod tests {
             external_url("https://example.com/hello%2520world"),
             Some("https://example.com/hello%2520world".into())
         );
-    }
-
-    #[test]
-    fn only_supported_raster_images_open_in_the_native_preview() {
-        for name in [
-            "photo.JPG",
-            "photo.jpeg",
-            "photo.png",
-            "photo.webp",
-            "photo.gif",
-        ] {
-            assert!(can_preview_image(Path::new(name)), "{name}");
-        }
-        for name in [
-            "photo.bmp",
-            "photo.heic",
-            "photo.avif",
-            "photo.jpg.exe",
-            "photo",
-        ] {
-            assert!(!can_preview_image(Path::new(name)), "{name}");
-        }
     }
 
     #[test]
@@ -609,12 +520,10 @@ mod tests {
     }
 
     #[test]
-    fn group_invite_and_call_link_edge_cases() {
+    fn group_invite_edge_cases() {
         // Empty or whitespace
         assert_eq!(group_invite_code(""), None);
         assert_eq!(group_invite_code("   "), None);
-        assert_eq!(call_link(""), None);
-        assert_eq!(call_link("   "), None);
 
         // Invalid host or path for invite
         assert_eq!(
@@ -623,22 +532,6 @@ mod tests {
         );
         assert_eq!(
             group_invite_code("whatsapp://other/?code=AbCdEf1234567890XyZ"),
-            None
-        );
-
-        // Invalid characters in call token
-        assert_eq!(
-            call_link("https://call.whatsapp.com/voice/invalid!token!123"),
-            None
-        );
-        assert_eq!(
-            call_link("https://call.whatsapp.com/video/invalid$token$123"),
-            None
-        );
-
-        // Unknown call media type
-        assert_eq!(
-            call_link("https://call.whatsapp.com/stream/AbCdEf1234567890"),
             None
         );
     }
