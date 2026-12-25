@@ -1481,9 +1481,8 @@ impl Content {
         }
     }
 
-    /// The first line of the text the archive search looks at that contains
-    /// `query`, trimmed, or `None` when no line has it. Case and accents do
-    /// not matter, as in the archive's search.
+    /// The first line of the searchable text that contains `query`, trimmed,
+    /// or `None` when no line has it. Case and accents do not matter.
     pub fn text_matching(&self, query: &str) -> Option<String> {
         let needle = crate::util::search_needle(query);
         if needle.is_empty() {
@@ -1499,8 +1498,7 @@ impl Content {
             .map(|line| line.trim().to_owned())
     }
 
-    /// The text fields the archive search matches (its `SEARCHED_TEXT`), so
-    /// a preview is built from the same set.
+    /// The text fields a search looks at.
     fn searchable_fields(&self) -> Vec<&str> {
         match self {
             Self::Text { text, .. } | Self::Interactive { text, .. } => vec![text],
@@ -3801,7 +3799,35 @@ mod storage_tests {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    /// A plain text message in `chat`, from the other side or from us.
+    pub(crate) fn message(chat: &str, id: &str, timestamp: i64, from_me: bool) -> super::Message {
+        super::Message {
+            id: id.into(),
+            chat: chat.into(),
+            sender: if from_me { "me@s.whatsapp.net" } else { chat }.into(),
+            sender_name: None,
+            from_me,
+            timestamp,
+            content: super::Content::text(format!("message {id}")),
+            status: if from_me {
+                super::Delivery::Pending
+            } else {
+                super::Delivery::None
+            },
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            history_order: None,
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+            refused: false,
+        }
+    }
+
     #[test]
     fn attachment_part_ids_round_trip_to_the_bridge_message() {
         use super::{attachment_part, attachment_part_id};
@@ -4402,6 +4428,73 @@ mod tests {
             pages: None,
         };
         assert_eq!(file.gallery_kind(), None);
+    }
+
+    /// A recorded path whose file is gone is not a downloaded attachment, so
+    /// the album offers Download again. A downloaded file the viewer cannot
+    /// decode is left to the system viewer.
+    #[test]
+    fn the_album_follows_the_files_of_its_photos() {
+        let root = tempfile::tempdir().unwrap();
+        let photo = root.path().join("photo.jpg");
+        let scan = root.path().join("scan.bmp");
+        std::fs::write(&photo, b"jpeg").unwrap();
+        std::fs::write(&scan, b"bmp").unwrap();
+        let items = |path: Option<&Path>| {
+            let mut row = message("chat", "photo", 7, false);
+            row.content = Content::Image {
+                caption: None,
+                media: Media {
+                    path: path.map(Path::to_owned),
+                    ..media()
+                },
+                motion: None,
+            };
+            MediaItem::of_message(&row)
+                .into_iter()
+                .map(|item| (item.id, item.timestamp, item.video, item.path))
+                .collect::<Vec<_>>()
+        };
+        let waiting = [("photo".to_owned(), 7, false, None)];
+        assert_eq!(items(None), waiting);
+        assert_eq!(items(Some(Path::new("/gone/photo.jpg"))), waiting);
+        assert_eq!(
+            items(Some(&photo)),
+            [("photo".to_owned(), 7, false, Some(photo.clone()))]
+        );
+        assert!(items(Some(&scan)).is_empty());
+    }
+
+    /// An interactive message's downloaded card pictures are album items of
+    /// their own, in the card's order. One that is not downloaded is left
+    /// out: the card fetches its own.
+    #[test]
+    fn the_album_holds_downloaded_card_pictures_in_their_order() {
+        let card = |path: Option<&str>| InteractiveCard {
+            image: Some(Media {
+                path: path.map(PathBuf::from),
+                ..media()
+            }),
+            ..Default::default()
+        };
+        let content = Content::Interactive {
+            text: String::new(),
+            card: Some(Box::new(InteractiveCard {
+                carousel: vec![
+                    card(Some("/first.jpg")),
+                    card(None),
+                    card(Some("/third.png")),
+                    card(Some("/gone.jpg")),
+                ],
+                ..card(Some("/header.jpg"))
+            })),
+        };
+        let items = MediaItem::of_content("card", 2, &content, None, |path| {
+            path != Path::new("/gone.jpg")
+        });
+        let cards: Vec<_> = items.iter().map(|item| item.card).collect();
+        assert_eq!(cards, [None, Some(0), Some(2)]);
+        assert!(items.iter().all(|item| item.id == "card" && !item.video));
     }
 
     #[test]
