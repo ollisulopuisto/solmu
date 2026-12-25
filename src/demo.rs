@@ -24734,6 +24734,78 @@ mod tests {
         assert!(find(&shapes, "Mute").is_none(), "and no Mute submenu");
     }
 
+    /// "Remind me" also offers reminders that go away if someone writes
+    /// first, and says so to Beeper.
+    #[test]
+    fn a_chat_reminder_can_wait_for_a_reply() {
+        fn texts(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match shape {
+                egui::Shape::Text(text) => out.push((
+                    text.galley.text().to_owned(),
+                    text.galley.rect.translate(text.pos.to_vec2()).center(),
+                )),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        for (label, hours, unless_reply) in [
+            ("In 24 hours", 24, false),
+            ("If no reply in 24 hours", 24, true),
+            ("If no reply in 3 days", 72, true),
+        ] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            render(&mut app, &ctx);
+            apply_flags(&mut app, Some("chat-menu-beeper"));
+            let (backend, mut commands) = crate::backend::Backend::recording();
+            app.backend = backend;
+            let mut pointer = Vec::new();
+            for row in ["Remind me", label] {
+                let mut found = None;
+                for _ in 0..4 {
+                    let shapes = frame_sized(&mut app, &ctx, 780.0, pointer.clone());
+                    let mut drawn = Vec::new();
+                    for clipped in &shapes {
+                        texts(&clipped.shape, &mut drawn);
+                    }
+                    found = drawn.into_iter().find(|(text, _)| text == row);
+                }
+                let (_, at) = found.unwrap_or_else(|| panic!("no \"{row}\" in the menu"));
+                pointer = vec![egui::Event::PointerMoved(at)];
+            }
+            let egui::Event::PointerMoved(pos) = pointer[0] else {
+                unreachable!()
+            };
+            for pressed in [true, false] {
+                let click = egui::Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame_sized(
+                    &mut app,
+                    &ctx,
+                    780.0,
+                    vec![egui::Event::PointerMoved(pos), click],
+                );
+            }
+            let sent = std::iter::from_fn(|| commands.try_recv().ok())
+                .find_map(|command| match command {
+                    crate::backend::Command::SetBeeperReminder {
+                        at, unless_reply, ..
+                    } => Some((at.unwrap(), unless_reply)),
+                    _ => None,
+                })
+                .expect("the reminder is sent");
+            assert_eq!(sent.1, unless_reply, "{label}");
+            let at: jiff::Timestamp = sent.0.parse().unwrap();
+            let wait = at.as_second() - crate::util::now();
+            assert!((wait - hours * 3600).abs() < 60, "{label}: {wait}");
+        }
+    }
+
     /// Owner report: the chat list menu's "Assign section" did nothing. It
     /// is a submenu like "Move to…": it carries the arrow, hovering it lists
     /// the sections, and picking one sets the chat's section and closes the
