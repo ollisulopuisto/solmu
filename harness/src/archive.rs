@@ -23,7 +23,6 @@ pub struct Archive;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Favorite {
     pub chat: String,
-    pub jid: String,
 }
 
 impl Archive {
@@ -39,5 +38,4 @@ impl Archive {
     pub fn set_favorite(&self, _: &str, _: bool) -> Result<bool, String> { Err("archive stub".into()) }
     pub fn reorder_favorite(&self, _: &str, _: usize) -> Result<Option<Vec<Favorite>>, String> { Err("archive stub".into()) }
     pub fn mirror_pin(&self, _: &str, _: bool) -> Result<bool, String> { Err("archive stub".into()) }
-    pub fn is_pin_derived(&self, _: &str) -> Result<bool, String> { Err("archive stub".into()) }
 }

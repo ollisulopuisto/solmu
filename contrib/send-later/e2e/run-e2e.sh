@@ -48,6 +48,9 @@ pub mod scheduler {
 pub mod recurrence {
     include!("recurrence.inc");
 }
+pub mod private_files {
+    include!("private_files.inc");
+}
 pub mod write_journal {
     include!("write_journal.inc");
 }
@@ -61,6 +64,7 @@ pub mod scheduler_api {
 RS
 sed 's|^//!|//|' "$REPO/src/scheduler.rs" > "$HARNESS/src/scheduler.inc"
 sed 's|^//!|//|' "$REPO/src/recurrence.rs" > "$HARNESS/src/recurrence.inc"
+sed 's|^//!|//|' "$REPO/src/private_files.rs" > "$HARNESS/src/private_files.inc"
 sed 's|^//!|//|' "$REPO/src/write_journal.rs" > "$HARNESS/src/write_journal.inc"
 sed 's|^//!|//|' "$REPO/src/scheduler_api.rs" > "$HARNESS/src/scheduler_api.inc"
 sed 's/solmu::/harness::/g' "$REPO/src/bin/solmu-scheduler.rs" > "$HARNESS/src/bin/solmu-scheduler.rs"

@@ -352,7 +352,7 @@ pub fn import(source: &Path, state: &Path) -> Result<PathBuf, String> {
         (bytes, extension)
     };
     let target = state.join(format!("wallpaper.{extension}"));
-    fastframe_file::write(&target, contents).map_err(|error| error.to_string())?;
+    fastframe_file::write_private(&target, contents).map_err(|error| error.to_string())?;
     for other in EXTENSIONS.into_iter().filter(|other| *other != extension) {
         let _ = std::fs::remove_file(state.join(format!("wallpaper.{other}")));
     }
@@ -474,6 +474,18 @@ mod tests {
             image::Rgb([(x % 256) as u8, (y % 256) as u8, 128])
         });
         image.save(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chosen_image_is_copied_for_this_user_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let chosen = root.path().join("chosen.png");
+        write_image(&chosen, 20, 10);
+        let copy = import(&chosen, &root.path().join("state")).unwrap();
+        let mode = std::fs::metadata(copy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]

@@ -14,9 +14,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn unhex(value: &str) -> Option<Vec<u8>> {
-    value
-        .len()
-        .is_multiple_of(2)
+    (value.is_ascii() && value.len().is_multiple_of(2))
         .then(|| {
             (0..value.len())
                 .step_by(2)
@@ -679,6 +677,10 @@ pub struct Settings {
     pub window_y: Option<f32>,
     /// Whether the window was maximized when it last closed.
     pub window_maximized: bool,
+    /// Set at start when these are the default settings because the settings
+    /// file could not be read.
+    #[serde(skip)]
+    pub unreadable: Option<crate::settings_start::Unreadable>,
 }
 
 /// The per-message override key: account, chat, and message, tab-joined so
@@ -818,6 +820,7 @@ impl Default for Settings {
             window_y: None,
             silenced: Default::default(),
             window_maximized: false,
+            unreadable: None,
         }
     }
 }
@@ -945,43 +948,40 @@ impl Settings {
         self.window_maximized = geometry.maximized;
     }
 
+    /// The settings in `path`, or the default ones without a readable file.
+    /// The app starts with [`crate::settings_start::load`] instead, which
+    /// keeps the app lock on when the file is damaged.
     pub fn load(path: &Path) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(contents) => match serde_json::from_str::<Self>(&contents) {
-                Ok(mut settings) => {
-                    settings.migrate();
-                    settings.fold_legacy_media_pause();
-                    if let Some(code) = settings.chat_lock_code.take() {
-                        settings.set_chat_lock_code(Some(&code));
-                        if let Err(error) = settings.save(path) {
-                            log::warn!("could not replace the legacy locked-chat code: {error}");
-                        }
-                    }
-                    settings
-                }
-                Err(_error) => {
-                    log::warn!("settings file is unreadable, using defaults");
-                    Self::default()
-                }
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
-            Err(error) => {
-                log::warn!("could not read settings: {error}");
-                Self::default()
+        Self::read(path).unwrap_or_default()
+    }
+
+    /// The settings in `path`. A file whose contents are damaged is
+    /// [`std::io::ErrorKind::InvalidData`]; the error never quotes them.
+    pub fn read(path: &Path) -> std::io::Result<Self> {
+        let contents = std::fs::read_to_string(path)?;
+        let mut settings = serde_json::from_str::<Self>(&contents)
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+        settings.migrate();
+        settings.fold_legacy_media_pause();
+        if let Some(code) = settings.chat_lock_code.take() {
+            settings.set_chat_lock_code(Some(&code));
+            if let Err(error) = settings.save(path) {
+                log::warn!("could not replace the legacy locked-chat code: {error}");
             }
         }
+        Ok(settings)
     }
 
     /// Replaces the settings file whole, never leaving it half written.
     /// Waits for the disk, so never on the thread that draws the window:
     /// there, [`Self::save_to`].
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        fastframe_file::write(path, self.contents()?)
+        fastframe_file::write_private(path, self.contents()?)
     }
 
     /// Hands the settings file to `files`, which replaces it off this thread.
     pub fn save_to(&self, files: &fastframe_file::Writer, path: &Path) -> std::io::Result<()> {
-        files.write(path, self.contents()?, fastframe_file::Access::Default);
+        files.write(path, self.contents()?, fastframe_file::Access::Private);
         Ok(())
     }
 
@@ -1211,13 +1211,13 @@ impl AccountSettings {
     /// window's thread is running (the first account's migration).
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let contents = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        fastframe_file::write(path, contents)
+        fastframe_file::write_private(path, contents)
     }
 
     /// Hands the file to `files`, which replaces it off this thread.
     pub fn save_to(&self, files: &fastframe_file::Writer, path: &Path) -> std::io::Result<()> {
         let contents = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        files.write(path, contents, fastframe_file::Access::Default);
+        files.write(path, contents, fastframe_file::Access::Private);
         Ok(())
     }
 }
@@ -1273,7 +1273,7 @@ impl AccountRoster {
     /// Hands the file to `files`, which replaces it off this thread.
     pub fn save_to(&self, files: &fastframe_file::Writer, path: &Path) -> std::io::Result<()> {
         let contents = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        files.write(path, contents, fastframe_file::Access::Default);
+        files.write(path, contents, fastframe_file::Access::Private);
         Ok(())
     }
 
@@ -1723,6 +1723,33 @@ mod tests {
         assert_eq!(Settings::load(&settings_path), settings);
         assert_eq!(AccountSettings::load(&account_path), account);
         assert_eq!(AccountRoster::load(&roster_path).unwrap(), roster);
+    }
+
+    /// The proxy's password is among the settings.
+    #[cfg(unix)]
+    #[test]
+    fn every_settings_file_is_saved_for_this_user_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let files = fastframe_file::Writer::new();
+        let paths = ["a", "b", "c", "d", "e"].map(|name| dir.path().join(name));
+        for path in &paths {
+            std::fs::write(path, "from an earlier version").unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        Settings::default().save(&paths[0]).unwrap();
+        Settings::default().save_to(&files, &paths[1]).unwrap();
+        AccountSettings::default().save(&paths[2]).unwrap();
+        AccountSettings::default()
+            .save_to(&files, &paths[3])
+            .unwrap();
+        AccountRoster::default().save_to(&files, &paths[4]).unwrap();
+        assert!(files.flush(std::time::Duration::from_secs(10)));
+        let modes = paths.map(|path| {
+            let mode = std::fs::metadata(path).unwrap().permissions().mode();
+            mode & 0o777
+        });
+        assert_eq!(modes, [0o600; 5]);
     }
 
     #[test]

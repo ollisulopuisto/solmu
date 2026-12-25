@@ -99,18 +99,51 @@ impl Encrypted {
         .ok()
         .flatten()
     }
-    pub fn remove(
+    /// Removes the text of one message and of its attachments, and says
+    /// whether there was any.
+    pub fn remove_message(
         &self,
         account: &str,
-        chat: Option<&str>,
-        message: Option<&str>,
-    ) -> std::io::Result<()> {
+        chat: &str,
+        message: &str,
+    ) -> std::io::Result<bool> {
+        self.with(account, |c| {
+            let tx = c.transaction().map_err(io)?;
+            let saved = tx
+                .prepare("SELECT message FROM local_transcripts WHERE chat=?1")
+                .and_then(|mut rows| {
+                    rows.query_map(params![chat], |row| row.get::<_, String>(0))?
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .map_err(io)?;
+            let mut removed = false;
+            for id in saved
+                .iter()
+                .filter(|id| crate::model::is_message_or_part(id, message))
+            {
+                tx.execute(
+                    "DELETE FROM local_transcripts WHERE chat=?1 AND message=?2",
+                    params![chat, id],
+                )
+                .map_err(io)?;
+                removed = true;
+            }
+            tx.commit().map_err(io)?;
+            Ok(removed)
+        })
+    }
+    /// Removes the text of one chat, or of the whole account.
+    pub fn remove(&self, account: &str, chat: Option<&str>) -> std::io::Result<()> {
         let result = self.with(account, |c| {
-            c.execute("DELETE FROM local_transcripts WHERE (?1 IS NULL OR chat=?1) AND (?2 IS NULL OR message=?2)", params![chat,message]).map_err(io)?;
+            c.execute(
+                "DELETE FROM local_transcripts WHERE ?1 IS NULL OR chat=?1",
+                params![chat],
+            )
+            .map_err(io)?;
             Ok(())
         });
         // Closing our connection is needed before Windows account-folder removal.
-        if chat.is_none() && message.is_none() {
+        if chat.is_none() {
             self.connections
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
@@ -324,10 +357,10 @@ mod tests {
         let hits = backend.snapshot("fixture", "1", None, || true).hits;
         assert_eq!(hits.len(), 2);
         assert!(hits.iter().all(|h| h.account_id == "1"));
-        backend.remove("1", Some("chat"), None).unwrap();
+        backend.remove("1", Some("chat")).unwrap();
         assert!(backend.get("1", "chat", "voice").is_none());
         assert!(backend.get("2", "chat", "voice").is_some());
-        backend.remove("2", None, None).unwrap();
+        backend.remove("2", None).unwrap();
         // The removal closed the keyed fixture connection, so a snapshot now
         // reopens through the real keyring and fails closed. Prove the rows are
         // gone by reopening the database with the fixture key instead.

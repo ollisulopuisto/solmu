@@ -98,11 +98,24 @@ fn json_response(stream: &mut TcpStream, status: &str, body: &str) {
 /// The most a control request's body may carry.
 const MAX_BODY: usize = 1 << 16;
 
+/// The longest one request may take to arrive, and its answer to be taken.
+/// Requests and deliveries share one thread, so this is also the longest one
+/// client can hold up a scheduled message.
+const REQUEST_LIMIT: Duration = Duration::from_secs(5);
+
 fn read_request(stream: &mut TcpStream) -> Option<(String, String, String, String)> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];
-    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    let deadline = Instant::now() + REQUEST_LIMIT;
+    stream.set_write_timeout(Some(REQUEST_LIMIT)).ok()?;
     loop {
+        // The time left for the whole request: a client that sends a byte now
+        // and then must not start the wait over each time.
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return None;
+        }
+        stream.set_read_timeout(Some(left)).ok()?;
         let n = stream.read(&mut chunk).ok()?;
         if n == 0 {
             return None;
@@ -277,7 +290,7 @@ fn main() {
         .max(1);
     let path = queue_path();
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = solmu::private_files::create_folder(parent);
     }
 
     let sender = match ServerSender::new(base_url.clone(), &token) {
@@ -339,8 +352,10 @@ fn main() {
     let tick = Duration::from_secs(tick_secs);
     let mut next_tick = Instant::now();
     loop {
-        // Drain control requests first so user actions land before sends.
-        loop {
+        // Drain control requests first so user actions land before sends, but
+        // not for so long that a stream of them keeps the sends waiting.
+        let drained_by = Instant::now() + REQUEST_LIMIT;
+        while Instant::now() < drained_by {
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     // On macOS a connection inherits the listener's

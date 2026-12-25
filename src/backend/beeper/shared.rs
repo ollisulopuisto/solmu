@@ -101,6 +101,55 @@ mod tests {
         assert!(result.voice[0].content.media().unwrap().path.is_none());
     }
     #[test]
+    fn a_received_document_lists_its_name_without_invisible_characters() {
+        let page: Page<BeeperMessage> = serde_json::from_value(serde_json::json!({
+            "items": [{ "id": "m", "chatID": "c", "timestamp": "2026-11-11T10:00:00Z", "type": "FILE",
+                "attachments": [{ "id": "mxc://example/file", "type": "unknown",
+                    "fileName": "invoice\u{202e}fdp.zip" }] }],
+            "hasMore": false
+        }))
+        .unwrap();
+        let mut page = Some(page);
+        let result = collect("c", |_| Ok(page.take().unwrap())).unwrap();
+        assert!(matches!(
+            &result.docs[0].content,
+            Content::Document { file_name, .. } if file_name == "invoicefdp.zip"
+        ));
+    }
+    #[test]
+    fn a_downloaded_attachment_is_marked_as_coming_from_outside() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for body in [
+                r#"{"id":"m","attachments":[{"type":"file","id":"mxc://example/file","fileName":"notes.pdf"}]}"#,
+                "fixture",
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0u8; 4096]).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let api = Api::new(&BeeperConfig {
+            base_url,
+            token: "test".into(),
+        })
+        .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dirs = crate::paths::AppDirs::under(root.path()).as_account();
+        crate::safety::MARKED.with_borrow_mut(Vec::clear);
+        let path = api.download_media("c", "m", &dirs, true).unwrap();
+        server.join().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"fixture");
+        assert_eq!(crate::safety::MARKED.with_borrow(Vec::len), 1);
+    }
+    #[test]
     fn bounded_scan_reports_partial_history_and_rejects_bad_scope_or_cursor() {
         let mut calls = 0;
         let result = collect("c", |_| {

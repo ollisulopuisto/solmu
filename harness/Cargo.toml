@@ -30,6 +30,9 @@ fastframe_file = { path = "stubs/fastframe_file" }
 icu_properties = "2.3"
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [build-dependencies]
 fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.15.2", features = ["build"] }
 
