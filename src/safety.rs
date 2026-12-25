@@ -272,6 +272,14 @@ pub fn can_open_attachment(path: &Path) -> bool {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// Files marked on this thread, so tests can check the callers on systems
+    /// that have no mark.
+    pub(crate) static MARKED: std::cell::RefCell<Vec<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
