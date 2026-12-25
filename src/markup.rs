@@ -3511,6 +3511,85 @@ mod tests {
         ));
     }
 
+    /// Lays the bodies out in one pass and returns what each was served from.
+    fn pass_over(ctx: &egui::Context, bodies: &[String]) -> Vec<Arc<Text>> {
+        let mut laid = Vec::new();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            laid = bodies
+                .iter()
+                .map(|body| layout_balanced(ui, body, &[], &body_style(), 300.0, true))
+                .collect();
+        });
+        output.textures_delta.clear();
+        laid
+    }
+
+    fn served_again(first: &[Arc<Text>], second: &[Arc<Text>]) -> usize {
+        first
+            .iter()
+            .zip(second)
+            .filter(|(a, b)| Arc::ptr_eq(&a.shared, &b.shared))
+            .count()
+    }
+
+    /// Reading through a few long chats fills the cache. The next chat's
+    /// messages must still be prepared once, not again on every frame until
+    /// Solmu is restarted.
+    #[test]
+    fn a_chat_opened_after_many_others_is_prepared_once() {
+        let ctx = prepared_test_context();
+        let read: Vec<String> = (0..PREPARED_CAP)
+            .map(|i| format!("a message {i} read a while ago"))
+            .collect();
+        let open: Vec<String> = (0..20)
+            .map(|i| format!("a message {i} in the chat now open"))
+            .collect();
+        for _ in 0..3 {
+            clear_prepared_cache(&ctx);
+            let generation = crate::theme::font_generation();
+            pass_over(&ctx, &read);
+            // The other chat leaves the screen, and this one stays.
+            pass_over(&ctx, &open);
+            pass_over(&ctx, &open);
+            let before = pass_over(&ctx, &open);
+            let after = pass_over(&ctx, &open);
+            if crate::theme::font_generation() != generation {
+                continue;
+            }
+            assert_eq!(served_again(&before, &after), open.len());
+            let held = prepared_cache(&ctx).lock().unwrap().entries.len();
+            assert!(held <= PREPARED_CAP, "{held} bodies held");
+            return;
+        }
+        panic!("the font generation kept changing under the test");
+    }
+
+    /// The same on every pass: rows that are all on screen push none out.
+    #[test]
+    fn a_scan_on_every_pass_keeps_the_same_subset() {
+        let ctx = prepared_test_context();
+        let rows: Vec<String> = (0..(PREPARED_CAP + 76))
+            .map(|i| format!("row {i} of a long selection"))
+            .collect();
+        for _ in 0..3 {
+            clear_prepared_cache(&ctx);
+            let generation = crate::theme::font_generation();
+            let mut last = pass_over(&ctx, &rows);
+            let mut hits = Vec::new();
+            for _ in 0..4 {
+                let next = pass_over(&ctx, &rows);
+                hits.push(served_again(&last, &next));
+                last = next;
+            }
+            if crate::theme::font_generation() != generation {
+                continue;
+            }
+            assert_eq!(hits, [PREPARED_CAP; 4]);
+            return;
+        }
+        panic!("the font generation kept changing under the test");
+    }
+
     /// More bodies than the old small cap: an active text selection lays
     /// out every loaded row each frame, and evicting under that scan
     /// thrashes the cache into permanent misses. The cache instead keeps a
