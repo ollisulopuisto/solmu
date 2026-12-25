@@ -1017,6 +1017,8 @@ pub enum Command {
     SetBeeperReminder {
         chat: ChatId,
         at: Option<String>,
+        /// The reminder goes away if someone writes in the chat first.
+        unless_reply: bool,
     },
     /// Lists the companion scheduler's queue.
     ListScheduled {
