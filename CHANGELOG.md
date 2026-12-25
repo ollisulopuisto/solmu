@@ -18,6 +18,10 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Files you save or open from a chat are now marked as coming from the
+  internet on macOS and Windows, so the system can warn about them. File names
+  show their real ending, and a saved file is never hidden.
+
 ## 26.12.9
 
 - On a Mac, Solmu opens even when the computer that runs Beeper does not answer. It shows your saved chats and connects by itself when that computer answers.

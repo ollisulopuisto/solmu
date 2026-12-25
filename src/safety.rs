@@ -271,6 +271,25 @@ pub fn can_open_attachment(path: &Path) -> bool {
     )
 }
 
+/// A file name as its sender wrote it, without the invisible characters that
+/// can make it read as another name or type.
+pub(crate) fn visible_file_name(name: &str) -> String {
+    name.chars()
+        .filter(|character| {
+            // The Unicode controls that change the direction text reads in.
+            !character.is_control()
+                && !matches!(
+                    character,
+                    '\u{061c}'
+                        | '\u{200e}'
+                        | '\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .collect()
+}
+
 #[cfg(test)]
 thread_local! {
     /// Files marked on this thread, so tests can check the callers on systems
@@ -279,9 +298,172 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// Marks a file whose content Solmu has just written as coming from outside.
+pub(crate) fn mark_written(path: &Path) {
+    mark(path, true);
+}
+
+/// Marks a file saved earlier. One that already carries a mark keeps it: it
+/// can record that the user has allowed the file.
+pub(crate) fn mark_unmarked(path: &Path) {
+    mark(path, false);
+}
+
+/// macOS and Windows warn before running a marked file, and document apps
+/// open it with care, as they do for a browser's downloads. Other systems have
+/// no such mark. Some drives cannot store one; the file is kept and opened all
+/// the same, since only known document and media types are ever opened.
+fn mark(path: &Path, replace: bool) {
+    #[cfg(test)]
+    MARKED.with_borrow_mut(|marked| marked.push(path.to_owned()));
+    if let Err(error) = write_mark(path, replace) {
+        log::warn!("could not mark a received file as coming from outside: {error}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn write_mark(path: &Path, replace: bool) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // Flags a browser sets on a download, the time, and the app's name.
+    let value = format!("0081;{:08x};Solmu;", crate::util::now());
+    let flags = if replace { 0 } else { libc::XATTR_CREATE };
+    // SAFETY: both strings are terminated, and `value` is readable for the
+    // length passed.
+    let result = unsafe {
+        libc::setxattr(
+            path.as_ptr(),
+            c"com.apple.quarantine".as_ptr(),
+            value.as_ptr().cast(),
+            value.len(),
+            0,
+            flags,
+        )
+    };
+    if result == 0 {
+        return Ok(());
+    }
+    match std::io::Error::last_os_error() {
+        error if !replace && error.raw_os_error() == Some(libc::EEXIST) => Ok(()),
+        error => Err(error),
+    }
+}
+
+#[cfg(windows)]
+fn write_mark(path: &Path, replace: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    if replace {
+        options.create(true).truncate(true);
+    } else {
+        options.create_new(true);
+    }
+    match options.open(stream) {
+        // Zone 3 is the internet.
+        Ok(mut stream) => stream.write_all(b"[ZoneTransfer]\r\nZoneId=3\r\n"),
+        Err(error) if !replace && error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn write_mark(_path: &Path, _replace: bool) -> std::io::Result<()> {
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_names_lose_only_their_invisible_control_characters() {
+        for mark in [
+            '\u{061c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}',
+            '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\0', '\n', '\t', '\u{7f}',
+            '\u{85}',
+        ] {
+            assert_eq!(
+                visible_file_name(&format!("{mark}notes{mark}fdp.txt{mark}")),
+                "notesfdp.txt",
+                "{mark:?}"
+            );
+        }
+        // Right-to-left letters, joiners inside a word or an emoji, and
+        // accents belong to the name.
+        for name in [
+            "דוח 2026.pdf",
+            "تقرير.pdf",
+            "نامه\u{200c}ها.pdf",
+            "👩\u{200d}💻 plan.pdf",
+            "Päiväkirja (1).docx",
+        ] {
+            assert_eq!(visible_file_name(name), name);
+        }
+    }
+
+    /// The mark as the system stores it, if the file has one.
+    #[cfg(target_os = "macos")]
+    fn stored_mark(path: &Path) -> Option<String> {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let mut value = [0u8; 256];
+        // SAFETY: both strings are terminated and `value` is writable for the
+        // length passed.
+        let length = unsafe {
+            libc::getxattr(
+                path.as_ptr(),
+                c"com.apple.quarantine".as_ptr(),
+                value.as_mut_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        let length = usize::try_from(length).ok()?;
+        Some(String::from_utf8_lossy(&value[..length]).into_owned())
+    }
+
+    #[cfg(windows)]
+    fn stored_mark(path: &Path) -> Option<String> {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        std::fs::read_to_string(stream).ok()
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn the_system_reads_the_mark_and_an_earlier_mark_stays_until_the_file_is_rewritten() {
+        let ours = if cfg!(windows) { "ZoneId=3" } else { ";Solmu;" };
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("notes.txt");
+        std::fs::write(&path, b"fixture").unwrap();
+        assert_eq!(stored_mark(&path), None);
+        mark_unmarked(&path);
+        let first = stored_mark(&path).expect("the file is marked");
+        assert!(first.contains(ours), "{first}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"fixture");
+
+        // A mark the system or another app changed is kept on opening.
+        #[cfg(windows)]
+        std::fs::write(root.path().join("notes.txt:Zone.Identifier"), "kept").unwrap();
+        #[cfg(target_os = "macos")]
+        assert!(
+            std::process::Command::new("xattr")
+                .args(["-w", "com.apple.quarantine", "0081;00000000;Kept;"])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        mark_unmarked(&path);
+        assert!(!stored_mark(&path).unwrap().contains(ours));
+        mark_written(&path);
+        assert!(stored_mark(&path).unwrap().contains(ours));
+        assert_eq!(std::fs::read(&path).unwrap(), b"fixture");
+    }
 
     #[test]
     fn call_links_are_recognised_and_nothing_else() {

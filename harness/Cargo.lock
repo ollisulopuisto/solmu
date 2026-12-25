@@ -1551,6 +1551,7 @@ dependencies = [
  "icu_properties",
  "image",
  "jiff",
+ "libc",
  "log",
  "memchr",
  "pulldown-cmark",

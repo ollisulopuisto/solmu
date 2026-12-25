@@ -372,12 +372,19 @@ struct SendAccepted {
     chat: String,
 }
 
+fn received_file_name<'de, D: serde::Deserializer<'de>>(
+    name: D,
+) -> Result<Option<String>, D::Error> {
+    let name = Option::<String>::deserialize(name)?;
+    Ok(name.map(|name| crate::safety::visible_file_name(&name)))
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BeeperAttachment {
     #[serde(rename = "type", default)]
     kind: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "received_file_name")]
     file_name: Option<String>,
     #[serde(default)]
     mime_type: Option<String>,
@@ -2158,6 +2165,7 @@ impl Api {
                 pending.clear();
             }
             output.flush().map_err(|_| "Media write failed")?;
+            crate::safety::mark_written(&temporary);
             std::fs::rename(&temporary, &path).map_err(|_| "Could not finish media file")?;
             Ok(path)
         })();

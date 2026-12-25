@@ -1024,6 +1024,11 @@ pub struct Reaction {
     pub emoji: String,
 }
 
+/// Documents archived by earlier versions keep their names as sent.
+fn archived_file_name<'de, D: serde::Deserializer<'de>>(name: D) -> Result<String, D::Error> {
+    String::deserialize(name).map(|name| crate::safety::visible_file_name(&name))
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Content {
@@ -1064,6 +1069,7 @@ pub enum Content {
     },
     Document {
         media: Media,
+        #[serde(deserialize_with = "archived_file_name")]
         file_name: String,
         caption: Option<String>,
         pages: Option<u32>,
@@ -4740,6 +4746,23 @@ mod tests {
             thumbnail: None,
             refused: false,
         }
+    }
+
+    /// Documents archived before names were cleaned still hold them as sent.
+    #[test]
+    fn an_archived_document_shows_its_name_without_invisible_characters() {
+        let stored = serde_json::to_string(&Content::Document {
+            media: media(),
+            file_name: "invoice\u{202e}fdp.zip".into(),
+            caption: None,
+            pages: None,
+        })
+        .unwrap();
+        let content: Content = serde_json::from_str(&stored).unwrap();
+        assert!(
+            matches!(&content, Content::Document { file_name, .. } if file_name == "invoicefdp.zip")
+        );
+        assert!(!content.summary().contains('\u{202e}'));
     }
 
     #[test]

@@ -12480,6 +12480,11 @@ impl App {
             }
             Action::OpenFile(path) => {
                 let allowed = crate::safety::can_open_attachment(&path);
+                // Earlier versions downloaded files without a mark. The user's
+                // own files, shown in messages they sent, stay as they are.
+                if path.starts_with(&self.dirs.cache) && path.is_file() {
+                    crate::safety::mark_unmarked(&path);
+                }
                 if allowed && matches!(path.try_exists(), Ok(false)) {
                     self.attachment_missing(path);
                 } else if allowed && path.is_file() {
