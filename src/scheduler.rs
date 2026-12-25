@@ -297,24 +297,6 @@ impl Queue {
             .collect()
     }
 
-    /// Pending occurrences of repeating series (not yet sent or cancelled).
-    pub fn active_series(&self) -> usize {
-        self.items
-            .iter()
-            .filter(|item| {
-                item.repeat.is_some()
-                    && matches!(
-                        item.state,
-                        State::Scheduled
-                            | State::Sending
-                            | State::Failed
-                            | State::Missed
-                            | State::Uncertain
-                    )
-            })
-            .count()
-    }
-
     /// After an occurrence is `Sent`, queue the next one. Only the daemon's
     /// send path and a successful reconcile call this, so an occurrence
     /// that failed, is uncertain or was cancelled never advances its
@@ -555,37 +537,6 @@ impl<S: Send> Scheduler<S> {
         }
         outcomes
     }
-
-    /// Reconcile an Uncertain item: `Found` settles it as Sent (with the
-    /// duplicate risk gone), anything else leaves the state untouched for
-    /// the user to retry (via `retry`, after `NotFound`) or cancel.
-    pub fn reconcile(
-        &mut self,
-        id: &str,
-        persist: &mut dyn FnMut(&Queue),
-    ) -> Result<Reconcile, QueueError> {
-        let item = self
-            .queue
-            .get(id)
-            .ok_or_else(|| QueueError::NotFound(id.into()))?;
-        if item.state != State::Uncertain {
-            return Err(QueueError::BadState {
-                id: id.into(),
-                state: item.state,
-            });
-        }
-        let verdict = self.sender.reconcile(item);
-        if verdict == Reconcile::Found {
-            let item = self.queue.get_mut(id).expect("item checked above");
-            item.state = State::Sent;
-            persist(&self.queue);
-            let now = jiff::Timestamp::now().as_second();
-            if self.queue.spawn_next(id, now).is_some() {
-                persist(&self.queue);
-            }
-        }
-        Ok(verdict)
-    }
 }
 
 #[cfg(test)]
@@ -723,50 +674,6 @@ mod tests {
         let recovered = sched.recover();
         assert_eq!(recovered, vec!["a"]);
         assert_eq!(sched.queue.get("a").unwrap().state, State::Uncertain);
-    }
-
-    #[test]
-    fn reconcile_found_settles_sent_without_another_send() {
-        let mut queue = Queue::default();
-        let mut uncertain = item("a", ts(-1));
-        uncertain.state = State::Uncertain;
-        queue.add(uncertain).unwrap();
-        let mock = Mock {
-            reconcile_verdict: Reconcile::Found,
-            ..Default::default()
-        };
-        let mut sched = scheduler(queue, mock);
-        let verdict = sched
-            .reconcile(
-                "a",
-                &mut persist_into(&sched.sender.persisted as *const _ as *mut _),
-            )
-            .unwrap();
-        assert_eq!(verdict, Reconcile::Found);
-        assert_eq!(sched.queue.get("a").unwrap().state, State::Sent);
-        assert!(sched.sender.sent.is_empty());
-    }
-
-    #[test]
-    fn reconcile_not_found_leaves_uncertain_for_user_retry() {
-        let mut queue = Queue::default();
-        let mut uncertain = item("a", ts(-1));
-        uncertain.state = State::Uncertain;
-        queue.add(uncertain).unwrap();
-        let mock = Mock {
-            reconcile_verdict: Reconcile::NotFound,
-            ..Default::default()
-        };
-        let mut sched = scheduler(queue, mock);
-        sched
-            .reconcile(
-                "a",
-                &mut persist_into(&sched.sender.persisted as *const _ as *mut _),
-            )
-            .unwrap();
-        assert_eq!(sched.queue.get("a").unwrap().state, State::Uncertain);
-        sched.queue.retry("a", ts(1)).unwrap();
-        assert_eq!(sched.queue.get("a").unwrap().state, State::Scheduled);
     }
 
     #[test]
@@ -1038,7 +945,7 @@ mod tests {
         let mut sched = Scheduler::new(queue, Mock::default());
         assert!(sched.tick(ts(1), &mut |_| {}).is_empty());
         assert_eq!(sched.queue.items.len(), 1);
-        assert_eq!(sched.queue.active_series(), 0);
+        assert_eq!(sched.queue.items[0].state, State::Cancelled);
     }
 
     #[test]
