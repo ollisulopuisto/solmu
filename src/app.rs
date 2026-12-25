@@ -2009,6 +2009,16 @@ impl App {
         {
             app.toast_error(unreadable.message(app.locale));
         }
+        if app
+            .accounts
+            .iter()
+            .any(|account| account.settings.unreadable)
+        {
+            app.toast_error(crate::i18n::gettext(
+                app.locale,
+                "Solmu could not read your account settings. Others do not see when you read or type until you turn that on in Settings, Privacy.",
+            ));
+        }
         app
     }
 

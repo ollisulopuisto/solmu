@@ -1,8 +1,12 @@
 //! Reads the settings at start. A settings file that cannot be read must not
-//! open chats that the app lock was hiding.
+//! open chats that the app lock was hiding, and one value this version does
+//! not know, say after going back from a newer one, must not cost the rest.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::app_lock;
 use crate::i18n::{Locale, gettext};
@@ -19,6 +23,9 @@ pub enum Unreadable {
     MovedTo(PathBuf),
     /// It is still here, so nothing may be saved over it.
     LeftAt(PathBuf),
+    /// Some of its values were not known. The rest is in use, and the file as
+    /// it was is here.
+    Partly(PathBuf),
 }
 
 impl Unreadable {
@@ -39,9 +46,65 @@ impl Unreadable {
                 ),
                 path,
             ),
+            Self::Partly(path) => (
+                gettext(
+                    locale,
+                    "Solmu did not recognize some of your settings and uses the default ones for them. Your old settings are in this file: {path}",
+                ),
+                path,
+            ),
         };
         text.replace("{path}", &path.display().to_string())
     }
+}
+
+/// The parts of `value` that `reads` accepts: whole where it can be, else
+/// without the fields and list entries it does not. `None` when nothing is
+/// left that it accepts.
+fn known(value: Value, reads: &dyn Fn(&Value) -> bool) -> Option<Value> {
+    if reads(&value) {
+        return Some(value);
+    }
+    // Each part is tried alone, in the place it has in the whole.
+    let rest = match value {
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .filter_map(|(name, field)| {
+                    let alone = |field: &Value| {
+                        reads(&Value::Object(
+                            [(name.clone(), field.clone())].into_iter().collect(),
+                        ))
+                    };
+                    let field = known(field, &alone)?;
+                    Some((name, field))
+                })
+                .collect(),
+        ),
+        Value::Array(entries) => Value::Array(
+            entries
+                .into_iter()
+                .filter_map(|entry| {
+                    known(entry, &|entry| reads(&Value::Array(vec![entry.clone()])))
+                })
+                .collect(),
+        ),
+        _ => return None,
+    };
+    reads(&rest).then_some(rest)
+}
+
+/// Settings from the text of their file, and whether every value in it was
+/// known. `None` when it is no settings file at all.
+pub fn read_known<T: DeserializeOwned>(text: &str) -> Option<(T, bool)> {
+    if let Ok(settings) = serde_json::from_str(text) {
+        return Some((settings, true));
+    }
+    let fields: serde_json::Map<String, Value> = serde_json::from_str(text).ok()?;
+    let rest = known(Value::Object(fields), &|value| {
+        T::deserialize(value).is_ok()
+    })?;
+    Some((serde_json::from_value(rest).ok()?, false))
 }
 
 /// What a file says about the app lock's password.
@@ -60,10 +123,14 @@ enum Lock {
 pub fn load(dirs: &AppDirs) -> Settings {
     let path = dirs.settings_file();
     let lock_file = dirs.app_lock_file();
-    let error = match Settings::read(&path) {
-        Ok(settings) => {
+    let error = match Settings::read_known(&path) {
+        Ok((mut settings, whole)) => {
             if let Err(error) = keep_lock(&lock_file, settings.app_lock_hash.as_deref()) {
                 log::warn!("could not save the app lock's own file: {error}");
+            }
+            if !whole {
+                log::warn!("some settings are not known to this version");
+                settings.unreadable = Some(keep_copy(&path, &settings));
             }
             return settings;
         }
@@ -150,16 +217,40 @@ fn left_in(settings: &[u8]) -> Lock {
     }
 }
 
+/// Keeps the file with unknown values under another name and saves what was
+/// known in its place, so the next start finds nothing unknown.
+fn keep_copy(path: &Path, settings: &Settings) -> Unreadable {
+    let copied = std::fs::read(path).and_then(|contents| {
+        let copy = free_name(path);
+        fastframe_file::write_private(&copy, contents)?;
+        settings.save(path)?;
+        Ok(copy)
+    });
+    match copied {
+        Ok(copy) => Unreadable::Partly(copy),
+        Err(error) => {
+            log::warn!("could not keep a copy of the settings: {error}");
+            Unreadable::LeftAt(path.to_owned())
+        }
+    }
+}
+
 /// Renames the damaged settings to a name nothing else has.
-fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
+pub fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
+    let kept = free_name(path);
+    std::fs::rename(path, &kept)?;
+    Ok(kept)
+}
+
+/// A name beside the settings that nothing else has.
+fn free_name(path: &Path) -> PathBuf {
     let mut kept = path.with_file_name("settings-unreadable.json");
     let mut number = 2;
     while kept.symlink_metadata().is_ok() {
         kept = path.with_file_name(format!("settings-unreadable-{number}.json"));
         number += 1;
     }
-    std::fs::rename(path, &kept)?;
-    Ok(kept)
+    kept
 }
 
 #[cfg(test)]

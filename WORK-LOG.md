@@ -1,3 +1,16 @@
+## 2026-12-25: One unknown setting no longer costs the rest
+
+Branch `claude/settings-keep-the-rest`, on top of `claude/private-files`. A
+settings file with one value this version does not know, as after going back
+from a newer version, was refused whole: linked people, names and saved messages
+went with it, and an account's read receipts came back on.
+`settings_start::read_known` now leaves out only the unknown parts, also inside
+lists and accounts, and keeps the file as it was in `settings-unreadable.json`.
+The password checks of the app lock and of the locked chats must still be known,
+or the file counts as damaged. A damaged account file is kept too, and leaves
+receipts and typing off, because nobody can tell what it said. New settings can
+use enums freely now; older versions that lack this still lose everything.
+
 ## 2026-12-25: Private files are closed to other users
 
 Branch `claude/private-files`, on top of `claude/lock-stays-locked`.
