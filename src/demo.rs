@@ -9493,6 +9493,52 @@ mod tests {
         }
     }
 
+    /// Not every network says who read a group message. The window then shows
+    /// what is known of the message itself, and does not excuse itself.
+    #[test]
+    fn group_message_info_without_names_shows_what_is_known() {
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        let drawn = |page: &str| {
+            let mut app = app();
+            apply_flags(&mut app, Some(page));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let mut shapes = Vec::new();
+            for _ in 0..3 {
+                shapes = frame_sized(&mut app, &ctx, 1200.0, Vec::new());
+            }
+            let mut drawn = Vec::new();
+            for clipped in &shapes {
+                texts(&clipped.shape, &mut drawn);
+            }
+            drawn
+        };
+        let says = |drawn: &[String], text: &str| drawn.iter().any(|line| line == text);
+        let unnamed = drawn("message-info-unknown");
+        assert!(says(&unnamed, "Read"), "{unnamed:?}");
+        assert!(says(&unnamed, "Delivered"), "{unnamed:?}");
+        assert!(
+            !unnamed
+                .iter()
+                .any(|line| line.contains("recorded for this")),
+            "{unnamed:?}"
+        );
+        // One reader is known: that is the whole list, with no empty ones.
+        let one = drawn("message-info-partial");
+        assert!(says(&one, "Read by"), "{one:?}");
+        assert!(!says(&one, "No one yet"), "{one:?}");
+        assert!(
+            !one.iter().any(|line| line.contains("were not recorded")),
+            "{one:?}"
+        );
+    }
+
     #[test]
     fn message_info_identity_and_receipts_share_a_bounded_viewport() {
         for page in [
