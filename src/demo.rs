@@ -4364,6 +4364,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     app.app_lock.unlocked(false);
                 }
             }
+            // A password is set, but nothing readable says which.
+            "app-lock-lost" => {
+                app_lock_sample(app);
+                app.settings.app_lock_hash = Some(crate::app_lock::LOST.to_owned());
+            }
             // Settings with a password set and the form to change it open.
             "app-lock-settings" => {
                 app.settings.app_lock_hash = Some(crate::app_lock::verifier("demo-password"));
@@ -12230,6 +12235,7 @@ mod tests {
             "locked-setup",
             "app-lock",
             "app-lock-wrong",
+            "app-lock-lost",
             "app-lock-settings",
             "app-lock-setup",
             "new-chat",
