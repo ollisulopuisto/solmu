@@ -29,6 +29,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
   permission was left over from video calls.
 - Ctrl+J (Cmd+J on macOS) shows a letter on each message in view. Type the letter to pick the message: the reaction bar opens on it, and Ctrl+R (Cmd+R) replies to it. The idea is from beepertui.
 - "Remind me" in a chat's menu can wait for a reply: "If no reply in 24 hours" or "in 3 days". The reminder goes away if someone writes first. The idea is from ChatLoom.
+- When a voice message is deleted, its transcript on this computer is deleted too. Transcripts of messages deleted earlier go when you open their chat.
 
 ## 26.12.9
 

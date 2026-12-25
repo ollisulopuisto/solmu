@@ -6687,6 +6687,7 @@ impl App {
                     // deletion. The star it still holds would keep the row
                     // in the open list with nothing left to unstar.
                     self.forget_star(&message.chat, &message.id);
+                    self.forget_transcript(&message.chat, &message.id);
                     // Its pin goes with it, from the line and the mark.
                     if let Some(ids) = self.pins.get_mut(&message.chat) {
                         ids.remove(&message.id);
@@ -6889,8 +6890,7 @@ impl App {
             Event::MessageDeleted { chat, id } => {
                 // A bridge-level deletion names the shared message id: every
                 // split part of a multi-attachment message goes with it.
-                let gone =
-                    |message: &str| message == id || crate::model::attachment_part(message).0 == id;
+                let gone = |message: &str| crate::model::is_message_or_part(message, &id);
                 // The current message deleted, the list's cursor goes to the
                 // one after it, or before it when it was the newest, so the
                 // reader stays where they were rather than at the newest.
@@ -6975,6 +6975,7 @@ impl App {
                 for id in &removed {
                     self.forget_star(&chat, id);
                 }
+                self.forget_transcript(&chat, &id);
             }
             Event::ChatRemoved { chat } => {
                 self.forget_chat(&chat);
@@ -15862,6 +15863,23 @@ impl App {
             ids.remove(id);
         }
         self.reload_lists();
+    }
+
+    /// A deleted voice message takes along what was written down from it, and
+    /// the language chosen for it.
+    fn forget_transcript(&mut self, chat: &str, id: &str) {
+        let account = self.account().id.0.clone();
+        let prefix = format!("{account}\t{chat}\t");
+        if let Some(worker) = self.transcript_reader() {
+            worker.remove_message(account, chat.to_owned(), id.to_owned());
+        }
+        let languages = &mut self.settings.transcription_language_overrides;
+        let before = languages.len();
+        languages.retain(|key, _| {
+            !key.strip_prefix(&prefix)
+                .is_some_and(|message| crate::model::is_message_or_part(message, id))
+        });
+        self.settings_dirty |= languages.len() != before;
     }
 
     /// Chats pinned to the top, counted the way WhatsApp limits them.
@@ -30663,6 +30681,131 @@ mod tests {
             app.chat_search_results().is_empty(),
             "disabled-engine deletion invalidates results"
         );
+    }
+
+    /// Waits up to five seconds for `done`.
+    fn soon(done: impl Fn() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !done() {
+            if std::time::Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        true
+    }
+
+    #[test]
+    fn a_deleted_message_takes_its_transcript_along() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, events) =
+            App::headless(AppDirs::under(directory.path()), Settings::default());
+        let account = app.account().id.0.clone();
+        let store =
+            crate::transcriber::Store::new(directory.path().join("saved"), 1 << 20).unwrap();
+        let notes = [
+            (account.as_str(), "voices", "m1"),
+            (account.as_str(), "voices", "m1#att2"),
+            (account.as_str(), "voices", "m10"),
+            (account.as_str(), "voices", "m2"),
+            (account.as_str(), "other", "m1"),
+            ("someone-else", "voices", "m1"),
+        ];
+        for (account, chat, id) in notes {
+            store.put(account, chat, id, "Meet at the station").unwrap();
+            app.settings.transcription_language_overrides.insert(
+                crate::settings::transcription_language_key(account, chat, id),
+                "fi".into(),
+            );
+        }
+        app.transcript_archive = Some(crate::transcribe_worker::Worker::archive(store.clone()));
+
+        // The chat is not open: a deletion can come at any time.
+        events
+            .send(Event::MessageDeleted {
+                chat: "voices".into(),
+                id: "m1".into(),
+            })
+            .unwrap();
+        app.handle_events();
+
+        assert!(
+            soon(|| store.get(&account, "voices", "m1").is_none()
+                && store.get(&account, "voices", "m1#att2").is_none()),
+            "the text of the deleted message and of its other attachment goes"
+        );
+        assert_eq!(
+            app.transcript_reader().unwrap().search("station").len(),
+            4,
+            "and leaves the search"
+        );
+        for (account, chat, id) in &notes[2..] {
+            let key = crate::settings::transcription_language_key(account, chat, id);
+            assert!(store.get(account, chat, id).is_some(), "{key} stays");
+            let languages = &app.settings.transcription_language_overrides;
+            assert!(languages.contains_key(&key), "the language of {key} stays");
+        }
+        assert_eq!(app.settings.transcription_language_overrides.len(), 4);
+    }
+
+    #[test]
+    fn a_note_deleted_while_it_is_transcribed_leaves_no_text() {
+        struct Gate(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+        impl crate::transcriber::Engine for Gate {
+            fn transcribe(&mut self, _: &std::path::Path, _: &str) -> Result<String, String> {
+                self.0.send(()).ok();
+                self.1.recv().ok();
+                Ok("Meet at the station".into())
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, events) =
+            App::headless(AppDirs::under(directory.path()), Settings::default());
+        let account = app.account().id.0.clone();
+        let store =
+            crate::transcriber::Store::new(directory.path().join("saved"), 1 << 20).unwrap();
+        let (started, has_started) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let worker = crate::transcribe_worker::Worker::spawn(
+            Box::new(Gate(started, released)),
+            store.clone(),
+            || {},
+        );
+        for id in ["deleted", "waiting", "kept"] {
+            worker.transcribe(
+                crate::transcriber::Job {
+                    message_id: id.into(),
+                    chat_id: "voices".into(),
+                    audio: "/tmp/note.ogg".into(),
+                    duration_secs: None,
+                    language: None,
+                },
+                account.clone(),
+                None,
+            );
+        }
+        app.transcriber = Some(worker);
+        has_started.recv().unwrap();
+        for id in ["deleted", "waiting"] {
+            events
+                .send(Event::MessageDeleted {
+                    chat: "voices".into(),
+                    id: id.into(),
+                })
+                .unwrap();
+        }
+        app.handle_events();
+        for _ in 0..3 {
+            release.send(()).unwrap();
+        }
+        assert!(soon(|| store.get(&account, "voices", "kept").is_some()));
+        for id in ["deleted", "waiting"] {
+            assert_eq!(store.get(&account, "voices", id), None, "{id}");
+            assert_eq!(
+                app.transcript_reader().unwrap().get(&account, "voices", id),
+                None
+            );
+        }
     }
 
     #[test]
