@@ -18,6 +18,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- "Choose a file…" for a notification sound and "Choose image…" for the wallpaper work again. A wallpaper image you remove no longer comes back at the next start.
 - A notification sound or voice message speed chosen for one chat stays chosen. It used to go back to Default within seconds.
 - "Open" beside the log in Settings, Advanced opens the log again. If that fails, Solmu says so.
 - A setting that Solmu does not know, for example after going back from a newer

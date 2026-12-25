@@ -15,10 +15,19 @@ pub(super) fn handles(command: &Command) -> bool {
             | Command::SaveAttachmentAs { .. }
             | Command::SaveAttachments { .. }
             | Command::OpenLog(_)
+            | Command::PickNotificationSound { .. }
+            | Command::PickChatSound(_)
+            | Command::PickWallpaperImage
+            | Command::RemoveWallpaperImage
     )
 }
 
-pub(super) fn run(command: Command, picture_dir: Option<&Path>) -> Option<Event> {
+/// `picture_dir` holds edited pictures and `state` the wallpaper's copy.
+pub(super) fn run(
+    command: Command,
+    picture_dir: Option<&Path>,
+    state: Option<&Path>,
+) -> Option<Event> {
     match command {
         Command::InspectPicture { target, path } => {
             let result = std::fs::read(path)
@@ -44,6 +53,17 @@ pub(super) fn run(command: Command, picture_dir: Option<&Path>) -> Option<Event>
         Command::OpenLog(path) => {
             return crate::opener::open_or_reveal(&path).err().map(Event::Error);
         }
+        Command::PickNotificationSound { .. }
+        | Command::PickChatSound(_)
+        | Command::PickWallpaperImage
+        | Command::RemoveWallpaperImage => {
+            return choose(command, state, |title, (kind, endings)| {
+                rfd::FileDialog::new()
+                    .set_title(title)
+                    .add_filter(kind, endings)
+                    .pick_file()
+            });
+        }
         _ => {}
     }
 
@@ -67,6 +87,39 @@ pub(super) fn run(command: Command, picture_dir: Option<&Path>) -> Option<Event>
                 .pick_folder()
         },
     )
+}
+
+/// Asks for a sound or a wallpaper. Closing the dialog changes nothing.
+fn choose(
+    command: Command,
+    state: Option<&Path>,
+    pick: impl FnOnce(&str, (&str, &[&str])) -> Option<PathBuf>,
+) -> Option<Event> {
+    const SOUNDS: (&str, &[&str]) = ("Audio", &["wav", "mp3", "ogg", "oga"]);
+    const IMAGES: (&str, &[&str]) = ("Images", &["jpg", "jpeg", "png", "webp", "gif"]);
+    match command {
+        Command::PickNotificationSound { mention } => {
+            let path = pick("Choose a notification sound", SOUNDS)?;
+            Some(Event::NotificationSoundPicked { mention, path })
+        }
+        Command::PickChatSound(chat) => {
+            let path = pick("Choose a notification sound", SOUNDS)?;
+            Some(Event::ChatSoundPicked { chat, path })
+        }
+        Command::PickWallpaperImage => {
+            let path = pick("Choose a wallpaper image", IMAGES)?;
+            Some(Event::WallpaperImagePicked(
+                state
+                    .ok_or_else(|| "there is no folder to keep it in".to_owned())
+                    .and_then(|state| crate::wallpaper::import(&path, state)),
+            ))
+        }
+        Command::RemoveWallpaperImage => {
+            crate::wallpaper::remove(state?);
+            None
+        }
+        _ => None,
+    }
 }
 
 fn run_with_dialogs(
@@ -235,6 +288,29 @@ mod tests {
     use super::*;
     fn run(command: Command, destination: Option<PathBuf>) -> Option<Event> {
         run_with_dialogs(command, |_| destination.clone(), || destination.clone())
+    }
+
+    #[test]
+    fn a_chosen_sound_goes_where_it_was_asked_for() {
+        let sound = PathBuf::from("made-up.wav");
+        let pick = |command, answer: Option<&PathBuf>| {
+            choose(command, None, |_, (_, endings)| {
+                assert!(endings.contains(&"wav"));
+                answer.cloned()
+            })
+        };
+        assert!(matches!(
+            pick(Command::PickNotificationSound { mention: true }, Some(&sound)),
+            Some(Event::NotificationSoundPicked { mention: true, path }) if path == sound
+        ));
+        assert!(matches!(
+            pick(Command::PickChatSound("a".into()), Some(&sound)),
+            Some(Event::ChatSoundPicked { chat, path }) if chat == "a" && path == sound
+        ));
+        assert!(
+            pick(Command::PickChatSound("a".into()), None).is_none(),
+            "closing the dialog changes nothing"
+        );
     }
 
     #[test]

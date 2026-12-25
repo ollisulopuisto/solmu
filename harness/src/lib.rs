@@ -52,6 +52,13 @@ pub mod voice {
 // Opening files needs a desktop, which this portable adapter harness has not.
 pub mod opener { pub fn open_or_reveal(_: &std::path::Path) -> Result<(), String> { Ok(()) } }
 
+// The wallpaper belongs to the window, which is outside this harness.
+pub mod wallpaper {
+    use std::path::{Path, PathBuf};
+    pub fn import(source: &Path, _: &Path) -> Result<PathBuf, String> { Ok(source.to_owned()) }
+    pub fn remove(_: &Path) {}
+}
+
 pub mod rich_edit;
 
 pub mod audience_queue;

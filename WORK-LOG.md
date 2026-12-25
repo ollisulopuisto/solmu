@@ -1,3 +1,13 @@
+## 2026-12-25: Choosing a sound or a wallpaper works again
+
+Branch `claude/choose-files-again`, on top of `claude/open-the-log`. "Choose a
+file…" for a notification sound, in Settings and in a chat's menu, and "Choose
+image…" for the wallpaper sent commands only the old WhatsApp backend answered.
+So did "Remove image": the copy stayed on disk and `account.rs` found it at the
+next start. `src/backend/local_files.rs` now answers all four, with the dialogs
+the old backend had. `choose` takes the dialog as an argument, so the tests open
+none.
+
 ## 2026-12-25: "Open" beside the log works again
 
 Branch `claude/open-the-log`, on top of `claude/keep-chat-choices`. The button in
