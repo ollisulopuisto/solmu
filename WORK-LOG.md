@@ -1,3 +1,14 @@
+## 2026-12-25: Received files are marked as coming from outside
+
+Branch `claude/safe-files`. Attachments that Solmu downloads, saves or opens
+from its cache carry the system's mark for files from the internet
+(`safety::mark_written`, `mark_unmarked`): `com.apple.quarantine` on macOS and
+`Zone.Identifier` on Windows. The user's own files are not marked when opened,
+and a file that cannot be marked is still saved. Received names lose invisible
+direction and control characters (`safety::visible_file_name`) when they enter
+the app and again on saving; a saved name no longer starts with a dot. Files
+cached before this change get their mark when they are opened or saved.
+
 ## 2026-12-25: What outside code can reach in CI
 
 Branch `claude/ci-supply-chain`. Every action in `.github/workflows` is pinned

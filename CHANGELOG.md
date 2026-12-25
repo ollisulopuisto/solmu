@@ -18,6 +18,9 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Files you save or open from a chat are now marked as coming from the
+  internet on macOS and Windows, so the system can warn about them. File names
+  show their real ending, and a saved file is never hidden.
 - Solmu can no longer ask for the camera on a Mac. It never used it: the
   permission was left over from video calls.
 - Ctrl+J (Cmd+J on macOS) shows a letter on each message in view. Type the letter to pick the message: the reaction bar opens on it, and Ctrl+R (Cmd+R) replies to it. The idea is from beepertui.

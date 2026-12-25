@@ -12491,6 +12491,11 @@ impl App {
             }
             Action::OpenFile(path) => {
                 let allowed = crate::safety::can_open_attachment(&path);
+                // Earlier versions downloaded files without a mark. The user's
+                // own files, shown in messages they sent, stay as they are.
+                if path.starts_with(&self.dirs.cache) && path.is_file() {
+                    crate::safety::mark_unmarked(&path);
+                }
                 if allowed && matches!(path.try_exists(), Ok(false)) {
                     self.attachment_missing(path);
                 } else if allowed && path.is_file() {
@@ -33190,6 +33195,30 @@ mod tests {
                 .iter()
                 .any(|action| matches!(action, Action::OpenFolder(_)))
         );
+    }
+
+    /// A received file cached by an earlier version gets its mark when it is
+    /// opened. A message sent from here can show the user's own file, which
+    /// did not come from anyone else. Both files are of a kind Solmu shows in
+    /// its folder, so nothing is launched.
+    #[test]
+    fn opening_marks_a_cached_attachment_but_not_the_users_own_file() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _events) =
+            App::headless(AppDirs::under(&root.path().join("app")), Default::default());
+        let cache = app.account().dirs.media_cache_dir();
+        std::fs::create_dir_all(&cache).unwrap();
+        let received = cache.join("beeper-1.bin");
+        let own = root.path().join("own.bin");
+        for path in [&received, &own] {
+            std::fs::write(path, b"fixture").unwrap();
+        }
+        crate::safety::MARKED.with_borrow_mut(Vec::clear);
+        let ctx = egui::Context::default();
+        for path in [&own, &received, &cache.join("gone.bin")] {
+            app.apply(Action::OpenFile(path.clone()), &ctx);
+        }
+        assert_eq!(crate::safety::MARKED.with_borrow(Vec::clone), [received]);
     }
 
     /// #662: a file that is gone is not a safety question, and its folder
