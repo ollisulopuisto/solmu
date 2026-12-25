@@ -19,6 +19,10 @@ message.
 - Ctrl/Cmd+T opens the same bar at once, on the outlined message or else on the
   newest one from someone else, scrolling to it if needed. That bar does not
   depend on the pointer.
+- Ctrl/Cmd+J puts a letter on each message in view, the newest first from the
+  home row. The letter opens the bar on its message as Ctrl/Cmd+T would. Any
+  other key, a press or a scroll takes the letters away, and typing goes on in
+  the composer. There are no letters while a thread is open.
 - Alt/Option+1 to 6 choose a reaction and Alt/Option+7 the picker whenever the
   bar is open, also while the composer has the focus. The digits show on the
   bar opened from the keyboard and while Alt/Option is held, under the pictures,

@@ -2,7 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use solmu::{app, backend, paths, settings, single_instance};
+use solmu::{app, backend, paths, single_instance};
 
 use clap::Parser;
 
@@ -363,6 +363,9 @@ fn run() -> eframe::Result<()> {
         .init()
         .map_err(|error| eframe::Error::AppCreation(error.into()))?;
     solmu::decode_guard::abort_outside();
+    if !demo && let Err(error) = solmu::private_files::close_file(&dirs.log_file()) {
+        log::warn!("could not close the log to other users: {error}");
+    }
     if let Some(startup) = startup {
         for problem in &startup.problems {
             log::warn!("{problem}");
@@ -385,7 +388,7 @@ fn run() -> eframe::Result<()> {
         name: "Solmu".into(),
         icon: Some("solmu".into()),
     });
-    let settings = settings::Settings::load(&dirs.settings_file());
+    let settings = solmu::settings_start::load(&dirs);
     // The drawn title bar (Windows and Linux): GNOME's button layout and
     // icons, read once, and the choice every window is made with.
     fastframe_titlebar::init();

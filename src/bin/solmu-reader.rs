@@ -60,7 +60,7 @@ fn registry_path() -> PathBuf {
 fn token_command(args: &[String]) -> i32 {
     let path = registry_path();
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = solmu::private_files::create_folder(parent);
     }
     let _lock = match Registry::lock(&path) {
         Ok(lock) => lock,
@@ -119,7 +119,7 @@ fn token_command(args: &[String]) -> i32 {
             let days = flag("--days").and_then(|d| d.parse::<i64>().ok());
             let expires = days.map(|d| now() + d.clamp(1, 3650) * 86400);
             if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
+                let _ = solmu::private_files::create_folder(parent);
             }
             let destinations = match flag("--send-destinations-file") {
                 Some(path) => match solmu::automation_client::bounded_file(

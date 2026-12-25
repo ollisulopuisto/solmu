@@ -378,12 +378,19 @@ struct SendAccepted {
     chat: String,
 }
 
+fn received_file_name<'de, D: serde::Deserializer<'de>>(
+    name: D,
+) -> Result<Option<String>, D::Error> {
+    let name = Option::<String>::deserialize(name)?;
+    Ok(name.map(|name| crate::safety::visible_file_name(&name)))
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BeeperAttachment {
     #[serde(rename = "type", default)]
     kind: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "received_file_name")]
     file_name: Option<String>,
     #[serde(default)]
     mime_type: Option<String>,
@@ -1160,12 +1167,20 @@ fn take_temp_upload(path: &std::path::Path) -> bool {
 }
 
 /// Encodes pasted pixels into a temporary PNG for the upload pipeline.
-fn encode_pasted_image(width: u32, height: u32, rgba: &[u8]) -> Result<std::path::PathBuf, String> {
+pub(crate) fn encode_pasted_image(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> Result<std::path::PathBuf, String> {
     let image = image::RgbaImage::from_raw(width, height, rgba.to_vec())
         .ok_or("Clipboard image data is invalid")?;
     let bytes = encode_png(&image::DynamicImage::ImageRgba8(image))?;
-    let path = std::env::temp_dir().join(format!("pasted-image-{}.png", crate::util::now()));
-    std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    let path = crate::private_files::write_temporary(
+        &format!("pasted-image-{}-", crate::util::now()),
+        ".png",
+        &bytes,
+    )
+    .map_err(|error| error.to_string())?;
     register_temp_upload(&path);
     Ok(path)
 }
@@ -2164,6 +2179,7 @@ impl Api {
                 pending.clear();
             }
             output.flush().map_err(|_| "Media write failed")?;
+            crate::safety::mark_written(&temporary);
             std::fs::rename(&temporary, &path).map_err(|_| "Could not finish media file")?;
             Ok(path)
         })();
@@ -6059,11 +6075,12 @@ pub fn run_timed(
                         .round()
                         .max(1.0) as u32;
                     let file = crate::voice::encode(&recording).and_then(|bytes| {
-                        let path = std::env::temp_dir()
-                            .join(format!("voice-note-{}.ogg", crate::util::now()));
-                        std::fs::write(&path, bytes)
-                            .map(|()| path)
-                            .map_err(|error| error.to_string())
+                        crate::private_files::write_temporary(
+                            &format!("voice-note-{}-", crate::util::now()),
+                            ".ogg",
+                            &bytes,
+                        )
+                        .map_err(|error| error.to_string())
                     });
                     match file {
                         Ok(path) => {

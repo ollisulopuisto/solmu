@@ -2003,6 +2003,12 @@ impl App {
         // loaded settings from the first frame on.
         crate::energy::set_app_nap_allowed(app.settings.allow_app_nap);
         app.refresh_touch_id_offer();
+        // The lock screen says it itself when no password can unlock.
+        if let Some(unreadable) = &app.settings.unreadable
+            && !app.app_lock_lost()
+        {
+            app.toast_error(unreadable.message(app.locale));
+        }
         app
     }
 
@@ -11325,6 +11331,12 @@ impl App {
     fn save_settings(&mut self) {
         self.settings_dirty = false;
         self.last_settings_save = Instant::now();
+        if matches!(
+            self.settings.unreadable,
+            Some(crate::settings_start::Unreadable::LeftAt(_))
+        ) {
+            return;
+        }
         if let Err(error) = self
             .settings
             .save_to(&self.files, &self.dirs.settings_file())
@@ -12492,6 +12504,11 @@ impl App {
             }
             Action::OpenFile(path) => {
                 let allowed = crate::safety::can_open_attachment(&path);
+                // Earlier versions downloaded files without a mark. The user's
+                // own files, shown in messages they sent, stay as they are.
+                if path.starts_with(&self.dirs.cache) && path.is_file() {
+                    crate::safety::mark_unmarked(&path);
+                }
                 if allowed && matches!(path.try_exists(), Ok(false)) {
                     self.attachment_missing(path);
                 } else if allowed && path.is_file() {
@@ -14438,6 +14455,11 @@ impl App {
                     });
                     return;
                 }
+                if id == "chat-label-messages" {
+                    crate::ui::message_labels::toggle(self, ctx);
+                    return;
+                }
+                crate::ui::message_labels::close(ctx);
                 if id == "chat-react-menu" {
                     crate::ui::message_key_menu::react(self, ctx);
                     return;
@@ -16311,7 +16333,7 @@ impl App {
                 }
                 self.settings.app_lock_hash = Some(verifier);
                 self.app_lock.note_input();
-                self.save_settings();
+                self.save_app_lock();
                 // A new password makes the saved Touch ID one stale; the
                 // next successful unlock saves the new one.
                 self.forget_touch_id_password();
@@ -16323,7 +16345,7 @@ impl App {
                     return;
                 }
                 self.settings.app_lock_hash = None;
-                self.save_settings();
+                self.save_app_lock();
                 self.forget_touch_id_password();
                 self.refresh_touch_id_offer();
                 self.toast(crate::i18n::gettext(self.locale, "App lock turned off"));
@@ -16338,8 +16360,24 @@ impl App {
         self.app_lock.deferred.clear();
         self.app_lock.release();
         if self.settings.app_lock_hash.take().is_some() {
-            self.save_settings();
+            self.save_app_lock();
         }
+    }
+
+    /// Saves the settings and, in its own file, the app lock's password check,
+    /// which keeps Solmu locked if the settings cannot be read later.
+    fn save_app_lock(&mut self) {
+        self.save_settings();
+        self.files.write(
+            &self.dirs.app_lock_file(),
+            crate::settings_start::lock_file_contents(self.settings.app_lock_hash.as_deref()),
+            fastframe_file::Access::Private,
+        );
+    }
+
+    /// Whether Solmu is locked with nothing left to check a password against.
+    pub fn app_lock_lost(&self) -> bool {
+        self.settings.app_lock_hash.as_deref() == Some(crate::app_lock::LOST)
     }
 
     /// Mirrors the unread chat count onto the taskbar icon, where the desktop
@@ -22446,7 +22484,7 @@ mod tests {
         assert!(app.files.flush(Duration::from_secs(10)));
         let (path, contents, access) = writes.try_recv().expect("written after the flush");
         assert_eq!(path, app.dirs.settings_file());
-        assert_eq!(access, fastframe_file::Access::Default);
+        assert_eq!(access, fastframe_file::Access::Private);
         let saved: serde_json::Value = serde_json::from_slice(&contents).unwrap();
         assert_eq!(saved["check_for_updates"], false);
     }
@@ -26211,11 +26249,7 @@ mod tests {
         );
         app.chat_pins.insert(
             chat.clone(),
-            vec![
-                pinned_row(&chat, "a"),
-                pinned_row(&chat, "b"),
-                pinned_row(&chat, "c"),
-            ],
+            vec![pinned_row("a"), pinned_row("b"), pinned_row("c")],
         );
         app.apply(
             Action::SetMessagePinned {
@@ -26311,8 +26345,7 @@ mod tests {
         app.backend = backend;
         let chat = "1@s.whatsapp.net";
         app.chats.push(Chat::new(chat.into(), "Fixture".into()));
-        app.chat_pins
-            .insert(chat.into(), vec![pinned_row(chat, "m1")]);
+        app.chat_pins.insert(chat.into(), vec![pinned_row("m1")]);
         app.pins
             .insert(chat.into(), ["m1".to_owned()].into_iter().collect());
 
@@ -26335,8 +26368,7 @@ mod tests {
         app.backend = backend;
         let chat = "1@s.whatsapp.net";
         app.chats.push(Chat::new(chat.into(), "Fixture".into()));
-        app.chat_pins
-            .insert(chat.into(), vec![pinned_row(chat, "m1")]);
+        app.chat_pins.insert(chat.into(), vec![pinned_row("m1")]);
 
         events
             .send(Event::ChatCleared {
@@ -26356,8 +26388,7 @@ mod tests {
         app.backend = backend;
         let chat = "1@s.whatsapp.net";
         app.chats.push(Chat::new(chat.into(), "Fixture".into()));
-        app.chat_pins
-            .insert(chat.into(), vec![pinned_row(chat, "m1")]);
+        app.chat_pins.insert(chat.into(), vec![pinned_row("m1")]);
         app.pins
             .insert(chat.into(), ["m1".to_owned()].into_iter().collect());
 
@@ -26376,11 +26407,7 @@ mod tests {
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
         let chat = "1@s.whatsapp.net".to_owned();
-        let mut rows = vec![
-            pinned_row(&chat, "a"),
-            pinned_row(&chat, "b"),
-            pinned_row(&chat, "c"),
-        ];
+        let mut rows = vec![pinned_row("a"), pinned_row("b"), pinned_row("c")];
         for row in &mut rows {
             row.expires_at = 1;
         }
@@ -26415,8 +26442,7 @@ mod tests {
         app.backend = backend;
         let chat = "1@s.whatsapp.net";
         app.chats.push(Chat::new(chat.into(), "Fixture".into()));
-        app.chat_pins
-            .insert(chat.into(), vec![pinned_row(chat, "m1")]);
+        app.chat_pins.insert(chat.into(), vec![pinned_row("m1")]);
         app.pins
             .insert(chat.into(), ["m1".to_owned()].into_iter().collect());
         let mut message = message(chat, "m1", 1);
@@ -26472,16 +26498,13 @@ mod tests {
         }
     }
 
-    /// One pinned row, as the archive hands it over.
-    fn pinned_row(chat: &str, id: &str) -> crate::archive::Pinned {
+    /// One pinned row, as the backend hands it over.
+    fn pinned_row(id: &str) -> crate::archive::Pinned {
         crate::archive::Pinned {
-            chat: chat.to_owned(),
             id: id.to_owned(),
             pinned_at: 1,
             expires_at: i64::MAX,
             text: format!("message {id}"),
-            from_me: false,
-            sent_at: 1,
             pinner: crate::archive::Pinner {
                 by_me: true,
                 sender: String::new(),
@@ -33330,6 +33353,30 @@ mod tests {
         );
     }
 
+    /// A received file cached by an earlier version gets its mark when it is
+    /// opened. A message sent from here can show the user's own file, which
+    /// did not come from anyone else. Both files are of a kind Solmu shows in
+    /// its folder, so nothing is launched.
+    #[test]
+    fn opening_marks_a_cached_attachment_but_not_the_users_own_file() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _events) =
+            App::headless(AppDirs::under(&root.path().join("app")), Default::default());
+        let cache = app.account().dirs.media_cache_dir();
+        std::fs::create_dir_all(&cache).unwrap();
+        let received = cache.join("beeper-1.bin");
+        let own = root.path().join("own.bin");
+        for path in [&received, &own] {
+            std::fs::write(path, b"fixture").unwrap();
+        }
+        crate::safety::MARKED.with_borrow_mut(Vec::clear);
+        let ctx = egui::Context::default();
+        for path in [&own, &received, &cache.join("gone.bin")] {
+            app.apply(Action::OpenFile(path.clone()), &ctx);
+        }
+        assert_eq!(crate::safety::MARKED.with_borrow(Vec::clone), [received]);
+    }
+
     /// #662: a file that is gone is not a safety question, and its folder
     /// would not help. The bubble gets its download control back.
     #[test]
@@ -35217,6 +35264,86 @@ mod app_lock_tests {
         assert_eq!(app.app_lock.form, None);
     }
 
+    /// Starts as `main` does, from what is on the disk.
+    fn started(dirs: &AppDirs) -> App {
+        App::headless(dirs.clone(), crate::settings_start::load(dirs)).0
+    }
+
+    fn submit(app: &mut App, ctx: &egui::Context, mode: FormMode, current: &str, new: &str) {
+        let mut form = Form::new(mode);
+        form.current = current.into();
+        form.new = new.into();
+        form.confirm = new.into();
+        app.app_lock.form = Some(form);
+        app.apply(Action::SubmitAppLockForm, ctx);
+        finish(app, ctx);
+        assert_eq!(app.app_lock.form, None, "accepted");
+        assert!(app.files.flush(Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn damaged_settings_leave_solmu_locked_and_the_password_opens_it() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        let ctx = egui::Context::default();
+        let mut app = started(&dirs);
+        assert!(!app.app_lock.is_locked());
+        submit(&mut app, &ctx, FormMode::Set, "", PASSWORD);
+        std::fs::write(dirs.settings_file(), "not settings").unwrap();
+
+        let mut app = started(&dirs);
+        assert!(app.app_lock.is_locked());
+        app.background_frame(&ctx);
+        assert!(app.app_lock.is_locked());
+        try_password(&mut app, &ctx, "wrong-password");
+        assert!(app.app_lock.is_locked());
+        try_password(&mut app, &ctx, PASSWORD);
+        assert!(!app.app_lock.is_locked());
+        assert_eq!(app.toasts.len(), 1, "says that the settings are new");
+
+        // A changed password counts from the moment it is saved.
+        submit(
+            &mut app,
+            &ctx,
+            FormMode::Change,
+            PASSWORD,
+            "second-password",
+        );
+        std::fs::write(dirs.settings_file(), "not settings").unwrap();
+        let mut app = started(&dirs);
+        try_password(&mut app, &ctx, PASSWORD);
+        assert!(app.app_lock.is_locked());
+        try_password(&mut app, &ctx, "second-password");
+        assert!(!app.app_lock.is_locked());
+
+        // Turned off, it stays off.
+        submit(&mut app, &ctx, FormMode::TurnOff, "second-password", "");
+        std::fs::write(dirs.settings_file(), "not settings").unwrap();
+        assert!(!started(&dirs).app_lock.is_locked());
+    }
+
+    #[test]
+    fn settings_left_in_place_are_not_saved_over() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        dirs.ensure().unwrap();
+        let damaged = "{\"app_lock_hash\": \"pbkdf2-sha256$6000";
+        std::fs::write(dirs.settings_file(), damaged).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = started(&dirs);
+        assert!(app.app_lock.is_locked());
+        try_password(&mut app, &ctx, PASSWORD);
+        assert!(app.app_lock.is_locked());
+        app.settings.zoom = 1.5;
+        app.mark_settings_dirty();
+        app.shutdown();
+        assert_eq!(
+            std::fs::read_to_string(dirs.settings_file()).unwrap(),
+            damaged
+        );
+        assert!(started(&dirs).app_lock.is_locked());
+    }
+
     #[test]
     fn the_lock_shortcut_needs_a_password() {
         let ctx = egui::Context::default();
@@ -37017,7 +37144,7 @@ mod conversation_palette_tests {
         let messages: Vec<_> = (0..3)
             .map(|i| {
                 let mut message =
-                    crate::archive::tests::message("album-chat", &format!("image-{i}"), i, false);
+                    crate::model::tests::message("album-chat", &format!("image-{i}"), i, false);
                 message.content = Content::Image {
                     caption: None,
                     media: crate::model::Media {
@@ -37071,7 +37198,7 @@ mod conversation_palette_tests {
         let messages: Vec<_> = (0..400)
             .map(|i| {
                 let mut message =
-                    crate::archive::tests::message("big-chat", &format!("image-{i}"), i, false);
+                    crate::model::tests::message("big-chat", &format!("image-{i}"), i, false);
                 message.content = Content::Image {
                     caption: None,
                     media: crate::model::Media {
@@ -37111,7 +37238,7 @@ mod conversation_palette_tests {
         app.backend.record_demo_commands();
         app.account_mut().settings.auto_download = true;
         for i in 0..70 {
-            let mut m = crate::archive::tests::message("batch", &format!("img-{i}"), i, false);
+            let mut m = crate::model::tests::message("batch", &format!("img-{i}"), i, false);
             m.content = Content::Image {
                 caption: None,
                 motion: None,
@@ -37183,7 +37310,7 @@ mod conversation_palette_tests {
     fn automatic_image_download_respects_opt_out_and_existing_limits() {
         let mut app = app();
         app.backend.record_demo_commands();
-        let mut image = crate::archive::tests::message("images", "large", 0, false);
+        let mut image = crate::model::tests::message("images", "large", 0, false);
         image.content = Content::Image {
             caption: None,
             media: crate::model::Media {
@@ -37439,7 +37566,7 @@ mod conversation_palette_tests {
         app.beeper_unreplied = true;
         app.global_search = true;
         app.search = "chat".into();
-        app.search_hits = vec![crate::archive::tests::message("chat-1", "hit", 10, false)];
+        app.search_hits = vec![crate::model::tests::message("chat-1", "hit", 10, false)];
         assert_eq!(app.visible_chats().len(), 1);
         assert_eq!(app.scoped_search_hits().len(), 1);
     }
@@ -37842,7 +37969,7 @@ mod linked_attachment_tests {
         let (_root, mut app, ctx, _commands) = fixture();
         let mut messages = Vec::new();
         for id in ["a", "b", "c"] {
-            let mut message = crate::archive::tests::message("visible", id, 100, false);
+            let mut message = crate::model::tests::message("visible", id, 100, false);
             message.content = Content::Image {
                 caption: None,
                 media: crate::model::Media {
