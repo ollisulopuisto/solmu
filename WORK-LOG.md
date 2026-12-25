@@ -1,3 +1,15 @@
+## 2026-12-25: No camera, and no libraries for calls
+
+Branch `claude/unused-crates`. Seven libraries in `Cargo.toml` were used by no
+code since calls went away: `async-channel`, `sonora`, `sonora-aec3`,
+`linuxvideo`, `nokhwa` (macOS and Windows), and direct lines for
+`openh264-sys2` and `libwebp-sys2`, which other crates still bring in.
+`Cargo.lock` loses 34 packages and gains or changes none. The Mac app also
+gives up its camera entitlement and its camera permission text, and `verify.sh`
+now refuses an app that has either; the Flatpak gets the GPU instead of every
+device. The guide in `docs/_guide` still describes calls; that is left for a
+change of its own.
+
 ## 2026-12-24: Pick a message with a letter
 
 Branch `claude/message-labels`. Ctrl/Cmd+J puts a letter on every message in
