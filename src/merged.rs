@@ -273,29 +273,6 @@ fn pair<'a>((chat, why): (&'a String, &'a Stopped)) -> (&'a str, Stopped) {
     (chat.as_str(), *why)
 }
 
-/// Sort pointer-sized references, not message text/media payloads, on every frame.
-pub fn ordered_refs(mut messages: Vec<&Message>) -> Vec<&Message> {
-    messages.sort_unstable_by(|a, b| {
-        a.timestamp
-            .cmp(&b.timestamp)
-            .then(a.chat.cmp(&b.chat))
-            .then(a.history_order.cmp(&b.history_order))
-            .then(a.id.cmp(&b.id))
-    });
-    messages.dedup_by(|a, b| a.chat == b.chat && a.id == b.id);
-    messages
-}
-pub fn ordered(mut messages: Vec<Message>) -> Vec<Message> {
-    messages.sort_by(|a, b| {
-        a.timestamp
-            .cmp(&b.timestamp)
-            .then(a.chat.cmp(&b.chat))
-            .then(a.history_order.cmp(&b.history_order))
-            .then(a.id.cmp(&b.id))
-    });
-    messages.dedup_by(|a, b| a.chat == b.chat && a.id == b.id);
-    messages
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,7 +425,7 @@ mod tests {
         revoked.id = "revoked".into();
         revoked.timestamp = 3;
         revoked.content = crate::model::Content::Revoked;
-        let rows = ordered_refs(vec![&revoked, &work, &first]);
+        let rows = [&first, &work, &revoked];
         assert!(std::ptr::eq(latest_replyable(&rows).unwrap(), &work));
         assert_eq!(
             Member::of(&chat).unwrap().chat,
@@ -527,63 +504,6 @@ mod tests {
         assert!(search_matches("kernel", "KERNEL", "Net", "pal"));
         // Non-letter first byte.
         assert!(search_matches("a-b", "-B", "Net", "pal"));
-    }
-    #[test]
-    fn borrowed_timeline_preserves_sources_without_copying_payloads() {
-        let make = |chat: &str, time| Message {
-            id: "same".into(),
-            chat: chat.into(),
-            sender: "x".into(),
-            sender_name: None,
-            from_me: false,
-            timestamp: time,
-            history_order: None,
-            content: crate::model::Content::text("x".repeat(1024 * 1024)),
-            status: crate::model::Delivery::Sent,
-            delivered_at: None,
-            read_at: None,
-            quoted: None,
-            reactions: vec![],
-            edited: false,
-            mentions: vec![],
-            forwarded: false,
-            thumbnail: None,
-            refused: false,
-        };
-        let a = make("work", 2);
-        let b = make("signal", 1);
-        let refs = ordered_refs(vec![&a, &b]);
-        assert!(std::ptr::eq(refs[0], &b));
-        assert!(std::ptr::eq(refs[1], &a));
-    }
-    #[test]
-    fn same_id_in_distinct_chats_is_not_deduplicated() {
-        fn msg(chat: &str, time: i64) -> Message {
-            Message {
-                id: "collision".into(),
-                chat: chat.into(),
-                sender: "x".into(),
-                sender_name: None,
-                from_me: false,
-                timestamp: time,
-                history_order: None,
-                content: crate::model::Content::text(chat),
-                status: crate::model::Delivery::Sent,
-                delivered_at: None,
-                read_at: None,
-                quoted: None,
-                reactions: vec![],
-                edited: false,
-                mentions: vec![],
-                forwarded: false,
-                thumbnail: None,
-                refused: false,
-            }
-        }
-        let rows = ordered(vec![msg("b", 2), msg("a", 1), msg("b", 2)]);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].chat, "a");
-        assert_eq!(rows[1].chat, "b");
     }
     #[test]
     fn primary_never_falls_back() {

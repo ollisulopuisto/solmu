@@ -14829,7 +14829,7 @@ mod tests {
     /// Jonas is not. Remove asks first.
     #[test]
     fn the_member_menu_follows_each_members_role() {
-        use crate::group_admin::{MemberChange, member_changes};
+        use crate::group_admin::{MemberChange, Roles};
         fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
             match shape {
                 egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
@@ -14842,11 +14842,11 @@ mod tests {
         let chat = app.chat(FAMILY).unwrap().clone();
         let mira = "491702222222@s.whatsapp.net";
         assert_eq!(
-            member_changes(&chat, JONAS, &[ME]),
+            Roles::of(&chat).changes(JONAS, &[ME]),
             [MemberChange::Promote, MemberChange::Remove]
         );
         assert_eq!(
-            member_changes(&chat, mira, &[ME]),
+            Roles::of(&chat).changes(mira, &[ME]),
             [MemberChange::Demote, MemberChange::Remove]
         );
         let ctx = egui::Context::default();
