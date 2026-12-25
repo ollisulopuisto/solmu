@@ -79,6 +79,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     if super::conversation::reaction_bar_keyboard(app, ctx) {
         return;
     }
+    if super::message_labels::keyboard(app, ctx) {
+        return;
+    }
     if super::message_key_menu::keyboard(app, ctx) {
         return;
     }
@@ -367,6 +370,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                     super::message_key_menu::react(app, ctx);
                 }
             }
+        }
+        let (modifiers, key) = MESSAGE_LABELS.keys[0];
+        if take_exact(ctx, modifiers, key) {
+            super::message_labels::open(app, ctx);
         }
         let ordinary_reply = latest_incoming_action(app, ctx);
         if let Some(ordinary_reply) = ordinary_reply
@@ -1204,6 +1211,14 @@ pub(crate) fn take_exact(ctx: &egui::Context, modifiers: Modifiers, key: Key) ->
     })
 }
 
+/// Whether this is the shortcut that puts letters on the messages.
+pub(crate) fn labels_messages(key: Key, modifiers: Modifiers) -> bool {
+    MESSAGE_LABELS
+        .keys
+        .iter()
+        .any(|(with, of)| *of == key && modifiers.matches_exact(*with))
+}
+
 /// Whether this is the shortcut of the reaction bar.
 pub(crate) fn opens_reaction_bar(key: Key, modifiers: Modifiers) -> bool {
     MESSAGE_REACT_MENU
@@ -1520,6 +1535,17 @@ const MESSAGE_REACT_MENU: Shortcut = Shortcut {
         id: "chat-react-menu",
         text: "React to Message",
         accelerator: "Super+KeyT",
+    }),
+};
+const MESSAGE_LABELS: Shortcut = Shortcut {
+    id: "message-labels",
+    keys: &[(Modifiers::COMMAND, Key::J)],
+    label: Some("Ctrl+J"),
+    description: Some("Show a letter on each message in view, then type one to pick it"),
+    menu: Some(MenuItem {
+        id: "chat-label-messages",
+        text: "Pick Message by Letter",
+        accelerator: "Super+KeyJ",
     }),
 };
 const MESSAGE_TEMPLATE_MENU: Shortcut = Shortcut {
@@ -1852,6 +1878,7 @@ pub static REGISTRY: &[Row] = &[
     Row::Binding(&FIND),
     Row::Binding(&INCOMING_BRIDGE),
     Row::Binding(&MESSAGE_REACT_MENU),
+    Row::Binding(&MESSAGE_LABELS),
     Row::Binding(&MESSAGE_TEMPLATE_MENU),
     Row::Binding(&FORWARD),
     Row::Binding(&MESSAGE_STAR),
@@ -1995,6 +2022,7 @@ pub const MENU_COMMANDS: &[&str] = &[
     "chat-favorite",
     "chat-quote-reply",
     "chat-react-menu",
+    "chat-label-messages",
     "chat-template-menu",
     "chat-forward",
     "chat-newest",
@@ -2027,6 +2055,7 @@ pub(crate) fn route_native_actions(ctx: &egui::Context, actions: Vec<Action>) ->
                     "chat-quote-reply" => "incoming-bridge",
                     "chat-forward" => "forward-message",
                     "chat-react-menu" => "message-react-menu",
+                    "chat-label-messages" => "message-labels",
                     "chat-template-menu" => "message-template-menu",
                     _ => return Some(action),
                 },
@@ -2186,6 +2215,7 @@ pub fn menu_accelerator(modifiers: Modifiers, key: Key) -> Option<String> {
         Key::E => "KeyE",
         Key::F => "KeyF",
         Key::G => "KeyG",
+        Key::J => "KeyJ",
         Key::I => "KeyI",
         Key::K => "KeyK",
         Key::N => "KeyN",
@@ -2418,6 +2448,10 @@ mod tests {
             (
                 "Ctrl+T",
                 "React to the message you point at, or the latest incoming, then Alt+1 to 6",
+            ),
+            (
+                "Ctrl+J",
+                "Show a letter on each message in view, then type one to pick it",
             ),
             ("Ctrl+Y", "Quick Reply to latest incoming message, then 1-3"),
             ("Ctrl+L", "Forward selected messages, or the latest message"),

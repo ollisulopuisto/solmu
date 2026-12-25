@@ -1,3 +1,13 @@
+## 2026-12-24: Pick a message with a letter
+
+Branch `claude/message-labels`. Ctrl/Cmd+J puts a letter on every message in
+view, the newest first from the home row. The letter opens the reaction bar on
+its message, so the bar's own keys and Ctrl/Cmd+R act on it. Escape, another
+key, a press or a scroll takes the letters away. Not offered while a thread is
+open. The code is `src/ui/message_labels.rs`. The idea is from beepertui's
+labels (github.com/nkapila6/beepertui), which shows no licence; no code was
+read or copied.
+
 ## 2026-12-24: Reminders that wait for a reply
 
 Branch `claude/remind-if-no-reply`. "Remind me" in the chat menu also offers
