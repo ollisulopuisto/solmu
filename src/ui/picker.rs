@@ -1118,6 +1118,25 @@ struct StickerChoices {
     pack: Option<(PathBuf, PathBuf, bool)>,
 }
 
+/// Whether a shelf's tab shows. Not every network tells which stickers were
+/// sent or received, and a tab that stays empty for ever says nothing.
+fn shelf_offered(app: &App, shelf: &StickerShelf) -> bool {
+    match shelf {
+        StickerShelf::Recent => !app.stickers.is_empty(),
+        StickerShelf::Received => !app.stickers_received.is_empty(),
+        StickerShelf::Favorites | StickerShelf::Pack(_) => true,
+    }
+}
+
+/// The shelf on screen: the one picked, or Favorites while that has no tab.
+fn shown_shelf(app: &App) -> StickerShelf {
+    if shelf_offered(app, &app.sticker_shelf) {
+        app.sticker_shelf.clone()
+    } else {
+        StickerShelf::Favorites
+    }
+}
+
 /// The tab strip: Recent, Favorites, and Received, then every pack.
 fn shelf_entries(packs: &[StickerPack]) -> Vec<StickerShelf> {
     let mut shelves = vec![
@@ -1140,9 +1159,13 @@ pub fn shelf_tab_id(shelf: &StickerShelf) -> egui::Id {
 
 /// The row of tabs under the search field. Packs show their first sticker.
 fn shelf_strip(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
-    let current = app.sticker_shelf.clone();
+    let current = shown_shelf(app);
     let locale = app.locale;
-    let shelves = shelf_entries(&app.sticker_packs);
+    let mut shelves = shelf_entries(&app.sticker_packs);
+    shelves.retain(|shelf| shelf_offered(app, shelf));
+    if shelves.len() < 2 {
+        return;
+    }
     let mut picked = None;
     egui::ScrollArea::horizontal()
         .id_salt("sticker-shelves")
@@ -1231,17 +1254,22 @@ fn shelf_hint(ui: &mut egui::Ui, palette: &Palette, text: &str) {
 
 fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     let locale = app.locale;
-    search_box(
-        ui,
-        palette,
-        "sticker-search",
-        &mut app.sticker_search,
-        &gettext(locale, "Search by emoji, word, or pack"),
-    );
+    // A search matches the emojis a sticker says it expresses, or a pack.
+    if app.sticker_emojis.is_empty() && app.sticker_packs.is_empty() {
+        app.sticker_search.clear();
+    } else {
+        search_box(
+            ui,
+            palette,
+            "sticker-search",
+            &mut app.sticker_search,
+            &gettext(locale, "Search by emoji, word, or pack"),
+        );
+    }
     shelf_strip(app, ui, palette);
     ui.add_space(2.0);
     let query = app.sticker_search.trim().to_owned();
-    let shelf = app.sticker_shelf.clone();
+    let shelf = shown_shelf(app);
     let local: Vec<StickerPack> = app
         .sticker_packs
         .iter()
@@ -1283,27 +1311,17 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
         }
     } else {
         match &shelf {
-            StickerShelf::Recent if app.stickers.is_empty() => {
+            StickerShelf::Favorites if app.stickers_saved.is_empty() => {
                 let text = if app.stickers_pending {
                     gettext(locale, "Loading your stickers…")
                 } else {
-                    gettext(locale, "Stickers you send appear here.")
+                    gettext(
+                        locale,
+                        "Right-click any sticker to add it to your favorites.",
+                    )
                 };
                 shelf_hint(ui, palette, &text);
             }
-            StickerShelf::Favorites if app.stickers_saved.is_empty() => shelf_hint(
-                ui,
-                palette,
-                &gettext(
-                    locale,
-                    "Right-click any sticker to add it to your favorites.",
-                ),
-            ),
-            StickerShelf::Received if app.stickers_received.is_empty() => shelf_hint(
-                ui,
-                palette,
-                &gettext(locale, "Stickers people send you appear here."),
-            ),
             StickerShelf::Pack(_) => {
                 let Some(pack) = app.selected_pack().cloned() else {
                     return;

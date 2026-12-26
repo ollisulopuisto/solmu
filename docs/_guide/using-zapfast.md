@@ -191,6 +191,10 @@ adding more. Solmu adds **Received** (the speech bubble) after Favorites.
 Click a sticker to add it to your message; it goes out with **Send**. Animated
 stickers play on hover.
 
+**Recent**, **Received** and the search field show only when there is something
+in them. Beeper does not tell which stickers you sent or what they express, so
+with it the tab is your **Favorites**.
+
 **Recent** holds the stickers you sent, not the ones you received.
 Right-click one to take it out of Recent here and on your phone. A sticker
 you sent long ago may be gone from WhatsApp's servers: it joins Recent once
