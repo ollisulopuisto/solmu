@@ -874,6 +874,19 @@ pub struct BeeperAccountInfo {
     pub own_user_id: Option<String>,
 }
 
+/// Whether an account with this status gets no messages until the user does
+/// something about it. A status that nobody told is no news.
+pub fn account_is_down(status: &str) -> bool {
+    matches!(
+        status,
+        "disconnected"
+            | "connection_required"
+            | "reconnect_required"
+            | "attention_required"
+            | "disabled"
+    )
+}
+
 #[derive(Debug)]
 pub enum Event {
     /// A chat is read again from its newest page, and this is that page's first

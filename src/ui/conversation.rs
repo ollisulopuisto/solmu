@@ -110,6 +110,49 @@ pub(crate) fn header_icon(
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// Under the header, each network of the open chats that is not connected:
+/// nothing new comes from it, and nothing else here would say so.
+pub(crate) fn network_notice(app: &App, ui: &mut egui::Ui, chats: &[&Chat]) {
+    let mut down: Vec<&str> = chats
+        .iter()
+        .filter(|chat| app.network_down(chat))
+        .map(|chat| super::merged::network_label(chat))
+        .collect();
+    down.dedup();
+    if down.is_empty() {
+        return;
+    }
+    let palette = app.conversation_palette();
+    egui::Panel::top("network-notice")
+        .show_separator_line(false)
+        .frame(
+            Frame::new()
+                .fill(palette.panel)
+                .inner_margin(Margin::symmetric(14, 6)),
+        )
+        .show(ui, |ui| {
+            for network in down {
+                let text = crate::i18n::gettext(
+                    app.locale,
+                    "{network} is not connected. Open Beeper to connect it again.",
+                )
+                .replace("{network}", network);
+                ui.horizontal(|ui| {
+                    theme::icon(ui, Icon::WifiOff, 15.0, palette.warning);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(text)
+                                .font(theme::medium(13.0))
+                                .color(palette.text),
+                        )
+                        .wrap()
+                        .selectable(false),
+                    );
+                });
+            }
+        });
+}
+
 /// Background update failures remain visible without taking transcript space.
 /// Full diagnostics are available on click, not painted across messages.
 pub(crate) fn connection_status(app: &App, ui: &mut egui::Ui, chats: &[&str]) {
@@ -292,6 +335,7 @@ fn show_inner(app: &mut App, ui: &mut egui::Ui) {
                 if theme::chrome_in_headers(ui.ctx()) {
                     super::banner(app, ui);
                 }
+                network_notice(app, ui, &[&chat]);
                 let bar = ui.min_rect();
                 let palette = app.conversation_palette();
                 if palette.solid {
@@ -341,6 +385,7 @@ fn show_inner(app: &mut App, ui: &mut egui::Ui) {
     if theme::chrome_in_headers(ui.ctx()) {
         super::banner(app, ui);
     }
+    network_notice(app, ui, &[&chat]);
     if message_pins_supported() {
         pin_banner(app, ui, &chat);
     }

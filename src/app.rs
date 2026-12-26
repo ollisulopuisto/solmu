@@ -3703,6 +3703,21 @@ impl App {
             .and_then(|known| known.own_user_id.as_deref())
     }
 
+    /// Whether the chat's own network is not connected, though Solmu is.
+    pub(crate) fn network_down(&self, chat: &Chat) -> bool {
+        self.link.is_connected()
+            && chat
+                .backend_origin
+                .as_ref()
+                .and_then(|origin| self.beeper_accounts.get(origin))
+                .into_iter()
+                .flatten()
+                .any(|account| {
+                    Some(&account.id) == chat.backend_account.as_ref()
+                        && crate::backend::account_is_down(&account.status)
+                })
+    }
+
     /// Whether the chats come through Beeper: always in the app, and in the
     /// demo when it shows connected accounts.
     pub fn on_beeper(&self) -> bool {
