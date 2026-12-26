@@ -77,9 +77,27 @@ pub fn external_url(value: &str) -> Option<String> {
     }
     match url.scheme() {
         "http" | "https" if url.host_str().is_some() => Some(url.to_string()),
-        "mailto" if !url.path().is_empty() => Some(url.to_string()),
+        "mailto" if !url.path().is_empty() => Some(mail_link(url)),
         _ => None,
     }
+}
+
+/// `url` with only the fields that say whom to write and what. A mail program
+/// may understand others, and nobody sees them in the link.
+fn mail_link(mut url: reqwest::Url) -> String {
+    const FIELDS: [&str; 5] = ["to", "cc", "bcc", "subject", "body"];
+    let kept = url
+        .query()
+        .unwrap_or_default()
+        .split('&')
+        .filter(|field| {
+            let name = field.split('=').next().unwrap_or_default();
+            FIELDS.iter().any(|known| name.eq_ignore_ascii_case(known))
+        })
+        .collect::<Vec<_>>()
+        .join("&");
+    url.set_query((!kept.is_empty()).then_some(kept.as_str()));
+    url.to_string()
 }
 
 /// Where the browser opens a group invite link, or `None` when `value` is not

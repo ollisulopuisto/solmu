@@ -1099,7 +1099,7 @@
     "src/rich_edit.rs": "ab37d6f550820bff75bda7e2882ac1b5c2cf42a438a56e508933148500ccbf30",
     "src/run_log.rs": "99099d89ce4d628799f1692878d494c9df427208bad6d6554c5c88134c6fa7e1",
     "src/run_widths.rs": "a111615f3e3ce2bd7bafee04ca38d23792a0d9f62c1a1853d00e476a6b1942e2",
-    "src/safety.rs": "432e028a15eb36344d6d519c665e8b4c33af175ca3e44c17af382086ae998b49",
+    "src/safety.rs": "2da1b1634a1996565874f2af91d4d70b17c9f3decb772b8377cfc924dc3200b6",
     "src/saved.rs": "05ed0097ace801afb7d263f45bdaecc9e540c37e2d0cfb270d23cd04e549653c",
     "src/scheduler.rs": "76adc0f3807a6ce55a5b9e9f4c8c310b87651014c6790c416ebbe6ed6e082d5a",
     "src/scheduler_api.rs": "f59840504aabd688b10e43e00ea8d18a24ea35b7dd021382550f30e40909e5e0",
