@@ -161,7 +161,7 @@ impl MadeUpApp {
                 r#"#!/bin/sh
 [ -f '{here}/answers' ] || exit 255
 case "$*" in
-*READY*) printf READY; echo tunnel >> '{here}/order'; exec cat >/dev/null ;;
+*READY*) echo tunnel >> '{here}/order'; printf READY; exec cat >/dev/null ;;
 *targets*) echo '{{"data":{{"id":"server","baseURL":"http://127.0.0.1:23374","auth":{{"accessToken":"made-up"}}}}}}' ;;
 esac
 "#
