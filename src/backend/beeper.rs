@@ -592,8 +592,8 @@ fn not_found(error: &str) -> bool {
 }
 
 /// Live-poll copy and whether the failure is terminal for this chat. A
-/// chat the Server does not list 404s forever, so the poll stops instead
-/// of "retrying automatically".
+/// chat the Server does not list 404s forever, so the poll stops until the
+/// chat list has the chat, instead of "retrying automatically".
 fn live_error_copy(error: &str) -> (String, bool) {
     if not_found(error) {
         (
@@ -6788,12 +6788,12 @@ fn refresh_inventory(api: &Api, accounts: &mut Vec<BeeperAccount>, emit: &dyn Fn
 }
 
 /// Reads the accounts and the chat list. Returns whether both answered, and
-/// each listed chat's newest message.
+/// the listed chats.
 fn read_inventory(
     api: &Api,
     accounts: &mut Vec<BeeperAccount>,
     emit: &dyn Fn(Event),
-) -> (bool, Vec<ListedMessage>) {
+) -> (bool, Vec<ListedChat>) {
     let account_error = match api.accounts() {
         Ok(updated) => {
             *accounts = updated;
@@ -6812,17 +6812,15 @@ fn read_inventory(
         let label = network_labeller(&page.items, accounts);
         let chats: Vec<Chat> = page.items.iter().map(|c| api.map_chat(c, &label)).collect();
         drop(label);
-        let newest = page.items.into_iter().filter_map(|chat| {
-            Some(ListedMessage {
-                chat: chat.id,
-                unread: chat.unread_count > 0,
-                message: chat.preview?,
-            })
+        let listed = page.items.into_iter().map(|chat| ListedChat {
+            chat: chat.id,
+            unread: chat.unread_count > 0,
+            newest: chat.preview,
         });
-        Ok::<_, String>((chats, newest.collect()))
+        Ok::<_, String>((chats, listed.collect()))
     };
     match api.settled(polls::RETRIES, read) {
-        Ok((chats, newest)) => {
+        Ok((chats, listed)) => {
             let connected = account_error.is_none();
             if let Some(error) = account_error {
                 emit(Event::Link(LinkStatus::Disconnected {
@@ -6834,7 +6832,7 @@ fn read_inventory(
                 emit(Event::Link(LinkStatus::Connected));
             }
             emit(Event::Chats(chats));
-            (connected, newest)
+            (connected, listed)
         }
         Err(error) => {
             emit(Event::Link(LinkStatus::Disconnected {
@@ -6845,12 +6843,12 @@ fn read_inventory(
     }
 }
 
-/// The newest message of a chat, as the chat list gives it.
-struct ListedMessage {
+/// What the chat list tells of a chat, besides its row.
+struct ListedChat {
     chat: ChatId,
     /// Whether the chat has anything unread.
     unread: bool,
-    message: BeeperMessage,
+    newest: Option<BeeperMessage>,
 }
 
 fn poll_media_send(
