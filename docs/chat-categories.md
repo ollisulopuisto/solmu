@@ -1,8 +1,7 @@
 # Automatic chat categories
 
-Chosen design: option 4 of the grouping sketches, hybrid of automatic
-categories and tags. The labels Solmu already has are the tags. This first
-slice adds the automatic categories and the per-chat override.
+Chosen design: the automatic categories of option 4 of the grouping sketches,
+with a per-chat override.
 
 ## What it does
 
@@ -20,8 +19,8 @@ Groups have no category; they stay under the Groups chip. A chat with no
 recorded activity is never called quiet.
 
 The rules are deterministic, run on this computer from the chat list's own
-data, and send nothing anywhere. Choosing a category replaces the queue the
-way a label does, so it combines with network, account, favorites and search.
+data, and send nothing anywhere. Choosing a category replaces the
+queue, so it combines with network, account, favorites and search.
 Clear it with Any or Reset view. It is not remembered across restarts.
 
 ## Fading in search

@@ -2598,37 +2598,6 @@ fn info_sample(app: &mut App, chat: &str, view: InfoView) {
     ));
 }
 
-/// Three local labels worn by some of the sample chats.
-fn labels_sample(app: &mut App) {
-    let label = |id: &str, name: &str, color_hex: &str, created_at| crate::model::Label {
-        id: id.to_owned(),
-        name: name.to_owned(),
-        color_hex: color_hex.to_owned(),
-        created_at,
-    };
-    app.labels = vec![
-        label("label-work", "Work", "#3b82f6", 1),
-        label("label-family", "Family", "#22c55e", 2),
-        label("label-follow-up", "Follow up", "#f97316", 3),
-    ];
-    let worn: [(usize, &[&str]); 5] = [
-        (0, &["label-work", "label-follow-up"]),
-        (1, &["label-work"]),
-        (2, &["label-follow-up"]),
-        (4, &["label-family"]),
-        (6, &["label-work"]),
-    ];
-    for (index, labels) in worn {
-        if let Some(chat) = app
-            .chats
-            .iter_mut()
-            .find(|chat| chat.id == SAMPLES[index].id)
-        {
-            chat.labels = labels.iter().map(|id| (*id).to_owned()).collect();
-        }
-    }
-}
-
 /// A synthetic dusk gradient as the wallpaper image, shown at once. The file
 /// is never written: the sample hands the decoded image over directly.
 /// Sets the demo password ("demo-password") and locks.
@@ -2954,8 +2923,8 @@ fn transcript_sample(app: &mut App) {
 }
 
 /// A fully populated rail for the one-icon-column layout proof: the
-/// networks sample plus favorites, several global pins and labels, so a
-/// short window must scroll the rail to keep every control reachable.
+/// networks sample plus favorites and several global pins, so a short window
+/// must scroll the rail to keep every control reachable.
 fn rail_full_sample(app: &mut App) {
     networks_sample(app);
     // Favorites and pins need the networks sample's account tags first:
@@ -2973,16 +2942,6 @@ fn rail_full_sample(app: &mut App) {
             chat.pinned_at = 100 + index as i64;
         }
     }
-    app.labels = ["Family", "Work", "Travel"]
-        .into_iter()
-        .enumerate()
-        .map(|(index, name)| crate::model::Label {
-            id: format!("demo-label-{index}"),
-            name: name.into(),
-            color_hex: ["#22c55e", "#3b82f6", "#f97316"][index].into(),
-            created_at: 0,
-        })
-        .collect();
 }
 
 /// Synthetic short cards plus a wider reply for comparing settled width steps.
@@ -6124,15 +6083,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 ));
             }
             "archived" => app.show_archived = true,
-            "labels" | "label-chips" => labels_sample(app),
-            "label-filter" => {
-                labels_sample(app);
-                app.label_filter = Some("label-work".into());
-            }
-            "labels-dialog" => {
-                labels_sample(app);
-                app.dialog = Some(Dialog::Labels);
-            }
             "chat-search" => chat_search_sample(app, "engine"),
             // Right-to-left previews with emoji.
             "chat-search-rtl" => chat_search_sample(app, "שלום"),

@@ -18,7 +18,7 @@ On Linux:
 | Session keys | `~/.local/state/solmu/accounts/<id>/session.db` | Deleting it unlinks that number |
 | Message archive | `~/.local/state/solmu/accounts/<id>/archive.db` | Encrypted; the only copy of history WhatsApp will not send again |
 | Beeper drafts and startup view | `~/.local/state/solmu/beeper-drafts/drafts.db` | Encrypted; unsent drafts, favorites, and a short saved view of your last open chats (see [Startup view](../startup-view.md)). Not a message archive |
-| Per-number settings | `~/.local/state/solmu/accounts/<id>/settings.json` | Notifications, receipts, typing, automatic downloads, background history, the last open chat, the chat-list chip or label, and the wallpaper |
+| Per-number settings | `~/.local/state/solmu/accounts/<id>/settings.json` | Notifications, receipts, typing, automatic downloads, background history, the last open chat, the chat-list chip, and the wallpaper |
 | Stickers and packs | `~/.local/state/solmu/accounts/<id>/stickers/` | Plain WebP files; each pack is a folder |
 | Wallpaper image | `~/.local/state/solmu/accounts/<id>/wallpaper.jpg` | Copy of the chosen picture (or `.png`, `.webp`, `.gif`) |
 | Attachments, avatars | `~/.cache/solmu/accounts/<id>/` | Safe to delete; available files download again when viewed |
@@ -302,11 +302,9 @@ zoom. On Wayland the compositor controls placement, so Solmu keeps the size
 without choosing the position. These window changes and **Keep chats
 archived** are not yet included in 0.19.0.
 
-Labels always get a chip each, in a row under the filter chips, once a label
-exists. They are kept in the message archive, next to your chats, and never
-leave this computer. Sender pictures appear in groups only, and names from your
-address book come before public profile names. Hiding the chat list (`Ctrl+B`)
-collapses it to a column of avatars with unread badges.
+Sender pictures appear in groups only, and names from your address book come
+before public profile names. Hiding the chat list (`Ctrl+B`) collapses it to a
+column of avatars with unread badges.
 
 Settings from earlier versions that no longer exist are ignored and dropped
 the next time settings are saved. The two earlier media pause switches become

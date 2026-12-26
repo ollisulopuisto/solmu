@@ -16,7 +16,6 @@ pub mod image_editor;
 pub mod image_preview;
 pub mod info;
 pub mod keys;
-pub mod labels;
 pub mod list_nav;
 pub mod local_avatars;
 pub mod locations;

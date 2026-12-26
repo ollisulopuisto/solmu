@@ -1259,7 +1259,6 @@ fn header_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
             favorite_label.as_ref(),
             archive_row.as_str(),
             "Mute",
-            "Labels",
             clear_label.as_ref(),
             leave_label.as_ref(),
             copy_number_label.as_ref(),
@@ -7991,9 +7990,6 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
         }
     } else {
         super::chats::mute_menu(app, ui, palette, chat, now);
-    }
-    if chat.backend_account.is_none() {
-        super::labels::chat_menu(app, ui, chat, palette);
     }
     if let Some(phone) = chat.phone()
         && widgets::menu_item(ui, palette, Some(Icon::Copy), copy_number_label.as_ref())
