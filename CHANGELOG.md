@@ -18,6 +18,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- A chat you open again after many new messages shows all of them. The ones between the old messages and the newest page could be missing without any sign of it.
 - "Choose a file…" for a notification sound and "Choose image…" for the wallpaper work again. A wallpaper image you remove no longer comes back at the next start.
 - A new message notifies in every chat. Only the chat that was open used to notify, and not for the first message after you had read it.
 - Someone who mentions you or replies to you in a group notifies you on every network, also when group messages are off. It used to work on your first account only, and not for replies.
