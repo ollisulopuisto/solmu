@@ -34522,6 +34522,49 @@ mod person_tests {
         app
     }
 
+    /// A linked person is one row in the list, but muting it muted one of their
+    /// chats: messages from the other network still made a sound.
+    #[test]
+    fn muting_or_archiving_a_linked_person_holds_for_all_their_chats() {
+        let mut app = linked_unread_app();
+        let mut locked = member_chat("ada-signal", "signal", 0, 5);
+        locked.locked = true;
+        let person = &mut app.settings.beeper.people[0];
+        person.members.push(Member::of(&locked).unwrap());
+        app.chats.push(locked);
+        app.chats.push(member_chat("boris", "telegram", 0, 1));
+        let (backend, mut commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let row = ["ada-wa", "ada-tg"];
+        for until in [Some(0), None] {
+            app.apply(Action::SetMuted("ada-wa".into(), until), &ctx);
+            for chat in &app.chats {
+                let muted = until.is_some() && row.contains(&chat.id.as_str());
+                assert_eq!(chat.muted(crate::util::now()), muted, "{}", chat.id);
+                assert_eq!(app.settings.silenced.contains_key(&chat.id), muted);
+            }
+            let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+                .filter_map(|command| match command {
+                    Command::SetMuted(chat, sent) if sent == until => Some(chat),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(sent, row);
+        }
+        for archived in [true, false] {
+            app.apply(Action::SetArchived("ada-tg".into(), archived), &ctx);
+            let mut sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+                .filter_map(|command| match command {
+                    Command::SetArchived(chat, sent) if sent == archived => Some(chat),
+                    _ => None,
+                })
+                .collect();
+            sent.sort();
+            assert_eq!(sent, ["ada-tg", "ada-wa"]);
+        }
+    }
+
     /// Opening a linked person, or reopening it from one of its member chats
     /// (a notification, the switcher), keeps every member's transcript in
     /// memory, not just the one the person opens through.
