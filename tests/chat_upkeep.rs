@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use solmu::backend::beeper::{self, BeeperConfig};
-use solmu::backend::{Command, Event, Waker};
+use solmu::backend::{Command, Event, Refusal, Waker};
 use solmu::paths::AppDirs;
 
 /// What the made-up Beeper does about its one chat, "club".
@@ -155,4 +155,26 @@ fn a_chat_unknown_for_a_moment_is_followed_again() {
     assert!(known.is_some(), "the chat stays unusable");
     let followed = solmu.hears(12, has_messages);
     assert!(followed.is_some(), "new messages never come");
+}
+
+/// Only so many files wait to be sent. One too many is given back, and the
+/// reason is not the connection.
+#[test]
+fn a_voice_note_too_many_is_not_blamed_on_the_connection() {
+    let solmu = Solmu::new(Club::default());
+    let listed = solmu.hears(30, |event| matches!(event, Event::Chats(_)).then_some(()));
+    assert!(listed.is_some(), "connected");
+    solmu.club.lock().unwrap().busy = true;
+    for _ in 0..5 {
+        solmu.send(Command::SendVoice {
+            chat: "club".into(),
+            samples: vec![0.1; 16_000],
+            quoting: None,
+        });
+    }
+    let reason = solmu.hears(30, |event| match event {
+        Event::SendRefused { reason, .. } => Some(reason),
+        _ => None,
+    });
+    assert_ne!(reason.expect("one does not fit"), Refusal::Offline);
 }
