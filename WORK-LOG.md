@@ -4,7 +4,8 @@ Branch `claude/open-the-log`, on top of `claude/keep-chat-choices`. The button i
 Settings, Advanced sent `Command::OpenLog`, which only the old WhatsApp backend
 answered. `src/backend/local_files.rs` now answers it, as it does saving and
 copying, so it works without a connection. `tests/open_log.rs` asks for a log
-that does not exist and waits for the message, so no program opens in a test.
+that does not exist and waits for the message. `open_or_reveal` starts no program
+when neither the file nor its folder is there, so none opens in the test either.
 
 ## 2026-12-25: A chat keeps its own sound and voice speed
 
