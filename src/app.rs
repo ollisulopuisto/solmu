@@ -2799,10 +2799,13 @@ impl App {
             return;
         }
         let now = crate::util::now();
-        if !notification_eligible(chat, now, message.timestamp) {
-            return;
-        }
-        if self.is_being_read(chat_id) && !self.settings.beeper.notify_focused_chat {
+        // The chat being read has nothing unread, and says so only when asked.
+        let eligible = if self.is_being_read(chat_id) {
+            self.settings.beeper.notify_focused_chat && may_notify(chat, now, message.timestamp)
+        } else {
+            notification_eligible(chat, now, message.timestamp)
+        };
+        if !eligible {
             return;
         }
         // A limited chat notifies once, then waits; opening it ends the wait.
@@ -17266,7 +17269,12 @@ fn hyprland(signature: bool, desktop: Option<&str>) -> bool {
 }
 
 fn notification_eligible(chat: &Chat, now: i64, message_at: i64) -> bool {
-    if chat.archived || chat.unread == 0 || chat.muted(now) || chat.locked {
+    chat.unread > 0 && may_notify(chat, now, message_at)
+}
+
+/// Whether a message in the chat is news that may be told, unread or not.
+fn may_notify(chat: &Chat, now: i64, message_at: i64) -> bool {
+    if chat.archived || chat.muted(now) || chat.locked {
         return false;
     }
     now - message_at <= crate::model::NEWS_SECS
