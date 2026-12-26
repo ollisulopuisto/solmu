@@ -136,6 +136,39 @@ fn a_message_that_is_gone_is_not_searched_for_again() {
     assert_eq!(searches(&mut bench), 1, "until the reader asks again");
 }
 
+/// The page with the mention comes after the chat has opened. The reader is
+/// taken to it then, and not again by what comes later.
+#[test]
+fn a_chat_opens_at_its_mention_once() {
+    let mut bench = Bench::new();
+    let to_us = |id: &str, ago: i64| Message {
+        mentions: vec![crate::mentions::everyone_ref()],
+        ..message(id, ago)
+    };
+    let mut group = listed(3);
+    group.kind = crate::model::ChatKind::Group;
+    group.unread_mention = std::num::NonZeroU32::new(2);
+    bench.app.chats = vec![group];
+    let ctx = bench.ctx.clone();
+    bench.app.apply(Action::OpenChat(CHAT.into()), &ctx);
+    assert_eq!(bench.app.scroll_anchor, None, "the page is not here yet");
+
+    // An older mention was read before, and the first unread one counts.
+    bench.page(vec![
+        to_us("read", 50),
+        message("m3", 40),
+        to_us("first", 30),
+        to_us("second", 20),
+    ]);
+    bench.app.apply_actions(&ctx);
+    assert_eq!(bench.app.scroll_anchor.as_deref(), Some("first"));
+
+    bench.app.scroll_anchor = None;
+    bench.page(vec![to_us("later", 0)]);
+    bench.app.apply_actions(&ctx);
+    assert_eq!(bench.app.scroll_anchor, None);
+}
+
 /// The open chat has nothing unread, and a chat with nothing unread did not
 /// notify, so "Notify while the chat is open" did nothing.
 #[test]

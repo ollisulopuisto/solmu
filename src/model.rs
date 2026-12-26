@@ -361,9 +361,9 @@ pub struct Chat {
     pub ephemeral_expiration: Option<u32>,
     /// This chat's own notification sound; `None` follows Settings.
     pub notification_sound: Option<crate::settings::NotificationSound>,
-    /// The oldest unread message that mentions us (or everyone), which the
-    /// chat list marks with "@" and opening the chat shows.
-    pub unread_mention: Option<String>,
+    /// How many unread messages of a group mention us (or everyone). The chat
+    /// list marks it with "@", and opening the chat shows the first of them.
+    pub unread_mention: Option<std::num::NonZeroU32>,
     /// This chat's own voice message speed; `None` follows Settings.
     pub voice_speed: Option<f32>,
     /// Beeper demo: the bridge network (and account, when ambiguous) this

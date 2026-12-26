@@ -241,6 +241,9 @@ pub struct Conversation {
     pub loading_older: bool,
     /// Whether the initial page was requested.
     pub requested: bool,
+    /// The message the last search through older pages was for. New messages
+    /// do not start the same search again: what it did not find is gone.
+    pub(crate) sought: Option<String>,
     /// Current restoration, separate from cached history and paging state.
     pub(crate) linked_read: crate::linked_read::State,
     /// Whether a phone history request is active.
@@ -941,6 +944,9 @@ pub struct App {
     /// A message reached from a quote or a search result, which flashes
     /// once it is in view so the eye finds it.
     pub jump_highlight: Option<JumpHighlight>,
+    /// The opened chat, and how many messages in it were unread, while the
+    /// page with the one that mentions us is on its way.
+    mention_wanted: Option<(ChatId, u32)>,
     /// The current message of each chat's message list, by id: where the
     /// arrows move from and what a screen reader reads. A chat without one
     /// starts on its newest message.
@@ -1935,6 +1941,7 @@ impl App {
             at_bottom: true,
             scroll_anchor: None,
             jump_highlight: None,
+            mention_wanted: None,
             message_cursor: HashMap::new(),
             cursor_followed: None,
             reveal_cursor: false,
@@ -2916,26 +2923,51 @@ impl App {
     /// both under the phone number once it knows the pair, and the raw token
     /// keeps the privacy id recognisable before then.
     fn addresses_us(&self, message: &Message) -> bool {
-        // Every account has an id of its own; one that nobody told is empty.
-        let here = self
-            .chat(&message.chat)
-            .and_then(|chat| self.own_id_on(chat.backend_account.as_deref()?));
-        let ours: Vec<&str> = self
-            .our_ids()
-            .into_iter()
-            .chain(here)
-            .filter(|id| !id.is_empty())
-            .collect();
-        let is_us = |id: &str| ours.contains(&id);
-        let mentioned = message
-            .mentions
-            .iter()
-            .any(|mention| crate::mentions::names_us(mention, &ours));
-        mentioned
+        let ours = self.ids_in(&message.chat);
+        self.mentions_us(message)
             || message
                 .quoted
                 .as_ref()
-                .is_some_and(|quoted| is_us(&quoted.sender))
+                .is_some_and(|quoted| ours.contains(&quoted.sender.as_str()))
+    }
+
+    /// Whether a message mentions us, or everyone.
+    fn mentions_us(&self, message: &Message) -> bool {
+        let ours = self.ids_in(&message.chat);
+        let mut mentions = message.mentions.iter();
+        mentions.any(|mention| crate::mentions::names_us(mention, &ours))
+    }
+
+    /// Every id the members of `chat` may name us by.
+    fn ids_in(&self, chat: &str) -> Vec<&str> {
+        // Every account has an id of its own; one that nobody told is empty.
+        let here = self
+            .chat(chat)
+            .and_then(|chat| self.own_id_on(chat.backend_account.as_deref()?));
+        self.our_ids()
+            .into_iter()
+            .chain(here)
+            .filter(|id| !id.is_empty())
+            .collect()
+    }
+
+    /// The first of the `unread` newest loaded messages that mentions us.
+    fn first_unread_mention(&self, chat: &str, unread: u32) -> Option<String> {
+        let messages = self.conversations.get(chat)?.messages.iter().rev();
+        messages
+            .filter(|message| !message.from_me)
+            .take(unread as usize)
+            .filter(|message| self.mentions_us(message))
+            .last()
+            .map(|message| message.id.clone())
+    }
+
+    /// Whether the newest message of the chat is loaded.
+    fn has_newest(&self, chat: &Chat) -> bool {
+        self.conversations
+            .get(&chat.id)
+            .and_then(|history| history.messages.last())
+            .is_some_and(|newest| newest.timestamp >= chat.last_activity)
     }
 
     /// Initializes a newly created window.
@@ -6333,6 +6365,14 @@ impl App {
                     if !older && self.scroll_anchor.is_none() && (self.at_bottom || was_empty) {
                         self.scroll_to_bottom = true;
                     }
+                    if !older
+                        && let Some((_, unread)) =
+                            self.mention_wanted.take_if(|(wanted, _)| *wanted == chat)
+                        && self.scroll_anchor.is_none()
+                        && let Some(mention) = self.first_unread_mention(&chat, unread)
+                    {
+                        self.actions.push(Action::ScrollTo(mention));
+                    }
                     if bare {
                         self.fetch_older(&chat, false);
                     }
@@ -6341,9 +6381,11 @@ impl App {
                         let load = self.conversations.get_mut(&chat).and_then(|conversation| {
                             if conversation.message(&anchor).is_none()
                                 && !conversation.loading_older
+                                && conversation.sought.as_ref() != Some(&anchor)
                             {
                                 conversation.messages.first().map(|oldest| {
                                     conversation.loading_older = true;
+                                    conversation.sought = Some(anchor.clone());
                                     (oldest.timestamp, oldest.id.clone())
                                 })
                             } else {
@@ -9456,6 +9498,7 @@ impl App {
         }
         history.rows.clear();
         history.complete = false;
+        history.sought = None;
         history.phone_exhausted = false;
         // Whoever is further up reads one of them: the page's arrival loads
         // everything down from there.
@@ -9810,6 +9853,7 @@ impl App {
             self.composer_tools_open = false;
             self.emoji_jump = None;
             self.jump_highlight = None;
+            self.mention_wanted = None;
             if let Some(previous) = self.open_chat.take() {
                 self.save_attachment_draft(&previous);
                 let draft = std::mem::take(&mut self.composer);
@@ -11724,12 +11768,21 @@ impl App {
                 self.global_search = false;
                 // A chat where someone mentioned us opens at the mention, as
                 // on WhatsApp, rather than at the first unread message.
-                let mention = self
+                let unread = self
                     .chat(&id)
                     .filter(|_| self.open_chat.as_deref() != Some(id.as_str()))
-                    .and_then(|chat| chat.unread_mention.clone());
-                match mention {
-                    Some(message) => self.apply(Action::OpenMessage { chat: id, message }, ctx),
+                    .filter(|chat| chat.unread_mention.is_some())
+                    .map(|chat| (chat.unread, self.has_newest(chat)));
+                match unread {
+                    Some((unread, true)) => match self.first_unread_mention(&id, unread) {
+                        Some(message) => self.apply(Action::OpenMessage { chat: id, message }, ctx),
+                        None => self.open_chat(id),
+                    },
+                    // The page that comes tells where the mention is.
+                    Some((unread, false)) => {
+                        self.open_chat(id.clone());
+                        self.mention_wanted = Some((id, unread));
+                    }
                     None => self.open_chat(id),
                 }
             }
@@ -11854,9 +11907,11 @@ impl App {
                 self.follow_message(&chat, &message);
                 let load = {
                     let conversation = self.conversations.entry(chat.clone()).or_default();
+                    conversation.sought = None;
                     if conversation.message(&message).is_none() && !conversation.loading_older {
                         conversation.messages.first().map(|oldest| {
                             conversation.loading_older = true;
+                            conversation.sought = Some(message.clone());
                             (oldest.timestamp, oldest.id.clone())
                         })
                     } else {
@@ -14406,9 +14461,11 @@ impl App {
                     .unwrap_or(id);
                 let load = {
                     let conversation = self.conversations.entry(chat.clone()).or_default();
+                    conversation.sought = None;
                     if conversation.message(&id).is_none() && !conversation.loading_older {
                         conversation.messages.first().map(|oldest| {
                             conversation.loading_older = true;
+                            conversation.sought = Some(id.clone());
                             (oldest.timestamp, oldest.id.clone())
                         })
                     } else {
@@ -31460,12 +31517,14 @@ mod tests {
         let id = "1-2@g.us";
         let mut club = Chat::new(id.into(), "Club".into());
         club.unread = 3;
-        club.unread_mention = Some("m2".into());
+        club.unread_mention = std::num::NonZeroU32::new(1);
         app.chats = vec![club, Chat::new("3@s.whatsapp.net".into(), "Ada".into())];
         app.conversations.entry(id.into()).or_default().merge(
             (1..=4).map(|n| message(id, &format!("m{n}"), n)).collect(),
             false,
         );
+        let history = app.conversations.get_mut(id).unwrap();
+        history.message_mut("m2").unwrap().mentions = vec![crate::mentions::everyone_ref()];
         app.apply(Action::OpenChat(id.into()), &ctx);
         assert_eq!(app.open_chat.as_deref(), Some(id));
         assert_eq!(app.scroll_anchor.as_deref(), Some("m2"));

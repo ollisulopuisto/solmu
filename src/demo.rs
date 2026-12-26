@@ -743,7 +743,7 @@ pub fn populate(app: &mut App) {
         chat.locked = sample.locked;
         // Someone in Rust Berlin mentioned us among its unread messages.
         if sample.name == "Rust Berlin" {
-            chat.unread_mention = Some(format!("{}-2", sample.id));
+            chat.unread_mention = std::num::NonZeroU32::new(1);
         }
         let mut conversation = Conversation {
             complete: true,
@@ -773,6 +773,12 @@ pub fn populate(app: &mut App) {
                         id: (*id).to_owned(),
                     })
                     .collect();
+                if chat.unread_mention.is_some() && index == 2 {
+                    row.mentions.push(MentionRef {
+                        user: ME.split('@').next().unwrap_or_default().to_owned(),
+                        id: ME.to_owned(),
+                    });
+                }
             }
             conversation.messages.push(row);
         }
