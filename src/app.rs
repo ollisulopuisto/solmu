@@ -4964,7 +4964,10 @@ impl App {
                                 .inbox
                         }) {
                         crate::settings::BeeperInbox::All => true,
-                        crate::settings::BeeperInbox::Unread => chat.looks_unread(),
+                        // What is unread is not known from a saved copy.
+                        crate::settings::BeeperInbox::Unread => {
+                            self.saved_view || chat.looks_unread()
+                        }
                         crate::settings::BeeperInbox::None => false,
                     }
             })
@@ -39030,6 +39033,33 @@ mod snapshot_view_tests {
         let held = app.conversations.get("chat-a").expect("saved messages");
         assert_eq!(held.messages.len(), 1);
         assert!(app.showing_saved_view());
+    }
+
+    /// The saved copy does not say what is unread, so an account set to show
+    /// unread chats only had none until the live list came.
+    #[test]
+    fn an_account_that_lists_unread_chats_only_keeps_its_saved_ones() {
+        let (mut app, _root) = app();
+        let mut live = live_chat("chat-a");
+        live.backend_origin = Some("server".into());
+        live.backend_account = Some("signal".into());
+        app.settings.beeper.accounts.insert(
+            live.backend_settings_key().unwrap(),
+            crate::settings::BeeperAccountPreferences {
+                inbox: crate::settings::BeeperInbox::Unread,
+                ..Default::default()
+            },
+        );
+        let mut snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        snapshot.chats[0].source = snapshot::Source {
+            account: live.backend_account.clone(),
+            origin: live.backend_origin.clone(),
+            ..Default::default()
+        };
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        assert_eq!(app.visible_chats().len(), 1, "saved");
+        app.apply_backend_event(Event::Chats(vec![live]), true);
+        assert_eq!(app.visible_chats().len(), 0, "live, with nothing unread");
     }
 
     #[test]

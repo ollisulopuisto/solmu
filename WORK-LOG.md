@@ -7,7 +7,10 @@ the old WhatsApp backend: their menu offered "Lock chat", "Labels", "Clear chat"
 and "Delete chat", which do nothing, and not "Remind me". A lock chosen there was
 forgotten when the live list came. The account, its server and network are now
 saved too, in the same encrypted file. A copy saved by an older version is
-dropped once, so the first start after the update shows no saved chats.
+dropped once, so the first start after the update shows no saved chats. Knowing
+the account, the list also follows its inbox setting: a hidden account's saved
+chats stay out, and an account that lists unread chats only shows all its saved
+ones, because a saved copy does not say what is unread.
 
 ## 2026-12-26: The info panel lists new pictures while it is open
 
