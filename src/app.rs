@@ -5437,6 +5437,10 @@ impl App {
 
     /// Returns or requests one source's full-size profile picture.
     fn source_avatar_full(&mut self, id: &str) -> Option<PathBuf> {
+        self.source_avatar_full_at(id, Instant::now())
+    }
+
+    fn source_avatar_full_at(&mut self, id: &str, _now: Instant) -> Option<PathBuf> {
         if let Some(known) = self.avatars_full.get(id) {
             return known.clone();
         }
@@ -36370,6 +36374,38 @@ mod person_tests {
             assert!(next - at < limit, "silent from {at} to {next}: {told:?}");
         }
         assert!(told.len() <= 13, "not with every key: {told:?}");
+    }
+
+    /// A picture that did not arrive may arrive later. The small ones are
+    /// asked for again after a quarter of an hour; so are the large ones.
+    #[test]
+    fn a_large_picture_that_failed_is_asked_for_again_later() {
+        let mut app = linked_unread_app();
+        let (backend, mut commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        let mut asked = move || {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter(|command| matches!(command, Command::FetchAvatar { full: true, .. }))
+                .count()
+        };
+        let start = Instant::now();
+        assert_eq!(app.source_avatar_full_at("ada-wa", start), None);
+        assert_eq!(asked(), 1);
+        app.apply_backend_event(
+            Event::Avatar {
+                id: "ada-wa".into(),
+                full: true,
+                path: None,
+                pixels: 0,
+            },
+            true,
+        );
+        app.source_avatar_full_at("ada-wa", start + Duration::from_secs(60));
+        assert_eq!(asked(), 0, "not at once");
+        app.source_avatar_full_at("ada-wa", start + Duration::from_secs(1000));
+        assert_eq!(asked(), 1, "later");
+        app.source_avatar_full_at("ada-wa", start + Duration::from_secs(1001));
+        assert_eq!(asked(), 0, "once at a time");
     }
 }
 
