@@ -284,3 +284,44 @@ fn a_number_can_be_messaged_only_in_a_chat_we_have() {
     assert!(click(&mut app, &ctx, &nodes, "Message"), "their chat opens");
     assert_eq!(app.open_chat.as_deref(), Some("!number:demo.example"));
 }
+
+/// Until the chat list is in, and for as long as Solmu is offline, the window
+/// shows the chats it saved last. Their menu offers what a live chat's menu
+/// does: a lock chosen from the old one was forgotten when the list came.
+#[test]
+fn a_saved_chat_offers_what_a_live_one_does() {
+    let ada = sample("@s.whatsapp.net");
+    let (mut live, _) = at(ada);
+    let account = live.chat(ada).unwrap().backend_account.clone();
+    assert!(account.is_some(), "positive control: a connected network");
+    live.maybe_save_snapshot(std::time::Instant::now(), crate::util::now(), true);
+    let saved = live
+        .backend
+        .take_demo_commands()
+        .into_iter()
+        .find_map(|command| match command {
+            Command::SaveSnapshot(snapshot) => Some(snapshot),
+            _ => None,
+        })
+        .expect("the open chat is saved");
+
+    let (mut app, ctx) = at("");
+    app.chats.clear();
+    app.conversations.clear();
+    app.open_chat = None;
+    app.beeper_network_filter = None;
+    app.apply_backend_event(crate::backend::Event::Snapshot(saved), true);
+    assert!(app.showing_saved_view());
+    app.open_chat_menu = Some(ada.to_owned());
+    render(&mut app, &ctx);
+    let nodes = shown(&mut app, &ctx);
+    let offers = |label: &str| nodes.iter().any(|(name, _, _)| name == label);
+    assert!(offers("Mute"), "positive control: the menu is open");
+    let dead: Vec<_> = ["Lock chat", "Labels", "Clear chat", "Delete chat"]
+        .into_iter()
+        .filter(|control| offers(control))
+        .collect();
+    assert!(dead.is_empty(), "these do nothing: {dead:?}");
+    assert!(offers("Remind me"), "a live chat's menu has it");
+    assert_eq!(app.chat(ada).unwrap().backend_account, account);
+}
