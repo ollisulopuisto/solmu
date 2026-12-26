@@ -202,6 +202,38 @@ pub fn reqwest_proxy() -> Option<reqwest::Proxy> {
 mod tests {
     use super::*;
 
+    /// Runs `check` with `setting` as the proxy from Settings, one test at a
+    /// time, and clears it afterwards.
+    fn with_setting<T>(setting: &str, check: impl FnOnce() -> T) -> T {
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                configure("");
+            }
+        }
+        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
+        let _clear = Clear;
+        configure(setting);
+        check()
+    }
+
+    /// Settings saved by hand are not checked before Solmu reads them.
+    #[test]
+    fn an_unreadable_proxy_stops_the_update_check() {
+        let checks = |setting| with_setting(setting, || crate::updates::updater().is_ok());
+        assert!(checks("socks5h://127.0.0.1:9050"), "a readable proxy");
+        assert!(!checks("socks4://127.0.0.1:9050"), "an unknown kind");
+        assert!(!checks("http://127.0.0.1:port"), "no port number");
+    }
+
+    #[test]
+    fn a_user_name_or_password_must_be_readable() {
+        assert!(Proxy::parse("http://me:p%C3%A4ss@proxy.lan:3128").is_ok());
+        assert!(Proxy::parse("http://me:p%E4ss@proxy.lan:3128").is_err());
+        assert!(Proxy::parse("http://m%E4:pass@proxy.lan:3128").is_err());
+    }
+
     #[test]
     fn parses_supported_schemes() {
         let proxy = Proxy::parse("socks5h://me:p%40ss@127.0.0.1:9050").unwrap();

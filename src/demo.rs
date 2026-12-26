@@ -20091,6 +20091,29 @@ mod tests {
         }
     }
 
+    /// A proxy saved by hand that cannot be read says so on its own row.
+    #[test]
+    fn settings_say_that_the_proxy_cannot_be_read() {
+        for (proxy, unreadable) in [
+            ("", false),
+            ("socks5h://127.0.0.1:9050", false),
+            ("socks4://127.0.0.1:9050", true),
+        ] {
+            let mut app = app();
+            app.page = Page::Settings;
+            app.settings.settings_pane = crate::settings::SettingsPane::General;
+            app.settings.proxy = proxy.into();
+            // Only this row, so it is not below the edge of the window.
+            app.settings_search = "proxy".into();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let texts = window_texts(&mut app, &ctx);
+            assert!(texts.iter().any(|text| text == "Proxy"), "{texts:?}");
+            let told = texts.iter().any(|text| text.contains("cannot be read"));
+            assert_eq!(told, unreadable, "{proxy}: {texts:?}");
+        }
+    }
+
     /// The lock screen offers no way past the password.
     #[test]
     fn the_lock_screen_offers_only_its_password() {
