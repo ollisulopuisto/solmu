@@ -416,12 +416,19 @@ fn every_setting_of_the_long_page_is_in_exactly_one_pane_and_fits() {
         .data(|data| data.get_temp::<egui::Rangef>(crate::ui::settings::column_id()))
         .expect("the settings column is laid out");
     for (index, shown) in panes.iter().enumerate() {
+        // Macs have one more row in General, "Allow App Nap". Its room is kept
+        // everywhere, so that a page too long there fails on every system.
+        let bottom = if PANES[index] == "General" && !crate::biometrics::supported() {
+            WINDOW.y - 47.0
+        } else {
+            WINDOW.y
+        };
         for painted in shown
             .texts
             .iter()
             .filter(|painted| column.contains(painted.rect.left()))
         {
-            if painted.rect.bottom() > WINDOW.y {
+            if painted.rect.bottom() > bottom {
                 problems.push(format!(
                     "{:?} needs scrolling in {}: {:?}",
                     painted.text, PANES[index], painted.rect
