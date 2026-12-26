@@ -496,3 +496,59 @@ fn the_last_page_adds_no_link() {
     assert!(frame.find(LOAD_MORE).is_none());
     assert!(frame.find(RETRY).is_none());
 }
+
+/// Types `query` into the chat list's search, connected.
+fn search(bench: &mut Bench, query: &str) {
+    bench.app.link = crate::backend::LinkStatus::Connected;
+    let action = crate::model::Action::Search(query.into());
+    bench.app.actions.push(action);
+    let ctx = bench.ctx.clone();
+    bench.app.apply_queued_for_test(&ctx);
+}
+
+/// "No results" is an answer, so it waits for one.
+#[test]
+fn a_search_that_is_still_running_does_not_say_there_is_nothing() {
+    use crate::backend::{Event, SearchStop};
+    const QUERY: &str = "zebra crossing";
+    const NOTHING: &str = "No results";
+    let answered = |stop| {
+        let mut bench = Bench::page("search");
+        search(&mut bench, "");
+        search(&mut bench, QUERY);
+        let running = bench.settled();
+        assert!(running.find(NOTHING).is_none(), "nothing has answered yet");
+        let state = Event::BeeperSearchState {
+            query: QUERY.into(),
+            error: stop,
+            truncated: false,
+        };
+        bench.app.apply_backend_event(state, true);
+        if stop.is_none() {
+            let hits = Event::SearchHits {
+                query: QUERY.into(),
+                messages: Vec::new(),
+            };
+            bench.app.apply_backend_event(hits, true);
+        }
+        bench.settled()
+    };
+    assert!(answered(None).find(NOTHING).is_some());
+    let failed = answered(Some(SearchStop::Failed));
+    assert!(failed.find("Message search failed").is_some());
+}
+
+/// Until the answer comes, the last search's messages stay only where they
+/// have the new words too.
+#[test]
+fn messages_found_with_other_words_are_not_shown_under_the_new_ones() {
+    let mut bench = Bench::new("", "do", false);
+    assert!(
+        !bench.app.scoped_search_hits().is_empty(),
+        "found with \"do\""
+    );
+    search(&mut bench, "d");
+    assert!(!bench.app.scoped_search_hits().is_empty(), "they have a d");
+    search(&mut bench, "zebra crossing");
+    assert_eq!(bench.app.scoped_search_hits().len(), 0);
+}
