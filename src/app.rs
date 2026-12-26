@@ -8071,7 +8071,7 @@ impl App {
 
     /// `id`, and the unlocked chats linked to the same person as it: what the
     /// list shows as one row.
-    fn chats_of_row(&self, id: &ChatId) -> Vec<ChatId> {
+    pub(crate) fn chats_of_row(&self, id: &ChatId) -> Vec<ChatId> {
         let mut row = vec![id.clone()];
         let person = self.chat(id).filter(|chat| !chat.locked).and_then(|chat| {
             let mut people = self.settings.beeper.people.iter();

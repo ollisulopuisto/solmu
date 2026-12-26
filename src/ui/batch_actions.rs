@@ -223,6 +223,21 @@ pub fn archive_refusal(chat: &Chat) -> Option<&'static str> {
         .then_some("Archive support not confirmed by this chat's bridge")
 }
 
+/// Every chat behind the selected rows, once each: a linked person's row
+/// stands for all of their chats.
+fn archive_targets(app: &App, selected: &[String]) -> Vec<(String, crate::merged::Member)> {
+    let mut targets: Vec<(String, crate::merged::Member)> = Vec::new();
+    for id in selected.iter().flat_map(|id| app.chats_of_row(id)) {
+        if targets.iter().any(|(known, _)| *known == id) {
+            continue;
+        }
+        let selected = app.batch_ui.selected_identities.get(&id).cloned();
+        let identity = selected.or_else(|| app.chat(&id).and_then(crate::merged::Member::of));
+        targets.extend(identity.map(|identity| (id, identity)));
+    }
+    targets
+}
+
 pub fn dialogs(app: &mut App, ctx: &egui::Context) {
     if !app.batch_ui.reviewing_archive {
         return;
@@ -317,9 +332,10 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
             {
                 let request = next_request();
                 app.batch_ui.request = Some(request);
-                app.batch_ui.results = ids
+                let targets = archive_targets(app, &ids);
+                app.batch_ui.results = targets
                     .iter()
-                    .map(|chat| Item {
+                    .map(|(chat, _)| Item {
                         chat: chat.clone(),
                         message: None,
                         everyone: false,
@@ -327,11 +343,11 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
                         result: None,
                     })
                     .collect();
-                for chat in &ids {
+                for (chat, expected) in targets {
                     app.actions.push(Action::BatchArchive {
                         request,
-                        expected: app.batch_ui.selected_identities[chat].clone(),
-                        chat: chat.clone(),
+                        expected,
+                        chat,
                     });
                 }
                 app.batch_ui.selected_chats.clear();
