@@ -4663,12 +4663,33 @@ impl App {
     }
 
     pub fn clear_chat_scope(&mut self) {
+        self.clear_list_filters();
+        self.select_beeper_scope(None, None);
+    }
+
+    /// Lists every chat again, of the chosen network if there is one.
+    pub fn clear_list_filters(&mut self) {
         self.chat_filter = ChatFilter::All;
         self.category_filter = None;
         self.favorites_only = false;
         self.beeper_unreplied = false;
-        self.select_beeper_scope(None, None);
         self.remember_list_filter();
+    }
+
+    /// The names of the filters on the chat list. A chosen network is not one
+    /// of them: its plate in the sidebar is lit.
+    pub fn list_filter_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
+        let queue = Some(self.chat_filter).filter(|queue| *queue != ChatFilter::All);
+        let favorites = self.favorites_only.then_some(ChatFilter::Favorites);
+        [queue, self.category_filter, favorites]
+            .into_iter()
+            .flatten()
+            .map(|filter| filter.label(self.locale))
+            .chain(
+                self.beeper_unreplied
+                    .then(|| crate::i18n::gettext(self.locale, "Unreplied")),
+            )
+            .collect()
     }
 
     pub fn scoped_search_hits(&self) -> Vec<Message> {

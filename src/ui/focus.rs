@@ -60,6 +60,8 @@ pub enum Stop {
     Search,
     Recent,
     UnreadMode,
+    /// Beside the filters the list names, while it has any.
+    ShowAllChats,
     NeedsMe,
     ListLayout,
     NewLocalGroup,
