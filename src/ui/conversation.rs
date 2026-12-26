@@ -4783,16 +4783,22 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                     } else {
                         20.0
                     };
-                    let neighbour_widths = planned_widths(
+                    let timeline: Vec<&Message> = conversation.messages.iter().collect();
+                    let carousel = carousel_cap(ui);
+                    let mut run_widths = RunWidths::plan(
                         ui,
-                        &conversation.messages.iter().collect::<Vec<_>>(),
+                        &timeline,
                         &mut conversation.width_book,
                         (text_cap, inset),
                         !app.settings.reduce_motion && view.animate,
                         view.mention_names,
-                        |message| {
-                            settled_width(ui, &view, message, planning_cap(ui, message, text_cap))
-                                .unwrap_or(text_cap)
+                        |ui, message| {
+                            let cap = if is_carousel(message) {
+                                carousel
+                            } else {
+                                text_cap
+                            };
+                            settled_width(ui, &view, message, cap).unwrap_or(text_cap)
                         },
                     );
                     let mut previous: Option<&Message> = None;
@@ -4922,6 +4928,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                             && !current
                             && !row_is_anchor
                             && divider.as_ref().is_none_or(|(id, ..)| !row_contains(id));
+                        let run_width = run_widths.at(ui, index);
                         let builder = super::list_nav::row_builder(
                             ui,
                             message_row_id(&chat.id, &message.id),
@@ -5019,9 +5026,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                     }) || divider.as_ref().is_some_and(|(id, _, _)| id == &next.id)
                                 });
                                 let view = View {
-                                    neighbour_width: neighbour_widths
-                                        .get(&width_key(message))
-                                        .copied(),
+                                    neighbour_width: Some(run_width),
                                     ..view
                                 };
                                 let response = if selection.is_some() {
@@ -9167,7 +9172,7 @@ fn natural_content_width_in(
     }
 }
 
-pub(crate) fn width_key(message: &Message) -> String {
+fn width_key(message: &Message) -> String {
     format!("{}\0{}", message.chat, message.id)
 }
 
@@ -9234,116 +9239,208 @@ fn is_carousel(message: &Message) -> bool {
     matches!(&message.content, Content::Interactive {card:Some(card),..} if !card.carousel.is_empty())
 }
 
-fn planning_cap(ui: &egui::Ui, message: &Message, normal: f32) -> f32 {
-    if is_carousel(message) {
-        ((ui.available_width() * 0.95).min(920.0) - 20.0).max(0.0)
-    } else {
-        normal
-    }
+fn carousel_cap(ui: &egui::Ui) -> f32 {
+    ((ui.available_width() * 0.95).min(920.0) - 20.0).max(0.0)
 }
 
-/// Measure once per text revision, then plan sent-run widths across the full
-/// timeline before viewport culling. Incoming rows retain their natural width.
-fn planned_widths(
-    ui: &egui::Ui,
-    messages: &[&Message],
-    book: &mut crate::run_widths::WidthBook,
-    geometry: (f32, f32),
-    animate: bool,
-    mention_name: impl Fn(&str) -> String,
-    natural: impl Fn(&Message) -> f32,
-) -> HashMap<String, f32> {
-    let (cap, inset) = geometry;
-    book.retain_fingerprint(
-        cap.to_bits() ^ crate::theme::font_generation().wrapping_mul(0x9E37_79B9),
-    );
-    let mut entries = Vec::with_capacity(messages.len());
-    for message in messages {
-        let key = width_key(message);
-        let body = body_for_measurement(&message.content).map(|(text, _)| text);
-        let flags = width_flags(message);
-        let mentions = mention_flags(message, &mention_name);
-        let width = if book.fresh(&key, body, flags, mentions) {
-            book.get(&key)
-                .expect("a fresh snapshot has a measured width")
-        } else {
-            let width = natural(message).clamp(0.0, planning_cap(ui, message, cap));
-            book.remember(&key, width, body, flags, mentions);
-            width
+/// The content widths of one timeline's bubbles, for one frame. A text is
+/// measured when its row is laid out, once per revision; a long chat does not
+/// measure what the reader never comes near.
+pub(crate) struct RunWidths<'a> {
+    messages: &'a [&'a Message],
+    /// The key of each message in the book.
+    keys: Vec<String>,
+    book: &'a mut crate::run_widths::WidthBook,
+    cap: f32,
+    /// The cap of carousels, which may be wider than other bubbles.
+    carousel_cap: f32,
+    inset: f32,
+    now: f64,
+    mention_name: Box<dyn Fn(&str) -> String + 'a>,
+    natural: Box<dyn Fn(&egui::Ui, &Message) -> f32 + 'a>,
+}
+
+/// Whether a bubble shares the width of the reader's own bubbles around it.
+/// Only plain text does. Each joins the previous text bubble when the two are
+/// near-equal, so a chain of look-alike replies shares one width while a big
+/// screenshot, card or long dump never inflates the short ones.
+fn shares_width(message: &Message) -> bool {
+    message.from_me
+        && matches!(&message.content, Content::Text { preview: None, .. })
+        && message.quoted.is_none()
+        && !message.forwarded
+}
+
+/// Whether a bubble is measured at once, before its row is laid out: its width
+/// depends on the window as well, which may have changed by then.
+fn measured_at_once(message: &Message) -> bool {
+    matches!(message.content, Content::Image { .. }) || is_carousel(message)
+}
+
+impl<'a> RunWidths<'a> {
+    /// Plans the widths already known across the full timeline before viewport
+    /// culling. Incoming rows retain their natural width.
+    fn plan(
+        ui: &egui::Ui,
+        messages: &'a [&'a Message],
+        book: &'a mut crate::run_widths::WidthBook,
+        (cap, inset): (f32, f32),
+        animate: bool,
+        mention_name: impl Fn(&str) -> String + 'a,
+        natural: impl Fn(&egui::Ui, &Message) -> f32 + 'a,
+    ) -> Self {
+        book.retain_fingerprint(
+            cap.to_bits() ^ crate::theme::font_generation().wrapping_mul(0x9E37_79B9),
+        );
+        let mut widths = Self {
+            messages,
+            keys: messages.iter().map(|message| width_key(message)).collect(),
+            book,
+            cap,
+            carousel_cap: carousel_cap(ui),
+            inset,
+            now: ui.input(|input| input.time),
+            mention_name: Box::new(mention_name),
+            natural: Box::new(natural),
         };
-        let visible = message.from_me
-            && ui
-                .ctx()
-                .data(|data| {
-                    data.get_temp::<Rect>(bubble_id(&message.chat, &message.id).with("rect"))
-                })
-                .is_some_and(|rect| rect.intersects(ui.clip_rect()));
-        entries.push((key, width, visible));
-    }
-    let mut start = 0;
-    while start < messages.len() {
-        let mut end = start + 1;
-        while end < messages.len()
-            && same_run(messages[end - 1], messages[end])
-            && crate::util::day_key(messages[end - 1].timestamp)
-                == crate::util::day_key(messages[end].timestamp)
-        {
-            end += 1;
+        let mut known: Vec<Option<f32>> = (0..messages.len())
+            .map(|index| {
+                (widths.book.settled(&widths.keys[index]) || measured_at_once(messages[index]))
+                    .then(|| widths.measure(ui, index))
+            })
+            .collect();
+        let mut start = 0;
+        while start < messages.len() {
+            let mut end = start + 1;
+            while end < messages.len() && widths.continues_run(end) {
+                end += 1;
+            }
+            // A width depends on the ones before it in its run, so those are
+            // needed too; new messages may have come between.
+            let last = (start..end)
+                .rev()
+                .find(|&index| known[index].is_some() && shares_width(messages[index]));
+            if let Some(last) = last {
+                for (index, width) in widths.join(ui, start, last) {
+                    known[index] = Some(width);
+                }
+            }
+            start = end;
         }
-        if messages[start].from_me {
-            // Only plain text bubbles share a run's width. Each joins the
-            // previous text bubble when the two are near-equal, so a chain
-            // of look-alike replies shares one width while a big
-            // screenshot, card or long dump never inflates the short ones.
-            let shares_width = |message: &Message| {
-                matches!(&message.content, Content::Text { preview: None, .. })
-                    && message.quoted.is_none()
-                    && !message.forwarded
-            };
-            let mut shared: Option<f32> = None;
-            for ((_, width, _), message) in entries[start..end]
-                .iter_mut()
-                .zip(messages[start..end].iter())
-            {
-                if !shares_width(message) {
-                    continue;
+        let keys = std::mem::take(&mut widths.keys);
+        let entries: Vec<_> = keys
+            .into_iter()
+            .zip(known)
+            .zip(messages)
+            .map(|((key, width), message)| {
+                let visible = message.from_me
+                    && width.is_some()
+                    && ui
+                        .ctx()
+                        .data(|data| {
+                            data.get_temp::<Rect>(
+                                bubble_id(&message.chat, &message.id).with("rect"),
+                            )
+                        })
+                        .is_some_and(|rect| rect.intersects(ui.clip_rect()));
+                (key, width, visible)
+            })
+            .collect();
+        let animate = animate
+            && ui.style().animation_time > 0.0
+            && !crate::motion::screen_reader_attached(ui.ctx());
+        widths.book.plan(&entries, widths.now, animate);
+        if widths.book.animating(widths.now) {
+            ui.ctx().request_repaint();
+        }
+        widths.keys = entries.into_iter().map(|(key, ..)| key).collect();
+        widths
+    }
+
+    /// The width of the message at `index`, measured now if it was not before.
+    pub(crate) fn at(&mut self, ui: &egui::Ui, index: usize) -> f32 {
+        if !self.book.settled(&self.keys[index]) {
+            if shares_width(self.messages[index]) {
+                let mut start = index;
+                while start > 0 && self.continues_run(start) {
+                    start -= 1;
                 }
-                if let Some(previous) = shared {
-                    *width = (crate::run_widths::join(*width + inset, previous) - inset).max(0.0);
+                for (index, width) in self.join(ui, start, index) {
+                    if !self.book.settled(&self.keys[index]) {
+                        self.book.settle(&self.keys[index], width);
+                    }
                 }
-                shared = Some(*width + inset);
+            } else {
+                let width = self.measure(ui, index);
+                self.book.settle(&self.keys[index], width);
             }
         }
-        start = end;
+        self.book
+            .width(&self.keys[index], self.now)
+            .unwrap_or_default()
+            .clamp(0.0, self.cap(self.messages[index]))
     }
-    let now = ui.input(|input| input.time);
-    let animate = animate
-        && ui.style().animation_time > 0.0
-        && !crate::motion::screen_reader_attached(ui.ctx());
-    book.plan(&entries, now, animate);
-    if book.animating(now) {
-        ui.ctx().request_repaint();
+
+    fn cap(&self, message: &Message) -> f32 {
+        if is_carousel(message) {
+            self.carousel_cap
+        } else {
+            self.cap
+        }
     }
-    entries
-        .into_iter()
-        .zip(messages)
-        .map(|((id, _, _), message)| {
-            let width = book
-                .width(&id, now)
-                .unwrap_or_default()
-                .clamp(0.0, planning_cap(ui, message, cap));
-            (id, width)
-        })
-        .collect()
+
+    /// Whether the message at `index` belongs to the run of the one before.
+    fn continues_run(&self, index: usize) -> bool {
+        let (previous, message) = (self.messages[index - 1], self.messages[index]);
+        same_run(previous, message)
+            && crate::util::day_key(previous.timestamp) == crate::util::day_key(message.timestamp)
+    }
+
+    /// The width the message takes by itself.
+    fn measure(&mut self, ui: &egui::Ui, index: usize) -> f32 {
+        let (key, message) = (&self.keys[index], self.messages[index]);
+        let body = body_for_measurement(&message.content).map(|(text, _)| text);
+        let flags = width_flags(message);
+        let mentions = mention_flags(message, &self.mention_name);
+        if self.book.fresh(key, body, flags, mentions) {
+            return self
+                .book
+                .get(key)
+                .expect("a fresh snapshot has a measured width");
+        }
+        let width = (self.natural)(ui, message).clamp(0.0, self.cap(message));
+        self.book.remember(key, width, body, flags, mentions);
+        width
+    }
+
+    /// The shared widths of the texts from `start`, where a run starts, to
+    /// `last`.
+    fn join(&mut self, ui: &egui::Ui, start: usize, last: usize) -> Vec<(usize, f32)> {
+        let mut shared: Option<f32> = None;
+        let mut joined = Vec::with_capacity(last - start + 1);
+        for index in start..=last {
+            if !shares_width(self.messages[index]) {
+                continue;
+            }
+            let mut width = self.measure(ui, index);
+            if let Some(previous) = shared {
+                width =
+                    (crate::run_widths::join(width + self.inset, previous) - self.inset).max(0.0);
+            }
+            shared = Some(width + self.inset);
+            joined.push((index, width));
+        }
+        joined
+    }
 }
 
 /// The same plan for a linked timeline, keyed by source AND message id.
-pub(crate) fn linked_run_widths(
-    app: &App,
+pub(crate) fn linked_run_widths<'a>(
+    app: &'a App,
     ui: &egui::Ui,
-    messages: &[&Message],
-    book: &mut crate::run_widths::WidthBook,
-) -> HashMap<String, f32> {
+    messages: &'a [&'a Message],
+    book: &'a mut crate::run_widths::WidthBook,
+) -> RunWidths<'a> {
     let palette = app.conversation_palette();
     note_picture_pane(ui.ctx(), ui.available_width());
     let cap = text_cap_for_width(
@@ -9355,15 +9452,16 @@ pub(crate) fn linked_run_widths(
     } else {
         20.0
     };
-    planned_widths(
+    let carousel = carousel_cap(ui);
+    RunWidths::plan(
         ui,
         messages,
         book,
         (cap, inset),
         !app.settings.reduce_motion && app.window_focused,
         |id| app.mention_name(id),
-        |message| {
-            let cap = planning_cap(ui, message, cap);
+        move |ui, message| {
+            let cap = if is_carousel(message) { carousel } else { cap };
             let text = body_for_measurement(&message.content).map(|(text, grow)| {
                 let mentions: Vec<_> = message
                     .mentions
@@ -17449,6 +17547,54 @@ mod tests {
             });
         }
         assert_ne!(width_flags(&row), poster, "preview presence invalidates");
+    }
+
+    /// The reader may come to a run from below. Its last bubble joins the ones
+    /// before it all the same, also when those were never on screen.
+    #[test]
+    fn a_width_does_not_depend_on_which_rows_were_measured() {
+        // The second joins the first, and the third the width they share.
+        let rows: Vec<Message> = [324, 312, 310, 100]
+            .iter()
+            .enumerate()
+            .map(|(index, width)| Message {
+                id: format!("row-{index}"),
+                from_me: true,
+                ..message(Content::text(width.to_string()))
+            })
+            .collect();
+        let rows: Vec<&Message> = rows.iter().collect();
+        let widths = |orders: &[&[usize]]| {
+            let mut book = crate::run_widths::WidthBook::default();
+            let ctx = egui::Context::default();
+            let mut found = [0.0; 4];
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                for order in orders {
+                    let natural = |_: &egui::Ui, row: &Message| match &row.content {
+                        Content::Text { text, .. } => text.parse().unwrap(),
+                        _ => unreachable!(),
+                    };
+                    let mut widths = RunWidths::plan(
+                        ui,
+                        &rows,
+                        &mut book,
+                        (560.0, 20.0),
+                        true,
+                        |_| String::new(),
+                        natural,
+                    );
+                    for &index in *order {
+                        found[index] = widths.at(ui, index);
+                    }
+                }
+            });
+            output.textures_delta.clear();
+            found
+        };
+        let all = widths(&[&[0, 1, 2, 3]]);
+        assert_eq!(all, [324.0, 324.0, 324.0, 100.0]);
+        assert_eq!(widths(&[&[2], &[3, 1], &[0]]), all);
+        assert_eq!(widths(&[&[3], &[2], &[1, 0]]), all);
     }
 
     #[test]
