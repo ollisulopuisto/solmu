@@ -690,14 +690,6 @@ pub enum Command {
         first_name: Option<String>,
         to_phone: bool,
     },
-    /// Checks a number, optionally saves it, and opens its chat.
-    NewContact {
-        request: u64,
-        phone: String,
-        full_name: Option<String>,
-        first_name: Option<String>,
-        to_phone: bool,
-    },
     /// Prepare a sticker locally before it joins the owning linked draft.
     PrepareSticker {
         owner: ChatId,
@@ -1017,7 +1009,6 @@ pub enum Event {
         around: Option<String>,
         result: Result<(Vec<crate::model::MediaItem>, bool), String>,
     },
-    ChatUpdated(Box<Chat>),
     /// Active pins of one chat, for the line under its header.
     Pins {
         chat: ChatId,
@@ -1208,17 +1199,6 @@ pub enum Event {
     GroupCreated {
         request: u64,
         result: Result<crate::new_group::Created, crate::new_group::CreateFailure>,
-    },
-    /// Number lookup failed without opening a chat.
-    ContactFailed {
-        request: u64,
-        error: String,
-    },
-    /// Number lookup succeeded and its chat can open.
-    ContactReady {
-        request: u64,
-        id: String,
-        name: Option<String>,
     },
     /// Informational toast message.
     Info(String),

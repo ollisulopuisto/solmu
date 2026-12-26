@@ -824,16 +824,6 @@ impl Message {
             }
     }
 
-    /// Returns a valid individual sender only for an incoming, non-revoked group message.
-    pub fn private_reply_recipient(&self) -> Option<&str> {
-        (!self.from_me
-            && ChatKind::from_id(&self.chat) == ChatKind::Group
-            && !matches!(self.content, Content::Revoked)
-            && self.sender.split_once('@').is_some_and(|(user, server)| {
-                !user.is_empty() && matches!(server, "s.whatsapp.net" | "lid")
-            }))
-        .then_some(self.sender.as_str())
-    }
     /// One-line summary used in chat rows and quotes.
     pub fn summary(&self) -> String {
         self.content.summary()
@@ -1115,10 +1105,6 @@ pub enum Content {
         /// newer ones are.
         #[serde(default)]
         newer_on_phone: bool,
-    },
-    Contact {
-        display_name: String,
-        vcard: String,
     },
     Poll {
         question: String,
@@ -1486,7 +1472,6 @@ impl Content {
                 .chain(caption.as_deref())
                 .collect(),
             Self::Poll { question, .. } => vec![question],
-            Self::Contact { display_name, .. } => vec![display_name],
             Self::Location { name, .. } => name.as_deref().into_iter().collect(),
             _ => Vec::new(),
         }
@@ -1602,7 +1587,6 @@ impl Content {
                     "Live location".to_owned()
                 }
             }
-            Self::Contact { display_name, .. } => format!("Contact: {display_name}"),
             Self::Poll { question, .. } => format!("Poll: {question}"),
             Self::Revoked => "This message was deleted".to_owned(),
             Self::Unsupported { what } => format!("Unsupported message ({what})"),
@@ -2502,7 +2486,6 @@ pub enum Dialog {
     /// Contacts and the self-chat shortcut.
     NewChat,
     /// Manually entered number for messaging or saving a contact.
-    NewContact,
     UnlockLockedChats,
     /// Keyboard-first command palette: find chats, apply filters, run
     /// common actions. Message search stays in the search fields.
@@ -2996,11 +2979,6 @@ pub enum Action {
     UndoLinks(Vec<crate::merged::Member>),
     /// Starts a reply to a message in the open chat.
     Reply(String),
-    /// Opens the group sender's direct chat with this message quoted.
-    ReplyPrivately {
-        chat: ChatId,
-        message: String,
-    },
     CancelReply,
     /// Starts selecting messages in the open chat with none picked yet.
     StartSelection,
@@ -3159,15 +3137,6 @@ pub enum Action {
         id: String,
         first: String,
         last: String,
-    },
-    /// Checks a number, optionally saves it, and opens its chat.
-    /// `to_phone` is the dialog's "Save to phone" choice; `None` uses the
-    /// last one.
-    NewContact {
-        phone: String,
-        first: String,
-        last: String,
-        to_phone: Option<bool>,
     },
     /// Searches GIFs or lists trending results for an empty query.
     SearchGifs(String),

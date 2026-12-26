@@ -5,7 +5,7 @@ use crate::{
     app::App,
     flat_groups::Member,
     i18n::{gettext, ngettext},
-    model::{Action, Chat, Dialog},
+    model::{Action, Chat},
     theme::{self, Icon, Palette},
 };
 use egui::{Rect, Sense, Vec2, pos2, vec2};
@@ -271,22 +271,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         field.request_focus();
     }
 
-    // The Beeper Server API can neither create a group nor add a contact.
+    // The Beeper Server API cannot create a group.
     let starts = !app.on_beeper();
     let note = app.offers_self("");
     ui.add_space(8.0);
     if starts || note {
         ui.horizontal_wrapped(|ui| {
-            if starts {
-                if theme::pill_button(ui, &palette, &gettext(locale, "New group"), false).clicked()
-                {
-                    app.actions.push(Action::StartNewGroup);
-                }
-                if theme::pill_button(ui, &palette, &gettext(locale, "Add contact"), false)
-                    .clicked()
-                {
-                    app.actions.push(Action::ShowDialog(Dialog::NewContact));
-                }
+            if starts
+                && theme::pill_button(ui, &palette, &gettext(locale, "New group"), false).clicked()
+            {
+                app.actions.push(Action::StartNewGroup);
             }
             if note
                 && theme::pill_button(ui, &palette, &gettext(locale, "Note to self"), false)
@@ -956,7 +950,7 @@ fn attachment(
 mod tests {
     use super::*;
     use crate::merged::{Member as Linked, Person};
-    use crate::model::{Chat, ChatKind};
+    use crate::model::{Chat, ChatKind, Dialog};
     use egui::accesskit::{self, Role};
 
     struct Node {

@@ -891,13 +891,6 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
             }],
         ));
     }
-    if let Some(phone) = &shown.phone {
-        extras.push((
-            Icon::Copy,
-            "Copy number".to_owned(),
-            vec![Action::CopyText(format!("+{phone}"))],
-        ));
-    }
     // The Section control: the same quick list as the header chip and the
     // menu, as a labelled row that opens it.
     if shown.has_chat

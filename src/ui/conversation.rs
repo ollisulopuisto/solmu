@@ -1303,7 +1303,6 @@ fn header_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
         crate::i18n::gettext(app.locale, "Archive")
     };
     let clear_label = crate::i18n::gettext(app.locale, "Clear chat");
-    let copy_number_label = crate::i18n::gettext(app.locale, "Copy number");
     let close_label = crate::i18n::gettext(app.locale, "Close chat");
     let info_hint = super::keys::hint("info-sidebar");
     let archive_hint = super::keys::hint("archive");
@@ -1326,7 +1325,6 @@ fn header_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
             "Mute",
             clear_label.as_ref(),
             leave_label.as_ref(),
-            copy_number_label.as_ref(),
             close_row.as_str(),
         ],
         true,
@@ -4035,7 +4033,6 @@ struct View<'a> {
     /// Resolves mention names without replacing our name with "You".
     mention_names: &'a dyn Fn(&str) -> String,
     avatars: &'a HashMap<String, Option<PathBuf>>,
-    contacts: &'a HashMap<String, crate::model::Contact>,
     now: i64,
     /// Animate media only while this window is active.
     animate: bool,
@@ -4521,7 +4518,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         names_or: &names_or,
         mention_names: &mention_names,
         avatars: &avatars,
-        contacts: &app.contacts,
         now: crate::util::now(),
         animate: app.window_focused,
         motion_playing: app
@@ -7636,7 +7632,6 @@ fn message_copy_row(
             }
             .to_owned(),
         ),
-        Content::Contact { display_name, .. } => Some(format!("[contact: {display_name}]")),
         Content::StickerPack { name, .. } => Some(format!("[sticker pack: {name}]")),
         Content::Poll { question, .. } => Some(format!("[poll: {question}]")),
         Content::Interactive {
@@ -8020,7 +8015,6 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
     } else {
         crate::i18n::gettext(app.locale, "Leave group")
     };
-    let copy_number_label = crate::i18n::gettext(app.locale, "Copy number");
     let close_label = crate::i18n::gettext(app.locale, "Close chat");
     let archive_hint = super::keys::hint("archive");
     let close_hint = cfg!(target_os = "macos").then(|| super::keys::label("Control+W"));
@@ -8078,11 +8072,6 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
         }
     } else {
         super::chats::mute_menu(app, ui, palette, chat, now);
-    }
-    if let Some(phone) = chat.phone()
-        && widgets::menu_item(ui, palette, Some(Icon::Copy), copy_number_label.as_ref())
-    {
-        app.actions.push(Action::CopyText(format!("+{phone}")));
     }
     if widgets::menu_item_hinted(
         ui,
@@ -11036,7 +11025,6 @@ pub(crate) fn list_menu(
         names_or: &names_or,
         mention_names: &mention_names,
         avatars: &avatars,
-        contacts: &app.contacts,
         now: crate::util::now(),
         // A row drawn outside the conversation holds still.
         animate: false,
@@ -11153,7 +11141,6 @@ pub(crate) fn linked_bubble(
         names_or: &names_or,
         mention_names: &mention_names,
         avatars: &avatars,
-        contacts: &app.contacts,
         now: crate::util::now(),
         // A row drawn outside the conversation holds still.
         animate: app.window_focused,
@@ -11432,22 +11419,6 @@ fn context_menu(
         }
         actions.push(Action::Reply(message.id.clone()));
     }
-    // From the starred list the source chat is not on screen, and the
-    // private reply starts from the group the reader is looking at.
-    if !matches!(origin, MenuOrigin::List)
-        && message.private_reply_recipient().is_some()
-        && widgets::menu_item(
-            ui,
-            &palette,
-            Some(Icon::Reply),
-            &crate::i18n::gettext(view.locale, "Reply privately"),
-        )
-    {
-        actions.push(Action::ReplyPrivately {
-            chat: chat.clone(),
-            message: message.id.clone(),
-        });
-    }
     if crate::app::can_select(&message.content)
         && widgets::menu_item_bound(
             ui,
@@ -11657,7 +11628,6 @@ fn context_menu(
             longitude,
             ..
         } => Some(format!("{latitude},{longitude}")),
-        Content::Contact { vcard, .. } => Some(vcard.clone()),
         _ => None,
     };
     let urls = text.as_deref().map(copyable_urls).unwrap_or_default();
@@ -11980,158 +11950,6 @@ fn quote_mentions(view: &View<'_>, quoted: &crate::model::Quoted) -> Vec<markup:
         .collect()
 }
 
-fn vcard_tel_preference(property: &str) -> Option<u8> {
-    let mut best = None;
-    for parameter in property.split(';').skip(1) {
-        let (name, value) = parameter.split_once('=').unwrap_or(("TYPE", parameter));
-        let value = value.trim_matches('"');
-        let rank = if name.eq_ignore_ascii_case("PREF") {
-            value
-                .parse::<u8>()
-                .ok()
-                .filter(|rank| (1..=100).contains(rank))
-        } else if name.eq_ignore_ascii_case("TYPE")
-            && value
-                .split(',')
-                .any(|value| value.eq_ignore_ascii_case("PREF"))
-        {
-            Some(1)
-        } else {
-            None
-        };
-        if let Some(rank) = rank {
-            best = Some(best.map_or(rank, |current: u8| current.min(rank)));
-        }
-    }
-    best
-}
-
-/// The first card of a shared contact, as the bubble uses it.
-#[derive(Debug, PartialEq)]
-struct SharedContact {
-    name: String,
-    /// The telephone number as the card writes it.
-    number: String,
-    /// The WhatsApp account behind the number, in digits: the `waid`
-    /// parameter WhatsApp adds, or a number written in international form.
-    /// A local number without a country code cannot name one.
-    account: Option<String>,
-    /// The first name from the card's structured `N` property, middle names
-    /// included, for the contact editor; none when the card has none.
-    first_name: Option<String>,
-}
-
-/// The first name in a vCard `N` value
-/// (`family;given;additional;prefix;suffix`), middle names included.
-/// Components are split at unescaped semicolons only.
-fn vcard_first_name(value: &str) -> Option<String> {
-    let mut parts = vec![String::new()];
-    let mut chars = value.chars();
-    while let Some(character) = chars.next() {
-        match character {
-            '\\' => match chars.next() {
-                Some('n' | 'N') => parts.last_mut()?.push(' '),
-                Some(escaped) => parts.last_mut()?.push(escaped),
-                None => {}
-            },
-            ';' => parts.push(String::new()),
-            _ => parts.last_mut()?.push(character),
-        }
-    }
-    let part = |index: usize| parts.get(index).map_or("", |part| part.trim());
-    let first = [part(1), part(2)]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    (!first.is_empty()).then_some(first)
-}
-
-fn vcard_tel_account(property: &str, value: &str) -> Option<String> {
-    let digits = |text: &str| {
-        text.chars()
-            .filter(char::is_ascii_digit)
-            .collect::<String>()
-    };
-    let waid = property.split(';').skip(1).find_map(|parameter| {
-        let (name, value) = parameter.split_once('=')?;
-        name.eq_ignore_ascii_case("WAID")
-            .then(|| digits(value.trim_matches('"')))
-    });
-    waid.or_else(|| value.trim().starts_with('+').then(|| digits(value)))
-        .filter(|account| account.len() >= 7)
-}
-
-fn shared_contact_details(vcard: &str, fallback_name: &str) -> Option<SharedContact> {
-    let mut name = None;
-    let mut first_name = None;
-    let mut first_phone = None;
-    let mut preferred_phone: Option<(u8, (String, Option<String>))> = None;
-    let mut first_card: Vec<String> = Vec::new();
-    for line in vcard.lines() {
-        let line = line.trim_end_matches('\r');
-        if line.starts_with([' ', '\t']) {
-            if let Some(previous) = first_card.last_mut() {
-                previous.push_str(line.trim_start());
-            }
-            continue;
-        }
-        if line.eq_ignore_ascii_case("END:VCARD") && !first_card.is_empty() {
-            break;
-        }
-        if line.eq_ignore_ascii_case("BEGIN:VCARD") {
-            if first_card.is_empty() {
-                first_card.push(line.to_owned());
-            }
-            continue;
-        }
-        if !first_card.is_empty() {
-            first_card.push(line.to_owned());
-        }
-    }
-    if first_card.is_empty() {
-        first_card.extend(vcard.lines().map(str::to_owned));
-    }
-    for line in first_card {
-        let Some((property, value)) = line.split_once(':') else {
-            continue;
-        };
-        let raw_name = property.split(';').next().unwrap_or(property);
-        let property_name = raw_name.rsplit('.').next().unwrap_or(raw_name);
-        if property_name.eq_ignore_ascii_case("FN") {
-            name = Some(value.trim().to_owned());
-        } else if property_name.eq_ignore_ascii_case("N") {
-            first_name = vcard_first_name(value);
-        } else if property_name.eq_ignore_ascii_case("TEL") {
-            let number = value.trim().to_owned();
-            if number.chars().filter(char::is_ascii_digit).count() < 7 {
-                continue;
-            }
-            let phone = (number, vcard_tel_account(property, value));
-            if let Some(rank) = vcard_tel_preference(property) {
-                let replace = preferred_phone
-                    .as_ref()
-                    .is_none_or(|(best_rank, _)| rank < *best_rank);
-                if replace {
-                    preferred_phone = Some((rank, phone));
-                }
-            } else if first_phone.is_none() {
-                first_phone = Some(phone);
-            }
-        }
-    }
-    let (number, account) = preferred_phone.map(|(_, phone)| phone).or(first_phone)?;
-    let name = name
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| fallback_name.to_owned());
-    Some(SharedContact {
-        name,
-        number,
-        account,
-        first_name,
-    })
-}
-
 /// The width a caption wraps at under its picture: the picture's drawn
 /// width, but never narrower than CAPTION_MIN_WRAP while the settled bubble
 /// allows it. A quoted message spans the settled width, matching its quote
@@ -12451,81 +12269,6 @@ fn content(
                 (*latitude, *longitude),
                 actions,
             );
-            None
-        }
-        Content::Contact {
-            display_name,
-            vcard,
-        } => {
-            let icon = |ui: &mut egui::Ui| {
-                theme::icon(ui, Icon::Contact, 18.0, palette.accent);
-            };
-            let details = shared_contact_details(vcard, display_name);
-            mirrored_row(ui, own, icon, |ui| {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 5.0;
-                    let name = details
-                        .as_ref()
-                        .map_or(display_name.as_str(), |contact| contact.name.as_str());
-                    widgets::rich_text(ui, name, theme::medium(14.0), palette.text);
-                    match details.as_ref() {
-                        Some(SharedContact {
-                            account: Some(account),
-                            first_name,
-                            ..
-                        }) => {
-                            let id = format!("{account}@s.whatsapp.net");
-                            ui.horizontal(|ui| {
-                                if theme::pill_button(
-                                    ui,
-                                    &palette,
-                                    crate::i18n::gettext(view.locale, "Chat").as_ref(),
-                                    true,
-                                )
-                                .clicked()
-                                {
-                                    actions.push(Action::StartChat {
-                                        id: id.clone(),
-                                        name: name.to_owned(),
-                                        dismiss_dialog: true,
-                                    });
-                                }
-                                if !view.contacts.contains_key(&id)
-                                    && theme::pill_button(
-                                        ui,
-                                        &palette,
-                                        crate::i18n::gettext(view.locale, "Add").as_ref(),
-                                        false,
-                                    )
-                                    .clicked()
-                                {
-                                    // Split where the card's first name ends, so a
-                                    // first name of several words stays whole.
-                                    let (first, last) =
-                                        crate::util::editor_names(name, first_name.as_deref());
-                                    actions.push(Action::NewContact {
-                                        phone: account.clone(),
-                                        first,
-                                        last,
-                                        to_phone: None,
-                                    });
-                                }
-                            });
-                        }
-                        // Without an account there is nothing to open, so
-                        // the number stays readable, as it was.
-                        Some(contact) => {
-                            theme::text(
-                                ui,
-                                &contact.number,
-                                theme::regular(12.5),
-                                palette.secondary,
-                            );
-                        }
-                        None => {}
-                    }
-                });
-            });
             None
         }
         Content::StickerPack {
@@ -14516,8 +14259,6 @@ fn rich_body_full(
     let message_number = crate::i18n::gettext(view.locale, "Message");
     let copy_number = crate::i18n::gettext(view.locale, "Copy number");
     let menu_labels = [message_number.as_ref(), copy_number.as_ref()];
-    // Beeper cannot start a chat with a number, only open one that exists.
-    let beeper = view.chat.backend_origin.is_some();
     for (link_index, (range, url)) in laid.links.iter().enumerate() {
         let Some(phone) = url.strip_prefix("tel:") else {
             continue;
@@ -14574,29 +14315,23 @@ fn rich_body_full(
                         chat: format!("{number}@s.whatsapp.net"),
                         text: None,
                     };
-                    let opens = !beeper
-                        || crate::target::whatsapp_matches(view.chats, &request)
-                            .iter()
-                            .any(|member| {
-                                view.chats
-                                    .iter()
-                                    .any(|chat| chat.id == member.chat && !chat.locked)
-                            });
+                    // Beeper cannot start a chat with a number, only open one
+                    // that exists.
+                    let opens = crate::target::whatsapp_matches(view.chats, &request)
+                        .iter()
+                        .any(|member| {
+                            view.chats
+                                .iter()
+                                .any(|chat| chat.id == member.chat && !chat.locked)
+                        });
                     let message_clicked = opens
                         && widgets::menu_item(ui, &view.palette, None, message_number.as_ref());
                     #[cfg(test)]
                     ui.ctx().data_mut(|data| {
                         data.insert_temp(link.id.with("test-message-action"), message_rect);
                     });
-                    if message_clicked && beeper {
+                    if message_clicked {
                         actions.push(Action::OpenWhatsApp(request));
-                    } else if message_clicked {
-                        actions.push(Action::NewContact {
-                            phone: number.to_owned(),
-                            first: String::new(),
-                            last: String::new(),
-                            to_phone: None,
-                        });
                     }
                     #[cfg(test)]
                     let copy_rect =
@@ -18400,129 +18135,6 @@ mod tests {
         )));
     }
 
-    fn contact(name: &str, number: &str, account: Option<&str>) -> Option<SharedContact> {
-        Some(SharedContact {
-            name: name.to_owned(),
-            number: number.to_owned(),
-            account: account.map(str::to_owned),
-            first_name: None,
-        })
-    }
-
-    #[test]
-    fn a_shared_contact_keeps_the_first_name_of_its_card() {
-        let first = |card: &str| {
-            shared_contact_details(card, "Fallback")
-                .expect("a contact")
-                .first_name
-        };
-        // A first name of two words stays whole, as the card has it (#314).
-        assert_eq!(
-            first("BEGIN:VCARD\nN:;My Dih;;;\nFN:My Dih\nTEL:+15550101234\nEND:VCARD").as_deref(),
-            Some("My Dih")
-        );
-        assert_eq!(
-            first("BEGIN:VCARD\nN:Evans;Mary;Ann;;\nTEL:+15550101234\nEND:VCARD").as_deref(),
-            Some("Mary Ann")
-        );
-        assert_eq!(
-            first("BEGIN:VCARD\nN:Smith;Ada\\;Jo;;\nTEL:+15550101234\nEND:VCARD").as_deref(),
-            Some("Ada;Jo")
-        );
-        assert_eq!(
-            first("BEGIN:VCARD\nN:山田;太郎;;;\nTEL:+15550101234\nEND:VCARD").as_deref(),
-            Some("太郎")
-        );
-        // Without a structured first name nothing is known.
-        assert_eq!(
-            first("BEGIN:VCARD\nN:Evans;;;;\nTEL:+15550101234\nEND:VCARD"),
-            None
-        );
-        assert_eq!(
-            first("BEGIN:VCARD\nFN:Ada Lovelace\nTEL:+15550101234\nEND:VCARD"),
-            None
-        );
-    }
-
-    #[test]
-    fn shared_contact_accepts_case_insensitive_vcard_property_names() {
-        assert_eq!(
-            shared_contact_details(
-                "BEGIN:VCARD\nversion:3.0\nitem1.fn:Case-insensitive name\nitem1.tel;type=cell;waid=1234567:+1 234567\nEND:VCARD",
-                "Fallback",
-            ),
-            contact("Case-insensitive name", "+1 234567", Some("1234567"))
-        );
-    }
-
-    #[test]
-    fn shared_contact_uses_first_valid_telephone_when_multiple_are_present() {
-        assert_eq!(
-            shared_contact_details(
-                "BEGIN:VCARD\nFN:Two numbers\nTEL;TYPE=HOME:+1111111\nTEL;TYPE=CELL:+2222222\nEND:VCARD",
-                "Fallback",
-            ),
-            contact("Two numbers", "+1111111", Some("1111111"))
-        );
-    }
-
-    #[test]
-    fn shared_contact_prefers_lowest_vcard_tel_preference() {
-        assert_eq!(
-            shared_contact_details(
-                "BEGIN:VCARD\nFN:Preferred number\nTEL;TYPE=HOME:+1111111\nitem1.TEL;TYPE=CELL;PREF=2:+2222222\nTEL;TYPE=WORK;PREF=1:+3333333\nEND:VCARD",
-                "Fallback",
-            ),
-            contact("Preferred number", "+3333333", Some("3333333"))
-        );
-    }
-
-    #[test]
-    fn shared_contact_prefers_vcard_name_and_reads_the_account_from_waid() {
-        assert_eq!(
-            shared_contact_details(
-                "BEGIN:VCARD\nVERSION:3.0\nFN:Alice Example\nitem1.TEL;waid=15550101234:+1 (555) 010-1234\nEND:VCARD",
-                "Contact from sender",
-            ),
-            contact("Alice Example", "+1 (555) 010-1234", Some("15550101234"))
-        );
-    }
-
-    #[test]
-    fn a_local_number_names_no_account_and_stays_readable() {
-        // Without a country code the digits are not a WhatsApp account.
-        assert_eq!(
-            shared_contact_details(
-                "BEGIN:VCARD\nFN:Local\nTEL;TYPE=CELL:0171 1234567\nEND:VCARD",
-                "Fallback",
-            ),
-            contact("Local", "0171 1234567", None)
-        );
-    }
-
-    #[test]
-    fn shared_contact_without_vcard_name_uses_message_name_and_rejects_missing_phone() {
-        assert_eq!(
-            shared_contact_details("BEGIN:VCARD\nTEL:+1234567\nEND:VCARD", "Shared person"),
-            contact("Shared person", "+1234567", Some("1234567"))
-        );
-        assert_eq!(
-            shared_contact_details("BEGIN:VCARD\nFN:No phone\nEND:VCARD", "Fallback"),
-            None
-        );
-    }
-
-    #[test]
-    fn shared_contact_details_use_the_first_vcard_when_multiple_contacts_are_shared() {
-        assert_eq!(
-            shared_contact_details(
-                "BEGIN:VCARD\nFN:Alice\nTEL:+15550101234\nEND:VCARD\nBEGIN:VCARD\nFN:Bob\nTEL:+15550105678\nEND:VCARD",
-                "Several contacts",
-            ),
-            contact("Alice", "+15550101234", Some("15550101234"))
-        );
-    }
-
     #[test]
     fn saved_attachments_suggest_a_plain_file_name() {
         let document = |file_name: &str| Content::Document {
@@ -22005,7 +21617,6 @@ mod tests {
             names_or: &names_or,
             mention_names: &mention_names,
             avatars: &avatars,
-            contacts: &app.contacts,
             now: 0,
             animate: false,
             player: &app.player,

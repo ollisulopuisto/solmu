@@ -4265,25 +4265,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     }
                 }
             }
-            "shared-contact" => {
-                let chat = SAMPLES[0].id;
-                let now = crate::util::now();
-                app.conversations
-                    .entry(chat.into())
-                    .or_default()
-                    .messages
-                    .push(message(
-                        chat,
-                        "shared-contact",
-                        false,
-                        now,
-                        Content::Contact {
-                            display_name: "Contact from sender".into(),
-                            vcard: "BEGIN:VCARD\nVERSION:3.0\nFN:Jordan Rivera\nTEL;TYPE=CELL;waid=15550002222:+1 555-000-2222\nEND:VCARD".into(),
-                        },
-                    ));
-                app.open_chat = Some(chat.into());
-            }
             "note-playing" => video_sample(app, Some("demo-note")),
             "interactive" | "interactive-media" => {
                 interactive_sample(app, part == "interactive-media")
@@ -5303,12 +5284,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     });
                 }
             }
-            "new-contact" => app.dialog = Some(Dialog::NewContact),
-            // A formatted number with no name: the dialog offers Message.
-            "new-contact-number" => {
-                app.dialog = Some(Dialog::NewContact);
-                app.new_contact_phone = "+1 (555) 010-4477".to_owned();
-            }
             // The switcher under our avatar open with the one account.
             "account-menu" => app.account_menu = true,
             // A second number linked beside the first, with unread chats of
@@ -5614,41 +5589,31 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.reply_to = Some("refined-reply-two".into());
                 app.focus_composer = true;
             }
-            "private-reply" | "private-reply-menu" | "private-reply-locked-source" => {
+            "private-reply" | "private-reply-locked-source" => {
                 let group = SAMPLES[1].id;
-                app.open_chat = Some(group.into());
-                if part == "private-reply-menu" {
-                    app.open_message_menu = Some("group-photo".into());
-                    app.scroll_to_bottom = false;
-                    app.scroll_anchor = Some("group-photo".into());
-                } else if part == "private-reply-locked-source" {
-                    let recipient = app.conversations[group]
-                        .message("group-photo")
-                        .unwrap()
-                        .sender
-                        .clone();
-                    if !app.chats.iter().any(|chat| chat.id == recipient) {
-                        app.chats.push(Chat::new(
-                            recipient.clone(),
-                            "Private recipient fixture".into(),
-                        ));
-                    }
-                    app.conversations.entry(recipient.clone()).or_default();
-                    app.open_chat = Some(recipient);
-                    app.reply_to = Some(crate::model::ReplyTarget {
-                        id: "group-photo".into(),
-                        chat: Some(group.into()),
-                    });
+                let recipient = app.conversations[group]
+                    .message("group-photo")
+                    .unwrap()
+                    .sender
+                    .clone();
+                if !app.chats.iter().any(|chat| chat.id == recipient) {
+                    app.chats.push(Chat::new(
+                        recipient.clone(),
+                        "Private recipient fixture".into(),
+                    ));
+                }
+                app.conversations.entry(recipient.clone()).or_default();
+                app.open_chat = Some(recipient);
+                app.reply_to = Some(crate::model::ReplyTarget {
+                    id: "group-photo".into(),
+                    chat: Some(group.into()),
+                });
+                if part == "private-reply-locked-source" {
                     app.chats
                         .iter_mut()
                         .find(|chat| chat.id == group)
                         .unwrap()
                         .locked = true;
-                } else {
-                    app.actions.push(crate::model::Action::ReplyPrivately {
-                        chat: group.into(),
-                        message: "group-photo".into(),
-                    });
                 }
             }
             "edit-markdown" | "edit-markdown-before" => {
@@ -8981,6 +8946,13 @@ mod tests {
             let body = "اتصل على +99 (999) 99999-9999";
             row.content = Content::text(body);
             row.from_me = false;
+            let mut direct = Chat::new("!number:demo.example".into(), "Number".into());
+            direct.kind = crate::model::ChatKind::Direct;
+            direct.backend_network = Some("WhatsApp".into());
+            direct.backend_account = Some("wa-personal".into());
+            direct.backend_origin = Some("http://localhost:23374".into());
+            direct.handles = vec!["+99999999999999".into()];
+            app.chats.push(direct);
 
             let ctx = egui::Context::default();
             app.attach(&ctx);
@@ -9064,20 +9036,10 @@ mod tests {
                 .data(|data| data.get_temp::<egui::Rect>(phone_last.with("test-message-action")))
                 .unwrap();
             click(&mut app, message_rect);
-            // The menu is activated through the existing NewContact command,
-            // whose worker path checks whether the number is registered.
-            assert!(
-                app.backend
-                    .take_demo_commands()
-                    .iter()
-                    .any(|command| matches!(
-                        command,
-                        crate::backend::Command::NewContact {
-                            phone,
-                            full_name: None,
-                            ..
-                        } if phone == "99999999999999"
-                    ))
+            assert_eq!(
+                app.open_chat.as_deref(),
+                Some("!number:demo.example"),
+                "the chat with that number opens"
             );
         }
     }
@@ -12205,7 +12167,6 @@ mod tests {
             "new-group",
             "new-group-name",
             "new-group-creating",
-            "new-contact-number",
             "carousel-viewer",
             "media-album",
             "media-album-before",
@@ -12244,7 +12205,6 @@ mod tests {
             "video-portrait",
             "video-portrait-playing",
             "video-expanded",
-            "shared-contact",
             "note-playing",
             "empty",
             "rtl",
@@ -12320,7 +12280,6 @@ mod tests {
             "remove-pack",
             "delete-selection",
             "select-delete",
-            "new-contact",
             "accounts",
             "accounts,light",
             "accounts-closed",
@@ -12357,8 +12316,6 @@ mod tests {
             "reply",
             "private-reply",
             "private-reply,light",
-            "private-reply-menu",
-            "private-reply-menu,light",
             "private-reply-locked-source",
             "private-reply-locked-source,light",
             "edit",
@@ -13650,7 +13607,7 @@ mod tests {
         use egui::accesskit::Role;
         let (mut app, ctx) = new_group_dialog();
         let labels = accessible_labels(&mut app, &ctx);
-        for row in ["New message", "New group", "Add contact"] {
+        for row in ["New message", "New group"] {
             assert!(labels.iter().any(|label| label == row), "{labels:?}");
         }
         press_labelled(&mut app, &ctx, "New group", Role::Button);
@@ -16278,47 +16235,6 @@ mod tests {
             render(&mut app, &ctx);
             assert!(control(&ctx, Stop::ViewOnce).is_none(), "{kind}");
         }
-    }
-
-    /// New contact with a blank name messages a formatted number without
-    /// saving it, and refuses a number that formatting cannot explain.
-    #[test]
-    fn new_contact_messages_a_formatted_number_left_unnamed() {
-        let mut app = app();
-        app.backend.record_demo_commands();
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        app.actions
-            .push(crate::model::Action::ShowDialog(Dialog::NewContact));
-        render(&mut app, &ctx);
-        app.backend.take_demo_commands();
-        let submit = |app: &mut App, phone: &str| {
-            app.new_contact_phone = phone.into();
-            ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("new-contact-phone")));
-            render(app, &ctx);
-            frame_with(
-                app,
-                &ctx,
-                vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
-            );
-            app.backend.take_demo_commands()
-        };
-        for refused in ["123", "+1 555 123 4567 ext. 89", "+1 (555 123-4567"] {
-            assert!(
-                !submit(&mut app, refused)
-                    .iter()
-                    .any(|command| matches!(command, crate::backend::Command::NewContact { .. })),
-                "{refused}"
-            );
-        }
-        assert!(
-            submit(&mut app, "+1 (555) 123-4567")
-                .iter()
-                .any(|command| matches!(command,
-            crate::backend::Command::NewContact { phone, full_name, first_name, .. }
-                if phone == "15551234567" && full_name.is_none() && first_name.is_none()))
-        );
-        assert!(app.new_contact_pending);
     }
 
     /// Timestamp fallback uses the existing tile/menu/selection machinery.
@@ -24480,58 +24396,6 @@ mod tests {
         );
     }
 
-    /// Whether AccessKit reports the button with this label as disabled.
-    fn button_disabled(app: &mut App, ctx: &egui::Context, label: &str) -> bool {
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1180.0, 780.0),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                let ctx = ui.ctx().clone();
-                app.background_frame(&ctx);
-                app.frame_ui(ui);
-            },
-        );
-        output.textures_delta.clear();
-        let tree = output
-            .platform_output
-            .accesskit_update
-            .expect("accessibility tree");
-        tree.nodes
-            .iter()
-            // The composer field is also labelled "Message"; match buttons only.
-            .find(|(_, node)| {
-                node.role() == egui::accesskit::Role::Button && node.label() == Some(label)
-            })
-            .unwrap_or_else(|| panic!("no {label} button"))
-            .1
-            .is_disabled()
-    }
-
-    /// A button that cannot act yet must say so, on screen and to screen
-    /// readers, instead of looking like any other button and ignoring clicks.
-    #[test]
-    fn number_dialogs_disable_their_actions_until_the_number_is_complete() {
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-
-        let mut app = self::app();
-        apply_flags(&mut app, Some("new-contact"));
-        app.attach(&ctx);
-        render(&mut app, &ctx);
-        assert!(button_disabled(&mut app, &ctx, "Message"));
-        assert!(button_disabled(&mut app, &ctx, "Save contact"));
-        assert!(!button_disabled(&mut app, &ctx, "Cancel"));
-        app.new_contact_phone = "15551234567".into();
-        render(&mut app, &ctx);
-        assert!(!button_disabled(&mut app, &ctx, "Message"));
-        assert!(!button_disabled(&mut app, &ctx, "Save contact"));
-    }
-
     /// A chat of four short messages with its composer in use.
     fn chat_to_label() -> (App, egui::Context) {
         let mut app = app();
@@ -25657,71 +25521,6 @@ mod tests {
         assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
     }
 
-    /// Checks that the group context menu opens the sender draft without dispatching a message.
-    #[test]
-    fn the_group_menu_opens_a_private_reply_without_sending() {
-        for light in [false, true] {
-            let ctx = egui::Context::default();
-            ctx.enable_accesskit();
-            let mut app = app();
-            apply_flags(
-                &mut app,
-                Some(if light {
-                    "private-reply-menu,light"
-                } else {
-                    "private-reply-menu"
-                }),
-            );
-            app.attach(&ctx);
-            render(&mut app, &ctx);
-            app.backend.record_demo_commands();
-            let original = app
-                .conversations
-                .get(SAMPLES[1].id)
-                .unwrap()
-                .message("group-photo")
-                .unwrap()
-                .clone();
-            let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
-            let (_, _, position) = nodes
-                .iter()
-                .find(|(label, _, _)| label == "Reply privately")
-                .expect("the group menu offers private replies");
-            let position = *position;
-            let press = |pressed| egui::Event::PointerButton {
-                pos: position,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            accessible_nodes(
-                &mut app,
-                &ctx,
-                vec![egui::Event::PointerMoved(position), press(true)],
-            );
-            accessible_nodes(&mut app, &ctx, vec![press(false)]);
-            render(&mut app, &ctx);
-            assert_eq!(app.open_chat.as_deref(), Some(original.sender.as_str()));
-            assert_eq!(
-                app.reply_to.as_ref().unwrap().chat.as_deref(),
-                Some(SAMPLES[1].id)
-            );
-            assert!(
-                ctx.data(
-                    |data| data.get_temp::<egui::Rect>(crate::ui::conversation::reply_strip_id())
-                )
-                .is_some(),
-                "the source-group quote remains visible in the DM"
-            );
-            assert!(
-                !app.backend
-                    .take_demo_commands()
-                    .iter()
-                    .any(|command| matches!(command, crate::backend::Command::SendText { .. })),
-                "opening the private reply sends nothing"
-            );
-        }
-    }
     /// Checks that evicting a source page keeps the private quote target rather than silently clearing it.
     #[test]
     fn a_private_reply_keeps_its_quote_when_the_source_page_is_missing() {

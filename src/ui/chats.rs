@@ -1753,7 +1753,6 @@ fn row_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
             &crate::i18n::gettext(app.locale, "Leave group"),
             &crate::i18n::gettext(app.locale, "Leave channel"),
             "Unlock chat",
-            "Copy number",
             &crate::i18n::gettext(app.locale, "Clear chat"),
             &crate::i18n::gettext(app.locale, "Delete chat"),
         ],
@@ -3629,16 +3628,6 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
             } else {
                 Action::ShowDialog(Dialog::ConfirmLockChat(chat.id.clone()))
             });
-        }
-        if let Some(phone) = chat.phone()
-            && widgets::menu_item(
-                ui,
-                palette,
-                Some(Icon::Copy),
-                &crate::i18n::gettext(locale, "Copy number"),
-            )
-        {
-            app.actions.push(Action::CopyText(format!("+{phone}")));
         }
     }
     if beeper

@@ -885,8 +885,6 @@ pub struct App {
     pub forward_include_group: bool,
     /// The group name being typed in the group info dialog.
     pub group_name_edit: Option<String>,
-    /// The new-contact dialog's "Save to phone" box.
-    pub new_contact_to_phone: bool,
     pub sidebar_visible: bool,
     /// Demo/test: keep this starred row's context menu open.
     #[cfg(any(test, feature = "demo"))]
@@ -1122,26 +1120,6 @@ pub(crate) struct AttachmentDraft {
     pub(crate) pending: Vec<Staged>,
     pub(crate) view_once: bool,
     quoting: Option<crate::model::ReplyTarget>,
-}
-
-/// Localizes known number-lookup failures while preserving unknown failure details.
-fn contact_failure_message(locale: crate::i18n::Locale, error: &str) -> String {
-    match error {
-        "Could not check the number. Please try again." => {
-            crate::i18n::gettext(locale, "Could not check the number. Please try again.")
-                .into_owned()
-        }
-        "This number is not on WhatsApp" => {
-            crate::i18n::gettext(locale, "This number is not on WhatsApp").into_owned()
-        }
-        "Not connected to WhatsApp" => {
-            crate::i18n::gettext(locale, "Not connected to WhatsApp").into_owned()
-        }
-        "Enter a valid international phone number" => {
-            crate::i18n::gettext(locale, "Enter a valid international phone number").into_owned()
-        }
-        _ => error.to_owned(),
-    }
 }
 
 /// Attachment pending in the composer.
@@ -1913,7 +1891,6 @@ impl App {
             forward_reviewing: false,
             forward_include_group: false,
             group_name_edit: None,
-            new_contact_to_phone: true,
             sidebar_visible: true,
             #[cfg(any(test, feature = "demo"))]
             open_list_menu: None,
@@ -6243,14 +6220,6 @@ impl App {
                     }
                 }
             }
-            Event::ChatUpdated(chat) => {
-                self.handle_chat_updated(*chat, live);
-                if live {
-                    self.info_members = None;
-                    // A chat unlocked alone opens the way for its waiting panel.
-                    self.request_info_media_if_unloaded();
-                }
-            }
             Event::Messages {
                 chat,
                 mut messages,
@@ -7139,37 +7108,6 @@ impl App {
                 reset,
                 result,
             } => self.group_invite_link(chat, reset, result, live),
-            Event::ContactFailed { request, error } => {
-                if self.new_contact_request == Some(request) {
-                    self.new_contact_request = None;
-                    self.new_contact_dialog_request = None;
-                    self.new_contact_pending = false;
-                    if live {
-                        self.toast_error(contact_failure_message(self.locale, &error));
-                    }
-                }
-            }
-            Event::ContactReady { request, id, name } => {
-                if self.new_contact_request != Some(request) {
-                    return;
-                }
-                let owned_by_dialog = self.new_contact_dialog_request.take() == Some(request);
-                self.new_contact_request = None;
-                self.new_contact_pending = false;
-                if live {
-                    if owned_by_dialog && matches!(self.dialog, Some(Dialog::NewContact)) {
-                        self.dialog = None;
-                    }
-                    let name = name
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or_else(|| crate::util::phone(&id));
-                    self.actions.push(Action::StartChat {
-                        id,
-                        name,
-                        dismiss_dialog: false,
-                    });
-                }
-            }
             Event::Info(message) => {
                 let message = match message.as_str() {
                     crate::backend::beeper::ALREADY_SENT => crate::i18n::gettext(self.locale,
@@ -7832,9 +7770,6 @@ impl App {
                 }
                 // Account-scoped lookup results are discarded by the worker.
                 // End their UI requests too, so a later account can retry.
-                self.new_contact_request = None;
-                self.new_contact_dialog_request = None;
-                self.new_contact_pending = false;
                 let account = self.account().id.clone();
                 if let Some(worker) = self.transcript_reader()
                     && let Err(_error) = worker.remove_account(account.0.clone())
@@ -8074,90 +8009,6 @@ impl App {
                 .linked_read
                 .restore(member);
             self.beeper_history_errors.remove(&chat.id);
-        }
-    }
-
-    fn handle_chat_updated(&mut self, chat: Chat, live: bool) {
-        // A hidden account's remembered chat is not being read: marking it
-        // read would send receipts for messages nobody has seen.
-        let remembered = self.open_chat.as_deref() == Some(chat.id.as_str());
-        let reading = self.open_chat.as_deref().is_some_and(|open| {
-            self.read_chat_ids_with_incoming(open, Some(&chat))
-                .iter()
-                .any(|id| id == &chat.id)
-                && self.chat(&chat.id).is_none_or(|known| {
-                    crate::merged::Member::of(known) == crate::merged::Member::of(&chat)
-                })
-        });
-        if live {
-            self.defer_restored_linked_source(&chat);
-        }
-        let awaiting_history = self
-            .conversations
-            .get(&chat.id)
-            .is_some_and(|history| history.linked_read.pending());
-        let is_open = live && remembered && self.chat_view();
-        let is_reading = live && reading && !awaiting_history && self.chat_view();
-        let mut chat = chat;
-        self.apply_silence(&mut chat);
-        self.apply_choice(&mut chat);
-        self.apply_members(&mut chat);
-        if chat.unread == 0 {
-            self.clear_chat_notifications(&chat.id);
-            // Read on another device: the chat's next message may notify at once.
-            if self.chat(&chat.id).is_some_and(|known| known.unread > 0) {
-                self.reset_notification_throttle(&chat.id);
-            }
-        }
-        if is_reading
-            && !self.settings.beeper.incognito
-            && (!chat.locked || self.locked_folder_open())
-            && (chat.unread > 0 || chat.marked_unread)
-            && self.window_focused
-            && !self.window_hidden
-        {
-            chat.unread = 0;
-            chat.marked_unread = false;
-            chat.unread_mention = None;
-            self.mark_source_read(&chat.id);
-        }
-        // Inside the authenticated folder the chat stays open; otherwise a
-        // lock closes and clears everything it left behind.
-        if chat.locked && !self.locked_folder_open() {
-            self.hide_locked_chat(&chat.id);
-        }
-        // Leaving with "and archive" archives the chat once the phone agreed,
-        // so this is where the open conversation closes, not before. Only a
-        // chat that just became archived: a message arriving in one that was
-        // already archived does not close it.
-        if (is_open || (!live && remembered))
-            && chat.archived
-            && self.chat(&chat.id).is_none_or(|known| !known.archived)
-        {
-            if live {
-                self.actions.push(Action::CloseChat);
-            } else {
-                self.open_chat = None;
-            }
-        }
-        if let Some(history) = self.conversations.get_mut(&chat.id) {
-            history
-                .linked_read
-                .retain_identity(crate::merged::Member::of(&chat).as_ref());
-        }
-        let newly_locked = chat.locked && self.chat(&chat.id).is_none_or(|known| !known.locked);
-        let locked_id = chat.id.clone();
-        match self.chats.iter_mut().find(|known| known.id == chat.id) {
-            Some(existing) => *existing = chat,
-            None => self.chats.push(chat),
-        }
-        self.chats
-            .sort_by_key(|chat| std::cmp::Reverse(chat.last_activity));
-        // The starred query hides locked chats. Drop the row now, before the
-        // reload comes back, so the open panel does not keep painting it.
-        if newly_locked {
-            self.starred.retain(|entry| entry.message.chat != locked_id);
-            self.reload_lists();
         }
     }
 
@@ -9999,14 +9850,6 @@ impl App {
             return false;
         }
         true
-    }
-
-    /// Cancels dialog-owned lookups while preserving shared-contact requests.
-    fn cancel_contact_dialog_request(&mut self) {
-        if self.new_contact_dialog_request.take().is_some() {
-            self.new_contact_request = None;
-            self.new_contact_pending = false;
-        }
     }
 
     /// Writes the recent-chat list to this account's settings, so a
@@ -11934,9 +11777,6 @@ impl App {
                 if page != Page::Settings && !self.app_lock.checking() {
                     self.app_lock.form = None;
                 }
-                if matches!(self.dialog, Some(Dialog::NewContact)) {
-                    self.cancel_contact_dialog_request();
-                }
                 self.page = page;
                 self.dialog = None;
                 self.emoji_start = None;
@@ -12744,47 +12584,6 @@ impl App {
                     self.reply_when_loaded = Some((chat, id));
                 } else {
                     self.reply_when_loaded = None;
-                }
-            }
-            Action::ReplyPrivately { chat, message } => {
-                if self.open_chat.as_deref() != Some(chat.as_str())
-                    || self
-                        .chat(&chat)
-                        .is_some_and(|source| source.locked && !self.locked_folder_open())
-                {
-                    return;
-                }
-                let Some(original) = self
-                    .conversations
-                    .get(&chat)
-                    .and_then(|conversation| conversation.message(&message))
-                    .cloned()
-                else {
-                    return;
-                };
-                let Some(recipient) = original.private_reply_recipient().map(str::to_owned) else {
-                    return;
-                };
-                if self.chat(&recipient).is_some_and(|chat| {
-                    chat.read_only || (chat.locked && !self.locked_folder_open())
-                }) {
-                    return;
-                }
-                let name = self.display_name_or(&recipient, original.sender_name.as_deref());
-                self.apply(
-                    Action::StartChat {
-                        id: recipient.clone(),
-                        name,
-                        dismiss_dialog: true,
-                    },
-                    ctx,
-                );
-                if self.open_chat.as_deref() == Some(recipient.as_str()) {
-                    self.reply_to = Some(crate::model::ReplyTarget {
-                        id: message,
-                        chat: Some(chat),
-                    });
-                    self.focus_composer = true;
                 }
             }
             Action::CancelReply => {
@@ -14157,7 +13956,6 @@ impl App {
                     return;
                 }
 
-                self.cancel_contact_dialog_request();
                 self.clear_chat_lock_entry();
                 if let Dialog::TranscriptionLanguage { chat, message } = &dialog {
                     let key = crate::settings::transcription_language_key(
@@ -14241,13 +14039,6 @@ impl App {
                         quiet: false,
                     });
                 }
-                if dialog == Dialog::NewContact {
-                    self.new_contact_to_phone = self.account().settings.save_contacts_to_phone;
-                    self.new_contact_phone.clear();
-                    self.new_contact_name.clear();
-                    self.new_contact_last.clear();
-                    self.new_contact_pending = false;
-                }
                 self.contact_edit = None;
                 self.group_name_edit = None;
                 self.dialog = Some(dialog);
@@ -14261,7 +14052,6 @@ impl App {
                     }
                     return;
                 }
-                self.cancel_contact_dialog_request();
                 self.clear_chat_lock_entry();
                 if self.dialog == Some(Dialog::WhatsNew) {
                     self.settings.last_changelog_version = Some(env!("CARGO_PKG_VERSION").into());
@@ -14293,45 +14083,6 @@ impl App {
                     full_name,
                     first_name,
                     to_phone: self.account().settings.save_contacts_to_phone,
-                });
-            }
-            Action::NewContact {
-                phone,
-                first,
-                last,
-                to_phone,
-            } => {
-                let Some(phone) = crate::util::international_phone(&phone) else {
-                    self.toast_error(
-                        crate::i18n::gettext(
-                            self.locale,
-                            "Enter a valid international phone number",
-                        )
-                        .into_owned(),
-                    );
-                    return;
-                };
-                self.new_contact_pending = true;
-                self.new_contact_sequence = self.new_contact_sequence.wrapping_add(1);
-                let request = self.new_contact_sequence;
-                self.new_contact_request = Some(request);
-                self.new_contact_dialog_request =
-                    matches!(self.dialog, Some(Dialog::NewContact)).then_some(request);
-                let (full_name, first_name) = compose_name(&first, &last);
-                // The dialog's choice starts the next one.
-                if let Some(to_phone) = to_phone
-                    && full_name.is_some()
-                    && to_phone != self.account().settings.save_contacts_to_phone
-                {
-                    self.account_mut().settings.save_contacts_to_phone = to_phone;
-                    self.account_mut().mark_settings_dirty();
-                }
-                self.backend.send(Command::NewContact {
-                    request,
-                    phone,
-                    full_name,
-                    first_name,
-                    to_phone: to_phone.unwrap_or(self.account().settings.save_contacts_to_phone),
                 });
             }
             Action::OpenMessageKeyMenu {
@@ -17543,6 +17294,27 @@ mod reopen_tests;
 #[cfg(test)]
 mod update_check_tests;
 
+/// A message in `chat` with the list that tells of it, up to the next frame.
+#[cfg(test)]
+fn relist_with_news(app: &mut App, mut chat: Chat) {
+    let known = app.chat(&chat.id).map_or(0, |known| known.last_activity);
+    chat.last_activity = known.max(chat.last_activity) + 1;
+    relist(app, chat, true);
+    app.at_bottom = true;
+    app.mark_arrivals_read();
+}
+
+/// The chat list as it is read again, with `chat` as it is now.
+#[cfg(test)]
+fn relist(app: &mut App, chat: Chat, live: bool) {
+    let mut chats = app.chats.clone();
+    match chats.iter_mut().find(|known| known.id == chat.id) {
+        Some(known) => *known = chat,
+        None => chats.push(chat),
+    }
+    app.apply_backend_event(Event::Chats(chats), live);
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -20477,162 +20249,6 @@ mod tests {
         assert!(app.forward_recipients.is_empty());
     }
 
-    /// Unrelated dialogs do not cancel a shared-contact lookup.
-    #[test]
-    fn shared_contact_lookup_survives_opening_and_closing_unrelated_dialogs() {
-        for success in [false, true] {
-            let mut app = app();
-            app.locale = crate::i18n::Locale::PortugueseBrazil;
-            let (backend, _commands, events) = Backend::recording_with_events();
-            app.backend = backend;
-            let ctx = egui::Context::default();
-            app.apply(
-                Action::NewContact {
-                    phone: "15550000001".into(),
-                    first: String::new(),
-                    last: String::new(),
-                    to_phone: None,
-                },
-                &ctx,
-            );
-            let request = app.new_contact_request.unwrap();
-            app.apply(Action::ShowDialog(Dialog::Shortcuts), &ctx);
-            app.apply(Action::CloseDialog, &ctx);
-            app.apply(Action::ShowDialog(Dialog::NewContact), &ctx);
-            assert_eq!(app.new_contact_request, Some(request));
-            events
-                .send(if success {
-                    Event::ContactReady {
-                        request,
-                        id: "15550000001@s.whatsapp.net".into(),
-                        name: None,
-                    }
-                } else {
-                    Event::ContactFailed {
-                        request,
-                        error: "Could not check the number. Please try again.".into(),
-                    }
-                })
-                .unwrap();
-            app.handle_events();
-            app.apply_actions(&ctx);
-            assert_eq!(
-                app.dialog,
-                Some(Dialog::NewContact),
-                "independent completion does not dismiss the new dialog"
-            );
-            assert!(app.new_contact_request.is_none());
-            if success {
-                assert_eq!(app.open_chat.as_deref(), Some("15550000001@s.whatsapp.net"));
-            } else {
-                assert!(app.toasts.iter().any(|toast| toast.message
-                    == "Não foi possível verificar o número. Tente novamente."));
-            }
-        }
-    }
-
-    /// Verifies that a later sticker dialog survives dispatching a completed number lookup.
-    #[test]
-    fn completed_number_lookup_preserves_a_later_sticker_dialog() {
-        let mut app = app();
-        let (backend, _commands, events) = Backend::recording_with_events();
-        app.backend = backend;
-        let ctx = egui::Context::default();
-        app.apply(Action::ShowDialog(Dialog::NewContact), &ctx);
-        app.apply(
-            Action::NewContact {
-                phone: "15550000001".into(),
-                first: String::new(),
-                last: String::new(),
-                to_phone: None,
-            },
-            &ctx,
-        );
-        let request = app.new_contact_request.unwrap();
-        events
-            .send(Event::ContactReady {
-                request,
-                id: "15550000001@s.whatsapp.net".into(),
-                name: None,
-            })
-            .unwrap();
-        events
-            .send(Event::StickerPicture {
-                path: PathBuf::from("synthetic-sticker.png"),
-                width: 32,
-                height: 32,
-                transparent: false,
-            })
-            .unwrap();
-        app.handle_events();
-        assert_eq!(app.dialog, Some(Dialog::StickerMaker));
-        app.apply_actions(&ctx);
-        assert_eq!(app.dialog, Some(Dialog::StickerMaker));
-        assert_eq!(app.open_chat.as_deref(), Some("15550000001@s.whatsapp.net"));
-    }
-
-    /// Settings cancel number-entry lookups while shared-contact requests remain active.
-    #[test]
-    fn opening_settings_invalidates_dialog_lookups_but_keeps_shared_contacts() {
-        for dialog in [Some(Dialog::NewContact), Some(Dialog::NewContact), None] {
-            let mut app = app();
-            let (backend, _commands, events) = Backend::recording_with_events();
-            app.backend = backend;
-            let ctx = egui::Context::default();
-            app.dialog = dialog.clone();
-            app.apply(
-                Action::NewContact {
-                    phone: "15550000001".into(),
-                    first: String::new(),
-                    last: String::new(),
-                    to_phone: None,
-                },
-                &ctx,
-            );
-            let request = app.new_contact_request.unwrap();
-            app.apply(Action::ToggleSettings, &ctx);
-            events
-                .send(Event::ContactReady {
-                    request,
-                    id: "15550000001@s.whatsapp.net".into(),
-                    name: None,
-                })
-                .unwrap();
-            app.handle_events();
-            assert_eq!(app.page, Page::Settings);
-            let opened = app
-                .deferred_account_actions
-                .iter()
-                .any(|(account, action)| {
-                    account == &app.account().id && matches!(action, Action::StartChat { .. })
-                });
-            assert_eq!(
-                opened,
-                dialog.is_none(),
-                "shared-contact requests are independent of dialogs"
-            );
-        }
-    }
-
-    /// Invalid international numbers cannot reach the backend lookup.
-    #[test]
-    fn invalid_number_actions_never_start_a_lookup() {
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        app.apply(
-            Action::NewContact {
-                phone: "+1 555 1234567 ext. 89".into(),
-                first: String::new(),
-                last: String::new(),
-                to_phone: None,
-            },
-            &egui::Context::default(),
-        );
-        assert!(commands.try_recv().is_err());
-        assert!(!app.new_contact_pending);
-    }
-
     /// Fixes the clock at `now` (Unix seconds) for this thread.
     fn schedule_clock(now: i64) -> crate::util::fixed_clock::Guard {
         crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
@@ -20748,191 +20364,6 @@ mod tests {
             schedule_mark(&mut app, &chat, &mut commands),
             (Some((false, 1)), 0)
         );
-    }
-
-    /// Cancelled lookup completions cannot disturb a newer dialog.
-    #[test]
-    fn cancelled_number_lookups_cannot_open_or_close_a_new_dialog() {
-        let mut app = app();
-        let (backend, mut commands, events) = Backend::recording_with_events();
-        app.backend = backend;
-        let ctx = egui::Context::default();
-        let lookup = |phone: &str| Action::NewContact {
-            phone: phone.into(),
-            first: String::new(),
-            last: String::new(),
-            to_phone: None,
-        };
-        app.apply(Action::ShowDialog(Dialog::NewContact), &ctx);
-        app.apply(lookup("15550000001"), &ctx);
-        let first = app.new_contact_request.unwrap();
-        app.apply(Action::CloseDialog, &ctx);
-        app.apply(Action::ShowDialog(Dialog::NewContact), &ctx);
-        app.apply(lookup("15550000002"), &ctx);
-        let second = app.new_contact_request.unwrap();
-        events
-            .send(Event::ContactReady {
-                request: first,
-                id: "15550000001@s.whatsapp.net".into(),
-                name: None,
-            })
-            .unwrap();
-        events
-            .send(Event::ContactFailed {
-                request: first,
-                error: "Stale failure".into(),
-            })
-            .unwrap();
-        app.handle_events();
-        assert_eq!(app.dialog, Some(Dialog::NewContact));
-        assert_eq!(app.new_contact_request, Some(second));
-        assert!(app.new_contact_pending);
-        assert!(
-            !app.actions
-                .iter()
-                .any(|action| matches!(action, Action::StartChat { .. }))
-        );
-        assert!(app.toasts.is_empty());
-        events
-            .send(Event::ContactFailed {
-                request: second,
-                error: "Try again".into(),
-            })
-            .unwrap();
-        app.handle_events();
-        assert_eq!(app.dialog, Some(Dialog::NewContact));
-        assert!(!app.new_contact_pending);
-        assert!(app.new_contact_request.is_none());
-        app.apply(lookup("15550000002"), &ctx);
-        let retry = app.new_contact_request.unwrap();
-        assert_ne!(retry, second);
-        events
-            .send(Event::ContactReady {
-                request: retry,
-                id: "15550000002@s.whatsapp.net".into(),
-                name: None,
-            })
-            .unwrap();
-        app.handle_events();
-        assert!(app.dialog.is_none());
-        assert!(app.deferred_account_actions.iter().any(|(account, action)| account == &app.account().id && matches!(action, Action::StartChat { id, .. } if id == "15550000002@s.whatsapp.net")));
-        assert!(commands.try_recv().is_ok());
-    }
-
-    /// A hidden account's late lookup result cannot alter the visible account's dialog.
-    #[test]
-    fn hidden_account_number_lookups_leave_the_visible_request_alone() {
-        for failed in [false, true] {
-            let directory = tempfile::tempdir().unwrap();
-            let dirs = AppDirs::under(directory.path());
-            let mut app = App::headless(dirs.clone(), Settings::default()).0;
-            let (backend, _commands, events) = Backend::recording_with_events();
-            app.backend = backend;
-            let second_id = AccountId::parse("2").unwrap();
-            let (second, _) = Account::detached(
-                &dirs,
-                second_id.clone(),
-                crate::settings::AccountSettings::default(),
-            )
-            .unwrap();
-            app.accounts.push(second);
-            let ctx = egui::Context::default();
-            let lookup = || Action::NewContact {
-                phone: "15550000001".into(),
-                first: String::new(),
-                last: String::new(),
-                to_phone: None,
-            };
-            app.apply(Action::ShowDialog(Dialog::NewContact), &ctx);
-            app.apply(lookup(), &ctx);
-            let first_request = app.new_contact_request.unwrap();
-            app.switch_account(&second_id);
-            app.apply(Action::ShowDialog(Dialog::NewContact), &ctx);
-            app.apply(lookup(), &ctx);
-            let visible_request = app.new_contact_request.unwrap();
-            events
-                .send(if failed {
-                    Event::ContactFailed {
-                        request: first_request,
-                        error: "Synthetic lookup failure".into(),
-                    }
-                } else {
-                    Event::ContactReady {
-                        request: first_request,
-                        id: "15550000001@s.whatsapp.net".into(),
-                        name: None,
-                    }
-                })
-                .unwrap();
-            app.handle_events();
-            assert_eq!(app.account().id, second_id);
-            assert_eq!(app.dialog, Some(Dialog::NewContact));
-            assert_eq!(app.new_contact_request, Some(visible_request));
-            assert!(app.new_contact_pending);
-            assert!(app.toasts.is_empty());
-            assert!(
-                !app.actions
-                    .iter()
-                    .any(|action| matches!(action, Action::StartChat { .. }))
-            );
-            assert!(!app.accounts[0].new_contact_pending);
-            assert!(
-                !app.deferred_account_actions
-                    .iter()
-                    .any(|(_, action)| matches!(action, Action::StartChat { .. }))
-            );
-            assert!(app.accounts[0].new_contact_request.is_none());
-        }
-    }
-
-    /// Logout invalidates pending lookups and reconnect permits a fresh request.
-    #[test]
-    fn logout_ends_number_lookups_and_allows_retry_after_reconnect() {
-        let mut app = app();
-        let (backend, _commands, events) = Backend::recording_with_events();
-        app.backend = backend;
-        let ctx = egui::Context::default();
-        let lookup = || Action::NewContact {
-            phone: "15550000001".into(),
-            first: String::new(),
-            last: String::new(),
-            to_phone: None,
-        };
-        app.apply(Action::ShowDialog(Dialog::NewContact), &ctx);
-        app.apply(lookup(), &ctx);
-        let old_request = app.new_contact_request.unwrap();
-        app.handle_link(LinkStatus::LoggedOut, true);
-        assert!(!app.new_contact_pending);
-        assert!(app.new_contact_request.is_none());
-        assert!(app.new_contact_dialog_request.is_none());
-        app.handle_link(LinkStatus::Connected, true);
-        app.apply(lookup(), &ctx);
-        let retry = app.new_contact_request.unwrap();
-        assert_ne!(retry, old_request);
-        events
-            .send(Event::ContactReady {
-                request: old_request,
-                id: "15550000001@s.whatsapp.net".into(),
-                name: None,
-            })
-            .unwrap();
-        app.handle_events();
-        assert_eq!(app.new_contact_request, Some(retry));
-        assert!(app.new_contact_pending);
-        assert_eq!(app.dialog, Some(Dialog::NewContact));
-        assert!(
-            !app.actions
-                .iter()
-                .any(|action| matches!(action, Action::StartChat { .. }))
-        );
-        events
-            .send(Event::ContactFailed {
-                request: retry,
-                error: "Fixture retry failure".into(),
-            })
-            .unwrap();
-        app.handle_events();
-        assert!(!app.new_contact_pending);
     }
 
     /// Private-reply refusals preserve the owning account's quote and text.
@@ -21105,7 +20536,7 @@ mod tests {
         update.unread = 1;
         app.active = 1;
         app.events_hidden = true;
-        app.handle_chat_updated(update, false);
+        relist(&mut app, update, false);
         app.events_hidden = false;
         app.active = 0;
         let kept = app.accounts[1].chats.iter().find(|known| known.id == chat);
@@ -22310,43 +21741,6 @@ mod tests {
     }
 
     #[test]
-    fn the_new_contact_box_remembers_whether_to_save_to_the_phone() {
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        let ctx = egui::Context::default();
-        let to_phone = |commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>| {
-            std::iter::from_fn(|| commands.try_recv().ok())
-                .find_map(|command| match command {
-                    Command::NewContact { to_phone, .. } => Some(to_phone),
-                    _ => None,
-                })
-                .expect("the number is checked")
-        };
-        app.apply(Action::ShowDialog(Dialog::NewContact), &ctx);
-        assert!(app.new_contact_to_phone, "on until turned off");
-        let add = |to_phone, first: &str| Action::NewContact {
-            phone: "15550002222".into(),
-            first: first.into(),
-            last: String::new(),
-            to_phone,
-        };
-        app.apply(add(Some(false), "Ada"), &ctx);
-        assert!(!to_phone(&mut commands));
-        assert!(!app.account().settings.save_contacts_to_phone);
-        assert!(app.account().settings_dirty);
-        app.apply(Action::ShowDialog(Dialog::NewContact), &ctx);
-        assert!(!app.new_contact_to_phone, "the next dialog starts from it");
-        // Opening a chat without a name saves nothing, so it keeps the choice.
-        app.apply(add(Some(true), ""), &ctx);
-        assert!(to_phone(&mut commands));
-        assert!(!app.account().settings.save_contacts_to_phone);
-        // A shared contact's Add follows the last choice.
-        app.apply(add(None, "Bob"), &ctx);
-        assert!(!to_phone(&mut commands));
-    }
-
-    #[test]
     fn hiding_the_chat_list_always_collapses_it_to_avatars() {
         let mut app = app();
         let ctx = egui::Context::default();
@@ -23109,7 +22503,7 @@ mod tests {
             let (mut app, ctx) = clipboard_app();
             match state {
                 "search" => ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("search"))),
-                "dialog" => app.dialog = Some(Dialog::NewContact),
+                "dialog" => app.dialog = Some(Dialog::Shortcuts),
                 "settings" => app.page = Page::Settings,
                 "read-only" => app.chats[0].read_only = true,
                 "closed" => app.open_chat = None,
@@ -23922,7 +23316,7 @@ mod tests {
             let retained_preview = app.image_preview.clone();
             if remote_lock {
                 chat.locked = true;
-                app.apply_backend_event(Event::ChatUpdated(Box::new(chat)), true);
+                relist(&mut app, chat, true);
             } else {
                 app.apply(Action::CloseLockedFolder, &ctx);
             }
@@ -24416,13 +23810,6 @@ mod tests {
             Some(id.as_str()),
             "and the conversation stays open until then"
         );
-        // The phone agreed, so the archive lands and the open chat closes.
-        let mut confirmed = chat.clone();
-        confirmed.archived = true;
-        app.handle_chat_updated(confirmed, true);
-        app.apply_actions(&ctx);
-        assert!(app.chat(&id).expect("chat").archived);
-        assert!(app.open_chat.is_none(), "the confirmed archive closes it");
     }
 
     #[test]
@@ -24448,7 +23835,7 @@ mod tests {
         );
         // The worker could not reach the phone, so it sends the archive row
         // back untouched. The mark has to go with it.
-        app.handle_chat_updated(chat, true);
+        relist(&mut app, chat, true);
         let chat = app.chat(&id).expect("chat");
         assert!(!chat.read_only, "the refused leave is rolled back");
         assert!(!chat.left, "and so is the leave itself");
@@ -24492,13 +23879,6 @@ mod tests {
             Some(id.as_str()),
             "and the conversation stays open until then"
         );
-        // The phone agreed, so the archive lands and the open chat closes.
-        let mut confirmed = chat.clone();
-        confirmed.archived = true;
-        app.handle_chat_updated(confirmed, true);
-        app.apply_actions(&ctx);
-        assert!(app.chat(&id).expect("chat").archived);
-        assert!(app.open_chat.is_none(), "the confirmed archive closes it");
     }
 
     /// The filter an account's list showed does not come back at the next
@@ -24765,19 +24145,20 @@ mod tests {
     fn a_closed_window_does_not_read_new_messages_in_the_last_chat() {
         let mut app = app();
         let mut chat = Chat::new("peer@s.whatsapp.net".into(), "Peer".into());
+        app.chats.push(chat.clone());
         app.open_chat = Some(chat.id.clone());
         app.window_focused = true;
         app.window_gone();
         assert!(!app.window_focused);
         chat.unread = 2;
-        app.handle_chat_updated(chat.clone(), true);
+        relist_with_news(&mut app, chat.clone());
         assert_eq!(app.chat(&chat.id).unwrap().unread, 2);
         // Focus left over from a window callback is insufficient while hidden.
         app.window_focused = true;
-        app.handle_chat_updated(chat.clone(), true);
+        relist_with_news(&mut app, chat.clone());
         assert_eq!(app.chat(&chat.id).unwrap().unread, 2);
         app.window_hidden = false;
-        app.handle_chat_updated(chat.clone(), true);
+        relist_with_news(&mut app, chat.clone());
         assert_eq!(app.chat(&chat.id).unwrap().unread, 0);
     }
 
@@ -24789,9 +24170,7 @@ mod tests {
         chat.unread = 1;
         app.open_chat = Some(chat.id.clone());
         app.window_focused = true;
-        events
-            .send(Event::ChatUpdated(Box::new(chat.clone())))
-            .unwrap();
+        events.send(Event::Chats(vec![chat.clone()])).unwrap();
         let ctx = egui::Context::default();
         let mut input = egui::RawInput::default();
         input
@@ -25731,26 +25110,6 @@ mod tests {
         app.handle_events();
 
         assert!(!app.chat_pins.contains_key(chat), "the pins went with it");
-    }
-
-    #[test]
-    fn a_locked_chat_keeps_none_of_its_pins_on_screen() {
-        let mut app = app();
-        let (backend, events) = Backend::detached();
-        app.backend = backend;
-        let chat = "1@s.whatsapp.net";
-        app.chats.push(Chat::new(chat.into(), "Fixture".into()));
-        app.chat_pins.insert(chat.into(), vec![pinned_row("m1")]);
-        app.pins
-            .insert(chat.into(), ["m1".to_owned()].into_iter().collect());
-
-        let mut locked = Chat::new(chat.into(), "Fixture".into());
-        locked.locked = true;
-        events.send(Event::ChatUpdated(Box::new(locked))).unwrap();
-        app.handle_events();
-
-        assert!(!app.chat_pins.contains_key(chat));
-        assert!(!app.pins.contains_key(chat));
     }
 
     #[test]
@@ -28696,164 +28055,6 @@ mod tests {
         assert!(app.focus_composer);
     }
 
-    /// Private quotes keep their source identity through chat switches and send refusals.
-    #[test]
-    fn private_reply_opens_the_sender_and_preserves_both_drafts() {
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        let ctx = egui::Context::default();
-        let group = "12345@g.us";
-        let sender = "15550002222@s.whatsapp.net";
-        app.chats
-            .push(Chat::new(group.into(), "Group fixture".into()));
-        let mut original = message(group, "original", 100);
-        original.sender = sender.into();
-        original.sender_name = Some("Sender fixture".into());
-        app.conversations.insert(
-            group.into(),
-            Conversation {
-                messages: vec![original],
-                requested: true,
-                ..Default::default()
-            },
-        );
-        app.open_chat = Some(group.into());
-        app.composer = "Group draft".into();
-        app.drafts.insert(sender.into(), "Private draft".into());
-        app.apply(
-            Action::ReplyPrivately {
-                chat: group.into(),
-                message: "original".into(),
-            },
-            &ctx,
-        );
-        assert_eq!(app.open_chat.as_deref(), Some(sender));
-        assert_eq!(app.composer, "Private draft");
-        assert_eq!(
-            app.drafts.get(group).map(String::as_str),
-            Some("Group draft")
-        );
-        let target = app.reply_to.clone().unwrap();
-        assert_eq!(target.id, "original");
-        assert_eq!(target.chat.as_deref(), Some(group));
-        assert!(app.focus_composer);
-        assert!(
-            !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
-                command,
-                Command::SendText { .. } | Command::SendFiles { .. } | Command::SendVoice { .. }
-            ))
-        );
-        app.apply(
-            Action::SendText {
-                chat: sender.into(),
-                text: "Private reply".into(),
-                quoting: Some(target.clone()),
-            },
-            &ctx,
-        );
-        assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
-            Command::SendText { chat, quoting: Some(quote), .. } if chat == sender && quote == target
-        )));
-        app.send_refused(
-            sender.into(),
-            Some(target.clone()),
-            Unsent::Text("Private reply".into()),
-            Refusal::QuoteUnavailable,
-        );
-        assert_eq!(app.reply_to, Some(target.clone()));
-        app.open_chat(group.into());
-        app.send_refused(
-            sender.into(),
-            Some(target.clone()),
-            Unsent::Text("Returned private reply".into()),
-            Refusal::Offline,
-        );
-        assert!(app.reply_to.is_none());
-        app.open_chat(sender.into());
-        assert_eq!(app.reply_to, Some(target));
-    }
-
-    /// Late refusals cannot restore a deleted recipient's private quote, text or voice.
-    #[test]
-    fn private_reply_refusals_do_not_recreate_deleted_destination_drafts() {
-        for voice in [false, true] {
-            let mut app = app();
-            let (backend, mut commands) = Backend::recording();
-            app.backend = backend;
-            let ctx = egui::Context::default();
-            let group = "12345@g.us";
-            let recipient = "15550002222@s.whatsapp.net";
-            app.chats
-                .push(Chat::new(group.into(), "Group fixture".into()));
-            let mut original = message(group, "original", 100);
-            original.sender = recipient.into();
-            app.conversations
-                .entry(group.into())
-                .or_default()
-                .merge(vec![original], false);
-            app.open_chat = Some(group.into());
-            app.apply(
-                Action::ReplyPrivately {
-                    chat: group.into(),
-                    message: "original".into(),
-                },
-                &ctx,
-            );
-            let target = app.reply_to.clone().unwrap();
-            let unsent = if voice {
-                let samples = vec![0.0; 10];
-                app.unsent_voice = Some((recipient.into(), samples.clone()));
-                app.apply(Action::SendRecording, &ctx);
-                Unsent::Voice(samples)
-            } else {
-                app.apply(
-                    Action::SendText {
-                        chat: recipient.into(),
-                        text: "Private draft".into(),
-                        quoting: Some(target.clone()),
-                    },
-                    &ctx,
-                );
-                Unsent::Text("Private draft".into())
-            };
-            assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
-                Command::SendText { quoting: Some(quote), .. } | Command::SendVoice { quoting: Some(quote), .. } if quote == target
-            )));
-            app.forget_chat(recipient);
-            app.send_refused(recipient.into(), Some(target), unsent, Refusal::Offline);
-            assert!(!app.attachment_drafts.contains_key(recipient));
-            assert!(!app.drafts.contains_key(recipient));
-            assert!(app.reply_to.is_none());
-            assert!(app.unsent_voice.is_none());
-            app.chats.push(Chat::new(
-                recipient.into(),
-                "Recreated recipient fixture".into(),
-            ));
-            app.open_chat(recipient.into());
-            assert!(app.reply_to.is_none());
-            assert!(app.composer.is_empty());
-            // A new private send in the replacement lifetime still recovers normally.
-            app.open_chat(group.into());
-            app.apply(
-                Action::ReplyPrivately {
-                    chat: group.into(),
-                    message: "original".into(),
-                },
-                &ctx,
-            );
-            let replacement = app.reply_to.take().unwrap();
-            app.send_refused(
-                recipient.into(),
-                Some(replacement.clone()),
-                Unsent::Text("Replacement draft".into()),
-                Refusal::Offline,
-            );
-            assert_eq!(app.reply_to, Some(replacement));
-            assert_eq!(app.composer, "Replacement draft");
-        }
-    }
-
     /// A private quote with nothing typed waits in the chat's attachment
     /// draft, without making the chat list show a draft.
     #[test]
@@ -28953,112 +28154,6 @@ mod tests {
             app.open_chat(other.into());
             assert_eq!(app.reply_to, Some(quote));
         }
-    }
-
-    /// Only a visible incoming group message and an accessible sender can start a reply.
-    #[test]
-    fn private_reply_ignores_own_deleted_invalid_and_locked_targets() {
-        for case in [
-            "own",
-            "deleted",
-            "invalid",
-            "locked",
-            "locked-source",
-            "stale",
-        ] {
-            let mut app = app();
-            let group = "12345@g.us";
-            let sender = "15550002222@s.whatsapp.net";
-            let mut original = message(group, "original", 100);
-            original.sender = sender.into();
-            match case {
-                "own" => original.from_me = true,
-                "deleted" => original.content = Content::Revoked,
-                "invalid" => original.sender = group.into(),
-                "locked" => {
-                    let mut chat = Chat::new(sender.into(), "Locked fixture".into());
-                    chat.locked = true;
-                    app.chats.push(chat);
-                }
-                "locked-source" => {
-                    let mut chat = Chat::new(group.into(), "Locked group fixture".into());
-                    chat.locked = true;
-                    app.chats.push(chat);
-                }
-                _ => {}
-            }
-            app.open_chat = Some(if case == "stale" { sender } else { group }.into());
-            let previous = app.open_chat.clone();
-            app.conversations.insert(
-                group.into(),
-                Conversation {
-                    messages: vec![original],
-                    ..Default::default()
-                },
-            );
-            app.apply(
-                Action::ReplyPrivately {
-                    chat: group.into(),
-                    message: "original".into(),
-                },
-                &egui::Context::default(),
-            );
-            assert_eq!(app.open_chat, previous, "{case}");
-            assert!(app.reply_to.is_none(), "{case}");
-        }
-    }
-
-    /// Cached source content stays hidden after switching out of an authenticated folder.
-    #[test]
-    fn private_quote_previews_follow_source_lock_authorization() {
-        let mut app = app();
-        let group = "12345@g.us";
-        let sender = "15550002222@s.whatsapp.net";
-        let other = "15550003333@s.whatsapp.net";
-        let mut source = Chat::new(group.into(), "Locked group fixture".into());
-        source.locked = true;
-        app.chats.extend([
-            source,
-            Chat::new(sender.into(), "Sender fixture".into()),
-            Chat::new(other.into(), "Other fixture".into()),
-        ]);
-        let mut original = message(group, "original", 100);
-        original.sender = sender.into();
-        app.conversations.insert(
-            group.into(),
-            Conversation {
-                messages: vec![original],
-                requested: true,
-                ..Default::default()
-            },
-        );
-        app.settings.chat_lock_code_hash = Some("synthetic authenticated verifier".into());
-        app.enter_locked_folder();
-        app.open_chat = Some(group.into());
-        app.apply(
-            Action::ReplyPrivately {
-                chat: group.into(),
-                message: "original".into(),
-            },
-            &egui::Context::default(),
-        );
-        assert_eq!(app.open_chat.as_deref(), Some(sender));
-        assert!(!app.locked_folder_open());
-        let target = app.reply_to.clone().unwrap();
-        assert!(app.conversations[group].message(&target).is_some());
-        assert!(app.reply_preview(&target, sender).is_none());
-        app.open_chat(other.into());
-        app.open_chat(sender.into());
-        assert_eq!(app.reply_to, Some(target.clone()));
-        assert!(app.reply_preview(&target, sender).is_none());
-        app.enter_locked_folder();
-        assert!(app.reply_preview(&target, sender).is_some());
-        app.close_locked_folder();
-        assert!(app.reply_preview(&target, sender).is_none());
-        let mut unlocked = app.chat(group).unwrap().clone();
-        unlocked.locked = false;
-        app.handle_chat_updated(unlocked, true);
-        assert!(app.reply_preview(&target, sender).is_some());
     }
 
     /// Every send preserves hidden private quotes and drafts until their source is authorized.
@@ -29559,22 +28654,6 @@ mod tests {
                 .is_none_or(|state| state.text.is_empty()),
             "and stores nothing under the destination member"
         );
-    }
-
-    #[test]
-    fn locking_a_chat_drops_it_from_the_open_starred_list() {
-        let mut app = app();
-        let chat = "fixture@s.whatsapp.net";
-        app.chats.push(Chat::new(chat.into(), "Ada".into()));
-        app.show_starred = true;
-        app.starred.push(crate::archive::Starred {
-            message: message(chat, "m1", 10),
-            starred_at: 10,
-        });
-        let mut locked = Chat::new(chat.into(), "Ada".into());
-        locked.locked = true;
-        app.handle_chat_updated(locked, true);
-        assert!(app.starred.is_empty());
     }
 
     /// Stars synced from the phone arrive in a burst at link time; only a
@@ -31377,8 +30456,7 @@ mod tests {
         );
         let mut unlocked = app.chat(mira).expect("chat").clone();
         unlocked.locked = false;
-        events.send(Event::ChatUpdated(Box::new(unlocked))).unwrap();
-        app.handle_events();
+        relist(&mut app, unlocked, true);
         let asked = media_requests(&mut commands);
         assert_eq!(asked.len(), 1, "the unlocked chat is asked for once");
         events
@@ -32550,7 +31628,7 @@ mod tests {
         app.window_focused = true;
         let mut incoming = Chat::new("a@s.whatsapp.net".into(), "Ada".into());
         incoming.unread = 1;
-        app.handle_chat_updated(incoming, true);
+        relist(&mut app, incoming, true);
         assert_eq!(
             app.chat("a@s.whatsapp.net").map(|chat| chat.unread),
             Some(1),
@@ -32756,38 +31834,6 @@ mod tests {
         app.apply(Action::SetLocked(id, true), &egui::Context::default());
         assert!(app.open_chat.is_none());
         assert!(app.chats[0].locked);
-    }
-
-    #[test]
-    fn a_remote_lock_closes_the_chat_and_hides_search_hits() {
-        let mut app = app();
-        let id: ChatId = "2@s.whatsapp.net".into();
-        app.chats = vec![Chat::new(id.clone(), "Bob".into())];
-        app.open_chat = Some(id.clone());
-        app.search_hits.push(message(&id, "m", 1));
-        app.composer = "Synthetic draft".into();
-        let mut chat = app.chats[0].clone();
-        chat.archived = true;
-        chat.locked = true;
-        app.handle_chat_updated(chat, true);
-        assert!(app.open_chat.is_none());
-        assert!(app.search_hits.is_empty());
-        assert!(app.composer.is_empty());
-        assert_eq!(
-            app.drafts.get(&id).map(String::as_str),
-            Some("Synthetic draft")
-        );
-        // A locked chat never contributes an archived row either.
-        assert_eq!(app.archived_count(), 0);
-
-        // Reopening it needs the folder open with the code typed.
-        app.open_chat(id.clone());
-        assert!(app.open_chat.is_none());
-        app.settings.set_chat_lock_code(Some("1234"));
-        app.search = "1234".into();
-        app.locked_folder = true;
-        app.open_chat(id.clone());
-        assert_eq!(app.open_chat.as_deref(), Some(id.as_str()));
     }
 
     #[test]
@@ -34805,14 +33851,14 @@ mod app_lock_tests {
 
         // An update that leaves the chat unread keeps the wait.
         let still_unread = app.chats[0].clone();
-        app.handle_chat_updated(still_unread, true);
+        relist(&mut app, still_unread, true);
         app.maybe_notify(CHAT, &message);
         assert_eq!(app.notifications.shown.len(), 1);
 
         // The phone reads the chat, and the sync drops its unread count to 0.
         let mut read = app.chats[0].clone();
         read.unread = 0;
-        app.handle_chat_updated(read, true);
+        relist(&mut app, read, true);
         app.chats[0].unread = 1;
         app.maybe_notify(CHAT, &message);
         assert_eq!(
@@ -34925,7 +33971,7 @@ mod app_lock_tests {
         app.background_frame(&ctx);
         let mut chat = Chat::new(CHAT.into(), "Ada".into());
         chat.unread = 1;
-        app.handle_chat_updated(chat, true);
+        relist(&mut app, chat, true);
         assert_eq!(app.chat(CHAT).unwrap().unread, 1);
     }
 
@@ -35484,7 +34530,7 @@ mod person_tests {
             app.window_focused = focused;
             app.window_hidden = false;
             let update = app.chat("ada-tg").unwrap().clone();
-            app.handle_chat_updated(update, true);
+            relist_with_news(&mut app, update);
             assert_eq!(
                 app.chat("ada-tg").unwrap().unread,
                 if focused { 0 } else { 3 }
@@ -35499,7 +34545,8 @@ mod person_tests {
         app.settings.beeper.incognito = true;
         app.open_chat("ada-wa".into());
         assert!(app.reading_chat_has_unread("ada-wa"));
-        app.handle_chat_updated(app.chat("ada-tg").unwrap().clone(), false);
+        let known = app.chat("ada-tg").unwrap().clone();
+        relist(&mut app, known, false);
         assert_eq!(app.chat("ada-tg").unwrap().unread, 3);
         app.settings.beeper.incognito = false;
         app.chat_mut("ada-tg").unwrap().locked = true;
@@ -35534,8 +34581,8 @@ mod person_tests {
         assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command, Command::MarkRead { chat, receipts: true } if chat == "ada-instagram")));
         app.window_focused = true;
         app.window_hidden = false;
-        // A later stale server refresh must not revive the visible member's badge.
-        app.handle_chat_updated(instagram, true);
+        // One more message to the visible member is read as it comes.
+        relist_with_news(&mut app, instagram);
         assert_eq!(app.chat("ada-instagram").unwrap().unread, 0);
         assert_eq!(
             app.beeper_person_preview(app.chat("ada-wa").unwrap())
@@ -35573,7 +34620,7 @@ mod person_tests {
             }
             let (backend, mut commands) = Backend::recording();
             app.backend = backend;
-            app.handle_chat_updated(update, mode != "not-live");
+            relist(&mut app, update, mode != "not-live");
             assert_eq!(app.chat("ada-tg").unwrap().unread, 3, "unloaded {mode}");
             assert!(
                 !std::iter::from_fn(|| commands.try_recv().ok()).any(
@@ -35640,7 +34687,7 @@ mod person_tests {
             app.window_hidden = false;
             let (backend, mut commands) = Backend::recording();
             app.backend = backend;
-            app.handle_chat_updated(update, true);
+            relist(&mut app, update, true);
             app.apply_backend_event(
                 Event::Messages {
                     chat: "ada-tg".into(),
@@ -35714,7 +34761,7 @@ mod person_tests {
         app.window_hidden = false;
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
-        app.handle_chat_updated(update, true);
+        relist(&mut app, update, true);
         app.ensure_person_loaded(&["ada-wa".into(), "ada-tg".into()]);
         let recorded: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
         let token = recorded
@@ -35972,7 +35019,7 @@ mod person_tests {
         app.window_hidden = false;
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
-        app.handle_chat_updated(update, true);
+        relist(&mut app, update, true);
         app.ensure_person_loaded(&["ada-wa".into(), "ada-tg".into()]);
         let token = std::iter::from_fn(|| commands.try_recv().ok())
             .find_map(|command| match command {
@@ -36051,7 +35098,7 @@ mod person_tests {
         app.window_hidden = false;
         let mut update = app.chat("ada-tg").unwrap().clone();
         update.backend_account = Some("replacement".into());
-        app.handle_chat_updated(update, true);
+        relist(&mut app, update, true);
         assert_eq!(app.chat("ada-tg").unwrap().unread, 3);
     }
 
@@ -37458,7 +36505,7 @@ mod conversation_palette_tests {
         assert!(chat.archived, "a sync must not unhide a silenced chat");
         assert!(chat.muted(crate::util::now()), "a sync must not unmute it");
         // A lone chat update cannot lift the promise either.
-        app.apply_backend_event(Event::ChatUpdated(Box::new(beeper_chat("chat-1"))), false);
+        relist(&mut app, beeper_chat("chat-1"), false);
         let chat = app.chat("chat-1").unwrap();
         assert!(chat.archived && chat.muted(crate::util::now()));
         // Undo takes Unarchive and Unmute; then the sync rules again.
@@ -37514,7 +36561,7 @@ mod conversation_palette_tests {
         let list = || vec![beeper_chat("chat-1"), beeper_chat("chat-2")];
         app.apply_backend_event(Event::Chats(list()), true);
         assert_eq!(own(&app), chosen, "after the list was read again");
-        app.apply_backend_event(Event::ChatUpdated(Box::new(beeper_chat("chat-1"))), true);
+        relist(&mut app, beeper_chat("chat-1"), true);
         assert_eq!(own(&app), chosen, "after the chat changed");
         let other = app.chat("chat-2").unwrap();
         assert_eq!(
