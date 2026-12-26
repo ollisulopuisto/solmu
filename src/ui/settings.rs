@@ -893,7 +893,13 @@ fn general(app: &App) -> Vec<Group> {
         .is_empty()
         .then(crate::proxy::for_downloads)
         .flatten();
+    let chosen = app.settings.proxy.trim();
+    let unreadable = !chosen.is_empty() && crate::proxy::Proxy::parse(chosen).is_err();
     let description = match environment {
+        _ if unreadable => translated(
+            locale,
+            "This address cannot be read. Updates and the speech model wait until you correct it or clear it.",
+        ),
         Some(proxy) => {
             let redacted = proxy.redacted();
             let text = translated(locale, "Using {proxy} from the environment.");

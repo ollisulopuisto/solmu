@@ -278,6 +278,8 @@ match and marks the matching rows. About Solmu is in the command palette
   `http://host:port`, each with an optional `user:password@`; a bare
   `host:port` is an HTTP proxy. Changing it reconnects at once. Empty uses
   `ALL_PROXY` or `HTTPS_PROXY` from the environment and honors `NO_PROXY`.
+  While the address cannot be read, updates, GIF search and the speech model
+  wait instead of going without the proxy.
   A call's signaling goes through the proxy, but its audio and video do not:
   they travel over UDP straight to WhatsApp's call relays, which see this
   computer's address.

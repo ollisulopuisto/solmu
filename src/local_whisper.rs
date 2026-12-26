@@ -289,7 +289,7 @@ fn fetch_verified(
     }
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
-        .proxy(crate::proxy::ureq_proxy())
+        .proxy(crate::proxy::ureq_proxy()?)
         .timeout_global(Some(Duration::from_secs(30 * 60)))
         .timeout_resolve(Some(Duration::from_secs(10)))
         .timeout_connect(Some(Duration::from_secs(10)))
