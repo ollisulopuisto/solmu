@@ -1996,6 +1996,16 @@ mod tests {
             assert!(!body.contains("这些消息"), "{body}");
         }
     }
+    /// The chats come from Beeper, on many networks.
+    #[test]
+    fn deleting_for_oneself_does_not_send_the_reader_to_whatsapp() {
+        for count in [None, Some(2)] {
+            let body = super::deletion_body(crate::i18n::Locale::English, false, count);
+            assert!(body.contains("keep their copy"), "{body}");
+            assert!(!body.contains("WhatsApp"), "{body}");
+        }
+    }
+
     use crate::theme;
 
     /// The fills and label colours a `danger_button` paints in one frame
