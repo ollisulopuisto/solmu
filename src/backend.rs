@@ -1353,6 +1353,8 @@ pub enum Refusal {
     UnsupportedBackend,
     /// There is no WhatsApp connection.
     Offline,
+    /// As many files as fit are already on their way.
+    Busy,
     /// The message being replied to cannot be quoted, because its row or its
     /// original protobuf is missing, unreadable, or deleted. Sending anyway
     /// would deliver the reply without its quote.

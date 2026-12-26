@@ -8825,6 +8825,10 @@ impl App {
             Refusal::Offline => {
                 crate::i18n::gettext(self.locale, "Not sent: Solmu is not connected to WhatsApp.")
             }
+            Refusal::Busy => crate::i18n::gettext(
+                self.locale,
+                "Not sent: other files are still being sent. Try again when they are done.",
+            ),
             Refusal::QuoteUnavailable => crate::i18n::gettext(
                 self.locale,
                 "Not sent: the message you’re replying to isn’t available on this computer. Cancel the reply to send without a quote.",
@@ -28514,6 +28518,30 @@ mod tests {
         assert!(app.unsent_voice.is_none());
         app.apply(Action::SendRecording, &ctx);
         assert!(commands.try_recv().is_err());
+    }
+
+    /// Too many files at once is not a lost connection, and says so.
+    #[test]
+    fn a_voice_note_too_many_waits_and_says_why() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
+        let chat = "fixture@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Fixture".into()));
+        app.open_chat = Some(chat.into());
+        events
+            .send(refused(
+                chat,
+                None,
+                Unsent::Voice(vec![0.1; 160]),
+                Refusal::Busy,
+            ))
+            .unwrap();
+        app.handle_events();
+        assert!(app.unsent_voice.is_some());
+        assert_eq!(
+            error_toasts(&app),
+            ["Not sent: other files are still being sent. Try again when they are done."]
+        );
     }
 
     #[test]

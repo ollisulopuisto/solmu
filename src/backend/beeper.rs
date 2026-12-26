@@ -6244,7 +6244,7 @@ pub fn run_timed(
                                     chat,
                                     quoting,
                                     unsent: crate::backend::Unsent::Voice(samples),
-                                    reason: crate::backend::Refusal::Offline,
+                                    reason: crate::backend::Refusal::Busy,
                                 });
                             }
                         }
