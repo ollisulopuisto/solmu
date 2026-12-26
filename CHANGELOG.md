@@ -49,6 +49,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
   picture editor, stickers or the chat background.
 - A received file is played as a video only if it is one, and very tall videos
   take less memory.
+- A deleted message leaves the open chat in time also when older messages were
+  being loaded. It could take almost a minute.
 - E-mail links pass on the recipients, the subject and the text, and nothing
   else.
 - Attachments download side by side. A long video no longer holds up other

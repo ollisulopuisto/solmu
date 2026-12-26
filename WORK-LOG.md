@@ -42,6 +42,9 @@ are in the commits of their changes.
   `media_tools::video_input`.
 - **E-mail links** keep `to`, `cc`, `bcc`, `subject` and `body`.
 - **Push connection**: the handshake answer may have 16 KiB.
+- **Receipts and deletions** (`src/backend/beeper/polls.rs`): a chat that is busy
+  with another request at its turn is read on the next round of new messages.
+  It used to lose its turn, which CI showed as a failing `chat_upkeep` test.
 
 Also read and left as they were: link previews, the app lock, the control
 socket, `solmu-reader` and its grants, sign-in, private files, file names and
