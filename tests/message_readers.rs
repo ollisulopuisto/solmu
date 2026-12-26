@@ -119,3 +119,39 @@ fn a_group_message_says_who_has_read_it() {
     commands.send(Command::Shutdown).unwrap();
     worker.join().unwrap();
 }
+
+/// The window can be opened on a chat saved from the last run, before Solmu has
+/// a connection. It said "Loading…" for ever there too.
+#[test]
+fn without_a_connection_nobody_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under(dir.path()).as_account();
+    let (event_tx, events) = channel();
+    let (commands, command_rx) = tokio::sync::mpsc::unbounded_channel();
+    let config = BeeperConfig {
+        base_url: "http://127.0.0.1:9".into(),
+        token: "made-up".into(),
+    };
+    let worker = std::thread::spawn(move || {
+        beeper::run(config, dirs, event_tx, command_rx, Waker::default());
+    });
+    commands
+        .send(Command::WatchReceipts(Some(("trip".into(), "ours".into()))))
+        .unwrap();
+    commands.send(Command::WatchReceipts(None)).unwrap();
+    commands.send(Command::Shutdown).unwrap();
+    worker.join().unwrap();
+    let events: Vec<_> = events.try_iter().collect();
+    let answers: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Receipts(receipts) => {
+                Some((receipts.message.as_str(), receipts.recipients.len()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answers, [("ours", 0)]);
+    let told = events.iter().filter(|e| matches!(e, Event::Info(_)));
+    assert_eq!(told.count(), 0, "the user asked for nothing that failed");
+}
