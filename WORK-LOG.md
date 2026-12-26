@@ -1,3 +1,10 @@
+## 2026-12-25: A test's token no longer meets the counter
+
+Branch `claude/steady-token-test`. `linked_read` tests compared new tokens with
+a fixed 17, but every test in the process draws tokens from the same counter,
+so the seventeenth request could fail the test. They now hold a token the
+counter does not reach.
+
 ## 2026-12-25: Asking for news no longer wakes the window
 
 Branch `claude/quiet-polls`, on top of `claude/one-layout-per-scroll`. While a
