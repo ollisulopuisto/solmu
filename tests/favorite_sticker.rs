@@ -86,3 +86,80 @@ fn a_favorite_sticker_is_kept_until_it_is_removed() {
     assert!(other.exists(), "a file elsewhere is left alone");
     backend.shutdown();
 }
+
+/// Two frames of `size` square, as a moving GIF.
+fn moving_gif(size: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let frames = [30u8, 200].map(|shade| {
+        image::Frame::new(image::RgbaImage::from_pixel(
+            size,
+            size,
+            image::Rgba([shade, 80, 150, 255]),
+        ))
+    });
+    image::codecs::gif::GifEncoder::new(&mut bytes)
+        .encode_frames(frames)
+        .unwrap();
+    bytes
+}
+
+/// Two frames of `size` square, as a moving PNG.
+fn moving_png(size: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, size, size);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_animated(2, 0).unwrap();
+    let mut writer = encoder.write_header().unwrap();
+    for shade in [30u8, 200] {
+        let frame = [shade, 80, 150, 255].repeat((size * size) as usize);
+        writer.write_image_data(&frame).unwrap();
+    }
+    writer.finish().unwrap();
+    bytes
+}
+
+/// Solmu keeps favorites as WebP and writes only still ones, so a moving GIF
+/// was kept as its first picture and "Added to favorites" was said.
+#[test]
+fn a_moving_picture_is_refused_and_not_kept_as_a_still_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under(dir.path()).as_account();
+    let kept = dirs.saved_sticker_dir();
+    let config = BeeperConfig {
+        base_url: "http://127.0.0.1:9".into(),
+        token: "made-up".into(),
+    };
+    let mut backend = Backend::spawn_beeper(dirs, Waker::default(), config);
+    let mut answer = |bytes: Vec<u8>| {
+        let path = dir.path().join("received");
+        std::fs::write(&path, bytes).unwrap();
+        backend.send(Command::SaveSticker { path });
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10) {
+            let heard = backend
+                .poll(None)
+                .into_iter()
+                .find_map(|event| match event {
+                    Event::FavoriteStickers { result, .. } => Some(result),
+                    _ => None,
+                });
+            if let Some(result) = heard {
+                return result.map(|files| files.len());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("no answer about the sticker");
+    };
+    for moving in [moving_gif(8), moving_png(8)] {
+        assert_eq!(answer(moving), Err("it is a moving picture".to_owned()));
+    }
+    let files = std::fs::read_dir(&kept).into_iter().flatten().count();
+    assert_eq!(files, 0, "and nothing is kept");
+    // A GIF of one picture does not move.
+    let mut still = Vec::new();
+    image::codecs::gif::GifEncoder::new(&mut still)
+        .encode_frame(image::Frame::new(image::RgbaImage::new(8, 8)))
+        .unwrap();
+    assert_eq!(answer(still), Ok(1));
+}
