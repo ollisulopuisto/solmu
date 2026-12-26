@@ -2520,6 +2520,15 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
 /// The Messages section's last line while message search has more pages:
 /// a link that asks for the next page, or for the failed one again.
 fn load_more_messages(app: &mut App, ui: &mut egui::Ui, failed: bool) {
+    if app.search_running() {
+        // The page is on its way, so there is nothing to click.
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_space(76.0);
+            theme::spinner(ui, 16.0, app.palette.secondary);
+        });
+        return;
+    }
     let label = crate::i18n::gettext(
         app.locale,
         if failed {

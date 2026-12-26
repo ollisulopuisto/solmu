@@ -14784,6 +14784,11 @@ impl App {
                 }
             }
             Action::SearchMore => {
+                self.search_awaited = self.is_connected().then(|| self.search.trim().to_owned());
+                // What failed is being tried again.
+                if let Some((_, stop, _)) = &mut self.beeper_search_state {
+                    *stop = None;
+                }
                 self.backend.send(Command::SearchMessagesMore {
                     query: self.search.trim().into(),
                 });
