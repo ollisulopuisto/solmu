@@ -517,16 +517,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
         if fetching {
             crate::theme::spinner(ui, 14.0, app.conversation_palette().accent);
         }
+        let searching = app.chat_search_open;
         if super::conversation::header_icon(
             ui,
             &app.conversation_palette(),
             crate::theme::Icon::Search,
-            false,
+            searching,
             &search,
         )
         .clicked()
         {
-            app.actions.push(crate::model::Action::OpenChatSearch);
+            app.actions.push(if searching {
+                Action::CloseChatSearch
+            } else {
+                Action::OpenChatSearch
+            });
         }
     };
     egui::Frame::new()
