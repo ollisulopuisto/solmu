@@ -5106,7 +5106,6 @@ pub fn run_timed(
     // Do not impose WhatsApp's three-pin cap on unrelated Beeper accounts.
     // Beeper itself remains authoritative about its supported limits.
     emit(Event::PinLimit(usize::MAX));
-    emit(Event::Labels(Vec::new()));
     // The favorites bar's order persists beside the drafts: Beeper has no
     // favorites of its own, so the archive is the only copy.
     let favorites = draft_store

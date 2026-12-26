@@ -10,9 +10,7 @@ use std::time::Instant;
 
 use crate::app::{AttachmentDraft, ComposerMention, Conversation};
 use crate::backend::{Backend, LinkStatus, Waker};
-use crate::model::{
-    AccountId, Chat, ChatFilter, ChatId, Contact, Label, Message, PollDraft, StickerPack,
-};
+use crate::model::{AccountId, Chat, ChatFilter, ChatId, Contact, Message, PollDraft, StickerPack};
 use crate::paths::{AccountDirs, AppDirs};
 use crate::settings::AccountSettings;
 
@@ -182,7 +180,6 @@ pub struct Account {
     pub category_filter: Option<ChatFilter>,
     pub favorites_only: bool,
     /// The chip the Calls page's history shows.
-    pub labels: Vec<Label>,
     /// Starred messages, newest star first, and whether the left panel lists
     /// them instead of the chats.
     pub starred: Vec<crate::archive::Starred>,
@@ -222,14 +219,11 @@ impl Account {
         {
             open_tabs.push(chat.clone());
         }
-        let chat_filter = match settings
+        let chat_filter = settings
             .list_filter
             .as_deref()
-            .and_then(crate::model::ListFilter::parse)
-        {
-            Some(crate::model::ListFilter::Chip(chip)) => chip,
-            _ => ChatFilter::All,
-        };
+            .and_then(ChatFilter::parse)
+            .unwrap_or_default();
         // The retired Filters row must not leave an invisible saved scope.
         // Explicit palette filters remain available during the session.
         let category_filter = None;
@@ -340,7 +334,6 @@ impl Account {
             list_mode,
             category_filter,
             favorites_only,
-            labels: Vec::new(),
             starred: Vec::new(),
             show_starred: false,
             show_saved: false,

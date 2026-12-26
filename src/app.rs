@@ -873,16 +873,8 @@ pub struct App {
     /// Demo/test: keep this starred row's context menu open.
     #[cfg(any(test, feature = "demo"))]
     pub open_list_menu: Option<(ChatId, String)>,
-    /// Name typed in the label manager.
     pub flat_group_ui: crate::ui::flat_groups::State,
     pub ghost_ui: crate::ui::ghost_groups::State,
-    pub label_name: String,
-    /// Colour the manager will use for the next label.
-    pub label_color: String,
-    /// Label being renamed, with the name being typed.
-    pub label_editing: Option<(String, String)>,
-    /// Label the chat list shows; `None` shows every chat.
-    pub label_filter: Option<String>,
     /// Automatic category the chat list shows; `None` shows every chat.
     pub auto_category_filter: Option<crate::categories::AutoCategory>,
     /// Chats opened from the Unread list, kept there until the filter changes.
@@ -1908,10 +1900,6 @@ impl App {
             open_list_menu: None,
             flat_group_ui: Default::default(),
             ghost_ui: Default::default(),
-            label_name: String::new(),
-            label_color: crate::archive::DEFAULT_COLOR.to_owned(),
-            label_editing: None,
-            label_filter: None,
             auto_category_filter: None,
             unread_kept: HashSet::new(),
             list_hovered: std::sync::atomic::AtomicBool::new(false),
@@ -1992,8 +1980,6 @@ impl App {
         // A hand-edited speed snaps to a supported one, so a speed control
         // always shows the speed that plays.
         app.settings.voice_speed = app.player.set_speed(app.settings.voice_speed);
-        // The chip comes back with its account; a label is the window's.
-        app.label_filter = app.remembered_label();
         // Power policy and the lock screen's Touch ID offer follow the
         // loaded settings from the first frame on.
         crate::energy::set_app_nap_allowed(app.settings.allow_app_nap);
@@ -2178,8 +2164,6 @@ impl App {
             self.dialog = Some(Dialog::Forward { chat, messages });
             self.forward_reviewing = true;
         }
-        // Labels belong to their account: show the one this account showed.
-        self.label_filter = self.remembered_label();
         // Chat ids repeat across accounts: a kept chat belongs to the one left.
         self.unread_kept.clear();
         self.later_kept.clear();
@@ -3347,66 +3331,7 @@ impl App {
             .filter(|chat| !chat.locked || self.locked_folder_open())
     }
 
-    /// Whether a chat wears a label id.
-    pub fn chat_wears(&self, chat: &Chat, label: &str) -> bool {
-        chat.labels.iter().any(|worn| worn == label)
-    }
-
-    /// Unread chats wearing a label, counted the way the other chips count.
-    ///
-    /// Archived and locked chats are left out, because the label's chip does
-    /// not list them.
-    pub fn label_unread(&self, id: &str) -> usize {
-        self.chats
-            .iter()
-            .filter(|chat| {
-                !chat.archived && !chat.locked && chat.unread > 0 && self.chat_wears(chat, id)
-            })
-            .count()
-    }
-
-    /// Drops filters, edits and chat labels that point at labels which are
-    /// gone, so a deleted label leaves the list before the chats reload.
-    fn prune_labels(&mut self) {
-        let known: Vec<String> = self.labels.iter().map(|label| label.id.clone()).collect();
-        for chat in &mut self.chats {
-            chat.labels.retain(|id| known.contains(id));
-        }
-        if self
-            .label_filter
-            .as_ref()
-            .is_some_and(|id| !known.contains(id))
-        {
-            self.label_filter = None;
-            // A deleted label is not shown at the next start either.
-            self.remember_list_filter();
-        }
-        if self
-            .label_editing
-            .as_ref()
-            .is_some_and(|(id, _)| !known.contains(id))
-        {
-            self.label_editing = None;
-        }
-    }
-
-    /// Picks the label the chat list shows. A label is one more chip in the
-    /// filter row, so it replaces the chip filter, and leaves the archive and
-    /// the locked folder the way the other chips do.
-    fn select_label(&mut self, label: Option<String>) {
-        if self.locked_folder {
-            self.close_locked_folder();
-            self.search.clear();
-            self.search_hits.clear();
-        }
-        self.label_filter = label;
-        self.show_archived = false;
-        self.unread_kept.clear();
-        self.later_kept.clear();
-        self.remember_list_filter();
-    }
-
-    /// Keeps the chip or label the chat list shows for the next start.
+    /// Keeps the chip the chat list shows for the next start.
     fn remember_list_filter(&mut self) {
         let category = self.category_filter;
         let favorites = self.favorites_only;
@@ -3422,7 +3347,7 @@ impl App {
             self.account_mut().settings.favorites_only = favorites;
             self.account_mut().mark_settings_dirty();
         }
-        let key = crate::model::ListFilter::key(self.chat_filter, self.label_filter.as_deref());
+        let key = self.chat_filter.key().map(str::to_owned);
         if self.account().settings.list_filter != key {
             self.account_mut().settings.list_filter = key;
             self.account_mut().mark_settings_dirty();
@@ -3432,26 +3357,6 @@ impl App {
             self.account_mut().settings.list_mode = Some(mode);
             self.account_mut().mark_settings_dirty();
         }
-    }
-
-    /// The label the active account's chat list showed when it was last
-    /// used, which waits for the account's labels to arrive.
-    fn remembered_label(&self) -> Option<String> {
-        // There is no longer a visible label-scope control in the list.
-        // Saved labels must not silently narrow a newly opened account.
-        None
-    }
-
-    /// Why a label name cannot be used, if it cannot. `except` is the label
-    /// being renamed, which may keep its own name.
-    fn label_name_refusal(&self, name: &str, except: Option<&str>) -> Option<String> {
-        let taken = self.labels.iter().any(|label| {
-            Some(label.id.as_str()) != except && label.name.to_lowercase() == name.to_lowercase()
-        });
-        taken.then(|| {
-            crate::i18n::gettext(self.locale, "A label named “{name}” already exists.")
-                .replace("{name}", name)
-        })
     }
 
     /// Resolves an address-book, push, phone-number, or fallback name.
@@ -4063,15 +3968,14 @@ impl App {
     }
 
     /// A person never written to, left out of the list as on the phone. One
-    /// the reader kept (pinned, a favorite, labeled, unread, locked, or with
-    /// an unsent draft) stays listed.
+    /// the reader kept (pinned, a favorite, unread, locked, or with an unsent
+    /// draft) stays listed.
     fn unlisted_stranger(&self, chat: &Chat) -> bool {
         chat.kind == crate::model::ChatKind::Direct
             && chat.never_messaged()
             && !chat.pinned
             && !chat.favorite
             && !chat.looks_unread()
-            && chat.labels.is_empty()
             && !chat.locked
             && !self.has_draft(&chat.id)
     }
@@ -4675,7 +4579,6 @@ impl App {
             && (self.show_archived
                 || (queue == ChatFilter::All
                     && (self.category_filter == Some(ChatFilter::Channels)
-                        || self.label_filter.is_some()
                         || self.auto_category_filter.is_some()))
                 || (queue == ChatFilter::Unread
                     && (self.category_filter == Some(ChatFilter::Channels)
@@ -4692,10 +4595,6 @@ impl App {
             && self
                 .auto_category_filter
                 .is_none_or(|category| self.chat_category(chat) == Some(category))
-            && self
-                .label_filter
-                .as_ref()
-                .is_none_or(|label| self.chat_wears(chat, label))
             && (!self.beeper_unreplied
                 || chat.last.as_ref().is_some_and(|last| {
                     !last.from_me
@@ -4713,7 +4612,6 @@ impl App {
             || self.chat_filter != ChatFilter::All
             || self.category_filter.is_some()
             || self.favorites_only
-            || self.label_filter.is_some()
             || self.auto_category_filter.is_some()
             || self.beeper_unreplied
     }
@@ -4773,7 +4671,6 @@ impl App {
         self.chat_filter = ChatFilter::All;
         self.category_filter = None;
         self.favorites_only = false;
-        self.label_filter = None;
         self.auto_category_filter = None;
         self.beeper_unreplied = false;
         self.select_beeper_scope(None, None);
@@ -5146,8 +5043,7 @@ impl App {
     fn favorites_order(&self) -> bool {
         // Most queries are ASCII: avoid normalization/allocation there.
         // Unicode combining-mark-only queries still normalize to empty.
-        self.label_filter.is_none()
-            && (self.chat_filter == ChatFilter::Favorites || self.favorites_only)
+        (self.chat_filter == ChatFilter::Favorites || self.favorites_only)
             && !self.show_archived
             && (if self.search.is_ascii() {
                 self.search.trim().is_empty()
@@ -5816,10 +5712,6 @@ impl App {
                 self.me_lid = lid;
                 self.me_name = name;
                 self.me_about = about;
-            }
-            Event::Labels(labels) => {
-                self.labels = labels;
-                self.prune_labels();
             }
             Event::DraftShelfUnavailable => {
                 self.draft_shelves_loaded = false;
@@ -14275,56 +14167,6 @@ impl App {
                         self.search_hits.clear();
                     }
                 }
-            }
-            Action::SelectLabel(label) => self.select_label(label),
-            Action::SetChatLabels { chat, labels } => {
-                self.backend.send(Command::SetChatLabels { chat, labels });
-            }
-            Action::CreateLabel { name, color_hex } => {
-                let name = name.trim().to_owned();
-                if name.is_empty() {
-                    return;
-                }
-                if self.labels.len() >= crate::archive::LABEL_LIMIT {
-                    self.toast_error(
-                        crate::i18n::gettext(
-                            self.locale,
-                            "You have {limit} labels, the most Solmu keeps.",
-                        )
-                        .replace("{limit}", &crate::archive::LABEL_LIMIT.to_string()),
-                    );
-                    return;
-                }
-                if let Some(refusal) = self.label_name_refusal(&name, None) {
-                    self.toast_error(refusal);
-                    return;
-                }
-                self.backend.send(Command::CreateLabel { name, color_hex });
-                self.label_name.clear();
-                self.label_color = crate::archive::DEFAULT_COLOR.to_owned();
-            }
-            Action::UpdateLabel {
-                id,
-                name,
-                color_hex,
-            } => {
-                let name = name.trim().to_owned();
-                if name.is_empty() {
-                    return;
-                }
-                if let Some(refusal) = self.label_name_refusal(&name, Some(&id)) {
-                    self.toast_error(refusal);
-                    return;
-                }
-                self.backend.send(Command::UpdateLabel {
-                    id,
-                    name,
-                    color_hex,
-                });
-            }
-            Action::DeleteLabel(id) => {
-                self.backend.send(Command::DeleteLabel(id));
-                self.label_editing = None;
             }
             // Reading a chat must not pull its row out from under the pointer.
             // Only the filtered list sends this: search results and
@@ -24329,37 +24171,8 @@ mod tests {
         assert!(app.open_chat.is_none(), "the confirmed archive closes it");
     }
 
-    fn label(id: &str, name: &str) -> crate::model::Label {
-        crate::model::Label {
-            id: id.to_owned(),
-            name: name.to_owned(),
-            color_hex: "#3b82f6".to_owned(),
-            created_at: 1,
-        }
-    }
-
-    fn labeled(id: &str, unread: u32, labels: &[&str]) -> Chat {
-        let mut chat = Chat::new(id.to_owned(), id.to_owned());
-        chat.unread = unread;
-        chat.labels = labels.iter().map(|label| (*label).to_owned()).collect();
-        chat.last_activity = i64::from(unread) + 1;
-        chat
-    }
-
-    #[test]
-    fn picking_a_category_keeps_the_label() {
-        let ctx = egui::Context::default();
-        let mut app = app();
-        app.labels = vec![label("label-1", "Work")];
-        app.apply(Action::SelectLabel(Some("label-1".into())), &ctx);
-        app.apply(Action::SetChatFilter(ChatFilter::Groups), &ctx);
-        assert_eq!(app.label_filter.as_deref(), Some("label-1"));
-        assert_eq!(app.category_filter, Some(ChatFilter::Groups));
-        assert_eq!(app.chat_filter, ChatFilter::All);
-    }
-
-    /// The chip or label the list showed comes back at the next start, with
-    /// its account (#380).
+    /// The filter an account's list showed does not come back at the next
+    /// start, whichever version stored it.
     #[test]
     fn retired_scopes_do_not_silently_restore_after_restart() {
         let ctx = egui::Context::default();
@@ -24391,155 +24204,20 @@ mod tests {
         let (again, _root) = restart(app.account().settings.clone());
         assert_eq!(again.chat_filter, ChatFilter::All);
         assert_eq!(again.category_filter, None);
-        assert!(again.label_filter.is_none());
 
-        app.labels = vec![label("label-1", "Work")];
-        app.apply(Action::SelectLabel(Some("label-1".into())), &ctx);
-        let (mut again, _root) = restart(app.account().settings.clone());
+        // Older versions kept the chosen label here: every chat shows.
+        let (mut again, _root) = restart(crate::settings::AccountSettings {
+            list_filter: Some("label:label-1".into()),
+            ..Default::default()
+        });
         assert_eq!(again.chat_filter, ChatFilter::All);
-        assert_eq!(again.label_filter, None);
-
-        // The label is deleted elsewhere: the list shows every chat, now
-        // and at the next start.
-        again.apply_backend_event(Event::Labels(Vec::new()), true);
-        assert!(again.label_filter.is_none());
+        assert!(!again.search_scope_active());
+        again.clear_chat_scope();
         assert_eq!(again.account().settings.list_filter, None);
 
         app.clear_chat_scope();
         assert_eq!(app.account().settings.list_filter, None);
         assert_eq!(app.account().settings.chat_category, None);
-    }
-
-    #[test]
-    fn a_label_lists_its_channels_and_leaves_the_archive_alone() {
-        let ctx = egui::Context::default();
-        let mut app = app();
-        app.labels = vec![label("label-1", "Work")];
-        let channel = labeled("1@newsletter", 0, &["label-1"]);
-        let mut archived = labeled("2@s.whatsapp.net", 0, &["label-1"]);
-        archived.archived = true;
-        app.chats = vec![channel, archived, labeled("3@s.whatsapp.net", 0, &[])];
-        app.apply(Action::ShowArchived(true), &ctx);
-        app.apply(Action::SelectLabel(Some("label-1".into())), &ctx);
-        assert!(!app.show_archived, "a label chip leaves the archive");
-        let listed: Vec<String> = app
-            .visible_chats()
-            .into_iter()
-            .map(|chat| chat.id.clone())
-            .collect();
-        assert_eq!(listed, ["1@newsletter".to_owned()]);
-        app.apply(Action::ShowArchived(true), &ctx);
-        assert_eq!(
-            app.visible_chats().len(),
-            1,
-            "the archive lists every archived chat, labelled or not"
-        );
-    }
-
-    #[test]
-    fn a_taken_label_name_is_refused_in_the_app() {
-        let ctx = egui::Context::default();
-        let mut app = app();
-        app.labels = vec![label("label-1", "Work")];
-        app.label_name = "work".into();
-        app.apply(
-            Action::CreateLabel {
-                name: " work ".into(),
-                color_hex: "#3b82f6".into(),
-            },
-            &ctx,
-        );
-        assert_eq!(app.label_name, "work", "the typed name stays to be fixed");
-        assert!(
-            app.toasts
-                .iter()
-                .any(|toast| toast.kind == ToastKind::Error)
-        );
-    }
-
-    #[test]
-    fn a_label_composes_with_the_queue() {
-        let ctx = egui::Context::default();
-        let mut app = app();
-        app.labels = vec![label("label-1", "Work")];
-        app.chat_filter = ChatFilter::Unread;
-        app.apply(Action::SelectLabel(Some("label-1".into())), &ctx);
-        assert_eq!(app.label_filter.as_deref(), Some("label-1"));
-        assert_eq!(
-            app.chat_filter,
-            ChatFilter::Unread,
-            "a label narrows the active queue"
-        );
-    }
-
-    #[test]
-    fn a_label_counts_its_unread_chats() {
-        let mut app = app();
-        app.labels = vec![label("label-1", "Work")];
-        let mut archived = labeled("3@s.whatsapp.net", 5, &["label-1"]);
-        archived.archived = true;
-        let mut locked = labeled("5@s.whatsapp.net", 4, &["label-1"]);
-        locked.locked = true;
-        app.chats = vec![
-            labeled("1@s.whatsapp.net", 3, &["label-1"]),
-            labeled("2@s.whatsapp.net", 2, &["label-1", "label-2"]),
-            labeled("4@s.whatsapp.net", 7, &[]),
-            labeled("6@s.whatsapp.net", 0, &["label-1"]),
-            archived,
-            locked,
-        ];
-        assert_eq!(
-            app.label_unread("label-1"),
-            2,
-            "unread chats, as the other chips count; archived and locked ones stay out"
-        );
-        assert!(app.chat_wears(&app.chats[1], "label-2"));
-        assert!(!app.chat_wears(&app.chats[2], "label-1"));
-    }
-
-    #[test]
-    fn the_list_shows_only_the_chosen_label() {
-        let mut app = app();
-        app.labels = vec![label("label-1", "Work")];
-        app.chats = vec![
-            labeled("1@s.whatsapp.net", 0, &["label-1"]),
-            labeled("2@s.whatsapp.net", 0, &[]),
-        ];
-        app.label_filter = Some("label-1".into());
-        let listed: Vec<String> = app
-            .visible_chats()
-            .into_iter()
-            .map(|chat| chat.id.clone())
-            .collect();
-        assert_eq!(listed, vec!["1@s.whatsapp.net".to_owned()]);
-        app.label_filter = None;
-        assert_eq!(
-            app.visible_chats().len(),
-            2,
-            "without a label every chat shows"
-        );
-    }
-
-    #[test]
-    fn a_gone_label_leaves_the_list_showing_all_chats() {
-        let root = std::env::temp_dir().join(format!("solmu-labels-{}", std::process::id()));
-        let (mut app, events) = App::headless(AppDirs::under(&root), Settings::default());
-        let ctx = egui::Context::default();
-        app.labels = vec![label("label-1", "Work"), label("label-2", "Home")];
-        app.label_filter = Some("label-2".into());
-        app.label_editing = Some(("label-2".into(), "Hous".into()));
-        events
-            .send(Event::Labels(vec![label("label-1", "Work")]))
-            .unwrap();
-        app.background_frame(&ctx);
-        assert!(
-            app.label_filter.is_none(),
-            "the list falls back to showing every chat"
-        );
-        assert!(
-            app.label_editing.is_none(),
-            "the editor let go of the label"
-        );
     }
 
     #[test]
@@ -32249,17 +31927,15 @@ mod tests {
         unread.unread = 1;
         let mut locked = stranger("4@s.whatsapp.net");
         locked.locked = true;
-        let mut labeled = stranger("6@s.whatsapp.net");
-        labeled.labels = vec!["label".into()];
         let mut archived = stranger("5@s.whatsapp.net");
         archived.archived = true;
-        app.chats = vec![pinned, favorite, unread, locked, labeled, archived];
+        app.chats = vec![pinned, favorite, unread, locked, archived];
         let unlisted: Vec<bool> = app
             .chats
             .iter()
             .map(|chat| app.unlisted_stranger(chat))
             .collect();
-        assert_eq!(unlisted, [false, false, false, false, false, true]);
+        assert_eq!(unlisted, [false, false, false, false, true]);
         assert_eq!(
             app.archived_count(),
             0,

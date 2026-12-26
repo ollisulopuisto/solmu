@@ -90,15 +90,8 @@ impl Archive {
     }
 }
 
-// What the window and the backend use for labels, pins, stars and polls.
+// What the window and the backend use for pins, stars and polls.
 // This store does not hold any of it.
-
-/// Most labels kept, so the chip row and the chat menu stay short.
-pub const LABEL_LIMIT: usize = 20;
-/// Longest label name kept, in characters.
-pub const NAME_LIMIT: usize = 32;
-/// Colour of a new label.
-pub const DEFAULT_COLOR: &str = "#3b82f6";
 
 /// Who pinned a message, for the notice the chat shows.
 #[derive(Clone, Debug, PartialEq, Eq)]

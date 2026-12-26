@@ -19,7 +19,7 @@ pub(super) const VIDEO: &str = "tour-video";
 pub(super) const NOTE: &str = "tour-note";
 
 /// Sets up the opening shot: Ada's chat in the dark theme, in English, with
-/// labels, stickers, and two videos in Grace Hopper's chat.
+/// stickers, and two videos in Grace Hopper's chat.
 pub fn prepare(app: &mut App) {
     super::common_setup(app);
     // The tour opens Rust Berlin at its newest messages, not at the sample's
@@ -34,8 +34,6 @@ pub fn prepare(app: &mut App) {
         super::super::stock::ENGINE,
         "The difference engine, finally assembled",
     );
-    super::super::labels_sample(app);
-    app.label_filter = None;
     app.chat_filter = crate::model::ChatFilter::All;
     // Ctrl+B folds the list to avatars, with badges on chats the tour never
     // opens.
@@ -225,7 +223,6 @@ pub(super) fn script() -> Vec<Cue> {
     add(48.0, Click(left));
     add(53.0, Move(Label("Katherine Johnson")));
     add(53.4, Click(right));
-    add(53.8, Move(Label("Labels")));
     add(54.3, esc("Esc · Close the menu"));
     add(54.7, Move(Label("Rust Berlin")));
     add(55.1, Click(left));

@@ -722,16 +722,16 @@ Filters also has an **Automatic category**: People, Quiet people and
 Notifications, sorted by plain rules on this computer (see
 [chat categories](../chat-categories.md)). A chat's menu has **Move to…** to
 override the rules for good.
-Solmu remembers the chip or label each account last showed and comes back
-to it at the next start.
+Solmu remembers the chip each account last showed and comes back to it at the
+next start.
 As on the phone, the list leaves out people you have never exchanged a
 message or call with, though your phone sends their chats along with the
-others. One stays listed while it is pinned, a favorite, labeled, unread,
+others. One stays listed while it is pinned, a favorite, unread,
 locked, open, or holds an unsent draft. Search still finds them, and the
 first message or call brings one into the list.
 When the chips do not fit the chat list's width, the row fades at its edge:
 scroll it with the mouse wheel or a touchpad, or drag the scroll bar that
-appears while the pointer is over the row. The label row scrolls the same way.
+appears while the pointer is over the row.
 
 Right-click a chat to pin, favorite, archive, mark as unread, or mute it for
 eight hours, one week, or indefinitely. These changes also apply on your
@@ -852,26 +852,7 @@ them; the first time, Solmu offers to set one up. The code is separate from
 your phone's and adds no encryption beyond the encrypted message archive.
 Leaving the tab, changing the code, or closing the window hides them again.
 
-## Labels
-
-Labels are yours alone. They stay on this computer, they never reach your phone,
-and nobody else sees them. They are not WhatsApp Business labels, and Solmu
-does not read or change those. Open **Labels** in any chat's right-click menu
-and choose **Manage labels…** to make one, with a name and one of the offered
-colours. Solmu keeps up to twenty.
-
-A chat can wear several labels at once. The **Labels** submenu of a chat's
-right-click menu lists them, with a checkmark beside the ones the chat wears;
-click one to add or remove it. Deleting a label takes it off every chat and
-nothing else; the chats keep their messages.
-
-Once a label exists, a row of label chips appears under the other chips, one
-per label, with its colour and the number of unread chats wearing it, followed
-by a **+** that opens the label manager. Pick a label to list only the chats
-wearing it, channels included. A label is one more chip: picking it lets go of
-**Unread** or **Groups**, and picking one of those lets go of the label. Like
-the other chips, it does not narrow search or the archive. Click the active
-label chip again, or **All**, to see every chat.
+## The rail
 
 A thin rail runs down the left of the chat list: **Chats**
 (`Ctrl+Shift+1`, Command on macOS) at the top;

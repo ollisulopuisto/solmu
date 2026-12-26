@@ -2281,8 +2281,7 @@ mod tests {
     }
 
     /// A submenu is as wide as its labels, not egui's whole `menu_width`,
-    /// which left a wide blank strip after "Notification sound" and
-    /// "Labels" rows.
+    /// which left a wide blank strip after "Notification sound" rows.
     #[test]
     fn a_submenu_is_as_wide_as_its_labels() {
         let items = ["Default", "Choose a file…"];
