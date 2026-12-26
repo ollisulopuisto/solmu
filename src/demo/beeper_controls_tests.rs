@@ -401,3 +401,48 @@ fn a_filtered_list_names_its_filters_and_offers_every_chat() {
     assert!(click(&mut app, &ctx, &nodes, &button));
     assert_eq!(app.beeper_network_filter.as_deref(), Some("Signal"));
 }
+
+/// Reply later and Read later were two lists with a filter each. Needs me took
+/// their place, and what was on either of them is in it.
+#[test]
+fn the_older_lists_are_one_that_needs_me() {
+    let (mut app, ctx) = at("");
+    let row = |chat: &Chat| {
+        serde_json::json!({
+            "origin": chat.backend_origin,
+            "account": chat.backend_account,
+            "chat": chat.id,
+        })
+    };
+    let (ada, group) = (sample("@s.whatsapp.net"), sample("@g.us"));
+    let (reply, read) = (row(app.chat(ada).unwrap()), row(app.chat(group).unwrap()));
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("settings.json");
+    let mut old = serde_json::to_value(&app.settings).unwrap();
+    old["beeper"]["reply_later"] = serde_json::json!([reply]);
+    old["beeper"]["read_later"] = serde_json::json!([reply, read]);
+    std::fs::write(&file, old.to_string()).unwrap();
+
+    app.settings = crate::settings::Settings::load(&file);
+    for chat in &mut app.chats {
+        chat.muted_until = None;
+    }
+    for id in [ada, group] {
+        assert!(app.needs_me_marked(app.chat(id).unwrap()), "{id}");
+    }
+    app.settings.save(&file).unwrap();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(
+        saved["beeper"]["reply_later"],
+        serde_json::json!([reply, read]),
+        "one list, each chat once"
+    );
+    assert_eq!(saved["beeper"].get("read_later"), None);
+
+    app.apply(Action::SetNeedsMe(group.into(), false), &ctx);
+    assert!(!app.needs_me_marked(app.chat(group).unwrap()));
+    let offered = crate::ui::palette::entries(&app, "later");
+    let offered: Vec<_> = offered.iter().map(|row| row.title.as_str()).collect();
+    assert_eq!(offered, ["Send Later queue"]);
+}
