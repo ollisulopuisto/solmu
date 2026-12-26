@@ -4,9 +4,6 @@
 pub struct Pinned;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct PollVote;
-
-#[derive(Clone, Debug, PartialEq)]
 pub struct Starred;
 
 pub fn copy_archive_key(

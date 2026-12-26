@@ -53,40 +53,6 @@ pub fn frame_delay(ctx: &egui::Context, delay: Duration) -> Duration {
     }
 }
 
-/// egui's own spinner, which asks for every frame, stepped while a screen
-/// reader is attached. Without one this is exactly `ui.spinner()`.
-pub fn egui_spinner(ui: &mut egui::Ui) -> egui::Response {
-    if !screen_reader_attached(ui.ctx()) {
-        return ui.spinner();
-    }
-    // The same size, node and stroke as `egui::Spinner`, but stepped.
-    let size = ui.style().spacing.interact_size.y;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::new(egui::WidgetType::ProgressIndicator));
-    if ui.is_rect_visible(rect) {
-        request_frame(ui.ctx());
-        let color = ui.visuals().strong_text_color();
-        let radius = (rect.height().min(rect.width()) / 2.0) - 2.0;
-        let n_points = (radius.round() as u32).clamp(8, 128);
-        let time = ui.input(|input| input.time);
-        let start_angle = time * std::f64::consts::TAU;
-        let end_angle = start_angle + 240_f64.to_radians() * time.sin();
-        let points = (0..n_points)
-            .map(|index| {
-                let angle = egui::emath::lerp(
-                    start_angle..=end_angle,
-                    f64::from(index) / f64::from(n_points),
-                );
-                let (sin, cos) = angle.sin_cos();
-                rect.center() + radius * egui::vec2(cos as f32, sin as f32)
-            })
-            .collect();
-        ui.painter()
-            .add(egui::Shape::line(points, egui::Stroke::new(3.0, color)));
-    }
-    response
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -214,32 +180,5 @@ pub(crate) mod tests {
         assert!((18..=24).contains(&stepped), "{stepped} frames in 2 s");
         let plain = frames_in_two_seconds(false);
         assert!(plain >= 118, "{plain} frames in 2 s");
-    }
-
-    #[test]
-    fn the_stepped_egui_spinner_draws_egui_s_own_at_the_same_time() {
-        let draw = |reader: bool, time: f64| {
-            let ctx = reading(reader);
-            let mut node = None;
-            let (delay, shapes) = delay_after(&ctx, time, |ui| {
-                let response = egui_spinner(ui);
-                node = Some(response.rect);
-            });
-            let shapes: Vec<_> = shapes.into_iter().map(|clipped| clipped.shape).collect();
-            (delay, shapes, node)
-        };
-        for time in [0.25, 1.7, 3.3] {
-            let (plain_delay, plain, plain_rect) = draw(false, time);
-            let (stepped_delay, stepped, stepped_rect) = draw(true, time);
-            assert_eq!(plain_delay, Duration::ZERO);
-            assert!(is_a_step(stepped_delay), "{stepped_delay:?}");
-            assert_eq!(plain_rect, stepped_rect);
-            assert_eq!(format!("{plain:?}"), format!("{stepped:?}"));
-        }
-        // And it still turns between steps.
-        assert_ne!(
-            format!("{:?}", draw(true, 1.0).1),
-            format!("{:?}", draw(true, 1.1).1)
-        );
     }
 }

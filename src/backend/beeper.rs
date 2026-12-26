@@ -87,12 +87,6 @@ pub const REMINDER_FAILED: &str = "Could not change the reminder. Try again.";
 pub const AWAITING_SERVER: &str = "No answer yet from the computer that runs Beeper";
 
 impl BeeperConfig {
-    /// Solmu is a Beeper client; kept as a function so call sites read
-    /// the same as before the native WhatsApp backend was removed.
-    pub fn is_beeper_mode() -> bool {
-        true
-    }
-
     /// Retain the explicitly selected, ready Server connection for this process.
     pub fn set_session(cfg: &Self) {
         *SESSION.lock().unwrap_or_else(|p| p.into_inner()) = Some(cfg.clone());

@@ -130,21 +130,6 @@ pub struct Starred {
     pub starred_at: i64,
 }
 
-/// One person's vote in a poll.
-#[derive(Clone, Debug)]
-pub struct PollVote {
-    pub chat: String,
-    pub poll: String,
-    pub voter: String,
-    /// Original wire identity, retained for vote decryption across LID migration.
-    pub sender: String,
-    pub update_id: String,
-    pub at: i64,
-    pub from_me: bool,
-    pub choices: Option<Vec<usize>>,
-    pub encrypted: Option<Vec<u8>>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
