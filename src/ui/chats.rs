@@ -614,7 +614,9 @@ fn search_field(app: &mut App, ui: &mut egui::Ui) {
 
 /// Two permanent queue cells, independent of the additional scope.
 fn facet_row(app: &mut App, ui: &mut egui::Ui) {
-    if app.show_starred || app.show_saved {
+    // The archive lists its chats whatever the queue, and a click on one here
+    // would leave it, which its Back does.
+    if app.show_starred || app.show_saved || app.show_archived {
         return;
     }
     let palette = app.palette;
@@ -1723,6 +1725,7 @@ fn row_menu_width(app: &App, ui: &egui::Ui) -> f32 {
         with_key(&text("Unarchive"), "archive").into(),
         text("Unmute"),
         text("Hide and mute indefinitely"),
+        text("Select for archive"),
         text("Copy number"),
         with_key(&text("Info"), "info-sidebar").into(),
         text("Leave group"),
@@ -1731,6 +1734,8 @@ fn row_menu_width(app: &App, ui: &egui::Ui) -> f32 {
         text("Delete chat"),
     ];
     let submenus = [
+        text("Assign section"),
+        text("Move to…"),
         text("Mute"),
         text("Remind me"),
         text("Notification sound"),
@@ -3311,7 +3316,7 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     // Three groups: what is done often, what is done less often, and what
     // destroys something, last. The section list comes first because it
     // is the one change that also lives in the header and the info panel.
-    super::flat_groups::assign_menu(app, ui, chat);
+    super::flat_groups::assign_menu(app, ui, palette, chat);
     if chat.looks_unread()
         && widgets::menu_item(
             ui,
@@ -3377,7 +3382,12 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     // move is local, and the rules never re-sort a chat placed this way.
     if !chat.is_group() {
         let current = app.chat_category(chat);
-        ui.menu_button(crate::i18n::gettext(locale, "Move to…"), |ui| {
+        let label = crate::i18n::gettext(locale, "Move to…");
+        let automatic = crate::i18n::gettext(locale, "Sort automatically");
+        let names = crate::categories::AutoCategory::EVERY.map(|category| category.label(locale));
+        let mut items: Vec<&str> = names.iter().map(|name| name.as_ref()).collect();
+        items.push(&automatic);
+        widgets::submenu(ui, palette, Icon::Users, &label, &items, |ui| {
             for category in crate::categories::AutoCategory::EVERY {
                 if ui
                     .selectable_label(current == Some(category), category.label(locale))
@@ -3389,10 +3399,7 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
                 }
             }
             ui.separator();
-            if ui
-                .button(crate::i18n::gettext(locale, "Sort automatically"))
-                .clicked()
-            {
+            if ui.button(automatic.as_ref()).clicked() {
                 app.actions
                     .push(Action::SetChatCategory(chat.id.clone(), None));
                 ui.close();
@@ -3457,12 +3464,13 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
         app.actions.push(Action::OpenChat(chat.id.clone()));
         app.actions.push(Action::OpenInfo(chat.id.clone()));
     }
-    if ui
-        .button(crate::i18n::gettext(locale, "Select for archive"))
-        .clicked()
-    {
+    if widgets::menu_item(
+        ui,
+        palette,
+        Some(Icon::ListChecks),
+        &crate::i18n::gettext(locale, "Select for archive"),
+    ) {
         super::batch_actions::toggle_chat(app, &chat.id);
-        ui.close();
     }
     // Third group: what leaves or empties a chat. Unsupported WhatsApp-only
     // actions are not offered as working Beeper controls.
@@ -4603,6 +4611,21 @@ mod tests {
         assert!(!counts.contains(&"0".to_owned()));
     }
 
+    /// The archive lists every archived chat, read or not, so it has no
+    /// choice between all and unread.
+    #[test]
+    fn the_archive_offers_no_choice_of_queue() {
+        let (_root, mut app, _, ctx) = rail_app(2);
+        let mut drawn = |archived| {
+            app.show_archived = archived;
+            let mut output = ctx.run_ui(Default::default(), |ui| facet_row(&mut app, ui));
+            output.textures_delta.clear();
+            output.shapes.len()
+        };
+        assert!(drawn(false) > 0, "the list itself has the choice");
+        assert_eq!(drawn(true), 0);
+    }
+
     #[test]
     fn the_collapsed_list_lays_out_only_the_avatars_on_screen() {
         let (_directory, mut app, ids, ctx) = rail_app(2_000);
@@ -5118,6 +5141,44 @@ mod tests {
                     .collect();
                 assert!(cut.is_empty(), "{locale:?}: {cut:?}");
             }
+        }
+    }
+
+    /// The items of a chat's menu have their texts under each other.
+    #[test]
+    fn the_items_of_a_chats_menu_line_up() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            Settings::default(),
+        );
+        let mut chat = Chat::new("fixture".into(), "Fixture".into());
+        chat.kind = crate::model::ChatKind::Direct;
+        chat.backend_account = Some("account".into());
+        app.chats = vec![chat.clone()];
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let palette = app.palette;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(300.0, 1400.0))),
+                ..Default::default()
+            },
+            |ui| context_menu(&mut app, ui, &chat, &palette),
+        );
+        output.textures_delta.clear();
+        let left = |label: &str| {
+            let mut found = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos.x),
+                    _ => None,
+                });
+            found.next().unwrap_or_else(|| panic!("no {label:?}"))
+        };
+        for label in ["Assign section", "Move to…", "Select for archive"] {
+            assert_eq!(left(label), left("Mark as unread"), "{label}");
         }
     }
 

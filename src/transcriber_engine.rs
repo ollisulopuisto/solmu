@@ -336,9 +336,15 @@ impl Engine for Wyoming {
                 return Err("wyoming timed out waiting for the transcript".into());
             }
             let mut line = String::new();
-            let n = reader.read_line(&mut line).map_err(read_err("header"))?;
+            let n = (&mut reader)
+                .take(MAX_WYOMING_EVENT_BYTES + 1)
+                .read_line(&mut line)
+                .map_err(read_err("header"))?;
             if n == 0 {
                 return Err("wyoming closed without a transcript".into());
+            }
+            if n as u64 > MAX_WYOMING_EVENT_BYTES {
+                return Err("wyoming event header too large".into());
             }
             let mut event: serde_json::Value =
                 serde_json::from_str(line.trim()).map_err(|e| format!("wyoming bad event: {e}"))?;
@@ -592,6 +598,16 @@ mod tests {
         assert!(log.contains("\"rate\":16000"));
         // 9000 bytes = 8192 + 808 in two chunks.
         assert!(log.ends_with("audio_bytes=9000"), "log: {log}");
+    }
+
+    /// An event's first line has a limit, as what follows it does.
+    #[test]
+    fn wyoming_gives_up_on_a_line_without_an_end() {
+        let (addr, _heard) = wyoming_stub_raw(vec![b' '; 2 * MAX_WYOMING_EVENT_BYTES as usize]);
+        let mut engine = Wyoming::new(addr);
+        engine.decode = Some(Box::new(|_| Ok(pcm_fixture(100))));
+        let error = engine.transcribe(Path::new("/a.ogg"), "fi").unwrap_err();
+        assert!(error.contains("too large"), "{error}");
     }
 
     /// The bug behind "wyoming returned an empty transcript" on a working

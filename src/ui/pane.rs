@@ -385,7 +385,9 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
     }
     if !app.linked_search_members.is_empty() {
         if app.chat_search_pending {
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
+                ui.add_space(INSET);
                 theme::spinner(ui, 14.0, palette.secondary);
                 if let Some((done, total, _)) = app.linked_search_progress {
                     ui.label(format!("{done}/{total}"));
@@ -398,14 +400,18 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
                 }
             });
         }
-        if !app.chat_search_pending
-            && app.chat_search_truncated
-            && ui
-                .button(crate::i18n::gettext(app.locale, "Retry"))
-                .clicked()
-        {
-            app.actions
-                .push(Action::ChatSearch(app.chat_search.clone()));
+        if !app.chat_search_pending && app.chat_search_truncated {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add_space(INSET);
+                if ui
+                    .button(crate::i18n::gettext(app.locale, "Retry"))
+                    .clicked()
+                {
+                    app.actions
+                        .push(Action::ChatSearch(app.chat_search.clone()));
+                }
+            });
         }
     }
 
@@ -418,10 +424,17 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
             })
         })
     {
-        ui.label(crate::i18n::gettext(app.locale, "Saved transcript results are partial: up to 500 matches and 2 MB of text, with long transcripts clipped. Refine your search or open the message."));
+        note(
+            ui,
+            &crate::i18n::gettext(
+                app.locale,
+                "Saved transcript results are partial: up to 500 matches and 2 MB of text, with long transcripts clipped. Refine your search or open the message.",
+            ),
+            palette.text,
+        );
     }
     if let Some(error) = &app.beeper_chat_search_error {
-        ui.add(egui::Label::new(egui::RichText::new(error).color(palette.warning)).wrap());
+        note(ui, error, palette.warning);
     }
     if hits.is_empty() {
         if app.chat_search_pending {
@@ -490,6 +503,18 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
         app.chat_search_open = false;
         app.chat_search_calendar = false;
     }
+}
+
+/// How far from the pane's edge a found message starts.
+const INSET: f32 = 14.0;
+
+/// A line about the search, above what it found.
+fn note(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(INSET as i8, 6))
+        .show(ui, |ui| {
+            ui.add(egui::Label::new(egui::RichText::new(text).color(color)).wrap());
+        });
 }
 
 /// Walks the results from the search field: the arrows move through them

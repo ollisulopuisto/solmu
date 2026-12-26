@@ -463,6 +463,33 @@ fn to_color_image(image: &image::RgbaImage) -> ColorImage {
     )
 }
 
+/// Whether sample `id` of `track` can be in a file of `size` bytes.
+fn sample_fits(track: &mp4::Mp4Track, id: u32, size: u64) -> bool {
+    let sizes = &track.trak.mdia.minf.stbl.stsz;
+    let told = match sizes.sample_size {
+        0 => id
+            .checked_sub(1)
+            .and_then(|index| sizes.sample_sizes.get(index as usize).copied()),
+        same => Some(same),
+    };
+    told.is_none_or(|told| u64::from(told) <= size)
+}
+
+/// Reads sample `id` of `track`. The reader sets room aside for as many bytes
+/// as the file says the sample has, so one larger than the file is no sample.
+pub(crate) fn read_sample<R: std::io::Read + std::io::Seek>(
+    mp4: &mut mp4::Mp4Reader<R>,
+    track: u32,
+    id: u32,
+) -> mp4::Result<Option<mp4::Mp4Sample>> {
+    let size = mp4.size();
+    let fits = |known: &mp4::Mp4Track| sample_fits(known, id, size);
+    if !mp4.tracks().get(&track).is_none_or(fits) {
+        return Ok(None);
+    }
+    mp4.read_sample(track, id)
+}
+
 /// Decodes MP4 to scaled RGBA frames with `ffmpeg`.
 fn decode_video(path: &Path, limit: usize) -> Option<Decoded> {
     // Decode WhatsApp's H.264 MP4s in-process and use ffmpeg for other codecs.
@@ -508,7 +535,7 @@ fn decode_mp4_from<R: std::io::Read + std::io::Seek>(
         if frames.len() >= limit {
             break;
         }
-        let Ok(Some(sample)) = mp4.read_sample(track_id, sample_id) else {
+        let Ok(Some(sample)) = read_sample(&mut mp4, track_id, sample_id) else {
             break;
         };
         let delay =
@@ -955,6 +982,28 @@ mod tests {
             bytes[place + at..place + at + 4].copy_from_slice(&value.to_be_bytes());
         }
         bytes
+    }
+
+    /// A frame that says it is larger than the file is not read.
+    #[test]
+    fn a_frame_larger_than_its_file_is_no_frame() {
+        let open = |bytes: Vec<u8>| {
+            let size = bytes.len() as u64;
+            mp4::Mp4Reader::read_header(std::io::Cursor::new(bytes), size).unwrap()
+        };
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video/sample.mp4");
+        let honest = std::fs::read(path).unwrap();
+        let largest = honest.len() as u32;
+        let mut video = open(honest);
+        let track = *video.tracks().keys().next().unwrap();
+        assert!(read_sample(&mut video, track, 1).unwrap().is_some());
+        // The one size that all frames are said to have.
+        let fits = |told: u32| {
+            let video = open(damaged(b"stsz", 8, told));
+            sample_fits(&video.tracks()[&track], 1, video.size())
+        };
+        assert!(fits(largest));
+        assert!(!fits(largest + 1));
     }
 
     /// A video without its table of times made the MP4 reader panic.

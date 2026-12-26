@@ -24,13 +24,13 @@ use crate::single_instance::{ControlCommand, Guard};
 use crate::theme::{self, Palette};
 
 /// The notice a failed attachment download shows, in the chat bubble and in
-/// the viewer alike: an expired file has a name of its own.
+/// the viewer alike.
 fn download_notice(locale: Locale, error: &DownloadError) -> String {
     match error {
+        // Whether the file or its message was refused, it is not to be had.
         DownloadError::Other(error) if error.contains("403") || error.contains("404") => {
-            "No longer available on WhatsApp's servers".to_owned()
+            DownloadError::Gone.text(locale)
         }
-        // The numbers in it are sizes.
         error => error.text(locale),
     }
 }
@@ -7355,6 +7355,15 @@ impl App {
                 text,
                 message,
             } => {
+                let message = if message == crate::backend::beeper::EDIT_NOT_SAVED {
+                    crate::i18n::gettext(
+                        self.locale,
+                        "Could not save the edit. Check the message before you try again.",
+                    )
+                    .into_owned()
+                } else {
+                    message
+                };
                 if self.open_chat.as_deref() == Some(chat.as_str())
                     && self.composer.trim().is_empty()
                     && self.editing.is_none()
@@ -7367,9 +7376,8 @@ impl App {
                 } else {
                     // Never overwrite a newer draft or turn it into an edit.
                     // The persistent error retains the failed proposal for copy.
-                    self.toast_error(format!(
-                        "{message}\nProposed edit for message {id}:\n{text}"
-                    ));
+                    let edit = crate::i18n::gettext(self.locale, "Your edit:");
+                    self.toast_error(format!("{message}\n{edit}\n{text}"));
                 }
             }
             Event::BeeperChatSearchError {
@@ -22324,7 +22332,7 @@ mod tests {
         assert_eq!(
             app.viewer_media_state.get("m2"),
             Some(&MediaState::Failed(
-                "No longer available on WhatsApp's servers".into()
+                "This file is no longer available".into()
             )),
             "and why it failed"
         );
@@ -22343,6 +22351,23 @@ mod tests {
             None,
             "the file landing ends the progress"
         );
+    }
+
+    /// What the server or the code calls a failure stays in the log.
+    #[test]
+    fn a_failed_download_is_told_of_in_plain_words() {
+        for error in [
+            "Media request failed",
+            "Media transfer failed",
+            "Media server returned 502 Bad Gateway",
+            "Media server returned 404 Not Found",
+            "Beeper API response had an unexpected format; no private payload was printed",
+        ] {
+            let told = download_notice(Locale::English, &error.into());
+            for word in ["Media", "server", "50", "40", "API", "WhatsApp", "payload"] {
+                assert!(!told.contains(word), "“{word}” in “{told}”");
+            }
+        }
     }
 
     /// The album on screen follows the chat: a message deleted while the viewer

@@ -30,6 +30,13 @@ pub enum DownloadError {
         size: Option<u64>,
         limit: DownloadLimit,
     },
+    /// The network does not have it any more.
+    Gone,
+    /// A picture with more pixels than Solmu opens.
+    TooManyPixels,
+    /// It could not be written on this computer.
+    NotSaved,
+    /// Anything else, in words for the log.
     Other(String),
 }
 
@@ -57,8 +64,27 @@ impl DownloadError {
     pub fn text(&self, locale: crate::i18n::Locale) -> String {
         use crate::i18n::gettext;
         let (size, limit) = match self {
-            Self::Other(error) => return error.clone(),
             Self::TooLarge { size, limit } => (size, limit),
+            Self::Gone => {
+                return gettext(locale, "This file is no longer available").into_owned();
+            }
+            Self::TooManyPixels => {
+                return gettext(locale, "This picture is too large for Solmu to open").into_owned();
+            }
+            Self::NotSaved => {
+                return gettext(
+                    locale,
+                    "This file could not be saved. Check that there is free space on this computer",
+                )
+                .into_owned();
+            }
+            // The window asks for this one again when it reads so.
+            Self::Other(error) if error.starts_with("Media queue is busy") => {
+                return error.clone();
+            }
+            Self::Other(_) => {
+                return gettext(locale, "This file did not download").into_owned();
+            }
         };
         let text = match (limit, size) {
             (DownloadLimit::Cache(_), Some(_)) => gettext(

@@ -1,3 +1,26 @@
+## 2026-12-26: Small repairs: menus, failure texts and limits
+
+Branch `claude/small-repairs`, on top of `claude/say-what-failed`.
+
+- The search pane of a linked chat: its progress, Retry, error and note start
+  where the found messages do.
+- A chat's menu: "Assign section", "Move to…" and "Select for archive" are drawn
+  with the same rows as the others. New Lucide icon `folder`.
+- The archive has no All/Unread cells: it lists every archived chat, and a click
+  on one left it.
+- The question before clearing the media cache had an untranslated half that
+  always showed, and a translated half that never did. One is left.
+- `DownloadError` has `Gone`, `TooManyPixels` and `NotSaved`; `Other` is for the
+  log only and reads "This file did not download". A failed edit has one
+  sentence, and the server's answer goes to the log.
+- Limits: the first line of a voice server's event, and a video sample is not
+  read when it says that it is larger than the file.
+- Looked at and left: the remaining WhatsApp-only commands (`SaveContact`,
+  `EnsureChat`, `LeaveGroup` and others) and their texts are not reachable from a
+  Beeper chat; removing them is a change of its own. `src/proofread.rs` and the
+  rest of `src/video.rs` were read and need no change. The guide and the code
+  agree on what the proxy is for.
+
 ## 2026-12-26: Proxy, received files and links, reviewed for safety
 
 Branch `claude/safer-inputs`, on top of `claude/faster-files-and-chats`. Eight
@@ -15,8 +38,8 @@ are in the commits of their changes.
   worker on the one Beeper session. Rosters with several numbers still open.
 - **Decoders**: `decode_guard::picture` wraps every picture decode. A panic
   outside it ends the app on purpose.
-- **ffmpeg**: arguments for a received file start with
-  `media_tools::ONLY_THIS_VIDEO`.
+- **ffmpeg**: arguments for a received file come from
+  `media_tools::video_input`.
 - **E-mail links** keep `to`, `cc`, `bcc`, `subject` and `body`.
 - **Push connection**: the handshake answer may have 16 KiB.
 - **Receipts and deletions** (`src/backend/beeper/polls.rs`): a chat that is busy

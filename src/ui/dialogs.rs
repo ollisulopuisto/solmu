@@ -1572,26 +1572,6 @@ fn confirm_remove_sticker_pack(
 
 fn confirm_clear_media(app: &mut App, ui: &mut egui::Ui, id: crate::model::AccountId) {
     let locale = app.locale;
-    let account = app
-        .accounts
-        .iter()
-        .find(|account| account.id == id)
-        .map(|account| account.display_label(locale))
-        .unwrap_or_default();
-    if crate::backend::beeper::BeeperConfig::from_env().is_some() {
-        confirm_destructive(
-            app,
-            ui,
-            "Clear disposable Beeper media?",
-            &[
-                "Deletes only this client's disposable Beeper media across connected accounts. Message history and saved downloads stay untouched.",
-                "An evicted original can be fetched again only if Beeper or the network still has it. This does not clean or limit backend storage.",
-            ],
-            "Clear cache",
-            [Action::ClearMediaCache(id)],
-        );
-        return;
-    }
     confirm_destructive(
         app,
         ui,
@@ -1599,13 +1579,9 @@ fn confirm_clear_media(app: &mut App, ui: &mut egui::Ui, id: crate::model::Accou
         &[
             &crate::i18n::gettext(
                 locale,
-                "This deletes the photos, videos, stickers and files {account} downloaded to this computer. Messages stay, and attachments download again when you open them, while WhatsApp still has them.",
-            )
-            .replace("{account}", &account),
-            &crate::i18n::gettext(
-                locale,
-                "Files in a download folder you chose are kept.",
+                "This deletes the photos, videos and files that Solmu downloaded to show them, for all your accounts. Messages stay, and what you open again is downloaded again if its network still has it.",
             ),
+            &crate::i18n::gettext(locale, "Files you saved elsewhere are kept."),
         ],
         &crate::i18n::gettext(locale, "Clear"),
         [Action::ClearMediaCache(id)],
@@ -1996,6 +1972,37 @@ mod tests {
             assert!(!body.contains("这些消息"), "{body}");
         }
     }
+    #[test]
+    fn clearing_the_media_cache_is_asked_in_the_readers_language() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = crate::app::App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            Default::default(),
+        );
+        app.locale = crate::i18n::Locale::German;
+        app.dialog = Some(crate::model::Dialog::ConfirmClearMediaCache(
+            app.account().id.clone(),
+        ));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(Default::default(), |ui| super::show(&mut app, ui.ctx()));
+            output.textures_delta.clear();
+            texts = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+        }
+        for label in ["Medien-Cache leeren?", "Abbrechen"] {
+            assert!(texts.iter().any(|text| text == label), "{label}: {texts:?}");
+        }
+    }
+
     use crate::theme;
 
     /// The fills and label colours a `danger_button` paints in one frame

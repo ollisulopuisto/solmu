@@ -24549,7 +24549,7 @@ mod tests {
     }
 
     /// Owner report: the chat list menu's "Assign section" did nothing. It
-    /// is a submenu like "Move to…": it carries the arrow, hovering it lists
+    /// is a submenu like "Move to…": hovering it lists
     /// the sections, and picking one sets the chat's section and closes the
     /// menu.
     #[test]
@@ -24619,15 +24619,11 @@ mod tests {
             "the right-click opens the menu"
         );
         let assign = find(&shapes, "Assign section").expect("the menu has Assign section");
-        let on_its_row = |rect: egui::Rect| (rect.center().y - assign.center().y).abs() < 2.0;
         assert!(
-            find_where(
-                &shapes,
-                egui::containers::menu::SubMenuButton::RIGHT_ARROW,
-                &on_its_row
-            )
-            .is_some(),
-            "Assign section carries the submenu arrow"
+            ctx.data(|data| data
+                .get_temp::<egui::Rect>(egui::Id::new(("submenu-row", "Assign section"))))
+                .is_some_and(|row| row.contains(assign.center())),
+            "Assign section is a submenu's row"
         );
         let beside = |rect: egui::Rect| rect.left() > assign.right();
         assert!(
@@ -24669,6 +24665,31 @@ mod tests {
             "picking Work makes it the chat's section"
         );
         assert!(!egui::Popup::is_any_open(&ctx), "the pick closes the menu");
+    }
+
+    /// How far a search in a linked person's chats has come is told inside the
+    /// pane, starting where the messages found under it do.
+    #[test]
+    fn the_progress_of_a_linked_search_stays_inside_its_pane() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        apply_flags(&mut app, Some("linked-api-search"));
+        render(&mut app, &ctx);
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        let left = |label: &str| {
+            let mut found = shapes.iter().filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.visual_bounding_rect().left())
+                }
+                _ => None,
+            });
+            found.next().unwrap_or_else(|| panic!("no {label:?}"))
+        };
+        // The progress follows a turning circle, 14 points wide.
+        let (progress, found) = (left("1/2"), left("Yesterday"));
+        assert!(progress >= found + 13.0, "{progress} beside {found}");
     }
 
     #[test]

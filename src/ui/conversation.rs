@@ -8046,7 +8046,7 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
         app.actions.push(Action::StartSelection);
     }
     widgets::menu_separator(ui, palette);
-    super::flat_groups::assign_menu(app, ui, chat);
+    super::flat_groups::assign_menu(app, ui, palette, chat);
     if widgets::menu_item(ui, palette, Some(Icon::Heart), favorite_label.as_ref()) {
         app.actions
             .push(Action::SetFavorite(chat.id.clone(), !chat.favorite));
