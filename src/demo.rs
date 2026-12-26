@@ -24549,7 +24549,7 @@ mod tests {
     }
 
     /// Owner report: the chat list menu's "Assign section" did nothing. It
-    /// is a submenu like "Move to…": it carries the arrow, hovering it lists
+    /// is a submenu like "Move to…": hovering it lists
     /// the sections, and picking one sets the chat's section and closes the
     /// menu.
     #[test]
@@ -24619,15 +24619,11 @@ mod tests {
             "the right-click opens the menu"
         );
         let assign = find(&shapes, "Assign section").expect("the menu has Assign section");
-        let on_its_row = |rect: egui::Rect| (rect.center().y - assign.center().y).abs() < 2.0;
         assert!(
-            find_where(
-                &shapes,
-                egui::containers::menu::SubMenuButton::RIGHT_ARROW,
-                &on_its_row
-            )
-            .is_some(),
-            "Assign section carries the submenu arrow"
+            ctx.data(|data| data
+                .get_temp::<egui::Rect>(egui::Id::new(("submenu-row", "Assign section"))))
+                .is_some_and(|row| row.contains(assign.center())),
+            "Assign section is a submenu's row"
         );
         let beside = |rect: egui::Rect| rect.left() > assign.right();
         assert!(

@@ -1723,6 +1723,7 @@ fn row_menu_width(app: &App, ui: &egui::Ui) -> f32 {
         with_key(&text("Unarchive"), "archive").into(),
         text("Unmute"),
         text("Hide and mute indefinitely"),
+        text("Select for archive"),
         text("Copy number"),
         with_key(&text("Info"), "info-sidebar").into(),
         text("Leave group"),
@@ -1731,6 +1732,8 @@ fn row_menu_width(app: &App, ui: &egui::Ui) -> f32 {
         text("Delete chat"),
     ];
     let submenus = [
+        text("Assign section"),
+        text("Move to…"),
         text("Mute"),
         text("Remind me"),
         text("Notification sound"),
@@ -3311,7 +3314,7 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     // Three groups: what is done often, what is done less often, and what
     // destroys something, last. The section list comes first because it
     // is the one change that also lives in the header and the info panel.
-    super::flat_groups::assign_menu(app, ui, chat);
+    super::flat_groups::assign_menu(app, ui, palette, chat);
     if chat.looks_unread()
         && widgets::menu_item(
             ui,
@@ -3377,7 +3380,12 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     // move is local, and the rules never re-sort a chat placed this way.
     if !chat.is_group() {
         let current = app.chat_category(chat);
-        ui.menu_button(crate::i18n::gettext(locale, "Move to…"), |ui| {
+        let label = crate::i18n::gettext(locale, "Move to…");
+        let automatic = crate::i18n::gettext(locale, "Sort automatically");
+        let names = crate::categories::AutoCategory::EVERY.map(|category| category.label(locale));
+        let mut items: Vec<&str> = names.iter().map(|name| name.as_ref()).collect();
+        items.push(&automatic);
+        widgets::submenu(ui, palette, Icon::Users, &label, &items, |ui| {
             for category in crate::categories::AutoCategory::EVERY {
                 if ui
                     .selectable_label(current == Some(category), category.label(locale))
@@ -3389,10 +3397,7 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
                 }
             }
             ui.separator();
-            if ui
-                .button(crate::i18n::gettext(locale, "Sort automatically"))
-                .clicked()
-            {
+            if ui.button(automatic.as_ref()).clicked() {
                 app.actions
                     .push(Action::SetChatCategory(chat.id.clone(), None));
                 ui.close();
@@ -3457,12 +3462,13 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
         app.actions.push(Action::OpenChat(chat.id.clone()));
         app.actions.push(Action::OpenInfo(chat.id.clone()));
     }
-    if ui
-        .button(crate::i18n::gettext(locale, "Select for archive"))
-        .clicked()
-    {
+    if widgets::menu_item(
+        ui,
+        palette,
+        Some(Icon::ListChecks),
+        &crate::i18n::gettext(locale, "Select for archive"),
+    ) {
         super::batch_actions::toggle_chat(app, &chat.id);
-        ui.close();
     }
     // Third group: what leaves or empties a chat. Unsupported WhatsApp-only
     // actions are not offered as working Beeper controls.

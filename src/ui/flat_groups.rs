@@ -3,6 +3,8 @@ use crate::{
     app::{App, ListedChat},
     flat_groups::Member,
     model::{Action, Chat, ChatId},
+    theme::{Icon, Palette},
+    ui::widgets,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -400,79 +402,87 @@ pub fn section_name(app: &App, chat: &Chat) -> String {
 /// The chat menu's "Assign section" submenu: every group at once, one click to
 /// pick (it opens on hover). A chat has one home group, so this replaces the
 /// current one; "Other" removes it. Same effect as the assign window.
-pub fn assign_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
-    let label = crate::i18n::gettext(app.locale, "Assign section");
-    assign_menu_labeled(app, ui, chat, &label);
+pub fn assign_menu(app: &mut App, ui: &mut egui::Ui, palette: &Palette, chat: &Chat) {
+    let text = |text| crate::i18n::gettext(app.locale, text);
+    let (label, other, choose) = (
+        text("Assign section"),
+        text("Other"),
+        text("Choose in a window…"),
+    );
+    let none = text("Create a section first.");
+    let sections = &app.settings.flat_groups.items;
+    let names: Vec<String> = sections.iter().map(|group| group.name.clone()).collect();
+    let mut items: Vec<&str> = names.iter().map(String::as_str).collect();
+    items.extend([other.as_ref(), choose.as_ref()]);
+    if names.is_empty() {
+        items.push(&none);
+    }
+    widgets::submenu(ui, palette, Icon::Folder, &label, &items, |ui| {
+        section_list(app, ui, chat)
+    });
 }
 
-/// The section picker with a caller-chosen button label, so the context menu
-/// and the pinned open-chat row share one menu builder.
+/// The section picker with a caller-chosen button label, for the pinned
+/// open-chat row.
 pub fn assign_menu_labeled(app: &mut App, ui: &mut egui::Ui, chat: &Chat, label: &str) {
     assign_menu_button(app, ui, chat, egui::Button::new(label));
 }
 
-/// The same menu behind a caller-built button, so Contact info can draw it
-/// as a full-width row. Inside a menu it becomes a submenu that opens on
-/// hover, with the submenu arrow added after the button's text.
+/// The same menu behind a caller-built button outside any menu, so Contact
+/// info can draw it as a full-width row.
 pub fn assign_menu_button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, button: egui::Button<'_>) {
-    let locale = app.locale;
     // Worked out only while the menu is open: the button itself needs none
     // of it, and one is on screen in every frame.
-    let content = |ui: &mut egui::Ui| {
-        let targets = identities(app, chat);
-        let current = app
-            .settings
-            .flat_groups
-            .items
-            .iter()
-            .find(|group| belongs(group, &targets))
-            .map(|group| group.id);
-        let groups: Vec<(u64, String)> = app
-            .settings
-            .flat_groups
-            .items
-            .iter()
-            .map(|group| (group.id, group.name.clone()))
-            .collect();
-        let mut choice: Option<Option<u64>> = None;
-        for (id, name) in &groups {
-            if ui.selectable_label(current == Some(*id), name).clicked() {
-                choice = Some(Some(*id));
-            }
+    egui::containers::menu::MenuButton::from_button(button)
+        .ui(ui, |ui| section_list(app, ui, chat));
+}
+
+/// The sections a chat can go to, with its own marked.
+fn section_list(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
+    let locale = app.locale;
+    let targets = identities(app, chat);
+    let current = app
+        .settings
+        .flat_groups
+        .items
+        .iter()
+        .find(|group| belongs(group, &targets))
+        .map(|group| group.id);
+    let groups: Vec<(u64, String)> = app
+        .settings
+        .flat_groups
+        .items
+        .iter()
+        .map(|group| (group.id, group.name.clone()))
+        .collect();
+    let mut choice: Option<Option<u64>> = None;
+    for (id, name) in &groups {
+        if ui.selectable_label(current == Some(*id), name).clicked() {
+            choice = Some(Some(*id));
         }
-        if groups.is_empty() {
-            ui.label(crate::i18n::gettext(locale, "Create a section first."));
-        } else {
-            ui.separator();
-        }
-        if ui
-            .selectable_label(current.is_none(), crate::i18n::gettext(locale, "Other"))
-            .clicked()
-        {
-            choice = Some(None);
-        }
-        ui.separator();
-        if ui
-            .button(crate::i18n::gettext(locale, "Choose in a window…"))
-            .clicked()
-        {
-            assign(app, chat);
-            ui.close();
-        }
-        if let Some(choice) = choice {
-            set_home(app, chat, choice);
-            ui.close();
-        }
-    };
-    // Inside a menu (the chat list's and the chat header's), the button is
-    // a submenu row like "Move to…": it carries the arrow and opens on
-    // hover. A top-level menu button there opened nothing useful.
-    if egui::containers::menu::is_in_menu(ui) {
-        let arrow = egui::containers::menu::SubMenuButton::RIGHT_ARROW;
-        egui::containers::menu::SubMenuButton::from_button(button.right_text(arrow))
-            .ui(ui, content);
+    }
+    if groups.is_empty() {
+        ui.label(crate::i18n::gettext(locale, "Create a section first."));
     } else {
-        egui::containers::menu::MenuButton::from_button(button).ui(ui, content);
+        ui.separator();
+    }
+    if ui
+        .selectable_label(current.is_none(), crate::i18n::gettext(locale, "Other"))
+        .clicked()
+    {
+        choice = Some(None);
+    }
+    ui.separator();
+    if ui
+        .button(crate::i18n::gettext(locale, "Choose in a window…"))
+        .clicked()
+    {
+        assign(app, chat);
+        ui.close();
+    }
+    if let Some(choice) = choice {
+        set_home(app, chat, choice);
+        ui.close();
     }
 }
 
