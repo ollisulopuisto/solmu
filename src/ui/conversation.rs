@@ -1011,10 +1011,13 @@ fn sending_account(app: &App, chat: &str) -> usize {
         .unwrap_or(app.active)
 }
 
-/// Whether the account that sends for `chat` sends neither read receipts
-/// nor typing. The account's own settings decide; the window-wide copies
-/// only seed new accounts.
+/// Whether Incognito is on in Settings, or the account that sends for `chat`
+/// sends neither read receipts nor typing. The account's own settings decide
+/// that; the window-wide copies only seed new accounts.
 pub(crate) fn incognito(app: &App, chat: &str) -> bool {
+    if app.settings.beeper.incognito {
+        return true;
+    }
     let settings = &app.accounts[sending_account(app, chat)].settings;
     !settings.send_read_receipts && !settings.send_typing
 }
@@ -1092,8 +1095,8 @@ pub(crate) fn status_line(
 }
 
 /// The Incognito chip on the header's status line: the mode's name in the
-/// warning colour on its own opaque tint. A click or Enter turns read
-/// receipts and typing back on for the account.
+/// warning colour on its own opaque tint. A click or Enter turns Incognito
+/// off, or without it read receipts and typing back on for the account.
 pub(crate) fn incognito_chip(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -1105,15 +1108,28 @@ pub(crate) fn incognito_chip(
     let response = ui
         .interact(rect, ui.id().with("chat-header-incognito"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let name = crate::i18n::gettext(
-        app.locale,
-        "Incognito: others don't see when you read their messages or when you're typing. Turn both back on.",
-    );
+    let setting = app.settings.beeper.incognito;
+    let name = if setting {
+        crate::i18n::gettext(app.locale, "Turn Incognito off.")
+    } else {
+        crate::i18n::gettext(
+            app.locale,
+            "Incognito: others don't see when you read their messages or when you're typing. Turn both back on.",
+        )
+    };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
-    let response = response.tab_stop(Stop::Incognito).on_hover_text(crate::i18n::gettext(
-        app.locale,
-        "Others don't see when you read their messages or when you're typing. Click to turn both back on.",
-    ));
+    let tooltip = if setting {
+        crate::i18n::gettext(
+            app.locale,
+            "Chats you read stay unread, and others don't see when you're typing. Click to turn this off.",
+        )
+    } else {
+        crate::i18n::gettext(
+            app.locale,
+            "Others don't see when you read their messages or when you're typing. Click to turn both back on.",
+        )
+    };
+    let response = response.tab_stop(Stop::Incognito).on_hover_text(tooltip);
     theme::reveal_focus(&response);
     // Opaque, so the label's contrast is the same over a plain header and
     // over a vibrant window's glass.
@@ -1142,11 +1158,15 @@ pub(crate) fn incognito_chip(
         if response.has_focus() {
             app.focus_composer = true;
         }
-        let index = sending_account(app, chat);
-        let account = &mut app.accounts[index];
-        account.settings.send_read_receipts = true;
-        account.settings.send_typing = true;
-        account.mark_settings_dirty();
+        if setting {
+            app.settings.beeper.incognito = false;
+        } else {
+            let index = sending_account(app, chat);
+            let account = &mut app.accounts[index];
+            account.settings.send_read_receipts = true;
+            account.settings.send_typing = true;
+            account.mark_settings_dirty();
+        }
         app.actions.push(Action::SettingsChanged);
     }
 }

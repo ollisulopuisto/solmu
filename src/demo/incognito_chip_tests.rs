@@ -941,6 +941,8 @@ fn clicking_the_chip_turns_the_incognito_setting_off() {
             .any(|action| matches!(action, crate::model::Action::SettingsChanged)),
         "and is saved: {actions:?}"
     );
+    let settings = &bench.app.account().settings;
+    assert!(settings.send_read_receipts && settings.send_typing);
     let frame = bench.settled();
     assert!(frame.painted(LABEL).is_none(), "nothing to say any more");
 }

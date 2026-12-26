@@ -5811,6 +5811,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.account_mut().settings.send_read_receipts = false;
                 app.account_mut().settings.send_typing = false;
             }
+            // Incognito from Settings, which has the same chip.
+            "incognito-setting" => app.settings.beeper.incognito = true,
             "active-avatar" => {
                 app.sidebar_visible = false;
                 app.open_chat = Some(SAMPLES[1].id.to_owned());
