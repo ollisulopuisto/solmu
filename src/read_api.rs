@@ -33,6 +33,9 @@ pub const SCOPES: [&str; 6] = [
     "messages:send",
 ];
 const MAX_LIMIT: u32 = 100;
+/// Beeper gives at most this many matches a page, and refuses to be asked for
+/// more.
+const MAX_MATCHES: u32 = 20;
 pub const RATE_PER_MINUTE: u32 = 120;
 const STALE_LOCK_SECS: u64 = 120;
 /// Most linked members one merged timeline will read.
@@ -437,6 +440,10 @@ pub fn route(method: &str, target: &str) -> Result<(Route, String), u16> {
         _ => return Err(404),
     };
     let mut parsed = parsed;
+    let most = match parsed {
+        Route::Search => MAX_MATCHES,
+        _ => MAX_LIMIT,
+    };
     let mut pairs: Vec<(String, String)> = Vec::new();
     for part in query.split('&').filter(|p| !p.is_empty()) {
         let (key, value) = part.split_once('=').ok_or(400u16)?;
@@ -447,7 +454,7 @@ pub fn route(method: &str, target: &str) -> Result<(Route, String), u16> {
             "limit" => value
                 .parse::<u32>()
                 .map_err(|_| 400u16)?
-                .clamp(1, MAX_LIMIT)
+                .clamp(1, most)
                 .to_string(),
             "direction" if value != "before" && value != "after" => return Err(400),
             _ => value.to_string(),
@@ -458,7 +465,7 @@ pub fn route(method: &str, target: &str) -> Result<(Route, String), u16> {
         return Err(400);
     }
     if !pairs.iter().any(|(k, _)| k == "limit") && !keys.is_empty() {
-        pairs.push(("limit".into(), MAX_LIMIT.to_string()));
+        pairs.push(("limit".into(), most.to_string()));
     }
     if let Route::PersonMessages { limit, .. } = &mut parsed {
         let given = pairs.iter().find(|(k, _)| k == "limit");
