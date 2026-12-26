@@ -192,6 +192,7 @@ pub fn respond(app: &mut App) {
                     app.chat_search_hits = hits;
                     app.chat_search_truncated = false;
                     app.chat_search_pending = false;
+                    app.chat_search_unanswered = false;
                     app.chat_search_selected = None;
                 }
             }

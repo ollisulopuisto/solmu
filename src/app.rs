@@ -611,6 +611,9 @@ pub struct App {
     chat_search_memo: std::cell::RefCell<Option<ChatSearchMemo>>,
     /// Whether the archive held more matches than the pane lists.
     pub chat_search_truncated: bool,
+    /// `chat_search_hits` are what other words or another day found: these
+    /// have no answer yet, or will not get one.
+    pub chat_search_unanswered: bool,
     /// Whether an answer for the current query and day is still due.
     pub chat_search_pending: bool,
     pub linked_search_request: u64,
@@ -1788,6 +1791,7 @@ impl App {
             chat_search_revision: 0,
             chat_search_memo: Default::default(),
             chat_search_truncated: false,
+            chat_search_unanswered: false,
             chat_search_pending: false,
             linked_search_request: 0,
             linked_search_members: vec![],
@@ -6451,6 +6455,7 @@ impl App {
                     self.chat_search_hits = messages;
                     self.chat_search_truncated = truncated;
                     self.chat_search_pending = false;
+                    self.chat_search_unanswered = false;
                     self.chat_search_selected = None;
                 }
             }
@@ -7407,6 +7412,12 @@ impl App {
                     && (from, until) == self.chat_search_range()
                 {
                     self.chat_search_pending = false;
+                    if self.chat_search_unanswered {
+                        self.chat_search_revision = self.chat_search_revision.wrapping_add(1);
+                        self.chat_search_hits.clear();
+                        self.chat_search_truncated = false;
+                        self.chat_search_selected = None;
+                    }
                     // Keep each catalog key a literal call: extraction reads
                     // gettext's argument, not a conditional expression.
                     let message = match error {
@@ -8377,6 +8388,7 @@ impl App {
         self.chat_search_hits.clear();
         self.chat_search_truncated = false;
         self.chat_search_pending = false;
+        self.chat_search_unanswered = false;
         self.chat_search_selected = None;
         self.chat_search_day = None;
         self.chat_search_calendar = false;
@@ -8570,6 +8582,7 @@ impl App {
             self.chat_search_hits.clear();
             self.chat_search_truncated = false;
             self.chat_search_pending = false;
+            self.chat_search_unanswered = false;
             return;
         };
         self.backend.send(Command::StopLinkedSearch);
@@ -8578,6 +8591,7 @@ impl App {
         self.linked_search_progress = None;
         if !self.linked_search_members.is_empty() {
             self.chat_search_pending = true;
+            self.chat_search_unanswered = false;
             self.chat_search_hits.clear();
             self.chat_search_revision = self.chat_search_revision.wrapping_add(1);
             self.chat_search_truncated = false;
@@ -8594,6 +8608,7 @@ impl App {
         // The earlier matches stay listed until the answer replaces them, so
         // the list does not blink empty on every keystroke.
         self.chat_search_pending = true;
+        self.chat_search_unanswered = true;
         self.beeper_chat_search_error = None;
         self.backend.send(Command::SearchChatMessages {
             chat,
@@ -14466,6 +14481,7 @@ impl App {
                 if let Some(chat) = self.open_chat.clone() {
                     let (from, until) = self.chat_search_range();
                     self.chat_search_pending = true;
+                    self.beeper_chat_search_error = None;
                     self.backend.send(Command::SearchChatMessagesMore {
                         chat,
                         query: self.chat_search.trim().into(),

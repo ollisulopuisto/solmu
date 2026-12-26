@@ -240,15 +240,42 @@ pub(super) fn caption_header(ui: &mut egui::Ui, margin: Vec2) -> super::CaptionR
     room
 }
 
+/// Whether the search of one chat waits for a click: for its next page, or
+/// to be tried again. A person's chats have their own Retry.
+fn offers_more(app: &App) -> bool {
+    app.linked_search_members.is_empty()
+        && !app.chat_search_pending
+        && (app.chat_search_truncated || app.chat_search_unanswered)
+}
+
+fn more_button(app: &mut App, ui: &mut egui::Ui) {
+    // Keep each catalog key a literal call: extraction reads gettext's
+    // argument, not a conditional expression.
+    let label = if app.beeper_chat_search_error.is_some() {
+        crate::i18n::gettext(app.locale, "Retry loading messages")
+    } else {
+        crate::i18n::gettext(app.locale, "Load more messages")
+    };
+    if ui.button(label.as_ref()).clicked() {
+        // Without a first answer there is no page to go on from.
+        app.actions.push(if app.chat_search_unanswered {
+            Action::ChatSearch(app.chat_search.clone())
+        } else {
+            Action::ChatSearchMore
+        });
+    }
+}
+
 /// The pane's contents. Over a narrow conversation (`overlay`) a picked
 /// result folds the pane away, so the message it jumps to can be seen;
 /// the search comes back as it was with the header's Search.
 fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
     let palette = app.palette;
-    if !app.linked_search_members.is_empty()
-        && app.linked_search_members != app.linked_search_sources()
-        && app.chat_search_pending
-    {
+    // Other chats than those that were searched: whatever was found, or was
+    // not, says nothing about them.
+    let moved = !app.linked_search_members.is_empty()
+        && app.linked_search_members != app.linked_search_sources();
+    if moved && (app.chat_search_pending || !app.chat_search_truncated) {
         app.actions.push(Action::StopLinkedSearch);
     }
     let hits = app.chat_search_results();
@@ -395,15 +422,15 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
     }
     if let Some(error) = &app.beeper_chat_search_error {
         ui.add(egui::Label::new(egui::RichText::new(error).color(palette.warning)).wrap());
-        if hits.is_empty() {
-            return;
-        }
     }
     if hits.is_empty() {
         if app.chat_search_pending {
             ui.add_space(32.0);
             ui.vertical_centered(|ui| theme::spinner(ui, 22.0, palette.secondary));
-        } else {
+        } else if offers_more(app) {
+            ui.add_space(24.0);
+            ui.vertical_centered(|ui| more_button(app, ui));
+        } else if app.beeper_chat_search_error.is_none() && !app.chat_search_truncated && !moved {
             widgets::empty_state(
                 ui,
                 &palette,
@@ -426,18 +453,13 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
                     picked = true;
                 }
             }
+            if offers_more(app) {
+                more_button(app, ui);
+            } else if app.chat_search_pending && app.linked_search_members.is_empty() {
+                ui.add_space(10.0);
+                ui.vertical_centered(|ui| theme::spinner(ui, 14.0, palette.secondary));
+            }
             if app.chat_search_truncated && app.linked_search_members.is_empty() {
-                if !app.beeper_accounts.is_empty()
-                    && ui
-                        .button(if app.beeper_chat_search_error.is_some() {
-                            "Retry loading matches"
-                        } else {
-                            "Load more matches"
-                        })
-                        .clicked()
-                {
-                    app.actions.push(Action::ChatSearchMore);
-                }
                 // The list is capped, so say so rather than dropping the rest
                 // without a word.
                 ui.add_space(10.0);

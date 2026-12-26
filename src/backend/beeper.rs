@@ -5136,6 +5136,17 @@ pub fn run_timed(
                     Ok(Command::ListChatShared { request, .. }) => emit(Event::ChatShared {
                         request, result: Err("Beeper is not connected yet".into()),
                     }),
+                    // The pane says so, and offers to search again.
+                    Ok(Command::SearchChatMessages { chat, query, from, until }
+                    | Command::SearchChatMessagesMore { chat, query, from, until }) => emit(Event::BeeperChatSearchError {
+                        chat, query, from, until, error: crate::backend::SearchStop::Failed,
+                    }),
+                    Ok(Command::SearchLinkedMessages { request, members, .. }) => emit(Event::LinkedSearch {
+                        request, total: members.len(), members, messages: Vec::new(), completed: 0, pages: 0,
+                        running: false, partial: true, error: Some("Message search is not available right now.".into()),
+                    }),
+                    // Every search in a chat sends this first.
+                    Ok(Command::StopLinkedSearch) => {},
                     // Updates come from GitHub, not Beeper.
                     Ok(command @ (Command::CheckForUpdates | Command::InspectUpdate | Command::DownloadUpdate { .. } | Command::InstallUpdate { .. })) => {
                         super::update_commands::spawn(command, &events, &waker);
