@@ -6012,6 +6012,7 @@ impl App {
                 for chat in &mut chats {
                     self.apply_silence(chat);
                     self.apply_choice(chat);
+                    self.leave_out_read_here(chat);
                 }
                 for chat in &chats {
                     if chat.unread == 0 {
@@ -6051,9 +6052,10 @@ impl App {
                     .iter()
                     .filter(|chat| {
                         chat.unread > 0
-                            && self
-                                .chat(&chat.id)
-                                .is_some_and(|known| known.last_activity < chat.last_activity)
+                            && (!self.account().settings.send_read_receipts
+                                || self
+                                    .chat(&chat.id)
+                                    .is_some_and(|known| known.last_activity < chat.last_activity))
                     })
                     .map(|chat| chat.id.clone())
                     .collect();
@@ -9758,6 +9760,7 @@ impl App {
         }
         self.clear_chat_notifications(chat);
         self.reset_notification_throttle(chat);
+        self.note_read_here(chat);
         if let Some(known) = self.chat_mut(chat) {
             known.unread = 0;
             known.marked_unread = false;
@@ -9770,6 +9773,54 @@ impl App {
         });
     }
 
+    /// Remembers what is about to be read when nothing tells Beeper of it.
+    fn note_read_here(&mut self, id: &str) {
+        let told = self.account().settings.send_read_receipts;
+        let Some(chat) = self.chat(id).filter(|chat| !told && chat.looks_unread()) else {
+            // Told, Beeper counts nothing of it any more.
+            if told && self.account_mut().settings.read_here.remove(id).is_some() {
+                self.account_mut().mark_settings_dirty();
+            }
+            return;
+        };
+        let (unread, marked, until) = (chat.unread, chat.marked_unread, chat.last_activity);
+        let mentions = chat.unread_mention.map_or(0, |count| count.get());
+        let account = self.account_mut();
+        let read = account.settings.read_here.entry(id.to_owned()).or_default();
+        read.messages = read.messages.saturating_add(unread);
+        read.mentions = read.mentions.saturating_add(mentions);
+        read.marked |= marked;
+        read.until = read.until.max(until);
+        account.mark_settings_dirty();
+    }
+
+    /// Takes what was read here out of what Beeper counts as unread.
+    fn leave_out_read_here(&mut self, chat: &mut Chat) {
+        let account = self.account_mut();
+        let Some(read) = account.settings.read_here.get_mut(&chat.id) else {
+            return;
+        };
+        let was = read.clone();
+        // Fewer than were read here: they were read on another device too,
+        // and these came later. Unless the list is older than the reading.
+        let anew = chat.unread < read.messages && chat.last_activity > read.until;
+        if anew || !chat.looks_unread() {
+            account.settings.read_here.remove(&chat.id);
+            account.mark_settings_dirty();
+            return;
+        }
+        chat.unread = chat.unread.saturating_sub(read.messages);
+        chat.unread_mention = chat
+            .unread_mention
+            .and_then(|count| count.get().checked_sub(read.mentions))
+            .and_then(std::num::NonZeroU32::new);
+        read.marked &= chat.marked_unread;
+        chat.marked_unread &= !read.marked;
+        if *read != was {
+            account.mark_settings_dirty();
+        }
+    }
+
     /// Reminds the reader about a chat with nothing pending. A chat that
     /// already counts unread messages keeps its number instead.
     fn mark_unread(&mut self, chat: &str) {
@@ -9780,6 +9831,11 @@ impl App {
             return;
         }
         known.marked_unread = true;
+        let account = self.account_mut();
+        if let Some(read) = account.settings.read_here.get_mut(chat) {
+            read.marked = false;
+            account.mark_settings_dirty();
+        }
         self.backend.send(Command::MarkUnread(chat.to_owned()));
     }
 

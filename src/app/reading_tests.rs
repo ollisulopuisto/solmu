@@ -314,3 +314,37 @@ fn a_refused_read_mark_is_not_sent_with_every_list() {
     assert_eq!(bench.marked_read(), []);
     assert_eq!(bench.app.chats[0].unread, 1);
 }
+
+/// The same for what comes while the chat is read, for a mark made by hand,
+/// and after a restart.
+#[test]
+fn reading_without_receipts_is_remembered() {
+    let mut bench = Bench::new();
+    bench.app.account_mut().settings.send_read_receipts = false;
+    bench.app.open_chat(CHAT.into());
+    bench.marked_read();
+    let list = |bench: &mut Bench, unread: u32, marked: bool| {
+        let mut chat = listed(unread);
+        chat.marked_unread = marked;
+        bench.tell(Event::Chats(vec![chat]));
+        bench.marked_read();
+        let chat = &bench.app.chats[0];
+        (chat.unread, chat.marked_unread)
+    };
+    assert_eq!(list(&mut bench, 1, false), (0, false), "read as it came");
+
+    bench.app.open_chat = None;
+    assert_eq!(list(&mut bench, 1, true), (0, true));
+    bench.app.mark_read(CHAT);
+    assert_eq!(list(&mut bench, 1, true), (0, false));
+
+    let file = tempfile::tempdir().unwrap();
+    let file = file.path().join("settings.json");
+    bench.app.account().settings.save(&file).unwrap();
+    let mut bench = Bench::new();
+    bench.app.account_mut().settings = crate::settings::AccountSettings::load(&file);
+    assert_eq!(list(&mut bench, 1, true), (0, false), "after a restart");
+
+    bench.app.mark_unread(CHAT);
+    assert_eq!(list(&mut bench, 1, true), (0, true), "marked again here");
+}
