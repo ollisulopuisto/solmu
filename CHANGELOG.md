@@ -18,6 +18,19 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- A proxy address that cannot be read stops updates, GIF search and the speech
+  model, and **Settings > General** says so. They used to go without the proxy.
+- GIF search uses the proxy from Settings.
+- Send Later works beside a proxy set for the whole computer, and its messages
+  no longer pass through it on their way to Beeper on the same computer.
+- **Add account** is gone. Solmu shows every account you have in Beeper, and the
+  button only opened the same ones a second time.
+- A broken picture no longer closes Solmu in the picture viewer's strip, the
+  picture editor, stickers or the chat background.
+- A received file is played as a video only if it is one, and very tall videos
+  take less memory.
+- E-mail links pass on the recipients, the subject and the text, and nothing
+  else.
 - Attachments download side by side. A long video no longer holds up other
   pictures, profile pictures or **Clear…** in Settings, and a file that is
   already here opens without asking Beeper for it.
