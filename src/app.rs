@@ -6017,6 +6017,11 @@ impl App {
                 for chat in &chats {
                     if chat.unread == 0 {
                         self.clear_chat_notifications(&chat.id);
+                        // Read on another device: the chat's next message may
+                        // notify at once.
+                        if self.chat(&chat.id).is_some_and(|known| known.unread > 0) {
+                            self.reset_notification_throttle(&chat.id);
+                        }
                     }
                     // Bridge rosters refresh wholesale: a renamed member
                     // resolves by their new name on the next sync, while
