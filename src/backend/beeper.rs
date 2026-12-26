@@ -239,6 +239,8 @@ struct BeeperChat {
     #[serde(default)]
     unread_mentions_count: i64,
     #[serde(default)]
+    is_marked_unread: bool,
+    #[serde(default)]
     last_activity: Option<String>,
     #[serde(default)]
     is_archived: bool,
@@ -4184,6 +4186,7 @@ fn map_chat_for(
     chat.group_subject_known = true;
     chat.last_activity = unix(&c.last_activity);
     chat.unread = c.unread_count.clamp(0, u32::MAX as i64) as u32;
+    chat.marked_unread = c.is_marked_unread;
     // In a direct chat every message is for us.
     if chat.kind == ChatKind::Group {
         chat.unread_mention = u32::try_from(c.unread_mentions_count)
