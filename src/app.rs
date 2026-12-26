@@ -574,6 +574,9 @@ pub struct App {
     pub beeper_search_state: Option<(String, Option<crate::backend::SearchStop>, bool)>,
     /// The search in every chat that has not been answered yet.
     search_awaited: Option<String>,
+    /// `search_hits` are what other words found: the ones typed now have no
+    /// answer yet, or will not get one.
+    search_unanswered: bool,
     composer_mentions: Vec<ComposerMention>,
     /// Byte offset of the `:` starting the active emoji query.
     pub emoji_start: Option<usize>,
@@ -1754,6 +1757,7 @@ impl App {
             quote_fetches: std::collections::HashSet::new(),
             beeper_search_state: None,
             search_awaited: None,
+            search_unanswered: false,
             composer_mentions: Vec::new(),
             emoji_start: None,
             text_replacements: None,
@@ -3001,6 +3005,11 @@ impl App {
     /// Whether an answer to what is in the chat list's search is on its way.
     pub fn search_running(&self) -> bool {
         self.search_awaited.as_deref() == Some(self.search.trim())
+    }
+
+    /// Whether what is in the chat list's search was never answered.
+    pub fn search_unanswered(&self) -> bool {
+        self.search_unanswered && !self.search.trim().is_empty()
     }
 
     pub fn is_connected(&self) -> bool {
@@ -4763,11 +4772,11 @@ impl App {
 
     pub fn scoped_search_hits(&self) -> Vec<Message> {
         // What the last search found, until this one is answered.
-        let (running, query) = (self.search_running(), self.search.trim());
+        let (unanswered, query) = (self.search_unanswered(), self.search.trim());
         let mut hits: Vec<Message> = self
             .search_hits
             .iter()
-            .filter(|message| !running || message.text_matching(query).is_some())
+            .filter(|message| !unanswered || message.text_matching(query).is_some())
             .filter(|message| {
                 self.chat(&message.chat)
                     .is_some_and(|chat| !chat.locked && self.chat_scope_matches(chat))
@@ -6462,11 +6471,15 @@ impl App {
             Event::SearchHits { query, messages } => {
                 if self.dialog == Some(Dialog::JumpToChat) && query == self.jump_query.trim() {
                     self.jump_hits = messages
-                        .into_iter()
+                        .iter()
                         .filter(|message| self.chat(&message.chat).is_some_and(|chat| !chat.locked))
+                        .cloned()
                         .collect();
-                } else if query == self.search.trim() {
+                }
+                // The list can have the same words typed.
+                if query == self.search.trim() {
                     self.search_awaited = None;
+                    self.search_unanswered = false;
                     // Locked chats' messages stay out of plain search.
                     self.search_hits = messages
                         .into_iter()
@@ -14502,8 +14515,10 @@ impl App {
                 }
                 if query.is_empty() || self.locked_folder_open() || self.secret_code_matched() {
                     self.search_awaited = None;
+                    self.search_unanswered = false;
                     self.search_hits.clear();
                 } else {
+                    self.search_unanswered = true;
                     self.search_awaited = self.is_connected().then(|| query.clone());
                     self.backend.send(Command::SearchMessages { query });
                 }
