@@ -237,6 +237,10 @@ struct BeeperChat {
     #[serde(default)]
     unread_count: i64,
     #[serde(default)]
+    unread_mentions_count: i64,
+    #[serde(default)]
+    is_marked_unread: bool,
+    #[serde(default)]
     last_activity: Option<String>,
     #[serde(default)]
     is_archived: bool,
@@ -4182,6 +4186,13 @@ fn map_chat_for(
     chat.group_subject_known = true;
     chat.last_activity = unix(&c.last_activity);
     chat.unread = c.unread_count.clamp(0, u32::MAX as i64) as u32;
+    chat.marked_unread = c.is_marked_unread;
+    // In a direct chat every message is for us.
+    if chat.kind == ChatKind::Group {
+        chat.unread_mention = u32::try_from(c.unread_mentions_count)
+            .ok()
+            .and_then(std::num::NonZeroU32::new);
+    }
     chat.archived = c.is_archived;
     chat.pinned = c.is_pinned;
     chat.muted_until = if c.is_muted { Some(0) } else { None };
@@ -16273,5 +16284,50 @@ mod code_language_bridge_tests {
             assert!(plain_rich_text(html).starts_with("```\n"), "{html:?}");
         }
         assert!(html_code_language(r#"code class="language-zsh`bad""#).is_none());
+    }
+}
+
+/// What the chat list says of a chat's unread messages. With the native
+/// tests only.
+#[cfg(all(test, feature = "demo"))]
+mod unread_marks {
+    use super::*;
+
+    fn listed(kind: &str, extra: serde_json::Value) -> Chat {
+        let mut chat = serde_json::json!({
+            "id": "club", "accountID": "made-up", "network": "Made up",
+            "title": "Club", "type": kind, "unreadCount": 3
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            chat[key] = value.clone();
+        }
+        map_chat(&serde_json::from_value(chat).unwrap(), &|_| {
+            "Made up".into()
+        })
+    }
+
+    #[test]
+    fn an_unread_mention_in_a_group_is_known() {
+        let mentions = |kind: &str, count: i64| {
+            let count = serde_json::json!({ "unreadMentionsCount": count });
+            listed(kind, count).unread_mention.is_some()
+        };
+        assert!(mentions("group", 1));
+        assert!(!mentions("group", 0));
+        assert!(!mentions("single", 1), "all of it is for us");
+        let silent = listed("group", serde_json::json!({}));
+        assert!(silent.unread_mention.is_none());
+    }
+
+    /// The next list took the dot from a chat marked unread by hand, and
+    /// a mark made on another device never showed.
+    #[test]
+    fn a_chat_marked_unread_keeps_its_mark() {
+        let marked = |marked: bool| {
+            let marked = serde_json::json!({ "unreadCount": 0, "isMarkedUnread": marked });
+            listed("single", marked).marked_unread
+        };
+        assert!(marked(true));
+        assert!(!marked(false));
     }
 }

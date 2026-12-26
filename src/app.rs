@@ -241,6 +241,9 @@ pub struct Conversation {
     pub loading_older: bool,
     /// Whether the initial page was requested.
     pub requested: bool,
+    /// The message the last search through older pages was for. New messages
+    /// do not start the same search again: what it did not find is gone.
+    pub(crate) sought: Option<String>,
     /// Current restoration, separate from cached history and paging state.
     pub(crate) linked_read: crate::linked_read::State,
     /// Whether a phone history request is active.
@@ -941,6 +944,12 @@ pub struct App {
     /// A message reached from a quote or a search result, which flashes
     /// once it is in view so the eye finds it.
     pub jump_highlight: Option<JumpHighlight>,
+    /// The opened chat, and how many messages in it were unread, while the
+    /// page with the one that mentions us is on its way.
+    mention_wanted: Option<(ChatId, u32)>,
+    /// Chats on screen with a message that came while they were read. They
+    /// are marked read once it is in view.
+    arrived: Vec<ChatId>,
     /// The current message of each chat's message list, by id: where the
     /// arrows move from and what a screen reader reads. A chat without one
     /// starts on its newest message.
@@ -1935,6 +1944,8 @@ impl App {
             at_bottom: true,
             scroll_anchor: None,
             jump_highlight: None,
+            mention_wanted: None,
+            arrived: Vec::new(),
             message_cursor: HashMap::new(),
             cursor_followed: None,
             reveal_cursor: false,
@@ -2747,14 +2758,55 @@ impl App {
             }
             return;
         };
-        if news
-            && chat.unread == 0
-            && !self.is_being_read(&chat_id)
+        let unread = chat.unread;
+        if news && self.is_being_read(&chat_id) {
+            self.note_arrival(&chat_id);
+        } else if news
+            && unread == 0
             && let Some(chat) = self.chat_mut(&chat_id)
         {
             chat.unread = 1;
         }
         self.maybe_notify(&chat_id, &message);
+    }
+
+    fn note_arrival(&mut self, chat: &str) {
+        if !self.arrived.iter().any(|known| known == chat) {
+            self.arrived.push(chat.to_owned());
+        }
+    }
+
+    /// Marks read what came while the reader was in the chat, unless they are
+    /// further up, or the message did not load.
+    fn mark_arrivals_read(&mut self) {
+        if self.settings.beeper.incognito {
+            self.arrived.clear();
+        }
+        if self.arrived.is_empty() {
+            return;
+        }
+        let shown = match self.open_chat.clone() {
+            Some(open) => self.read_chat_ids(&open),
+            None => Vec::new(),
+        };
+        self.arrived.retain(|chat| shown.contains(chat));
+        if !self.at_bottom || self.app_lock.is_locked() {
+            return;
+        }
+        for chat in std::mem::take(&mut self.arrived) {
+            let waits = !self.is_being_read(&chat)
+                || self.beeper_history_errors.contains_key(&chat)
+                || self.beeper_live_errors.contains_key(&chat)
+                || self
+                    .conversations
+                    .get(&chat)
+                    .is_some_and(|history| history.linked_read.pending());
+            if waits {
+                self.arrived.push(chat);
+            } else {
+                self.mark_source_read(&chat);
+            }
+        }
     }
 
     /// Tells of the messages whose chat the list has now.
@@ -2792,10 +2844,13 @@ impl App {
             return;
         }
         let now = crate::util::now();
-        if !notification_eligible(chat, now, message.timestamp) {
-            return;
-        }
-        if self.is_being_read(chat_id) && !self.settings.beeper.notify_focused_chat {
+        // The chat being read has nothing unread, and says so only when asked.
+        let eligible = if self.is_being_read(chat_id) {
+            self.settings.beeper.notify_focused_chat && may_notify(chat, now, message.timestamp)
+        } else {
+            notification_eligible(chat, now, message.timestamp)
+        };
+        if !eligible {
             return;
         }
         // A limited chat notifies once, then waits; opening it ends the wait.
@@ -2916,26 +2971,51 @@ impl App {
     /// both under the phone number once it knows the pair, and the raw token
     /// keeps the privacy id recognisable before then.
     fn addresses_us(&self, message: &Message) -> bool {
-        // Every account has an id of its own; one that nobody told is empty.
-        let here = self
-            .chat(&message.chat)
-            .and_then(|chat| self.own_id_on(chat.backend_account.as_deref()?));
-        let ours: Vec<&str> = self
-            .our_ids()
-            .into_iter()
-            .chain(here)
-            .filter(|id| !id.is_empty())
-            .collect();
-        let is_us = |id: &str| ours.contains(&id);
-        let mentioned = message
-            .mentions
-            .iter()
-            .any(|mention| crate::mentions::names_us(mention, &ours));
-        mentioned
+        let ours = self.ids_in(&message.chat);
+        self.mentions_us(message)
             || message
                 .quoted
                 .as_ref()
-                .is_some_and(|quoted| is_us(&quoted.sender))
+                .is_some_and(|quoted| ours.contains(&quoted.sender.as_str()))
+    }
+
+    /// Whether a message mentions us, or everyone.
+    fn mentions_us(&self, message: &Message) -> bool {
+        let ours = self.ids_in(&message.chat);
+        let mut mentions = message.mentions.iter();
+        mentions.any(|mention| crate::mentions::names_us(mention, &ours))
+    }
+
+    /// Every id the members of `chat` may name us by.
+    fn ids_in(&self, chat: &str) -> Vec<&str> {
+        // Every account has an id of its own; one that nobody told is empty.
+        let here = self
+            .chat(chat)
+            .and_then(|chat| self.own_id_on(chat.backend_account.as_deref()?));
+        self.our_ids()
+            .into_iter()
+            .chain(here)
+            .filter(|id| !id.is_empty())
+            .collect()
+    }
+
+    /// The first of the `unread` newest loaded messages that mentions us.
+    fn first_unread_mention(&self, chat: &str, unread: u32) -> Option<String> {
+        let messages = self.conversations.get(chat)?.messages.iter().rev();
+        messages
+            .filter(|message| !message.from_me)
+            .take(unread as usize)
+            .filter(|message| self.mentions_us(message))
+            .last()
+            .map(|message| message.id.clone())
+    }
+
+    /// Whether the newest message of the chat is loaded.
+    fn has_newest(&self, chat: &Chat) -> bool {
+        self.conversations
+            .get(&chat.id)
+            .and_then(|history| history.messages.last())
+            .is_some_and(|newest| newest.timestamp >= chat.last_activity)
     }
 
     /// Initializes a newly created window.
@@ -5932,10 +6012,16 @@ impl App {
                 for chat in &mut chats {
                     self.apply_silence(chat);
                     self.apply_choice(chat);
+                    self.leave_out_read_here(chat);
                 }
                 for chat in &chats {
                     if chat.unread == 0 {
                         self.clear_chat_notifications(&chat.id);
+                        // Read on another device: the chat's next message may
+                        // notify at once.
+                        if self.chat(&chat.id).is_some_and(|known| known.unread > 0) {
+                            self.reset_notification_throttle(&chat.id);
+                        }
                     }
                     // Bridge rosters refresh wholesale: a renamed member
                     // resolves by their new name on the next sync, while
@@ -5965,7 +6051,25 @@ impl App {
                         self.defer_restored_linked_source(chat);
                     }
                 }
+                // What the list alone tells of. A chat it leaves unread after a
+                // failed read mark is not marked again and again.
+                let newer: Vec<ChatId> = chats
+                    .iter()
+                    .filter(|chat| {
+                        chat.unread > 0
+                            && (!self.account().settings.send_read_receipts
+                                || self
+                                    .chat(&chat.id)
+                                    .is_some_and(|known| known.last_activity < chat.last_activity))
+                    })
+                    .map(|chat| chat.id.clone())
+                    .collect();
                 self.chats = chats;
+                for chat in newer {
+                    if live && self.is_being_read(&chat) {
+                        self.note_arrival(&chat);
+                    }
+                }
                 // A fresh list carries no favorite marks; the backend's
                 // numbering decides them.
                 if let Some(favorites) = self.favorites.clone() {
@@ -6333,6 +6437,14 @@ impl App {
                     if !older && self.scroll_anchor.is_none() && (self.at_bottom || was_empty) {
                         self.scroll_to_bottom = true;
                     }
+                    if !older
+                        && let Some((_, unread)) =
+                            self.mention_wanted.take_if(|(wanted, _)| *wanted == chat)
+                        && self.scroll_anchor.is_none()
+                        && let Some(mention) = self.first_unread_mention(&chat, unread)
+                    {
+                        self.actions.push(Action::ScrollTo(mention));
+                    }
                     if bare {
                         self.fetch_older(&chat, false);
                     }
@@ -6341,9 +6453,11 @@ impl App {
                         let load = self.conversations.get_mut(&chat).and_then(|conversation| {
                             if conversation.message(&anchor).is_none()
                                 && !conversation.loading_older
+                                && conversation.sought.as_ref() != Some(&anchor)
                             {
                                 conversation.messages.first().map(|oldest| {
                                     conversation.loading_older = true;
+                                    conversation.sought = Some(anchor.clone());
                                     (oldest.timestamp, oldest.id.clone())
                                 })
                             } else {
@@ -9456,6 +9570,7 @@ impl App {
         }
         history.rows.clear();
         history.complete = false;
+        history.sought = None;
         history.phone_exhausted = false;
         // Whoever is further up reads one of them: the page's arrival loads
         // everything down from there.
@@ -9650,6 +9765,7 @@ impl App {
         }
         self.clear_chat_notifications(chat);
         self.reset_notification_throttle(chat);
+        self.note_read_here(chat);
         if let Some(known) = self.chat_mut(chat) {
             known.unread = 0;
             known.marked_unread = false;
@@ -9662,6 +9778,54 @@ impl App {
         });
     }
 
+    /// Remembers what is about to be read when nothing tells Beeper of it.
+    fn note_read_here(&mut self, id: &str) {
+        let told = self.account().settings.send_read_receipts;
+        let Some(chat) = self.chat(id).filter(|chat| !told && chat.looks_unread()) else {
+            // Told, Beeper counts nothing of it any more.
+            if told && self.account_mut().settings.read_here.remove(id).is_some() {
+                self.account_mut().mark_settings_dirty();
+            }
+            return;
+        };
+        let (unread, marked, until) = (chat.unread, chat.marked_unread, chat.last_activity);
+        let mentions = chat.unread_mention.map_or(0, |count| count.get());
+        let account = self.account_mut();
+        let read = account.settings.read_here.entry(id.to_owned()).or_default();
+        read.messages = read.messages.saturating_add(unread);
+        read.mentions = read.mentions.saturating_add(mentions);
+        read.marked |= marked;
+        read.until = read.until.max(until);
+        account.mark_settings_dirty();
+    }
+
+    /// Takes what was read here out of what Beeper counts as unread.
+    fn leave_out_read_here(&mut self, chat: &mut Chat) {
+        let account = self.account_mut();
+        let Some(read) = account.settings.read_here.get_mut(&chat.id) else {
+            return;
+        };
+        let was = read.clone();
+        // Fewer than were read here: they were read on another device too,
+        // and these came later. Unless the list is older than the reading.
+        let anew = chat.unread < read.messages && chat.last_activity > read.until;
+        if anew || !chat.looks_unread() {
+            account.settings.read_here.remove(&chat.id);
+            account.mark_settings_dirty();
+            return;
+        }
+        chat.unread = chat.unread.saturating_sub(read.messages);
+        chat.unread_mention = chat
+            .unread_mention
+            .and_then(|count| count.get().checked_sub(read.mentions))
+            .and_then(std::num::NonZeroU32::new);
+        read.marked &= chat.marked_unread;
+        chat.marked_unread &= !read.marked;
+        if *read != was {
+            account.mark_settings_dirty();
+        }
+    }
+
     /// Reminds the reader about a chat with nothing pending. A chat that
     /// already counts unread messages keeps its number instead.
     fn mark_unread(&mut self, chat: &str) {
@@ -9672,6 +9836,11 @@ impl App {
             return;
         }
         known.marked_unread = true;
+        let account = self.account_mut();
+        if let Some(read) = account.settings.read_here.get_mut(chat) {
+            read.marked = false;
+            account.mark_settings_dirty();
+        }
         self.backend.send(Command::MarkUnread(chat.to_owned()));
     }
 
@@ -9810,6 +9979,7 @@ impl App {
             self.composer_tools_open = false;
             self.emoji_jump = None;
             self.jump_highlight = None;
+            self.mention_wanted = None;
             if let Some(previous) = self.open_chat.take() {
                 self.save_attachment_draft(&previous);
                 let draft = std::mem::take(&mut self.composer);
@@ -11724,12 +11894,21 @@ impl App {
                 self.global_search = false;
                 // A chat where someone mentioned us opens at the mention, as
                 // on WhatsApp, rather than at the first unread message.
-                let mention = self
+                let unread = self
                     .chat(&id)
                     .filter(|_| self.open_chat.as_deref() != Some(id.as_str()))
-                    .and_then(|chat| chat.unread_mention.clone());
-                match mention {
-                    Some(message) => self.apply(Action::OpenMessage { chat: id, message }, ctx),
+                    .filter(|chat| chat.unread_mention.is_some())
+                    .map(|chat| (chat.unread, self.has_newest(chat)));
+                match unread {
+                    Some((unread, true)) => match self.first_unread_mention(&id, unread) {
+                        Some(message) => self.apply(Action::OpenMessage { chat: id, message }, ctx),
+                        None => self.open_chat(id),
+                    },
+                    // The page that comes tells where the mention is.
+                    Some((unread, false)) => {
+                        self.open_chat(id.clone());
+                        self.mention_wanted = Some((id, unread));
+                    }
                     None => self.open_chat(id),
                 }
             }
@@ -11854,9 +12033,11 @@ impl App {
                 self.follow_message(&chat, &message);
                 let load = {
                     let conversation = self.conversations.entry(chat.clone()).or_default();
+                    conversation.sought = None;
                     if conversation.message(&message).is_none() && !conversation.loading_older {
                         conversation.messages.first().map(|oldest| {
                             conversation.loading_older = true;
+                            conversation.sought = Some(message.clone());
                             (oldest.timestamp, oldest.id.clone())
                         })
                     } else {
@@ -14406,9 +14587,11 @@ impl App {
                     .unwrap_or(id);
                 let load = {
                     let conversation = self.conversations.entry(chat.clone()).or_default();
+                    conversation.sought = None;
                     if conversation.message(&id).is_none() && !conversation.loading_older {
                         conversation.messages.first().map(|oldest| {
                             conversation.loading_older = true;
+                            conversation.sought = Some(id.clone());
                             (oldest.timestamp, oldest.id.clone())
                         })
                     } else {
@@ -16415,6 +16598,7 @@ impl App {
         {
             self.mark_read_automatically(&open);
         }
+        self.mark_arrivals_read();
         // Coming back to the window (Alt+Tab, a screen reader dialog) leaves
         // the reader on whatever had focus, in any section: egui keeps it
         // while the window is away. Only with nothing focused does the
@@ -17209,7 +17393,12 @@ fn hyprland(signature: bool, desktop: Option<&str>) -> bool {
 }
 
 fn notification_eligible(chat: &Chat, now: i64, message_at: i64) -> bool {
-    if chat.archived || chat.unread == 0 || chat.muted(now) || chat.locked {
+    chat.unread > 0 && may_notify(chat, now, message_at)
+}
+
+/// Whether a message in the chat is news that may be told, unread or not.
+fn may_notify(chat: &Chat, now: i64, message_at: i64) -> bool {
+    if chat.archived || chat.muted(now) || chat.locked {
         return false;
     }
     now - message_at <= crate::model::NEWS_SECS
@@ -17274,6 +17463,9 @@ fn transcripts_to_keep<'a>(
 
 #[cfg(test)]
 mod chat_names_tests;
+
+#[cfg(test)]
+mod reading_tests;
 
 #[cfg(test)]
 mod reopen_tests;
@@ -31457,12 +31649,14 @@ mod tests {
         let id = "1-2@g.us";
         let mut club = Chat::new(id.into(), "Club".into());
         club.unread = 3;
-        club.unread_mention = Some("m2".into());
+        club.unread_mention = std::num::NonZeroU32::new(1);
         app.chats = vec![club, Chat::new("3@s.whatsapp.net".into(), "Ada".into())];
         app.conversations.entry(id.into()).or_default().merge(
             (1..=4).map(|n| message(id, &format!("m{n}"), n)).collect(),
             false,
         );
+        let history = app.conversations.get_mut(id).unwrap();
+        history.message_mut("m2").unwrap().mentions = vec![crate::mentions::everyone_ref()];
         app.apply(Action::OpenChat(id.into()), &ctx);
         assert_eq!(app.open_chat.as_deref(), Some(id));
         assert_eq!(app.scroll_anchor.as_deref(), Some("m2"));

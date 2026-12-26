@@ -1177,9 +1177,24 @@ pub struct AccountSettings {
     /// The chip the Calls page last showed, kept only so older settings
     /// files still load; the native Calls page is gone.
     pub call_filter: Option<String>,
+    /// What was read here without telling Beeper, which still counts it.
+    pub read_here: std::collections::BTreeMap<String, ReadHere>,
     /// The file could not be read at this start.
     #[serde(skip)]
     pub unreadable: bool,
+}
+
+/// How much of what Beeper counts as unread in a chat was read here, with
+/// "Send read receipts" off.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReadHere {
+    pub messages: u32,
+    pub mentions: u32,
+    /// Whether that includes a mark made by hand.
+    pub marked: bool,
+    /// The chat's last activity when it was read, in Unix seconds.
+    pub until: i64,
 }
 
 impl Default for AccountSettings {
@@ -1203,6 +1218,7 @@ impl Default for AccountSettings {
             list_mode: None,
             flat_list: std::collections::BTreeMap::new(),
             call_filter: None,
+            read_here: Default::default(),
             unreadable: false,
         }
     }
@@ -1228,6 +1244,7 @@ impl AccountSettings {
             list_mode: None,
             flat_list: std::collections::BTreeMap::new(),
             call_filter: None,
+            read_here: Default::default(),
             unreadable: false,
         }
     }

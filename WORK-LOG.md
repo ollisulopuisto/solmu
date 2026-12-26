@@ -1,3 +1,29 @@
+## 2026-12-26: Unread marks and notifications say what is so
+
+Branch `claude/unread-and-notifications`, on top of `claude/silent-stays-silent`.
+Seven changes, each with a test that failed first (`src/app/reading_tests.rs`,
+`unread_marks` in `src/backend/beeper.rs`, and one in `src/ui/chats.rs`):
+
+- **@**: `Chat::unread_mention` is now the count from `unreadMentionsCount`,
+  for groups only. The API does not say which message it is, so
+  `App::first_unread_mention` looks among the unread ones, at once or when the
+  newest page comes (`mention_wanted`). A mention further back than that page is
+  not looked for: the chat then opens as before.
+- **Gone messages**: `Conversation::sought` holds the message the last search
+  was for, so a new message does not start the same search again.
+- **Open chat**: `maybe_notify` asked for an unread count, which the chat being
+  read never has.
+- **Read as it comes**: `App::arrived` holds the chats to mark. They wait while
+  the reader is further up or the chat's history or live updates have an error,
+  and a read mark that Beeper refused is not sent again with every list.
+- **Without receipts**: `AccountSettings::read_here` remembers how much of
+  Beeper's unread count was read here. It is saved with the account's settings
+  and forgotten when Beeper counts nothing unread. Beeper still gets no read mark.
+- **Marked unread**: `isMarkedUnread` was not read from the chat list.
+- **Avatar column** and **read elsewhere**: the column passed the bare count on,
+  and only `Event::ChatUpdated`, which Beeper never sends, ended the quiet time
+  of limited notifications.
+
 ## 2026-12-26: A filtered chat list says what it shows
 
 Branch `claude/name-the-filter`, on top of `claude/mute-a-person`. The filters
