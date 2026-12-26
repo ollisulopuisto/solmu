@@ -56,7 +56,7 @@ pub mod opener { pub fn open_or_reveal(_: &std::path::Path) -> Result<(), String
 pub mod wallpaper {
     use std::path::{Path, PathBuf};
     pub fn import(source: &Path, _: &Path) -> Result<PathBuf, String> { Ok(source.to_owned()) }
-    pub fn remove(_: &Path) {}
+    pub fn remove(_: &Path) -> std::io::Result<()> { Ok(()) }
 }
 
 pub mod rich_edit;
