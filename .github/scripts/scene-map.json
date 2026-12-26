@@ -1162,7 +1162,7 @@
     "src/write_api.rs": "4abbf10bbdf63b041e2e6ed721ab87ed2f36d1ea27faffa2278564d29dadc203",
     "src/write_grants.rs": "2902dab3636f495e99bbc35f97c4d5245b33111c729bc618e1ce9cd32b224afd",
     "src/write_journal.rs": "e9f7187146dee44c1e49e2534f217a91258f381347a9fec8ab9d49a2a3d89d9f",
-    "Cargo.toml": "30d036ca7ac0760f19008be7bb1a443a09fe7949b111e91048f4138530351efe",
+    "Cargo.toml": "5e21d43795aeddd5592aef728c03b69de17fe25abd5eae2edab773987c796c49",
     "src/ui/settings_grid.rs": "6c3f5039d4500ce8c5fad470c7c20f7b4aa4869bdd989bae6a43e617a74fb09c",
     "src/backend/beeper/linked_search.rs": "94fab3deaad19a704cfe0c302fdf061b1c74b5a854be13a34c6dfe568a7ba4a1",
     "src/proofread.rs": "dbd43f296731cdffc4ca4e17951e60aa72557e61c989f5b3ad39e2d6ea96c0a2",
