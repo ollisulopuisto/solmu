@@ -3108,6 +3108,7 @@ impl App {
                 chat.kind = crate::model::ChatKind::Group;
             }
             chat.last_activity = saved.last_activity;
+            self.apply_choice(&mut chat);
             let mut messages = saved.messages;
             for message in &mut messages {
                 if message.from_me {
@@ -3146,7 +3147,10 @@ impl App {
     /// The live chat list arrived: the saved view is over. Saved messages of
     /// chats that are no longer listed go with it.
     fn end_saved_view(&mut self, live: &[Chat]) {
-        self.live_list_seen = true;
+        if !std::mem::replace(&mut self.live_list_seen, true) {
+            // Who has read a message could not be known until now.
+            self.receipts_watch = None;
+        }
         if !self.saved_view {
             return;
         }
@@ -6982,15 +6986,14 @@ impl App {
                 self.toast_error(format!("{message}: {error}"));
             }
             Event::NotificationSoundPicked { mention, path } => {
+                let sound = crate::settings::NotificationSound::Custom(path);
                 if live {
-                    crate::notify::play_sound(crate::settings::NotificationSound::Custom(
-                        path.clone(),
-                    ));
-                    self.actions.push(Action::SetNotificationSound {
-                        mention,
-                        sound: crate::settings::NotificationSound::Custom(path),
-                    });
+                    crate::notify::play_sound(sound.clone());
                 }
+                // One choice for all accounts: it holds even if another one
+                // was opened while the dialog was up.
+                self.actions
+                    .push(Action::SetNotificationSound { mention, sound });
             }
             Event::NewGroupPicture(result) => match result {
                 Ok(path) => {
@@ -7835,24 +7838,46 @@ impl App {
         }
     }
 
-    /// Changes what is chosen for one chat, and keeps it.
+    /// Changes what is chosen for one chat, and keeps it. A linked person is
+    /// one row in the list, so the choice holds for all their chats.
     fn choose_for_chat(
         &mut self,
         chat: &ChatId,
-        change: impl FnOnce(&mut crate::settings::ChatChoice),
+        change: impl Fn(&mut crate::settings::ChatChoice),
     ) {
-        let choices = &mut self.settings.chat_choices;
-        let choice = choices.entry(chat.clone()).or_default();
-        change(choice);
-        let choice = choice.clone();
-        if choice == Default::default() {
-            choices.remove(chat);
-        }
-        if let Some(known) = self.chat_mut(chat) {
-            known.notification_sound = choice.sound;
-            known.voice_speed = choice.voice_speed;
+        for chat in self.chats_of_row(chat) {
+            let choices = &mut self.settings.chat_choices;
+            let choice = choices.entry(chat.clone()).or_default();
+            change(choice);
+            let choice = choice.clone();
+            if choice == Default::default() {
+                choices.remove(&chat);
+            }
+            if let Some(known) = self.chat_mut(&chat) {
+                known.notification_sound = choice.sound;
+                known.voice_speed = choice.voice_speed;
+            }
         }
         self.mark_settings_dirty();
+    }
+
+    /// `id`, and the unlocked chats linked to the same person as it.
+    fn chats_of_row(&self, id: &ChatId) -> Vec<ChatId> {
+        let mut row = vec![id.clone()];
+        let person = self.chat(id).filter(|chat| !chat.locked).and_then(|chat| {
+            let mut people = self.settings.beeper.people.iter();
+            people.find(|person| person.members.iter().any(|m| m.matches(chat)))
+        });
+        if let Some(person) = person {
+            row.extend(
+                self.chats
+                    .iter()
+                    .filter(|c| !c.locked && c.id != *id)
+                    .filter(|c| person.members.iter().any(|m| m.matches(c)))
+                    .map(|c| c.id.clone()),
+            );
+        }
+        row
     }
 
     fn defer_restored_linked_source(&mut self, chat: &Chat) {
@@ -14954,7 +14979,7 @@ impl App {
                     .send(Command::SetGroupPicture { chat, jpeg: None });
             }
             Action::SetChatSound { chat, sound } => {
-                self.choose_for_chat(&chat, |choice| choice.sound = sound);
+                self.choose_for_chat(&chat, |choice| choice.sound = sound.clone());
             }
             Action::PickChatSound(chat) => self.backend.send(Command::PickChatSound(chat)),
             Action::SetChatVoiceSpeed { chat, speed } => self.set_chat_voice_speed(chat, speed),
@@ -15293,17 +15318,23 @@ impl App {
             self.locale,
             "This file is no longer on this computer. Download it again.",
         ));
-        // The message shows its download button again.
-        let shown = self
-            .open_chat
-            .clone()
-            .and_then(|chat| self.conversations.get_mut(&chat));
-        for message in shown.into_iter().flat_map(|chat| &mut chat.messages) {
+        // The message shows its download button again, wherever it is drawn: a
+        // linked person's timeline holds several chats, and the info panel
+        // lists messages of its own.
+        let forget = |message: &mut Message| {
             if let Some(card) = message.content.place_of_file(&path)
                 && let Some(media) = message.content.media_at_mut(card)
             {
                 media.path = None;
                 media.state = MediaState::Idle;
+            }
+        };
+        for chat in self.conversations.values_mut() {
+            chat.messages.iter_mut().for_each(forget);
+        }
+        if let Some(listing) = &mut self.info_media {
+            for list in [&mut listing.media, &mut listing.docs, &mut listing.voice] {
+                list.iter_mut().for_each(forget);
             }
         }
     }
@@ -24826,6 +24857,15 @@ mod tests {
         events.send(Event::Receipts(receipts("m"))).unwrap();
         app.handle_events();
         assert_eq!(app.message_receipts, Some(receipts("m")));
+        // The first live chat list means that a backend can name people now;
+        // a later one changes nothing.
+        for asked in [1, 0] {
+            let list = vec![Chat::new(group.into(), "Trip".into())];
+            events.send(Event::Chats(list)).unwrap();
+            app.handle_events();
+            app.follow_receipts();
+            assert_eq!(watches(&mut commands).len(), asked);
+        }
         app.apply(Action::CloseDialog, &ctx);
         app.follow_receipts();
         assert_eq!(watches(&mut commands), [None]);
@@ -32842,12 +32882,24 @@ mod tests {
                 state: crate::model::MediaState::Idle,
             },
         };
+        // The same file in a chat linked to the open one, and in the panel.
+        let mut linked = row.clone();
+        linked.chat = "ada@signal".into();
+        let mut listed = row.clone();
+        listed.id = "older".into();
+        app.info_media = Some(crate::model::ChatMedia {
+            chat: row.chat.clone(),
+            docs: vec![listed],
+            ..Default::default()
+        });
         app.open_chat = Some(row.chat.clone());
-        app.conversations
-            .entry(row.chat.clone())
-            .or_default()
-            .messages
-            .push(row);
+        for row in [row, linked] {
+            app.conversations
+                .entry(row.chat.clone())
+                .or_default()
+                .messages
+                .push(row);
+        }
         app.apply(Action::OpenFile(path.clone()), &ctx);
         assert!(
             !app.actions
@@ -32861,10 +32913,18 @@ mod tests {
                 .all(|toast| !toast.message.contains("For safety"))
         );
         // The message offers the download again, as before the first one.
-        let row = app.conversations["1@s.whatsapp.net"].message("m1").unwrap();
-        let media = row.content.media().unwrap();
-        assert_eq!(media.path, None);
-        assert_eq!(media.state, MediaState::Idle);
+        for (place, row) in [
+            (
+                "open chat",
+                &app.conversations["1@s.whatsapp.net"].messages[0],
+            ),
+            ("linked chat", &app.conversations["ada@signal"].messages[0]),
+            ("info panel", &app.info_media.as_ref().unwrap().docs[0]),
+        ] {
+            let media = row.content.media().unwrap();
+            assert_eq!(media.path, None, "{place}");
+            assert_eq!(media.state, MediaState::Idle, "{place}");
+        }
     }
 
     #[test]
