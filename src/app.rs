@@ -2891,9 +2891,15 @@ impl App {
     /// both under the phone number once it knows the pair, and the raw token
     /// keeps the privacy id recognisable before then.
     fn addresses_us(&self, message: &Message) -> bool {
-        let ours: Vec<&str> = [self.me.as_deref(), self.me_lid.as_deref()]
+        // Every account has an id of its own; one that nobody told is empty.
+        let here = self
+            .chat(&message.chat)
+            .and_then(|chat| self.own_id_on(chat.backend_account.as_deref()?));
+        let ours: Vec<&str> = self
+            .our_ids()
             .into_iter()
-            .flatten()
+            .chain(here)
+            .filter(|id| !id.is_empty())
             .collect();
         let is_us = |id: &str| ours.contains(&id);
         let mentioned = message
@@ -3691,15 +3697,21 @@ impl App {
             chat.kind == crate::model::ChatKind::Direct
                 && chat.backend_origin.is_some()
                 && chat.participants.len() == 1
-                && chat.backend_account.as_deref().is_some_and(|account| {
-                    self.beeper_accounts
-                        .values()
-                        .flatten()
-                        .find(|a| a.id == account)
-                        .and_then(|a| a.own_user_id.as_deref())
-                        .is_some_and(|own| chat.participants[0] == own)
-                })
+                && chat
+                    .backend_account
+                    .as_deref()
+                    .and_then(|account| self.own_id_on(account))
+                    .is_some_and(|own| chat.participants[0] == own)
         })
+    }
+
+    /// Our own user id on a connected account, when the server tells it.
+    fn own_id_on(&self, account: &str) -> Option<&str> {
+        self.beeper_accounts
+            .values()
+            .flatten()
+            .find(|known| known.id == account)
+            .and_then(|known| known.own_user_id.as_deref())
     }
 
     /// Whether the chats come through Beeper: always in the app, and in the
