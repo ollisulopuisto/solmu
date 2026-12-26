@@ -270,6 +270,9 @@ struct BeeperCapabilities {
 struct BeeperParticipants {
     #[serde(default)]
     items: Vec<BeeperUser>,
+    /// How many there are: `items` holds at most 20 unless all are asked for.
+    #[serde(default)]
+    total: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1640,6 +1643,15 @@ impl Api {
     /// pagination and filters make it unknowable.
     fn get_chat(&self, chat: &str) -> Result<BeeperChat, String> {
         self.get(&format!("/v1/chats/{}", encode_segment(chat)), &[])
+    }
+
+    /// Everyone in a group, remembering their pictures too.
+    fn group_members(&self, chat: &str) -> Result<Chat, String> {
+        let path = format!("/v1/chats/{}", encode_segment(chat));
+        let mut wire: BeeperChat = self.get(&path, &[("maxParticipantCount", "-1".into())])?;
+        // Only the members are wanted, not another look at the last message.
+        wire.preview = None;
+        Ok(self.map_chat(&wire, &|_| String::new()))
     }
 
     /// One honest report when the server's own chat state contradicts the
@@ -4194,6 +4206,8 @@ fn map_chat_for(
         .unwrap_or_default();
     if let Some(participants) = &c.participants {
         chat.participants = participants.items.iter().map(|u| u.id.clone()).collect();
+        chat.member_count =
+            (participants.total > participants.items.len()).then_some(participants.total);
         // Members who never sent a loaded message have no other name
         // source; without these the mention picker lists them as "Unknown".
         chat.participant_names = participants
@@ -5131,7 +5145,8 @@ pub fn run_timed(
                             recipients: Vec::new(),
                         }));
                     },
-                    Ok(Command::WatchReceipts(None)) => {},
+                    // The app asks again when the panel opens the next time.
+                    Ok(Command::WatchReceipts(None) | Command::LoadMembers(_)) => {},
                     // The panel says so, and asks again once the chats are in.
                     Ok(Command::ListChatShared { request, .. }) => emit(Event::ChatShared {
                         request, result: Err("Beeper is not connected yet".into()),
@@ -5985,6 +6000,23 @@ pub fn run_timed(
                             recipients,
                         }));
                         waker.wake();
+                    });
+                }
+                Command::LoadMembers(chat) => {
+                    // From a side thread, like the receipts above.
+                    let api = api.clone();
+                    let events = events.clone();
+                    let waker = waker.clone();
+                    std::thread::spawn(move || match api.group_members(&chat) {
+                        Ok(group) => {
+                            let _ = events.send(Event::GroupMembers {
+                                chat,
+                                members: group.participants,
+                                names: group.participant_names,
+                            });
+                            waker.wake();
+                        }
+                        Err(error) => log::info!("could not ask who is in a group: {error}"),
                     });
                 }
                 Command::PickFiles { chat, documents } => {

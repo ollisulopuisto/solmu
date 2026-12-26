@@ -269,7 +269,7 @@ impl Shown {
             group: chat.is_group(),
             channel: chat.is_channel(),
             phone: chat.phone().map(str::to_owned),
-            members: chat.participants.len(),
+            members: chat.members(),
             can_leave: chat.can_leave(&ours),
             can_edit_info: chat.can_edit_info(),
             can_add: chat.can_add_members(),
@@ -1128,7 +1128,7 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, photo: 
     };
     theme::text(
         ui,
-        format!("Members ({})", members.len()),
+        format!("Members ({})", shown.members),
         theme::medium(12.5),
         palette.secondary,
     );

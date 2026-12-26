@@ -347,6 +347,8 @@ pub enum Command {
     /// Follows one of our group messages' receipts while "Message info" is
     /// open, or stops following with `None`.
     WatchReceipts(Option<(ChatId, String)>),
+    /// Asks for everyone in a group whose list of members came cut short.
+    LoadMembers(ChatId),
     /// Loads archived chat messages before an optional boundary.
     LoadChat {
         chat: ChatId,
@@ -1173,6 +1175,12 @@ pub enum Event {
     /// The followed message's receipts, sent when following starts and
     /// whenever one arrives.
     Receipts(crate::model::MessageReceipts),
+    /// Everyone in a group, with the names the network gives them.
+    GroupMembers {
+        chat: ChatId,
+        members: Vec<String>,
+        names: std::collections::HashMap<String, String>,
+    },
     /// An audio file chosen for one chat's notifications.
     ChatSoundPicked {
         chat: ChatId,

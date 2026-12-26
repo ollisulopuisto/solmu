@@ -656,6 +656,9 @@ pub struct App {
     /// The shown group's members in display order, sorted once per change
     /// rather than every frame.
     pub(crate) info_members: Option<(ChatId, Vec<(String, String)>)>,
+    /// Everyone in the large groups that were asked for: a list of chats
+    /// names only some of them.
+    large_groups: HashMap<ChatId, Vec<String>>,
     /// The shown group's invite link, asked for when its row is drawn and
     /// dropped with the panel: it is a secret, never kept longer.
     pub info_invite: Option<(ChatId, crate::group_admin::LinkState)>,
@@ -1781,6 +1784,7 @@ impl App {
             info_media_request: 0,
             info_media_failed: false,
             info_members: None,
+            large_groups: HashMap::new(),
             info_invite: None,
             info_focus: None,
             chat_search: String::new(),
@@ -5948,6 +5952,7 @@ impl App {
                 for chat in &mut chats {
                     self.apply_silence(chat);
                     self.apply_choice(chat);
+                    self.apply_members(chat);
                 }
                 for chat in &chats {
                     if chat.unread == 0 {
@@ -6932,6 +6937,18 @@ impl App {
                 conversation.complete = false;
             }
             Event::PinLimit(limit) => self.pin_limit = limit,
+            Event::GroupMembers {
+                chat,
+                members,
+                names,
+            } => {
+                self.roster_names.extend(names);
+                if let Some(known) = self.chat_mut(&chat) {
+                    known.participants.clone_from(&members);
+                }
+                self.large_groups.insert(chat, members);
+                self.info_members = None;
+            }
             Event::Receipts(receipts) => {
                 // A late answer for a dialog that has since closed is stale.
                 if live
@@ -7945,6 +7962,7 @@ impl App {
         let mut chat = chat;
         self.apply_silence(&mut chat);
         self.apply_choice(&mut chat);
+        self.apply_members(&mut chat);
         if chat.unread == 0 {
             self.clear_chat_notifications(&chat.id);
             // Read on another device: the chat's next message may notify at once.
@@ -8193,6 +8211,7 @@ impl App {
             self.reset_info_media();
             self.info_members = None;
             self.info_invite = None;
+            self.ask_for_members(&chat);
             self.info = Some(InfoPanel {
                 chat,
                 view: InfoView::Overview,
@@ -8201,6 +8220,26 @@ impl App {
         } else if let Some(info) = self.info.as_mut() {
             info.view = InfoView::Overview;
             self.request_info_media_if_unloaded();
+        }
+    }
+
+    /// Asks who is in a group that the list of chats names only some of. The
+    /// answer replaces what an earlier one said.
+    fn ask_for_members(&mut self, chat: &str) {
+        if self
+            .chat(chat)
+            .is_some_and(|chat| chat.is_group() && chat.member_count.is_some())
+        {
+            self.backend.send(Command::LoadMembers(chat.to_owned()));
+        }
+    }
+
+    /// Fills in the members a list of chats left out.
+    fn apply_members(&self, chat: &mut Chat) {
+        if chat.member_count.is_some()
+            && let Some(everyone) = self.large_groups.get(&chat.id)
+        {
+            chat.participants.clone_from(everyone);
         }
     }
 
@@ -15928,6 +15967,10 @@ impl App {
         }
         self.message_receipts = None;
         self.receipts_watch = wanted.clone();
+        // Whoever read the message is named by the group's members.
+        if let Some((chat, _)) = &wanted {
+            self.ask_for_members(chat);
+        }
         self.backend.send(Command::WatchReceipts(wanted));
     }
 
