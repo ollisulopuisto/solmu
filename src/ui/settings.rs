@@ -898,7 +898,7 @@ fn general(app: &App) -> Vec<Group> {
     let description = match environment {
         _ if unreadable => translated(
             locale,
-            "This address cannot be read. Updates and the speech model wait until you correct it or clear it.",
+            "This address cannot be read. Updates, GIF search and the speech model wait until you correct it or clear it.",
         ),
         Some(proxy) => {
             let redacted = proxy.redacted();
@@ -910,7 +910,7 @@ fn general(app: &App) -> Vec<Group> {
         }
         None => translated(
             locale,
-            "For updates and the speech model. Empty uses ALL_PROXY or HTTPS_PROXY.",
+            "For updates, GIF search and the speech model. Empty uses ALL_PROXY or HTTPS_PROXY.",
         ),
     };
     network.field(translated(locale, "Proxy"), description, move |ui, app| {

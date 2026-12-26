@@ -288,6 +288,40 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_proxy_stops_the_gif_search() {
+        let client = crate::backend::linked_media::client;
+        assert!(with_setting("socks5h://127.0.0.1:9050", client).is_ok());
+        assert!(with_setting("socks4://127.0.0.1:9050", client).is_err());
+    }
+
+    /// The search and the GIF itself go to the proxy, not to GIPHY.
+    #[test]
+    fn a_gif_client_asks_the_proxy() {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let asked = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            let _ = stream.write_all(b"HTTP/1.1 502 Synthetic\r\n\r\n");
+            line
+        });
+        let client = with_setting(&format!("http://{address}"), || {
+            crate::backend::linked_media::client()
+        })
+        .unwrap();
+        // A name that never resolves, so only the proxy can hear of it.
+        assert!(client.get("https://gif.invalid/").send().is_err());
+        assert_eq!(
+            asked.join().unwrap(),
+            "CONNECT gif.invalid:443 HTTP/1.1\r\n"
+        );
+    }
+
+    #[test]
     fn an_environment_with_only_unreadable_proxies_is_refused() {
         let check = |values: &[&str]| {
             check_environment(values.iter().map(|value| (*value).to_owned()), |value| {

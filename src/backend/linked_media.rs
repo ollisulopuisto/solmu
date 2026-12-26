@@ -6,8 +6,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 const LIMIT: u64 = 32 * 1024 * 1024;
-fn client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
+/// The client for GIPHY, on the proxy from Settings.
+pub(crate) fn client() -> Result<reqwest::blocking::Client, String> {
+    crate::proxy::client_builder()?
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()
