@@ -641,3 +641,27 @@ fn a_reply_to_us_quotes_you_on_every_account() {
         assert!(label.contains("replying to You: Lunch at noon?"), "{label}");
     }
 }
+
+/// Beeper says that a chat takes no messages, not why: neither that we left
+/// nor that only admins may write.
+#[test]
+fn a_chat_that_takes_no_messages_says_just_that() {
+    let (mut app, ctx, group) = network_group();
+    app.me = Some("@me-first:local".into());
+    let chat = app.chat_mut(&group).unwrap();
+    chat.read_only = true;
+    chat.participants = vec!["@grace:local".into(), "@alan:local".into()];
+    let drawn = drawn(&mut app, &ctx);
+    assert!(
+        !drawn
+            .iter()
+            .any(|text| text == "You left this group" || text == "admins"),
+        "{drawn:?}"
+    );
+    assert!(
+        drawn
+            .iter()
+            .any(|text| text == "You can’t send messages in this chat"),
+        "{drawn:?}"
+    );
+}
