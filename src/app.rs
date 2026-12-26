@@ -563,6 +563,8 @@ pub struct App {
     /// Latest bridge roster names (id -> display name): the lowest name
     /// tier, refreshed wholesale whenever a chat sync carries them.
     pub roster_names: HashMap<String, String>,
+    /// Messages that came before the list had their chat: somebody new wrote.
+    ahead_of_list: Vec<Message>,
     /// Quote references already requested from the server (chat, quoted
     /// id): each is fetched once per session; failures keep the generic
     /// placeholder instead of re-fetching every batch.
@@ -1755,6 +1757,7 @@ impl App {
             beeper_live_errors: HashMap::new(),
             sender_names: HashMap::new(),
             roster_names: HashMap::new(),
+            ahead_of_list: Vec::new(),
             quote_fetches: std::collections::HashSet::new(),
             beeper_search_state: None,
             composer_mentions: Vec::new(),
@@ -2751,6 +2754,48 @@ impl App {
         self.notifications.reset_throttle(&account, chat);
     }
 
+    /// A new message came. Its chat counts as unread at once: the list brings
+    /// the real count, but only after the message.
+    fn message_came(&mut self, chat_id: ChatId, message: Message) {
+        let news = crate::util::now() - message.timestamp <= crate::model::NEWS_SECS;
+        let Some(chat) = self.chat(&chat_id) else {
+            if news && self.ahead_of_list.len() < 64 {
+                self.ahead_of_list.push(Message {
+                    chat: chat_id,
+                    ..message
+                });
+            }
+            return;
+        };
+        if news
+            && chat.unread == 0
+            && !self.is_being_read(&chat_id)
+            && let Some(chat) = self.chat_mut(&chat_id)
+        {
+            chat.unread = 1;
+        }
+        self.maybe_notify(&chat_id, &message);
+    }
+
+    /// Tells of the messages whose chat the list has now.
+    fn place_early_messages(&mut self) {
+        for message in std::mem::take(&mut self.ahead_of_list) {
+            self.message_came(message.chat.clone(), message);
+        }
+    }
+
+    /// Whether the chat is on the screen of somebody who is looking: opened, or
+    /// shown with the opened chat of the same person.
+    fn is_being_read(&self, chat_id: &str) -> bool {
+        !self.events_hidden
+            && !self.window_hidden
+            && self.window_focused
+            && self.chat_view()
+            && self.open_chat.as_deref().is_some_and(|open| {
+                open == chat_id || self.read_chat_ids(open).iter().any(|id| id == chat_id)
+            })
+    }
+
     /// Sends a desktop notification for an unseen incoming message.
     fn maybe_notify(&mut self, chat_id: &str, message: &Message) {
         if !self.account().settings.notifications || self.power.conditions().display_off {
@@ -2770,12 +2815,7 @@ impl App {
         if !notification_eligible(chat, now, message.timestamp) {
             return;
         }
-        let reading = !self.events_hidden
-            && !self.window_hidden
-            && self.window_focused
-            && self.chat_view()
-            && self.open_chat.as_deref() == Some(chat_id);
-        if reading && !self.settings.beeper.notify_focused_chat {
+        if self.is_being_read(chat_id) && !self.settings.beeper.notify_focused_chat {
             return;
         }
         // A limited chat notifies once, then waits; opening it ends the wait.
@@ -6063,6 +6103,7 @@ impl App {
                         self.ensure_loaded(&open);
                     }
                 }
+                self.place_early_messages();
             }
             Event::HistoryFrom { chat, first } => self.restart_history(&chat, &first),
             Event::BeeperViewerMedia {
@@ -6538,7 +6579,7 @@ impl App {
                         .collect();
                 }
             }
-            Event::Incoming { chat, message } => self.maybe_notify(&chat, &message),
+            Event::Incoming { chat, message } => self.message_came(chat, *message),
             Event::ChatPreview {
                 chat,
                 activity,
@@ -17578,7 +17619,7 @@ fn notification_eligible(chat: &Chat, now: i64, message_at: i64) -> bool {
     if chat.archived || chat.unread == 0 || chat.muted(now) || chat.locked {
         return false;
     }
-    now - message_at <= 60
+    now - message_at <= crate::model::NEWS_SECS
 }
 
 /// How many recent opens keep their transcripts in memory beside the open
@@ -34843,6 +34884,85 @@ mod app_lock_tests {
         let shown = app.notifications.shown.last().unwrap();
         assert_eq!(shown.title, "Ada Lovelace");
         assert_eq!(shown.body, "the engine is ready");
+    }
+
+    /// The unread count comes with the next chat list, so the first message in
+    /// a chat with nothing unread arrives while its count is still zero.
+    #[test]
+    fn the_first_unread_message_in_a_chat_notifies() {
+        let mut app = unlocked_app();
+        let message = incoming(&mut app);
+        app.chats[0].unread = 0;
+        let arrives = |app: &mut App, message: &Message| {
+            let (chat, message) = (CHAT.into(), Box::new(message.clone()));
+            app.apply_backend_event(Event::Incoming { chat, message }, true);
+            std::mem::take(&mut app.notifications.shown).len()
+        };
+        assert_eq!(arrives(&mut app, &message), 1);
+        assert_eq!(app.chats[0].unread, 1, "the row shows it at once");
+
+        // The count is the list's to raise, and an old message is no news.
+        app.chats[0].unread = 7;
+        arrives(&mut app, &message);
+        assert_eq!(app.chats[0].unread, 7);
+        app.chats[0].unread = 0;
+        let mut old = message.clone();
+        old.timestamp -= 3600;
+        assert_eq!(arrives(&mut app, &old), 0);
+        assert_eq!(app.chats[0].unread, 0);
+
+        // Someone who is reading the chat sees the message there.
+        app.window_focused = true;
+        app.open_chat = Some(CHAT.into());
+        assert_eq!(arrives(&mut app, &message), 0);
+        assert_eq!(app.chats[0].unread, 0);
+    }
+
+    /// A linked person's chats are read together, so a message in one of them
+    /// is no news to somebody who has another one open.
+    #[test]
+    fn a_linked_chat_is_quiet_while_the_person_is_read() {
+        let mut app = unlocked_app();
+        let message = incoming(&mut app);
+        app.chats[0].unread = 0;
+        app.chats.push(Chat::new("other".into(), "Ada".into()));
+        for chat in &mut app.chats {
+            chat.backend_origin = Some("origin".into());
+            chat.backend_account = Some("account".into());
+        }
+        let members = app.chats.iter().filter_map(crate::merged::Member::of);
+        app.settings.beeper.people.push(crate::merged::Person {
+            name: "Ada".into(),
+            members: members.collect(),
+            ..Default::default()
+        });
+        assert_eq!(app.settings.beeper.people[0].members.len(), 2);
+        app.window_focused = true;
+        app.open_chat = Some("other".into());
+        let arrives = |app: &mut App| {
+            let (chat, message) = (CHAT.into(), Box::new(message.clone()));
+            app.apply_backend_event(Event::Incoming { chat, message }, true);
+            std::mem::take(&mut app.notifications.shown).len()
+        };
+        assert_eq!(arrives(&mut app), 0);
+        assert_eq!(app.chats[0].unread, 0);
+        app.window_focused = false;
+        assert_eq!(arrives(&mut app), 1, "nobody is looking");
+    }
+
+    /// Somebody new writes: the message comes before the list has their chat.
+    #[test]
+    fn a_message_that_comes_before_its_chat_still_notifies() {
+        let mut app = unlocked_app();
+        let message = Box::new(incoming(&mut app));
+        let chats = std::mem::take(&mut app.chats);
+        let chat = CHAT.into();
+        app.apply_backend_event(Event::Incoming { chat, message }, true);
+        assert_eq!(app.notifications.shown.len(), 0);
+        app.apply_backend_event(Event::Chats(chats.clone()), true);
+        assert_eq!(app.notifications.shown.len(), 1);
+        app.apply_backend_event(Event::Chats(chats), true);
+        assert_eq!(app.notifications.shown.len(), 1, "once");
     }
 
     /// We have an id of our own on every network, and only the first account's
