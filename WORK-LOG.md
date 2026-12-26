@@ -1,3 +1,11 @@
+## 2026-12-26: The launcher test notes the tunnel before it says so
+
+Branch `claude/launcher-test-order`. `the_launcher_opens_offline_and_connects_when_the_server_answers`
+failed once on a busy macOS runner: the token came before the tunnel. The made-up
+`ssh` said READY first and wrote its line in `order` after that, so the client
+could write its own in between. The launcher does wait for READY before it hands
+the token over.
+
 ## 2026-12-26: Searches reach Low Priority chats
 
 Branch `claude/low-priority-chats`. Beeper's message search leaves out messages
