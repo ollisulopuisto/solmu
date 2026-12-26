@@ -3783,9 +3783,11 @@ fn editable_markdown(
         || wire.is_deleted
         || wire.is_hidden
         || !wire.attachments.is_empty()
-        || !rich_text_mentions(wire.text.as_deref().unwrap_or("")).is_empty()
     {
         return Err("The current message cannot be safely prepared for editing".into());
+    }
+    if !rich_text_mentions(wire.text.as_deref().unwrap_or("")).is_empty() {
+        return Err(crate::rich_edit::Error::Mention);
     }
     crate::rich_edit::markdown(wire.text.as_deref().ok_or("Message has no editable text")?)
 }
@@ -13525,6 +13527,14 @@ mod tests {
                 "{field}"
             );
         }
+        let mut mentions = value;
+        mentions["text"] =
+            serde_json::json!("<a href=\"https://matrix.to/#/@ada:synthetic\">Ada</a>, look");
+        let wire = serde_json::from_value(mentions).unwrap();
+        assert_eq!(
+            editable_markdown(&wire, "chat", "message", "account"),
+            Err(crate::rich_edit::Error::Mention),
+        );
     }
 
     #[test]

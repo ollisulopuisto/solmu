@@ -10554,7 +10554,27 @@ impl App {
         if text.is_empty() {
             return;
         }
+        let (typed, selected) = (text.clone(), self.composer_mentions.clone());
         let (text, mentions) = self.encode_composer_mentions(&chat, text);
+        if self.editing.is_some()
+            && !mentions.is_empty()
+            && self
+                .chat(&chat)
+                .is_some_and(|chat| chat.backend_account.is_some())
+        {
+            // An edit carries text only. It stays in the composer to change.
+            self.composer = typed;
+            self.composer_mentions = selected;
+            self.focus_composer = true;
+            self.toast_error(
+                crate::i18n::gettext(
+                    self.locale,
+                    "A mention cannot be added to a sent message. Take it out, or send a new message.",
+                )
+                .into_owned(),
+            );
+            return;
+        }
         let mention_everyone = self.chat(&chat).is_some_and(Chat::can_mention_everyone)
             && crate::mentions::has_everyone_token(&text);
         self.emoji_start = None;
@@ -13151,6 +13171,7 @@ impl App {
                         Err(error) => self.toast_error(match error {
                             crate::rich_edit::Error::Unsupported => crate::i18n::gettext(self.locale, "This message has formatting that cannot be safely reconstructed as Markdown. No edit started.").into_owned(),
                             crate::rich_edit::Error::Unavailable => crate::i18n::gettext(self.locale, "The current message could not be loaded. No edit started.").into_owned(),
+                            crate::rich_edit::Error::Mention => crate::i18n::gettext(self.locale, "A message that mentions someone cannot be edited in Solmu.").into_owned(),
                         }),
                     }
                 }
