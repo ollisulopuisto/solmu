@@ -3449,8 +3449,6 @@ pub enum Action {
     CloseWindow,
     /// Shows another linked account in the window.
     SwitchAccount(AccountId),
-    /// Starts linking another number beside the ones already here.
-    AddAccount,
     /// Deletes what is stored here for an account and takes it off the list.
     RemoveAccount(AccountId),
     /// Deletes one account's cached attachments, never its archive.

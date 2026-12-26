@@ -71,11 +71,10 @@ Solmu links as a companion device, like WhatsApp Web. Start it and either:
 The link survives restarts. Your phone does not need to stay on the same
 network or be online to read messages already stored in Solmu.
 
-Several numbers can stay linked in one window. Click your own picture at the
-bottom of the rail beside the chat list to switch between them or to add
-another (**Settings >
-Account > Add account** works too); a dot on it means another number has
-unread chats. `Ctrl+Alt+Right` and `Ctrl+Alt+Left` (Command+Option+arrow
+Add accounts in Beeper: Solmu shows the chats of every account there. If an
+earlier version linked several numbers here, click your own picture at the
+bottom of the rail beside the chat list to switch between them; a dot on it
+means another number has unread chats. `Ctrl+Alt+Right` and `Ctrl+Alt+Left` (Command+Option+arrow
 keys on macOS) switch to the next or previous number. Each number keeps its own keys, archive, media, and
 notification, receipt, download, and wallpaper settings. To silence a number
 without unlinking it, click the bell beside it in the switcher: it stays

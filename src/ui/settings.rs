@@ -1485,10 +1485,7 @@ fn accounts(app: &App, beeper: bool) -> Vec<Group> {
     }
     let mut card = Group::default();
     card.block(
-        vec![
-            translated(locale, "Add account"),
-            translated(locale, "Remove this account"),
-        ],
+        vec![translated(locale, "Remove this account")],
         |ui, app| account(app, ui),
     );
     vec![table, card]
@@ -3006,7 +3003,8 @@ fn storage_usage(ui: &mut egui::Ui, app: &mut App) {
     );
 }
 
-/// The account on screen, and adding or removing accounts.
+/// The account on screen, and removing it while another stays. Accounts are
+/// added in Beeper: a second one here would only repeat the same session.
 fn account(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let name = app.me_name.clone().unwrap_or_default();
@@ -3046,17 +3044,6 @@ fn account(app: &mut App, ui: &mut egui::Ui) {
                 let id = app.account().id.clone();
                 app.actions
                     .push(Action::ShowDialog(Dialog::ConfirmRemoveAccount(id)));
-            }
-            if theme::soft_button(
-                ui,
-                &palette,
-                Some(Icon::Plus),
-                &crate::i18n::gettext(app.locale, "Add account"),
-                false,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::AddAccount);
             }
         });
     });
@@ -3615,10 +3602,13 @@ mod tests {
     #[test]
     fn blocks_are_found_by_their_keywords() {
         let mut account = Group::default();
-        account.block(vec![translated(Locale::English, "Add account")], |_, _| {});
-        assert_eq!(titles(&account, &Filter::new("add acc")).len(), 1);
+        account.block(
+            vec![translated(Locale::English, "Remove this account")],
+            |_, _| {},
+        );
+        assert_eq!(titles(&account, &Filter::new("this acc")).len(), 1);
         let mut account = Group::default();
         account.block(Vec::new(), |_, _| {});
-        assert!(titles(&account, &Filter::new("add acc")).is_empty());
+        assert!(titles(&account, &Filter::new("this acc")).is_empty());
     }
 }
