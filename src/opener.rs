@@ -14,6 +14,13 @@ use std::path::Path;
 /// folder. Blocks for up to a few seconds per attempt, so call it off the
 /// interface thread. The error names the file so the reader can go there.
 pub fn open_or_reveal(path: &Path) -> Result<(), String> {
+    // A file manager may open for a folder that is gone and say it worked.
+    if !path.exists() && !path.parent().is_some_and(Path::exists) {
+        return Err(format!(
+            "Could not open {}: the file is missing.",
+            path.display()
+        ));
+    }
     first_success(&attempts(path)).map_err(|error| {
         format!(
             "Could not open {}: {error}. Open it from its folder instead.",

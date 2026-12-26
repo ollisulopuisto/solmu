@@ -285,6 +285,47 @@ fn a_number_can_be_messaged_only_in_a_chat_we_have() {
     assert_eq!(app.open_chat.as_deref(), Some("!number:demo.example"));
 }
 
+/// Both were offered only in the chats of the old WhatsApp backend, so nobody
+/// could choose them. A linked person is one row: the choice holds for each of
+/// their chats, whichever of them a message comes to.
+#[test]
+fn a_chats_own_sound_and_voice_speed_can_be_chosen_from_its_menu() {
+    let choose = |app: &mut App, ctx: &egui::Context, chat: &str, menu: &str, item: &str| {
+        app.open_chat_menu = Some(chat.to_owned());
+        render(app, ctx);
+        let nodes = shown(app, ctx);
+        assert!(click(app, ctx, &nodes, menu), "{menu} is offered");
+        let nodes = shown(app, ctx);
+        assert!(click(app, ctx, &nodes, item), "{item} is offered");
+    };
+    let ada = sample("@s.whatsapp.net");
+    for (flags, chats) in [
+        ("", vec![ada]),
+        ("linked", vec![ada, "393331234567@signal"]),
+    ] {
+        let (mut app, ctx) = at(flags);
+        app.beeper_network_filter = None;
+        choose(&mut app, &ctx, ada, "Notification sound", "Pidgin alert");
+        choose(&mut app, &ctx, ada, "Voice message speed", "1.5x");
+        for id in chats {
+            let chat = app.chat(id).expect("a listed chat");
+            assert_eq!(
+                (chat.notification_sound.clone(), chat.voice_speed),
+                (Some(crate::settings::NotificationSound::Alert), Some(1.5)),
+                "{flags}: {id}"
+            );
+        }
+        let others = app.chats.iter().filter(|c| !c.id.starts_with("39333123"));
+        assert!(others.clone().count() > 0, "positive control: other chats");
+        for other in others {
+            assert_eq!(
+                (&other.notification_sound, other.voice_speed),
+                (&None, None)
+            );
+        }
+    }
+}
+
 /// Until the chat list is in, and for as long as Solmu is offline, the window
 /// shows the chats it saved last. Their menu offers what a live chat's menu
 /// does: a lock chosen from the old one was forgotten when the list came.

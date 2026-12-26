@@ -378,15 +378,18 @@ fn encode(image: &image::DynamicImage) -> Result<(Vec<u8>, &'static str), String
     Ok((contents, extension))
 }
 
-/// Deletes Solmu's copy of the wallpaper image, whatever its extension.
-pub fn remove(state: &Path) {
+/// Deletes Solmu's copy of the wallpaper image, whatever its extension. A copy
+/// left behind is found and shown again at the next start, so a failure is
+/// told; the other copies still go.
+pub fn remove(state: &Path) -> std::io::Result<()> {
+    let mut result = Ok(());
     for extension in EXTENSIONS {
         match std::fs::remove_file(state.join(format!("wallpaper.{extension}"))) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => log::debug!("could not delete the wallpaper image: {error}"),
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => result = Err(error),
+            _ => {}
         }
     }
+    result
 }
 
 #[cfg(test)]
@@ -521,13 +524,13 @@ mod tests {
         assert!(import(&text, &dirs.state).is_err());
         assert!(copy.exists());
 
-        remove(&dirs.state);
+        remove(&dirs.state).unwrap();
         assert!(!copy.exists());
         assert!(
             std::fs::read_dir(&dirs.state).unwrap().next().is_none(),
             "nothing is left behind"
         );
-        remove(&dirs.state);
+        remove(&dirs.state).unwrap();
     }
 
     #[test]

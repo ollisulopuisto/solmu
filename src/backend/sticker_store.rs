@@ -19,14 +19,16 @@ pub fn content_hash(bytes: &[u8]) -> String {
     String::from_utf8(out.to_vec()).expect("hex digits are valid UTF-8")
 }
 
-/// The stickers in a folder, as the picker lists them.
+/// Most stickers listed from one folder.
+const SHELF: usize = 512;
+
+/// The stickers in a folder, newest first, as the picker lists them.
 pub(super) fn files(dir: &Path) -> Vec<PathBuf> {
     let mut files = std::fs::read_dir(dir)
         .ok()
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
-        .take(512)
         .map(|entry| entry.path())
         .filter(|path| {
             path.is_file()
@@ -34,9 +36,14 @@ pub(super) fn files(dir: &Path) -> Vec<PathBuf> {
                     .extension()
                     .is_some_and(|ending| ending.eq_ignore_ascii_case("webp"))
         })
+        .map(|path| {
+            let kept = path.metadata().and_then(|file| file.modified()).ok();
+            (std::cmp::Reverse(kept), path)
+        })
         .collect::<Vec<_>>();
     files.sort();
-    files
+    files.truncate(SHELF);
+    files.into_iter().map(|(_, path)| path).collect()
 }
 
 /// Keeps a copy of a sticker in `dir`, named after the content of the file it

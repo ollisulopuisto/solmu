@@ -201,8 +201,7 @@ downloaded, newest first, each once. Stickers already in Recent or
 Favorites, and stickers from locked chats, stay out of it.
 
 Right-click a sticker in a chat or the picker to add it to your
-**Favorites**. Favorites stay in sync with your phone: a sticker you favorite
-or unfavorite on either side follows on the other.
+**Favorites**. They stay on this computer.
 
 Click a downloaded sticker in a chat to see it on its own, larger and playing
 if it is animated, with **Add to favorites** or **Remove from favorites** below

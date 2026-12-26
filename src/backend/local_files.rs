@@ -132,8 +132,10 @@ fn choose(
             ))
         }
         Command::RemoveWallpaperImage => {
-            crate::wallpaper::remove(state?);
-            None
+            let error = crate::wallpaper::remove(state?).err()?;
+            Some(Event::Error(format!(
+                "Could not delete the wallpaper image: {error}"
+            )))
         }
         _ => None,
     }
@@ -305,6 +307,24 @@ mod tests {
     use super::*;
     fn run(command: Command, destination: Option<PathBuf>) -> Option<Event> {
         run_with_dialogs(command, |_| destination.clone(), || destination.clone())
+    }
+
+    /// The copy that stays is shown again at the next start.
+    #[test]
+    fn a_wallpaper_that_cannot_be_deleted_is_told() {
+        let state = tempfile::tempdir().unwrap();
+        let remove = || {
+            choose(Command::RemoveWallpaperImage, Some(state.path()), |_, _| {
+                None
+            })
+        };
+        assert!(remove().is_none(), "nothing to delete");
+        // A folder in its place cannot be deleted as a file; the other copy can.
+        std::fs::create_dir(state.path().join("wallpaper.png")).unwrap();
+        let other = state.path().join("wallpaper.gif");
+        std::fs::write(&other, "a made-up picture").unwrap();
+        assert!(matches!(remove(), Some(Event::Error(text)) if text.contains("wallpaper")));
+        assert!(!other.exists(), "the other copy goes all the same");
     }
 
     #[test]

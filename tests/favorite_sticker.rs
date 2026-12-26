@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use solmu::backend::beeper::BeeperConfig;
-use solmu::backend::{Backend, Command, Waker};
+use solmu::backend::{Backend, Command, Event, Waker};
 use solmu::paths::AppDirs;
 
 #[test]
@@ -23,7 +23,7 @@ fn a_favorite_sticker_is_kept_until_it_is_removed() {
         base_url: "http://127.0.0.1:9".into(),
         token: "made-up".into(),
     };
-    let mut backend = Backend::spawn_beeper(dirs, Waker::default(), config);
+    let mut backend = Backend::spawn_beeper(dirs.clone(), Waker::default(), config.clone());
     let copies = || {
         std::fs::read_dir(&kept)
             .into_iter()
@@ -49,13 +49,29 @@ fn a_favorite_sticker_is_kept_until_it_is_removed() {
     assert_eq!(picture.dimensions(), (8, 6));
     assert_eq!(picture.get_pixel(0, 0)[3], 0, "and stays see-through");
 
-    // The received file can go from the cache, and the copy stays.
-    std::fs::remove_file(&received).unwrap();
-    backend.send(Command::SaveSticker {
-        path: first[0].clone(),
-    });
+    // Kept again, from the file it came in and from the copy.
+    for path in [&received, &first[0]] {
+        backend.send(Command::SaveSticker { path: path.clone() });
+    }
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(copies(), first, "the same sticker is kept once");
+    // The received file can go from the cache, and the copy stays.
+    std::fs::remove_file(&received).unwrap();
+    assert_eq!(copies(), first);
+
+    // The next start knows it, with the service out of reach.
+    let mut later = Backend::spawn_beeper(dirs, Waker::default(), config);
+    let start = Instant::now();
+    let mut known = None;
+    while known.is_none() && start.elapsed() < Duration::from_secs(10) {
+        known = later.poll(None).into_iter().find_map(|event| match event {
+            Event::Stickers { favorites, .. } => Some(favorites),
+            _ => None,
+        });
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(known.as_ref(), Some(&first), "a favorite after a restart");
+    later.shutdown();
 
     // Only favorites can be removed this way.
     let other = dir.path().join("other.webp");
