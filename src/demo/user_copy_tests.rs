@@ -690,3 +690,50 @@ fn linked_chats_show_the_offline_banner_under_a_macos_header() {
         .count();
     assert_eq!(banners, 1, "{drawn:?}");
 }
+
+/// An account that lost its network brings nothing new, though Beeper itself
+/// is connected.
+#[test]
+fn an_open_chat_says_that_its_network_is_not_connected() {
+    let (mut app, ctx, group) = network_group();
+    let mut says = |status: &str| {
+        account_of(&mut app, &group).status = status.into();
+        render(&mut app, &ctx);
+        drawn(&mut app, &ctx)
+            .iter()
+            .any(|text| text.contains("is not connected"))
+    };
+    for fine in ["connected", "connecting", "backfilling", "Not supplied"] {
+        assert!(!says(fine), "{fine} is no fault");
+    }
+    for down in [
+        "disconnected",
+        "connection_required",
+        "reconnect_required",
+        "attention_required",
+        "disabled",
+    ] {
+        assert!(says(down), "{down} goes unsaid");
+    }
+}
+
+#[test]
+fn the_account_list_says_which_network_is_not_connected() {
+    let mut app = tests::app();
+    apply_flags(&mut app, Some("networks,settings-pane=accounts"));
+    let ctx = egui::Context::default();
+    app.attach(&ctx);
+    render(&mut app, &ctx);
+    let said = |app: &mut App| {
+        render(app, &ctx);
+        let drawn = drawn(app, &ctx);
+        assert!(drawn.iter().any(|text| text == "Telegram"), "{drawn:?}");
+        drawn.iter().filter(|text| *text == "Not connected").count()
+    };
+    assert_eq!(said(&mut app), 0);
+    let accounts = app.beeper_accounts.values_mut().flatten();
+    for account in accounts.filter(|account| account.id == "telegram") {
+        account.status = "reconnect_required".into();
+    }
+    assert_eq!(said(&mut app), 1);
+}
