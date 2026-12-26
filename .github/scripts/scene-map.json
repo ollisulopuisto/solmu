@@ -1122,7 +1122,7 @@
     "src/transcript.rs": "63c780385a4fe50e4c3ec4fc9eed9786f4ac0f2bfeff207d7dd10976e30d533f",
     "src/ui/accounts.rs": "9217ad9c3b99b69de9cce82c3e3aa977a31a91d1ee065da35afe7880a552b860",
     "src/ui/album_menu_target.rs": "6d833cb30defbf83aab7e3529902a5fd9e52b3f393da6c0c75e9133676ede719",
-    "src/ui/batch_actions.rs": "2ea2fa93ecc79ac397ea4030b9f64cfe90f4e4c68f757dfd60140461fa4c8bab",
+    "src/ui/batch_actions.rs": "b4afc7f6d19a0ab813bf022963803aa6cb897aec6d1298abbfb1cbeedc51d198",
     "src/ui/call_log.rs": "55d19b34f4b8478f1345d98a118e740a1400d4aaa7cf2097a14869926cb3badc",
     "src/ui/chats.rs": "fe14b9d7843ca60108b9d9027c96479c389e919b855f6e958f75daf6ea5b3f67",
     "src/ui/conversation.rs": "1cca9efb27b64ac3848e74a9b795d59ce4a075ff10f41c83b5ecc534f52206d8",
