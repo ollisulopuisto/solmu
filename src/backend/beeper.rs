@@ -16307,4 +16307,16 @@ mod unread_marks {
         let silent = listed("group", serde_json::json!({}));
         assert!(silent.unread_mention.is_none());
     }
+
+    /// The next list took the dot from a chat marked unread by hand, and
+    /// a mark made on another device never showed.
+    #[test]
+    fn a_chat_marked_unread_keeps_its_mark() {
+        let marked = |marked: bool| {
+            let marked = serde_json::json!({ "unreadCount": 0, "isMarkedUnread": marked });
+            listed("single", marked).marked_unread
+        };
+        assert!(marked(true));
+        assert!(!marked(false));
+    }
 }
