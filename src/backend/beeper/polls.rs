@@ -499,6 +499,8 @@ fn refresh_receipts(inner: &Inner, api: &Api, lanes: &Lanes, emit: &dyn Fn(Event
             let Ok(page) = page else {
                 return;
             };
+            // The forward-only poll never tells that a loaded message went.
+            emit_deleted(chat, &page.items, emit);
             let mut messages: Vec<Message> = page
                 .items
                 .iter()
