@@ -219,6 +219,10 @@ impl ScrollRoute {
 }
 /// Delay after the last keystroke before clearing typing state.
 const COMPOSING_TIMEOUT: Duration = Duration::from_secs(4);
+/// How often others are told again that one is still typing. With the pause of
+/// `COMPOSING_TIMEOUT` added it stays under `TYPING_TIMEOUT`, after which
+/// Solmu itself takes such a mark away.
+const COMPOSING_RENEWAL: Duration = Duration::from_secs(6);
 /// How long an info toast stays, including its fade.
 pub const INFO_TOAST_LIFETIME: Duration = Duration::from_millis(3200);
 /// An Undo toast stays long enough to read and reach.
@@ -608,6 +612,8 @@ pub struct App {
     pending_edit: Option<(u64, String, ChatId, String, String)>,
     next_edit_request: u64,
     composing: bool,
+    /// When others were last told so.
+    composing_told: Option<Instant>,
     last_keystroke: Option<Instant>,
     /// The search pane beside the open chat: its query, day filter and the
     /// matches it lists.
@@ -1787,6 +1793,7 @@ impl App {
             unsent_voice_source: None,
             unsent_voice_quote: None,
             composing: false,
+            composing_told: None,
             last_keystroke: None,
             chat_search_open: false,
             info: None,
@@ -10315,12 +10322,16 @@ impl App {
 
     fn note_keystroke_at(&mut self, now: Instant) {
         self.last_keystroke = Some(now);
-        if !self.composing
+        let due = self
+            .composing_told
+            .is_none_or(|told| now.duration_since(told) >= COMPOSING_RENEWAL);
+        if (!self.composing || due)
             && self.account().settings.send_typing
             && !self.settings.beeper.incognito
             && let Some(chat) = self.open_chat.clone()
         {
             self.composing = true;
+            self.composing_told = Some(now);
             self.backend.send(Command::Composing {
                 chat,
                 composing: true,
