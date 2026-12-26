@@ -18,6 +18,15 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- A file that did not download says why in plain words: it is no longer
+  available, the picture is too large to open, or this computer has no room.
+- An edit that could not be saved says so, with your text. It used to show the
+  server's answer.
+- **Clear…** in Settings asks in your language, and says what goes and what stays.
+- Every item of a chat's menu has an icon, and the texts line up.
+- The archive no longer shows the **All** and **Unread** buttons. They did not
+  change what it lists.
+- A search in a linked person's chats shows its progress inside the pane.
 - While you write a long message, the others keep seeing that you are typing. It used to be told once, when you began.
 - Editing a message that mentions someone says that Solmu cannot do that. It used to blame the formatting. A mention you add while editing is not lost: the edit stays in the message field with the reason.
 - **Archive selected…** archives all chats of a linked person, as the menu of one chat does.
