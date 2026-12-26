@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- An attachment whose file is gone from this computer offers its download again.
+
 ## 26.12.10
 
 - A WhatsApp group invite link opens in the browser. It used to open a window that never finished loading.

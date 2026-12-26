@@ -15625,20 +15625,24 @@ impl App {
             self.locale,
             "This file is no longer on this computer. Download it again.",
         ));
-        let found = self.open_chat.as_ref().and_then(|chat| {
-            let shown = &self.conversations.get(chat)?.messages;
-            shown.iter().find_map(|message| {
-                let card = message.content.place_of_file(&path)?;
-                Some((chat.clone(), message.id.clone(), card))
-            })
-        });
-        if let Some((chat, message, card)) = found {
-            self.backend.send(Command::AttachmentMissing {
-                chat,
-                message,
-                card,
-                path,
-            });
+        // The message shows its download button again, wherever it is drawn: a
+        // linked person's timeline holds several chats, and the info panel
+        // lists messages of its own.
+        let forget = |message: &mut Message| {
+            if let Some(card) = message.content.place_of_file(&path)
+                && let Some(media) = message.content.media_at_mut(card)
+            {
+                media.path = None;
+                media.state = MediaState::Idle;
+            }
+        };
+        for chat in self.conversations.values_mut() {
+            chat.messages.iter_mut().for_each(forget);
+        }
+        if let Some(listing) = &mut self.info_media {
+            for list in [&mut listing.media, &mut listing.docs, &mut listing.voice] {
+                list.iter_mut().for_each(forget);
+            }
         }
     }
 
@@ -33234,11 +33238,9 @@ mod tests {
     /// #662: a file that is gone is not a safety question, and its folder
     /// would not help. The bubble gets its download control back.
     #[test]
-    fn opening_a_missing_attachment_says_so_and_asks_to_mend_it() {
+    fn a_missing_attachment_can_be_downloaded_again() {
         let ctx = egui::Context::default();
         let mut app = app();
-        let (backend, mut commands, _events) = Backend::recording_with_events();
-        app.backend = backend;
         let path = PathBuf::from("/fixture/gone.jpg");
         let mut row = message("1@s.whatsapp.net", "m1", 1);
         row.content = Content::Image {
@@ -33254,12 +33256,24 @@ mod tests {
                 state: crate::model::MediaState::Idle,
             },
         };
+        // The same file in a chat linked to the open one, and in the panel.
+        let mut linked = row.clone();
+        linked.chat = "ada@signal".into();
+        let mut listed = row.clone();
+        listed.id = "older".into();
+        app.info_media = Some(crate::model::ChatMedia {
+            chat: row.chat.clone(),
+            docs: vec![listed],
+            ..Default::default()
+        });
         app.open_chat = Some(row.chat.clone());
-        app.conversations
-            .entry(row.chat.clone())
-            .or_default()
-            .messages
-            .push(row);
+        for row in [row, linked] {
+            app.conversations
+                .entry(row.chat.clone())
+                .or_default()
+                .messages
+                .push(row);
+        }
         app.apply(Action::OpenFile(path.clone()), &ctx);
         assert!(
             !app.actions
@@ -33272,13 +33286,19 @@ mod tests {
                 .iter()
                 .all(|toast| !toast.message.contains("For safety"))
         );
-        assert!(
-            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
-                command,
-                Command::AttachmentMissing { message, card: None, path: gone, .. }
-                    if message == "m1" && gone == path
-            ))
-        );
+        // The message offers the download again, as before the first one.
+        for (place, row) in [
+            (
+                "open chat",
+                &app.conversations["1@s.whatsapp.net"].messages[0],
+            ),
+            ("linked chat", &app.conversations["ada@signal"].messages[0]),
+            ("info panel", &app.info_media.as_ref().unwrap().docs[0]),
+        ] {
+            let media = row.content.media().unwrap();
+            assert_eq!(media.path, None, "{place}");
+            assert_eq!(media.state, MediaState::Idle, "{place}");
+        }
     }
 
     #[test]
