@@ -207,3 +207,23 @@ fn a_message_read_as_it_comes_is_marked_read() {
     bench.comes("m5");
     assert_eq!(bench.marked_read(), []);
 }
+
+/// With "Send read receipts" off nothing tells Beeper what was read, and its
+/// next list made the chat unread again.
+#[test]
+fn a_chat_read_without_receipts_stays_read() {
+    let mut bench = Bench::new();
+    bench.app.account_mut().settings.send_read_receipts = false;
+    bench.list(3);
+    assert_eq!(bench.app.chats[0].unread, 3);
+    bench.app.mark_read(CHAT);
+    bench.list(3);
+    assert_eq!(bench.app.chats[0].unread, 0, "it was read here");
+    bench.list(5);
+    assert_eq!(bench.app.chats[0].unread, 2, "what came since is new");
+
+    // Read on another device, which Beeper does hear of.
+    bench.list(0);
+    bench.list(1);
+    assert_eq!(bench.app.chats[0].unread, 1);
+}
