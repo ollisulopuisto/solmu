@@ -665,3 +665,28 @@ fn a_chat_that_takes_no_messages_says_just_that() {
         "{drawn:?}"
     );
 }
+
+/// On macOS the banner goes under the open chat's header, and the header of
+/// linked chats is one of its own.
+#[test]
+fn linked_chats_show_the_offline_banner_under_a_macos_header() {
+    let mut app = tests::app();
+    apply_flags(&mut app, Some("linked"));
+    app.link = LinkStatus::Disconnected {
+        reason: "stream ended".into(),
+    };
+    let ctx = egui::Context::default();
+    crate::theme::preview_macos(&ctx);
+    app.attach(&ctx);
+    render(&mut app, &ctx);
+    let drawn = drawn(&mut app, &ctx);
+    assert!(
+        drawn.iter().any(|text| text.ends_with("linked chats")),
+        "linked chats are open: {drawn:?}"
+    );
+    let banners = drawn
+        .iter()
+        .filter(|text| text.starts_with("Offline. Messages can’t be sent"))
+        .count();
+    assert_eq!(banners, 1, "{drawn:?}");
+}
