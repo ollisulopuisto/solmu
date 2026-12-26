@@ -98,6 +98,13 @@ const RUN_BUDGET: Duration = Duration::from_secs(120);
 fn current(state: &Shared, generation: u64) -> bool {
     !state.shutdown.load(Ordering::SeqCst) && state.generation.load(Ordering::SeqCst) == generation
 }
+/// Why a search ended early. The window translates these.
+pub const CHAT_NOT_OPENED: &str = "One of the linked chats could not be opened, so the search stopped. What it found before that is listed.";
+pub const STOPPED: &str =
+    "The search stopped before it was done. What it found before that is listed.";
+pub const LIMIT: &str =
+    "Older messages were not searched. Narrow the search or pick a day to find them.";
+
 fn pause(state: &Shared, generation: u64) -> bool {
     for _ in 0..10 {
         if !current(state, generation) {
@@ -163,7 +170,14 @@ fn run(api: &Api, state: &Shared, job: Job, emit: &dyn Fn(Event)) {
                         checked[index] = true
                     }
                     _ => {
-                        report(&messages,&done,pages,false,true,Some("A linked source is unavailable or its identity changed. Earlier matches are kept.".into()));
+                        report(
+                            &messages,
+                            &done,
+                            pages,
+                            false,
+                            true,
+                            Some(CHAT_NOT_OPENED.into()),
+                        );
                         return;
                     }
                 }
@@ -215,16 +229,8 @@ fn run(api: &Api, state: &Shared, job: Job, emit: &dyn Fn(Event)) {
                 }
                 Err(error) => {
                     // Includes 429: no automatic retries, preserve partial results.
-                    report(
-                        &messages,
-                        &done,
-                        pages,
-                        false,
-                        true,
-                        Some(format!(
-                            "Linked search paused: {error}. Earlier matches are kept; retry explicitly."
-                        )),
-                    );
+                    log::warn!("search in linked chats stopped: {error}");
+                    report(&messages, &done, pages, false, true, Some(STOPPED.into()));
                     return;
                 }
             }
@@ -233,7 +239,7 @@ fn run(api: &Api, state: &Shared, job: Job, emit: &dyn Fn(Event)) {
             }
         }
     }
-    report(&messages,&done,pages,false,true,Some("Search paused at the page, time or result limit. Narrow the query or choose a day for older matches.".into()));
+    report(&messages, &done, pages, false, true, Some(LIMIT.into()));
 }
 
 #[cfg(test)]
@@ -392,7 +398,7 @@ mod tests {
                     ..
                 } = e
                 {
-                    assert!(error.contains("429"));
+                    assert_eq!(error, STOPPED);
                     paused.set(true);
                 }
             },

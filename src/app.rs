@@ -1136,6 +1136,31 @@ pub(crate) struct AttachmentDraft {
 }
 
 /// Localizes known number-lookup failures while preserving unknown failure details.
+/// Why a search in a person's chats ended early, for the reader.
+fn linked_search_note(locale: crate::i18n::Locale, why: String) -> String {
+    use crate::backend::beeper::linked_search::{CHAT_NOT_OPENED, LIMIT, STOPPED};
+    use crate::i18n::gettext;
+    match why.as_str() {
+        CHAT_NOT_OPENED => gettext(
+            locale,
+            "One of the linked chats could not be opened, so the search stopped. What it found before that is listed.",
+        ),
+        STOPPED => gettext(
+            locale,
+            "The search stopped before it was done. What it found before that is listed.",
+        ),
+        LIMIT => gettext(
+            locale,
+            "Older messages were not searched. Narrow the search or pick a day to find them.",
+        ),
+        "Message search is not available right now." => {
+            gettext(locale, "Message search is not available right now.")
+        }
+        _ => return why,
+    }
+    .into_owned()
+}
+
 fn contact_failure_message(locale: crate::i18n::Locale, error: &str) -> String {
     match error {
         "Could not check the number. Please try again." => {
@@ -6613,7 +6638,8 @@ impl App {
                     self.chat_search_pending = running;
                     self.chat_search_truncated = partial;
                     self.linked_search_progress = Some((completed, total, pages));
-                    self.beeper_chat_search_error = error;
+                    self.beeper_chat_search_error =
+                        error.map(|error| linked_search_note(self.locale, error));
                     self.chat_search_selected = None;
                 }
             }
@@ -7232,6 +7258,14 @@ impl App {
                         "Reminder set. It goes away if someone writes first.").into_owned(),
                     crate::backend::beeper::REMINDER_CLEARED => crate::i18n::gettext(self.locale,
                         "Reminder cleared.").into_owned(),
+                    crate::backend::beeper::REACTION_NOT_ADDED => crate::i18n::gettext(self.locale,
+                        "Could not add the reaction. Check the message before you try again.").into_owned(),
+                    crate::backend::beeper::REACTION_GONE => crate::i18n::gettext(self.locale,
+                        "Nobody has that reaction on the message any more.").into_owned(),
+                    crate::backend::beeper::REACTION_NOT_REMOVED => crate::i18n::gettext(self.locale,
+                        "Could not remove the reaction. Check the message before you try again.").into_owned(),
+                    crate::backend::beeper::REACTION_NOT_YOURS => crate::i18n::gettext(self.locale,
+                        "Could not find your reaction, so nothing was removed.").into_owned(),
                     "Beeper reports that a message failed to send" => crate::i18n::gettext(self.locale,
                         "Beeper reports that a message failed to send").into_owned(),
                     "Beeper forward confirmation timed out; check history before retrying" => crate::i18n::gettext(self.locale,

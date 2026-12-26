@@ -31,7 +31,7 @@ mod gallery;
 #[cfg(test)]
 pub(crate) use gallery::album_of_page;
 mod history;
-mod linked_search;
+pub(crate) mod linked_search;
 mod polls;
 mod send_later;
 pub use send_later::{ALREADY_SENT, SENT_UNCLEAR};
@@ -78,6 +78,13 @@ enum LateToken {
 static LATE_TOKEN: std::sync::Mutex<LateToken> = std::sync::Mutex::new(LateToken::NotExpected);
 
 /// The answers to a reminder; the window translates them.
+/// What the window says when a reaction did not go through; it translates them.
+pub const REACTION_NOT_ADDED: &str =
+    "Could not add the reaction. Check the message before you try again.";
+pub const REACTION_GONE: &str = "Nobody has that reaction on the message any more.";
+pub const REACTION_NOT_REMOVED: &str =
+    "Could not remove the reaction. Check the message before you try again.";
+pub const REACTION_NOT_YOURS: &str = "Could not find your reaction, so nothing was removed.";
 pub const REMINDER_SET: &str = "Reminder set.";
 pub const REMINDER_SET_UNLESS_REPLY: &str = "Reminder set. It goes away if someone writes first.";
 pub const REMINDER_CLEARED: &str = "Reminder cleared.";
@@ -5859,9 +5866,7 @@ pub fn run_timed(
                         Some(emoji)
                     };
                     let Some(key) = key else {
-                        emit(Event::Info(
-                            "Reaction failed: the message no longer has it".into(),
-                        ));
+                        emit(Event::Info(REACTION_GONE.into()));
                         continue;
                     };
                     match api.post(
@@ -5873,7 +5878,10 @@ pub fn run_timed(
                         serde_json::json!({"reactionKey": key}),
                     ) {
                         Ok(()) => api.refresh_message(&chat, &message, &emit),
-                        Err(e) => emit(Event::Info(format!("Reaction failed: {e}"))),
+                        Err(e) => {
+                            log::warn!("reaction not added: {e}");
+                            emit(Event::Info(REACTION_NOT_ADDED.into()));
+                        }
                     }
                 }
                 Command::Unreact {
@@ -5911,12 +5919,13 @@ pub fn run_timed(
                             None,
                         ) {
                             Ok(()) => api.refresh_message(&chat, &message, &emit),
-                            Err(e) => emit(Event::Info(format!("Reaction removal failed: {e}"))),
+                            Err(e) => {
+                                log::warn!("reaction not removed: {e}");
+                                emit(Event::Info(REACTION_NOT_REMOVED.into()));
+                            }
                         }
                     } else {
-                        emit(Event::Info(
-                            "Could not identify your current reaction; no removal sent".into(),
-                        ));
+                        emit(Event::Info(REACTION_NOT_YOURS.into()));
                     }
                 }
                 Command::MarkRead { chat, receipts } => {
