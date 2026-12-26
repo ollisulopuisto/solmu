@@ -115,7 +115,7 @@ jobs:
           python-version: '3.13.18'
       - name: Install pinned cargo-audit
         run: |
-          curl --fail --silent --show-error --location 'https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz' -o "$RUNNER_TEMP/cargo-audit.tgz"
+          curl --fail --silent --show-error --location --retry 5 --retry-delay 10 --retry-all-errors 'https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz' -o "$RUNNER_TEMP/cargo-audit.tgz"
           echo '4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811  '"$RUNNER_TEMP/cargo-audit.tgz" | sha256sum --check
           tar xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/cargo-audit-x86_64-unknown-linux-musl-v0.23.0" >> "$GITHUB_PATH"

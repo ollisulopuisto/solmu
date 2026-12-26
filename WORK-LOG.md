@@ -157,6 +157,12 @@ the old backend had. `choose` takes the dialog as an argument, so the tests open
 none. A copy that cannot be deleted is told, since the next start would show it
 again, and a sound picked while the account was changed is kept.
 
+## 2026-12-26: Retry the download of the pinned scanners
+
+Branch `claude/retry-tool-downloads`. GitHub answered 403 once when CI fetched
+cargo-audit for #830, and the dependency check failed without running. The two
+downloads now try again up to five times. The checksum is still checked.
+
 ## 2026-12-25: "Open" beside the log works again
 
 Branch `claude/open-the-log`, on top of `claude/keep-chat-choices`. The button in
