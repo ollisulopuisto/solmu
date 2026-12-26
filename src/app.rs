@@ -10306,7 +10306,11 @@ impl App {
 
     /// Updates typing state after composer changes.
     pub fn note_keystroke(&mut self) {
-        self.last_keystroke = Some(Instant::now());
+        self.note_keystroke_at(Instant::now());
+    }
+
+    fn note_keystroke_at(&mut self, now: Instant) {
+        self.last_keystroke = Some(now);
         if !self.composing
             && self.account().settings.send_typing
             && !self.settings.beeper.incognito
@@ -36333,6 +36337,39 @@ mod person_tests {
         assert_eq!(app.composer_mentions.len(), 1);
         let told = &app.toasts.last().expect("it says why").message;
         assert!(told.contains("mention"), "{told}");
+    }
+
+    /// Solmu itself takes a typing mark away after `TYPING_TIMEOUT`, so
+    /// somebody who writes for longer has to be told of again before that.
+    #[test]
+    fn writing_a_long_message_keeps_telling_that_one_is_typing() {
+        let mut app = linked_unread_app();
+        app.settings.beeper.people.clear();
+        app.open_chat = Some("ada-wa".into());
+        let (backend, mut commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        let start = Instant::now();
+        let mut told = Vec::new();
+        for second in 0..=60 {
+            app.note_keystroke_at(start + Duration::from_secs(second));
+            while let Ok(command) = commands.try_recv() {
+                if matches!(
+                    command,
+                    Command::Composing {
+                        composing: true,
+                        ..
+                    }
+                ) {
+                    told.push(second);
+                }
+            }
+        }
+        assert_eq!(told.first(), Some(&0));
+        let limit = TYPING_TIMEOUT.as_secs();
+        for (at, next) in told.iter().zip(told.iter().skip(1).chain([&60])) {
+            assert!(next - at < limit, "silent from {at} to {next}: {told:?}");
+        }
+        assert!(told.len() <= 13, "not with every key: {told:?}");
     }
 }
 
