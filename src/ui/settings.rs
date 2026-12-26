@@ -910,7 +910,7 @@ fn general(app: &App) -> Vec<Group> {
         }
         None => translated(
             locale,
-            "For updates, GIF search and the speech model. Empty uses ALL_PROXY or HTTPS_PROXY.",
+            "For updates, GIFs and speech. Empty uses ALL_PROXY or HTTPS_PROXY.",
         ),
     };
     network.field(translated(locale, "Proxy"), description, move |ui, app| {
