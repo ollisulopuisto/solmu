@@ -2424,7 +2424,20 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
     let limited = stop == Some(SearchStop::PageLimit);
     if failed {
         let error = crate::i18n::gettext(app.locale, "Message search is not available right now.");
-        ui.add(egui::Label::new(egui::RichText::new(error.as_ref()).color(palette.warning)).wrap());
+        // Inset like the headings below it.
+        Frame::new()
+            .inner_margin(Margin {
+                left: 14,
+                right: 14,
+                top: 6,
+                bottom: 0,
+            })
+            .show(ui, |ui| {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(error.as_ref()).color(palette.warning))
+                        .wrap(),
+                );
+            });
     }
     let contacts: Vec<Contact> = if app.search_scope_active() {
         Vec::new()
