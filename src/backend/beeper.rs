@@ -334,6 +334,9 @@ struct BeeperMessage {
     seen: Option<serde_json::Value>,
     #[serde(rename = "linkedMessageID", default)]
     linked_message_id: Option<String>,
+    /// The ids of the people mentioned, and "@room" for everyone.
+    #[serde(default)]
+    mentions: Option<serde_json::Value>,
     #[serde(default)]
     reactions: Vec<BeeperReaction>,
     #[serde(default)]
@@ -1821,7 +1824,9 @@ impl Api {
         chat_preview_of(chat, items, own.as_deref())
     }
 
-    fn reaction_is_ours(&self, account: &str, chat: &str, participant: &str) -> bool {
+    /// Whether a participant is us: the account's own id, or one that the chat
+    /// marks as ours.
+    fn is_us(&self, account: &str, chat: &str, participant: &str) -> bool {
         self.own_ids
             .lock()
             .ok()
@@ -1834,11 +1839,63 @@ impl Api {
                 .and_then(|ids| ids.get(&(account.to_owned(), chat.to_owned())).cloned())
                 .is_some_and(|ids| ids.iter().any(|id| id == participant))
     }
+    /// `message` for a notification, telling whether it is for us: a mention
+    /// under any id we go by in the chat, or of everyone, and a reply to a
+    /// message of ours name our account's own id. The conversation keeps its
+    /// own copy, as the network sent it.
+    fn addressed(&self, chat: &str, mut message: Message, items: &[BeeperMessage]) -> Message {
+        let id = crate::model::attachment_part(&message.id).0;
+        let Some(wire) = items.iter().find(|wire| wire.id == id) else {
+            return message;
+        };
+        let named = wire.mentions.as_ref().and_then(|ids| ids.as_array());
+        let named: Vec<&str> = named
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str())
+            .collect();
+        let everyone = named.contains(&"@room");
+        let own = self.own_ids.lock().ok();
+        let own = own.and_then(|ids| ids.get(&wire.account_id).cloned());
+        let us = own.filter(|own| !own.is_empty());
+        let mentioned = us.clone().filter(|_| {
+            let marked_up = message.mentions.iter().map(|mention| mention.id.as_str());
+            named
+                .iter()
+                .copied()
+                .chain(marked_up)
+                .any(|id| self.is_us(&wire.account_id, chat, id))
+        });
+        if everyone {
+            message.mentions.push(crate::mentions::everyone_ref());
+        }
+        message
+            .mentions
+            .extend(mentioned.map(|id| crate::model::MentionRef {
+                user: id.clone(),
+                id,
+            }));
+        if let (Some(quoted), Some(us)) = (&mut message.quoted, us) {
+            let known = items.iter().find(|item| item.id == quoted.id);
+            let ours = match known {
+                Some(original) => original.is_sender,
+                // Asked for once: only a message that just came gets here.
+                None => self
+                    .get_message(chat, &quoted.id)
+                    .ok()
+                    .and_then(|original| original.is_sender),
+            };
+            if ours == Some(true) {
+                quoted.sender = us;
+            }
+        }
+        message
+    }
+
     fn map_message(&self, wire: &BeeperMessage, chat: &str) -> Message {
         let mut message = map_message(wire, chat);
         for reaction in &mut message.reactions {
-            reaction.from_me =
-                self.reaction_is_ours(&wire.account_id, &message.chat, &reaction.sender);
+            reaction.from_me = self.is_us(&wire.account_id, &message.chat, &reaction.sender);
         }
         message
     }
@@ -1848,7 +1905,7 @@ impl Api {
             .map(|mut message| {
                 for reaction in &mut message.reactions {
                     reaction.from_me =
-                        self.reaction_is_ours(&wire.account_id, &message.chat, &reaction.sender);
+                        self.is_us(&wire.account_id, &message.chat, &reaction.sender);
                 }
                 message
             })
@@ -7057,7 +7114,7 @@ fn poll_newer(
                         }
                         emit(Event::Incoming {
                             chat: chat.clone(),
-                            message: Box::new(message),
+                            message: Box::new(api.addressed(chat, message, &page.items)),
                         });
                     }
                 }
@@ -7220,7 +7277,7 @@ fn apply_feed_messages(
             for message in fresh {
                 emit(Event::Incoming {
                     chat: chat.clone(),
-                    message: Box::new(message),
+                    message: Box::new(api.addressed(chat, message, &visible)),
                 });
             }
             return true;
@@ -11362,6 +11419,92 @@ mod tests {
         worker.join().unwrap();
     }
 
+    /// What a live message is announced as, with the first account's id and
+    /// the id this chat knows us by both different from the account's own.
+    fn announced(change: serde_json::Value) -> Message {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let ids = [("first", "@me-first:local"), ("acc", "@me:local")];
+        api.own_ids
+            .lock()
+            .unwrap()
+            .extend(ids.map(|(a, b)| (a.into(), b.into())));
+        let here = ("acc".to_owned(), "group".to_owned());
+        api.chat_self_ids
+            .lock()
+            .unwrap()
+            .insert(here, vec!["@me-here:local".into()]);
+        let mut earlier = feed_entry("mine", "group", "earlier");
+        earlier["isSender"] = true.into();
+        let mut entry = feed_entry("m1", "group", "hello");
+        entry
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        let events = std::sync::Mutex::new(Vec::new());
+        let emit = |event| events.lock().unwrap().push(event);
+        let (chat, mut applied) = ("group".to_owned(), HashSet::new());
+        let entries = vec![earlier, feed_entry("theirs", "group", "earlier"), entry];
+        assert!(apply_feed_messages(
+            &api,
+            &chat,
+            entries,
+            true,
+            &mut applied,
+            &emit
+        ));
+        let events = events.into_inner().unwrap();
+        for event in &events {
+            // The conversation shows what the network sent.
+            if let Event::Messages { messages, .. } = event {
+                assert!(messages.iter().all(|m| m.mentions.is_empty()));
+            }
+        }
+        let mut incoming = events.into_iter().filter_map(|event| match event {
+            Event::Incoming { message, .. } if message.id == "m1" => Some(*message),
+            _ => None,
+        });
+        incoming.next().expect("the message is announced")
+    }
+
+    #[test]
+    fn an_announced_message_tells_whether_it_is_for_us() {
+        let mentions = |ids: serde_json::Value| {
+            let message = announced(serde_json::json!({ "mentions": ids }));
+            message
+                .mentions
+                .into_iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(mentions(serde_json::json!(["@me:local"])), ["@me:local"]);
+        assert_eq!(
+            mentions(serde_json::json!(["@grace:local", "@me-here:local"])),
+            ["@me:local"],
+            "the chat's own name for us"
+        );
+        let everyone = [crate::mentions::ALL_ID];
+        assert_eq!(mentions(serde_json::json!(["@room"])), everyone);
+        for nobody in [
+            serde_json::json!(["@grace:local", "@me-first:local"]),
+            serde_json::json!(null),
+            serde_json::json!("not a list"),
+        ] {
+            assert!(mentions(nobody).is_empty());
+        }
+
+        let answered = |id: &str| {
+            let message = announced(serde_json::json!({ "linkedMessageID": id }));
+            message.quoted.expect("a reply").sender
+        };
+        assert_eq!(answered("mine"), "@me:local");
+        assert_eq!(answered("theirs"), "");
+        assert_eq!(answered("not-found"), "", "nobody answers here");
+    }
+
     fn feed_entry(id: &str, chat: &str, text: &str) -> serde_json::Value {
         serde_json::json!({
             "id": id,
@@ -13837,8 +13980,8 @@ mod tests {
             current_own_reaction_key(&wire, &chat, Some("account-self")).as_deref(),
             Some("❤️")
         );
-        assert!(!api.reaction_is_ours("other-account", "chat", "bridge-self"));
-        assert!(!api.reaction_is_ours("work", "other-chat", "bridge-self"));
+        assert!(!api.is_us("other-account", "chat", "bridge-self"));
+        assert!(!api.is_us("work", "other-chat", "bridge-self"));
         let no_self: BeeperChat = serde_json::from_value(serde_json::json!({"id":"chat", "accountID":"work", "participants":{"items":[{"id":"other","isSelf":false}]}})).unwrap();
         assert_eq!(
             current_own_reaction_key(&wire, &no_self, Some("unknown-self")),
