@@ -5064,6 +5064,16 @@ pub fn run_timed(
                     // Only what this computer keeps goes: no connection needed.
                     Ok(Command::RemoveAccount) => emit(Event::AccountRemoved),
                     Ok(Command::RecentStickers) => emit(sticker_shelves(&dirs)),
+                    // Nobody can be named yet. The app asks again once the
+                    // chats are in.
+                    Ok(Command::WatchReceipts(Some((chat, message)))) => {
+                        emit(Event::Receipts(crate::model::MessageReceipts {
+                            chat,
+                            message,
+                            recipients: Vec::new(),
+                        }));
+                    },
+                    Ok(Command::WatchReceipts(None)) => {},
                     // Updates come from GitHub, not Beeper.
                     Ok(command @ (Command::CheckForUpdates | Command::InspectUpdate | Command::DownloadUpdate { .. } | Command::InstallUpdate { .. })) => {
                         super::update_commands::spawn(command, &events, &waker);
