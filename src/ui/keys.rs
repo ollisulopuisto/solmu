@@ -560,8 +560,6 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::CloseChatSearch);
         } else if app.open_chat.is_some() {
             actions.push(Action::CloseChat);
-        } else if app.locked_folder {
-            actions.push(Action::CloseLockedFolder);
         }
     }
     if escape {
@@ -635,8 +633,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             app.beeper_unreplied = !app.beeper_unreplied;
         }
         Some(index) => {
-            if let Some(filter) = crate::model::ChatFilter::EVERY.get(index) {
-                actions.push(Action::SetChatFilter(*filter));
+            if let Some(filter) = crate::model::ChatFilter::EVERY
+                .into_iter()
+                .find(|filter| filter.digit() == index + 1)
+            {
+                actions.push(Action::SetChatFilter(filter));
             }
         }
         None => {}
@@ -1902,7 +1903,7 @@ pub static REGISTRY: &[Row] = &[
     ),
     Row::Help(
         "Ctrl+Alt+1..9",
-        "All, Unread, Reply later, Read later, Favorites, Private, Groups, Channels; 9 toggles Unreplied",
+        "1 All, 2 Unread, 5 Favorites, 6 Private, 7 Groups, 8 Channels; 9 toggles Unreplied",
     ),
     Row::Help(
         "Ctrl+Alt+Shift+R",
@@ -1998,7 +1999,6 @@ pub const MENU_COMMANDS: &[&str] = &[
     "go-chats",
     "go-bookmarks",
     "go-archived",
-    "go-locked",
     "go-jump",
     "go-palette",
     "go-next-number",
@@ -2125,7 +2125,6 @@ pub fn menu_actions(app: &App, ctx: &egui::Context, id: &str) -> Vec<Action> {
         "check-for-updates" => Some(Action::CheckForUpdates),
         "go-chats" => return Destination::Chats.actions(app),
         "go-archived" => return Destination::Archived.actions(app),
-        "go-locked" => return Destination::Locked.actions(app),
         "go-bookmarks" => Some(Action::ToggleSaved),
         "go-jump" => Some(Action::ShowDialog(Dialog::JumpToChat)),
         "go-palette" => Some(Action::ShowDialog(Dialog::Palette)),
@@ -2471,7 +2470,7 @@ mod tests {
             ),
             (
                 "Ctrl+Alt+1..9",
-                "All, Unread, Reply later, Read later, Favorites, Private, Groups, Channels; 9 toggles Unreplied",
+                "1 All, 2 Unread, 5 Favorites, 6 Private, 7 Groups, 8 Channels; 9 toggles Unreplied",
             ),
             (
                 "Ctrl+Alt+Shift+R",
@@ -3927,11 +3926,11 @@ mod tests {
         let (_root, mut app, ids) = app_with_chats(4);
         favorite_all(&mut app);
         let ctx = egui::Context::default();
-        // Archived and locked favorites leave the bar; a pinned one stays,
+        // Archived chats and former favorites leave the bar; a pinned one stays,
         // a favorite among favorites, and keeps its digit.
         app.chats[3].pinned = true;
         app.chats[2].archived = true;
-        app.chats[1].locked = true;
+        app.chats[1].favorite = false;
         assert!(!press(&mut app, &ctx, Key::Num1, Modifiers::COMMAND));
         assert!(app.actions.contains(&Action::OpenChat(ids[0].clone())));
         app.actions.clear();
@@ -3995,8 +3994,7 @@ mod tests {
         }
     }
 
-    /// Command+Option+1..8 picks the sidebar's nth filter in the chips'
-    /// order, 9 toggles Unreplied over the list, and 0 stays free.
+    /// Command+Option and a digit picks a filter, 9 toggles Unreplied over the list, and 0 stays free.
     #[test]
     fn filter_digits_follow_the_visible_queue_before_facets() {
         assert_eq!(
@@ -4004,8 +4002,6 @@ mod tests {
             [
                 crate::model::ChatFilter::All,
                 crate::model::ChatFilter::Unread,
-                crate::model::ChatFilter::ReplyLater,
-                crate::model::ChatFilter::ReadLater,
                 crate::model::ChatFilter::Favorites,
                 crate::model::ChatFilter::Private,
                 crate::model::ChatFilter::Groups,
@@ -4046,10 +4042,7 @@ mod tests {
         );
         app.actions.clear();
         assert!(!press(&mut app, &ctx, Key::Num3, modifiers));
-        assert!(
-            app.actions
-                .contains(&Action::SetChatFilter(ChatFilter::ReplyLater))
-        );
+        assert!(app.actions.is_empty(), "3 and 4 pick nothing");
         app.actions.clear();
         assert!(!press(&mut app, &ctx, Key::Num5, modifiers));
         assert_eq!(
@@ -4167,7 +4160,7 @@ mod tests {
         );
         assert_eq!(
             app.actions,
-            [Action::SetChatFilter(crate::model::ChatFilter::EVERY[6])]
+            [Action::SetChatFilter(crate::model::ChatFilter::Groups)]
         );
     }
 

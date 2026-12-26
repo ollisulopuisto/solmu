@@ -1,5 +1,5 @@
 //! The left rail: one narrow vertical column of icons. Destinations (Chats
-//! Starred, Archived and Locked chats while there are any;
+//! Starred and Archived chats while there are any;
 //! Settings and our own avatar, the account switcher) at the top, the
 //! favorite and pinned chats as avatar jumps down the middle, and the
 //! Beeper networks as one plate per row at the bottom. Every icon carries
@@ -102,7 +102,6 @@ pub enum Destination {
     Starred,
     Saved,
     Archived,
-    Locked,
     Settings,
 }
 
@@ -111,27 +110,19 @@ impl Destination {
     pub fn lit(self, app: &App) -> bool {
         let chats = app.page == Page::Chats && !app.show_starred && !app.show_saved;
         match self {
-            Self::Chats => {
-                chats
-                    && !app.show_archived
-                    && !app.locked_folder_open()
-                    && !app.beeper_scope_is_active()
-            }
+            Self::Chats => chats && !app.show_archived && !app.beeper_scope_is_active(),
             Self::Starred => app.page == Page::Chats && app.show_starred,
             Self::Saved => app.page == Page::Chats && app.show_saved,
             Self::Archived => chats && app.show_archived,
-            Self::Locked => chats && app.locked_folder_open(),
             Self::Settings => matches!(app.page, Page::Settings | Page::Wallpaper),
         }
     }
 
     /// Whether the rail offers this destination: Archived while chats are
-    /// archived and Locked while chats are locked, as their chips used to.
-    /// Beeper has no starred messages.
+    /// archived, as its chip used to. Beeper has no starred messages.
     pub fn offered(self, app: &App) -> bool {
         match self {
             Self::Archived => app.archived_count() > 0 || app.show_archived,
-            Self::Locked => app.locked_count() > 0 || app.locked_folder_open(),
             Self::Starred => !app.on_beeper(),
             _ => true,
         }
@@ -158,9 +149,6 @@ impl Destination {
                 if app.show_archived {
                     actions.push(Action::ShowArchived(false));
                 }
-                if app.locked_folder {
-                    actions.push(Action::CloseLockedFolder);
-                }
             }
             Self::Starred => {
                 if app.page != Page::Chats {
@@ -186,12 +174,6 @@ impl Destination {
                         actions.push(Action::ToggleSidebar);
                     }
                     actions.push(Action::ShowArchived(true));
-                }
-            }
-            Self::Locked => {
-                if !self.lit(app) {
-                    to_chats(&mut actions);
-                    actions.push(Action::OpenLockedFolder);
                 }
             }
             Self::Settings => actions.push(Action::ToggleSettings),
@@ -230,7 +212,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             Destination::Starred,
             Destination::Saved,
             Destination::Archived,
-            Destination::Locked,
             Destination::Settings,
         ]
         .into_iter()
@@ -541,11 +522,6 @@ fn destination_plate(
                 gettext(app.locale, "Archived").into_owned(),
             )
         }
-        Destination::Locked => (
-            Icon::Lock,
-            Stop::Locked,
-            gettext(app.locale, "Locked").into_owned(),
-        ),
         // Same as before the rail: the label says what the click does now.
         Destination::Settings => (
             Icon::Settings,
@@ -636,7 +612,6 @@ mod tests {
                 Destination::Chats,
                 Destination::Starred,
                 Destination::Archived,
-                Destination::Locked,
                 Destination::Settings,
             ]
             .into_iter()
@@ -678,7 +653,6 @@ mod tests {
     fn archived_opens_in_the_list_and_chats_leaves_it() {
         let (_root, mut app) = app();
         assert!(!Destination::Archived.offered(&app));
-        assert!(!Destination::Locked.offered(&app));
         let mut chat = crate::model::Chat::new("1@s.whatsapp.net".into(), "Ada".into());
         chat.archived = true;
         chat.last_activity = 1;

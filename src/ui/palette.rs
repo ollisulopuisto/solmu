@@ -25,7 +25,6 @@ pub enum PaletteCommand {
     JumpToChat,
     NewChat,
     Unreplied,
-    ReplyLater,
     Settings,
     Shortcuts,
     WhatsNew,
@@ -36,12 +35,11 @@ pub enum PaletteCommand {
 }
 
 impl PaletteCommand {
-    const EVERY: [Self; 12] = [
+    const EVERY: [Self; 11] = [
         Self::SearchChats,
         Self::JumpToChat,
         Self::NewChat,
         Self::Unreplied,
-        Self::ReplyLater,
         Self::Settings,
         Self::Shortcuts,
         Self::WhatsNew,
@@ -58,7 +56,6 @@ impl PaletteCommand {
             Self::JumpToChat => gettext(locale, "Jump to open chat"),
             Self::NewChat => gettext(locale, "New chat"),
             Self::Unreplied => gettext(locale, "Show unreplied chats"),
-            Self::ReplyLater => gettext(locale, "Show reply-later queue"),
             Self::Settings => gettext(locale, "Open settings"),
             Self::Shortcuts => gettext(locale, "Keyboard shortcuts"),
             Self::WhatsNew => gettext(locale, "What's New"),
@@ -139,12 +136,8 @@ pub fn entries(app: &App, query: &str) -> Vec<PaletteEntry> {
         });
     }
     for command in PaletteCommand::EVERY {
-        if matches!(
-            command,
-            PaletteCommand::Unreplied | PaletteCommand::ReplyLater
-        ) && app.beeper_browse_networks().is_empty()
-        {
-            // The Beeper-only filters only make sense with Beeper chats.
+        if command == PaletteCommand::Unreplied && app.beeper_browse_networks().is_empty() {
+            // The Beeper-only filter only makes sense with Beeper chats.
             continue;
         }
         let title = command.title(app.locale).into_owned();
@@ -184,12 +177,6 @@ fn execute(app: &mut App, row: &PaletteRow) {
             PaletteCommand::Unreplied => {
                 app.beeper_unreplied = true;
                 app.actions.push(Action::SetChatFilter(ChatFilter::All));
-                app.actions.push(Action::Open(Page::Chats));
-            }
-            PaletteCommand::ReplyLater => {
-                app.beeper_unreplied = false;
-                app.actions
-                    .push(Action::SetChatFilter(ChatFilter::ReplyLater));
                 app.actions.push(Action::Open(Page::Chats));
             }
             PaletteCommand::Settings => app.actions.push(Action::ToggleSettings),

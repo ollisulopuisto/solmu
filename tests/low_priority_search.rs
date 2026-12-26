@@ -124,3 +124,20 @@ fn the_reader_searches_low_priority_chats_too() {
         .any(|pair| pair == "excludeLowPriority=false");
     assert!(asked, "{target}");
 }
+
+/// Beeper takes at most 20 matches a page and refuses to be asked for more.
+#[test]
+fn the_reader_asks_for_no_more_matches_than_beeper_gives() {
+    let limit = |target: &str| {
+        let (_, asked) = solmu::read_api::route("GET", target).unwrap();
+        let (_, query) = asked.split_once('?').unwrap();
+        let limit = query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("limit="));
+        limit.expect("a limit").parse::<u32>().unwrap()
+    };
+    assert_eq!(limit("/v1/messages/search?query=hello"), 20);
+    assert_eq!(limit("/v1/messages/search?query=hello&limit=100"), 20);
+    assert_eq!(limit("/v1/messages/search?query=hello&limit=5"), 5);
+    assert_eq!(limit("/v1/chats?limit=100"), 100, "chats have more");
+}

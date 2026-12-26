@@ -4,7 +4,7 @@ The app bundle registers `whatsapp:` as an optional URL handler. macOS decides w
 
 Incoming text is an unsent composer template. It never sends automatically or replaces a text/attachment draft, edit, recording or armed reply. An unchanged template is not stored as a user draft. App-lock requests wait for unlock.
 
-Routing uses an exact phone handle in a loaded direct WhatsApp chat with a real Beeper origin/account/chat identity. It does not turn a phone number into a synthetic Beeper chat ID. Multiple matches, including another locked match, are ambiguous and do not open a destination. Missing chats wait up to 30 seconds for inventory then stop. Solmu does not create a remote chat, search other local profiles or pick an account from list order. Linked-person composition explicitly selects the resolved WhatsApp source only after accepting the text.
+Routing uses an exact phone handle in a loaded direct WhatsApp chat with a real Beeper origin/account/chat identity. It does not turn a phone number into a synthetic Beeper chat ID. Multiple matches are ambiguous and do not open a destination. Missing chats wait up to 30 seconds for inventory then stop. Solmu does not create a remote chat, search other local profiles or pick an account from list order. Linked-person composition explicitly selects the resolved WhatsApp source only after accepting the text.
 
 The Beeper bundle launcher receives cold/running-app URL opens and forwards one argument to the existing client, without a shell. The native client registers a separate Apple-event handler before its first event pump so delegate/window changes do not replace it. Incoming requests are bounded, never logged, and contain no credentials.
 

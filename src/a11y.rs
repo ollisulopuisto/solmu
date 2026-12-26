@@ -241,10 +241,6 @@ pub fn content_description(locale: Locale, content: &Content, text: &str) -> Str
             address.clone().unwrap_or_default(),
         ]),
         Content::LiveLocation { ended: false, .. } => gettext(locale, "Live location").into_owned(),
-        Content::Contact { display_name, .. } => join(vec![
-            gettext(locale, "Contact").into_owned(),
-            display_name.clone(),
-        ]),
         Content::Poll {
             question, options, ..
         } => fill(

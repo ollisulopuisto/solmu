@@ -461,12 +461,6 @@ pub enum Command {
         chat: ChatId,
         message: String,
     },
-    /// Whether the background may fetch older history, and the chat the reader
-    /// has open, so it is asked for its older messages first.
-    SetHistoryPrefetch {
-        on: bool,
-        focused: Option<ChatId>,
-    },
     /// A page of the chat's photos and playable videos, answered by
     /// `Event::BeeperViewerMedia`. `None` asks for the newest page; `around`
     /// centres it on one message, so a viewer opened on a photo older than the
@@ -608,8 +602,6 @@ pub enum Command {
     },
     /// Syncs chat mute state. `Some(0)` is indefinite and `None` unmutes.
     SetMuted(ChatId, Option<i64>),
-    /// Locks or unlocks a chat (the locked folder).
-    SetLocked(ChatId, bool),
     /// Normalizes, encodes, and sends mono 48 kHz push-to-talk audio.
     SendVoice {
         chat: ChatId,
@@ -704,11 +696,6 @@ pub enum Command {
         member: ChatId,
         change: crate::group_admin::MemberChange,
     },
-    /// Where new downloads go; `None` is the cache.
-    SetDownloadFolder(Option<std::path::PathBuf>),
-    /// Whether archived chats stay archived when a new message arrives or is
-    /// sent; when not, a new message unarchives the chat here.
-    SetKeepChatsArchived(bool),
     /// The machine woke up from sleep: a link open across it can still look
     /// established while nothing arrives, so reconnect it now.
     Resumed,
@@ -782,14 +769,6 @@ pub enum Command {
     SaveContact {
         id: String,
         full_name: String,
-        first_name: Option<String>,
-        to_phone: bool,
-    },
-    /// Checks a number, optionally saves it, and opens its chat.
-    NewContact {
-        request: u64,
-        phone: String,
-        full_name: Option<String>,
         first_name: Option<String>,
         to_phone: bool,
     },
@@ -913,11 +892,6 @@ pub enum Command {
     /// Asks the backend to let this account go; `AccountRemoved` answers.
     RemoveAccount,
     Reconnect,
-    /// Use this proxy setting and reconnect. Empty follows the environment.
-    SetProxy(String),
-    /// Whether the person is looking at Solmu. While they are not, the
-    /// linked phone keeps receiving push notifications.
-    SetOnline(bool),
     Shutdown,
     /// Measures this account's media cache for Settings, answered by
     /// `Event::StorageStats` with the same `token`.
@@ -1117,7 +1091,6 @@ pub enum Event {
         around: Option<String>,
         result: Result<(Vec<crate::model::MediaItem>, bool), String>,
     },
-    ChatUpdated(Box<Chat>),
     /// Active pins of one chat, for the line under its header.
     Pins {
         chat: ChatId,
@@ -1308,17 +1281,6 @@ pub enum Event {
     GroupCreated {
         request: u64,
         result: Result<crate::new_group::Created, crate::new_group::CreateFailure>,
-    },
-    /// Number lookup failed without opening a chat.
-    ContactFailed {
-        request: u64,
-        error: String,
-    },
-    /// Number lookup succeeded and its chat can open.
-    ContactReady {
-        request: u64,
-        id: String,
-        name: Option<String>,
     },
     /// Informational toast message.
     Info(String),

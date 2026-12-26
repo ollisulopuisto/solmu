@@ -61,11 +61,9 @@ fn valid(app: &App, menu: &Menu, own: bool) -> bool {
         && app.pending_picture_preview.is_none()
         && app.local_avatar_editor.is_none()
         && app.selection.is_none()
-        && app.chat(&menu.chat).is_some_and(|c| {
-            c.can_send()
-                && (!c.locked || app.locked_folder_open())
-                && crate::merged::Member::of(c) == menu.source_identity
-        })
+        && app
+            .chat(&menu.chat)
+            .is_some_and(|c| c.can_send() && crate::merged::Member::of(c) == menu.source_identity)
         && app
             .conversations
             .get(&menu.chat)
