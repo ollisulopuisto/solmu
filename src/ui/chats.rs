@@ -1687,7 +1687,7 @@ fn favorite_chip(
         egui::Popup::default_response_id(&response),
         response.secondary_clicked() || held_open(app, chat),
     ) {
-        popup.width(row_menu_width(app, ui, chat))
+        popup.width(row_menu_width(app, ui))
     } else {
         popup
     };
@@ -1704,42 +1704,44 @@ fn favorite_chip(
 }
 
 /// The width of a chat row's menu.
-fn row_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
-    // The favorite item is translated, so its width counts in the reader's
-    // language.
-    let favorite_label = if chat.favorite {
-        crate::i18n::gettext(app.locale, "Remove from favorites")
-    } else {
-        crate::i18n::gettext(app.locale, "Add to favorites")
+fn row_menu_width(app: &App, ui: &egui::Ui) -> f32 {
+    // The items' own calls carry these texts into the catalogs.
+    let text = |text| crate::i18n::gettext(app.locale, text);
+    let with_key = |label: &str, binding| match super::keys::hint(binding) {
+        Some(hint) => format!("{label}    {hint}"),
+        None => label.to_owned(),
     };
-    widgets::menu_width(
-        ui,
-        &[
-            "Mark as read",
-            "Mark as unread",
-            "Pin to top",
-            favorite_label.as_ref(),
-            "Unarchive",
-            &crate::i18n::gettext(app.locale, "Leave group"),
-            &crate::i18n::gettext(app.locale, "Leave channel"),
-            &crate::i18n::gettext(app.locale, "Clear chat"),
-            &crate::i18n::gettext(app.locale, "Delete chat"),
-        ],
-        true,
-    )
+    // Every item the menu can have, so that it is as wide for each chat.
+    let labels = [
+        text("Mark as read"),
+        text("Mark as unread"),
+        text("Needs me"),
+        text("Clear Needs me"),
+        text("Add to favorites"),
+        text("Remove from favorites"),
+        with_key(&text("Archive"), "archive").into(),
+        with_key(&text("Unarchive"), "archive").into(),
+        text("Unmute"),
+        text("Hide and mute indefinitely"),
+        text("Copy number"),
+        with_key(&text("Info"), "info-sidebar").into(),
+        text("Leave group"),
+        text("Leave channel"),
+        text("Clear chat"),
+        text("Delete chat"),
+    ];
+    let submenus = [
+        text("Mute"),
+        text("Remind me"),
+        text("Notification sound"),
+        text("Voice message speed"),
+    ];
+    let width = |labels: &[std::borrow::Cow<'_, str>]| {
+        let labels: Vec<&str> = labels.iter().map(|label| label.as_ref()).collect();
+        widgets::menu_width(ui, &labels, true)
+    };
     // Submenu rows also carry a chevron.
-    .max(
-        widgets::menu_width(
-            ui,
-            &[
-                &crate::i18n::gettext(app.locale, "Mute"),
-                &crate::i18n::gettext(app.locale, "Notification sound"),
-                &crate::i18n::gettext(app.locale, "Voice message speed"),
-            ],
-            true,
-        ) + 24.0,
-    )
-    .max(190.0)
+    width(&labels).max(width(&submenus) + 24.0).max(190.0)
 }
 
 /// Demo and tests hold a row's menu open for a screenshot.
@@ -2273,7 +2275,20 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
     let limited = stop == Some(SearchStop::PageLimit);
     if failed {
         let error = crate::i18n::gettext(app.locale, "Message search is not available right now.");
-        ui.add(egui::Label::new(egui::RichText::new(error.as_ref()).color(palette.warning)).wrap());
+        // Inset like the headings below it.
+        Frame::new()
+            .inner_margin(Margin {
+                left: 14,
+                right: 14,
+                top: 6,
+                bottom: 0,
+            })
+            .show(ui, |ui| {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(error.as_ref()).color(palette.warning))
+                        .wrap(),
+                );
+            });
     }
     let contacts: Vec<Contact> = if app.search_scope_active() {
         Vec::new()
@@ -2371,6 +2386,15 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
 /// The Messages section's last line while message search has more pages:
 /// a link that asks for the next page, or for the failed one again.
 fn load_more_messages(app: &mut App, ui: &mut egui::Ui, failed: bool) {
+    if app.search_running() {
+        // The page is on its way, so there is nothing to click.
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_space(76.0);
+            theme::spinner(ui, 16.0, app.palette.secondary);
+        });
+        return;
+    }
     let label = crate::i18n::gettext(
         app.locale,
         if failed {
@@ -2961,7 +2985,7 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
         egui::Popup::default_response_id(&response),
         response.secondary_clicked() || held_open(app, chat),
     ) {
-        popup.width(row_menu_width(app, ui, chat))
+        popup.width(row_menu_width(app, ui))
     } else {
         popup
     };
@@ -4943,6 +4967,179 @@ mod tests {
             app.actions.contains(&Action::OpenChat(counted.id.clone())),
             "clicking a favorite chip opens the chat"
         );
+    }
+
+    /// The search results alone, as painted: each text with its rect.
+    fn results_frame(
+        app: &mut App,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, Rect)> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(320.0, 700.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| results(app, ui),
+        );
+        output.textures_delta.clear();
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some((
+                    text.galley.text().to_owned(),
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A search with one chat and one message found, and more pages to load.
+    fn searched(stop: Option<SearchStop>) -> (tempfile::TempDir, App, egui::Context) {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            Settings::default(),
+        );
+        app.link = crate::backend::LinkStatus::Connected;
+        app.chats = vec![Chat::new("harbour".into(), "Harbour".into())];
+        app.search = "harbour".into();
+        app.search_hits = vec![crate::model::tests::message(
+            "harbour",
+            "harbour trip",
+            1_700_000_000,
+            false,
+        )];
+        app.beeper_search_state = Some(("harbour".into(), stop, true));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        ctx.all_styles_mut(|style| style.animation_time = 0.0);
+        (directory, app, ctx)
+    }
+
+    /// One click asks for one page: the link is gone until it is answered.
+    #[test]
+    fn a_page_of_messages_on_its_way_is_not_asked_for_again() {
+        let (_directory, mut app, ctx) = searched(None);
+        let link = |frame: &[(String, Rect)]| {
+            let mut found = frame
+                .iter()
+                .filter(|(text, _)| text == "Load more messages");
+            found.next().map(|(_, rect)| rect.center())
+        };
+        results_frame(&mut app, &ctx, Vec::new());
+        let at = link(&results_frame(&mut app, &ctx, Vec::new())).expect("there is more to load");
+        let mut asked = 0;
+        for _ in 0..3 {
+            results_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                let press = egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                results_frame(&mut app, &ctx, vec![press]);
+            }
+            for action in std::mem::take(&mut app.actions) {
+                asked += usize::from(action == Action::SearchMore);
+                app.apply(action, &ctx);
+            }
+        }
+        assert_eq!(asked, 1, "one page is on its way");
+        let answers = [
+            crate::backend::Event::SearchHits {
+                query: "harbour".into(),
+                messages: Vec::new(),
+            },
+            crate::backend::Event::BeeperSearchState {
+                query: "harbour".into(),
+                error: None,
+                truncated: true,
+            },
+        ];
+        for answer in answers {
+            app.apply_backend_event(answer, true);
+        }
+        let answered = results_frame(&mut app, &ctx, Vec::new());
+        assert!(link(&answered).is_some(), "the next page can be asked for");
+    }
+
+    /// The menu is as wide as its widest item, in every language.
+    #[test]
+    fn no_item_of_a_chats_menu_is_cut_short() {
+        for locale in crate::i18n::Locale::ALL {
+            for beeper in [false, true] {
+                let directory = tempfile::tempdir().unwrap();
+                let (mut app, _) = App::headless(
+                    crate::paths::AppDirs::under(directory.path()),
+                    Settings::default(),
+                );
+                app.locale = locale;
+                let mut chat = Chat::new("fixture".into(), "Fixture".into());
+                chat.kind = crate::model::ChatKind::Direct;
+                chat.backend_account = beeper.then(|| "account".into());
+                app.chats = vec![chat.clone()];
+                app.open_chat_menu = Some(chat.id.clone());
+                let ctx = egui::Context::default();
+                app.attach(&ctx);
+                let mut shapes = Vec::new();
+                for _ in 0..4 {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                vec2(900.0, 1400.0),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            row(&mut app, ui, &chat);
+                        },
+                    );
+                    output.textures_delta.clear();
+                    shapes = output.shapes;
+                }
+                let texts: Vec<_> = shapes
+                    .iter()
+                    .filter_map(|clipped| match &clipped.shape {
+                        egui::Shape::Text(text) => Some(&text.galley),
+                        _ => None,
+                    })
+                    .collect();
+                assert!(texts.len() > 10, "the menu is open");
+                let cut: Vec<_> = texts
+                    .iter()
+                    .filter(|galley| galley.elided)
+                    .map(|galley| galley.text())
+                    .collect();
+                assert!(cut.is_empty(), "{locale:?}: {cut:?}");
+            }
+        }
+    }
+
+    /// The line about a failed search starts where the headings under it do,
+    /// and stays within the list.
+    #[test]
+    fn the_search_error_lines_up_with_the_headings() {
+        let (_directory, mut app, ctx) = searched(Some(SearchStop::Failed));
+        results_frame(&mut app, &ctx, Vec::new());
+        let texts = results_frame(&mut app, &ctx, Vec::new());
+        let rect = |label: &str| {
+            let mut found = texts.iter().filter(|(text, _)| text == label);
+            found
+                .next()
+                .unwrap_or_else(|| panic!("no {label:?}: {texts:?}"))
+                .1
+        };
+        let error = rect("Message search is not available right now.");
+        for heading in ["Chats", "Messages"] {
+            assert_eq!(error.left(), rect(heading).left(), "{heading}");
+        }
+        assert!(error.right() <= 320.0 - 14.0, "{error:?}");
     }
 }
 

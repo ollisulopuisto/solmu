@@ -516,16 +516,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
         if fetching {
             crate::theme::spinner(ui, 14.0, app.conversation_palette().accent);
         }
+        let searching = app.chat_search_open;
         if super::conversation::header_icon(
             ui,
             &app.conversation_palette(),
             crate::theme::Icon::Search,
-            false,
+            searching,
             &search,
         )
         .clicked()
         {
-            app.actions.push(crate::model::Action::OpenChatSearch);
+            app.actions.push(if searching {
+                Action::CloseChatSearch
+            } else {
+                Action::OpenChatSearch
+            });
         }
     };
     egui::Frame::new()
@@ -3962,5 +3967,32 @@ mod linked_header_view_group_tests {
             ends.push(buttons[buttons.len() - 2..].to_vec());
         }
         assert_eq!(ends[0], ends[1], "both headers order the view group alike");
+    }
+
+    #[test]
+    fn the_linked_header_search_button_shows_the_search_open_and_closes_it() {
+        let (_directory, mut app, ctx, _open, _plain) = app_with_plain();
+        // Without a connection the macOS header has a banner of its own.
+        app.link = crate::backend::LinkStatus::Connected;
+        let search = |app: &mut App| {
+            let buttons = header_buttons(&frame(app, &ctx, Vec::new()));
+            let found = buttons
+                .iter()
+                .find(|node| node.label.starts_with("Search"))
+                .cloned();
+            found.unwrap_or_else(|| panic!("no Search button: {:?}", labels(&buttons)))
+        };
+        let button = search(&mut app);
+        assert_eq!(button.toggled, Some(false));
+        click(&mut app, &ctx, button.rect);
+        assert!(app.chat_search_open);
+        let button = search(&mut app);
+        assert_eq!(
+            button.toggled,
+            Some(true),
+            "it is lit while the search is open"
+        );
+        click(&mut app, &ctx, button.rect);
+        assert!(!app.chat_search_open, "and a second click closes it");
     }
 }

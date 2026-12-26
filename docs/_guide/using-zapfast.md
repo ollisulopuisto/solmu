@@ -138,8 +138,8 @@ player.
 ## Stickers and GIFs
 
 The smiley opens emoji, GIFs and stickers. **Favorites** holds the stickers you
-kept, and **Received** the ones people sent you that are on this computer.
-Right-click a sticker to add it to your favorites; they stay on this computer.
+kept: right-click a sticker to add it. They stay on this computer. **Recent**,
+**Received** and the search field show only when there is something in them.
 GIF search needs a GIPHY key (**Settings > Advanced**) unless the build has one.
 
 ## Voice messages

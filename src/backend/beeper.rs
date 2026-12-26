@@ -31,7 +31,7 @@ mod gallery;
 #[cfg(test)]
 pub(crate) use gallery::album_of_page;
 mod history;
-mod linked_search;
+pub(crate) mod linked_search;
 mod polls;
 mod send_later;
 pub use send_later::{ALREADY_SENT, SENT_UNCLEAR};
@@ -78,6 +78,13 @@ enum LateToken {
 static LATE_TOKEN: std::sync::Mutex<LateToken> = std::sync::Mutex::new(LateToken::NotExpected);
 
 /// The answers to a reminder; the window translates them.
+/// What the window says when a reaction did not go through; it translates them.
+pub const REACTION_NOT_ADDED: &str =
+    "Could not add the reaction. Check the message before you try again.";
+pub const REACTION_GONE: &str = "Nobody has that reaction on the message any more.";
+pub const REACTION_NOT_REMOVED: &str =
+    "Could not remove the reaction. Check the message before you try again.";
+pub const REACTION_NOT_YOURS: &str = "Could not find your reaction, so nothing was removed.";
 pub const REMINDER_SET: &str = "Reminder set.";
 pub const REMINDER_SET_UNLESS_REPLY: &str = "Reminder set. It goes away if someone writes first.";
 pub const REMINDER_CLEARED: &str = "Reminder cleared.";
@@ -3783,9 +3790,11 @@ fn editable_markdown(
         || wire.is_deleted
         || wire.is_hidden
         || !wire.attachments.is_empty()
-        || !rich_text_mentions(wire.text.as_deref().unwrap_or("")).is_empty()
     {
         return Err("The current message cannot be safely prepared for editing".into());
+    }
+    if !rich_text_mentions(wire.text.as_deref().unwrap_or("")).is_empty() {
+        return Err(crate::rich_edit::Error::Mention);
     }
     crate::rich_edit::markdown(wire.text.as_deref().ok_or("Message has no editable text")?)
 }
@@ -4739,7 +4748,9 @@ pub fn run_timed(
     // confirmations on the control worker, nor the other downloads.
     let media = downloads::Pool::new(&api, &dirs, &events, &waker);
 
-    let (avatar_tx, avatar_rx) = std::sync::mpsc::sync_channel::<(String, bool)>(8);
+    // The window asks for each picture once, so the queue is no longer than
+    // two for each chat and person.
+    let (avatar_tx, avatar_rx) = std::sync::mpsc::channel::<(String, bool)>();
     let avatar_api = api.clone();
     let avatar_dirs = dirs.clone();
     let avatar_events = events.clone();
@@ -5855,9 +5866,7 @@ pub fn run_timed(
                         Some(emoji)
                     };
                     let Some(key) = key else {
-                        emit(Event::Info(
-                            "Reaction failed: the message no longer has it".into(),
-                        ));
+                        emit(Event::Info(REACTION_GONE.into()));
                         continue;
                     };
                     match api.post(
@@ -5869,7 +5878,10 @@ pub fn run_timed(
                         serde_json::json!({"reactionKey": key}),
                     ) {
                         Ok(()) => api.refresh_message(&chat, &message, &emit),
-                        Err(e) => emit(Event::Info(format!("Reaction failed: {e}"))),
+                        Err(e) => {
+                            log::warn!("reaction not added: {e}");
+                            emit(Event::Info(REACTION_NOT_ADDED.into()));
+                        }
                     }
                 }
                 Command::Unreact {
@@ -5907,12 +5919,13 @@ pub fn run_timed(
                             None,
                         ) {
                             Ok(()) => api.refresh_message(&chat, &message, &emit),
-                            Err(e) => emit(Event::Info(format!("Reaction removal failed: {e}"))),
+                            Err(e) => {
+                                log::warn!("reaction not removed: {e}");
+                                emit(Event::Info(REACTION_NOT_REMOVED.into()));
+                            }
                         }
                     } else {
-                        emit(Event::Info(
-                            "Could not identify your current reaction; no removal sent".into(),
-                        ));
+                        emit(Event::Info(REACTION_NOT_YOURS.into()));
                     }
                 }
                 Command::MarkRead { chat, receipts } => {
@@ -6343,11 +6356,8 @@ pub fn run_timed(
                     }
                 }
                 Command::FetchAvatar { id, full } => {
-                    if let Err(error) = avatar_tx.try_send((id, full)) {
-                        let (id, full) = match error {
-                            std::sync::mpsc::TrySendError::Full(v)
-                            | std::sync::mpsc::TrySendError::Disconnected(v) => v,
-                        };
+                    if let Err(std::sync::mpsc::SendError((id, full))) = avatar_tx.send((id, full))
+                    {
                         emit(Event::Avatar {
                             id,
                             full,
@@ -13525,6 +13535,14 @@ mod tests {
                 "{field}"
             );
         }
+        let mut mentions = value;
+        mentions["text"] =
+            serde_json::json!("<a href=\"https://matrix.to/#/@ada:synthetic\">Ada</a>, look");
+        let wire = serde_json::from_value(mentions).unwrap();
+        assert_eq!(
+            editable_markdown(&wire, "chat", "message", "account"),
+            Err(crate::rich_edit::Error::Mention),
+        );
     }
 
     #[test]

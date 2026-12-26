@@ -218,12 +218,19 @@ impl ScrollRoute {
 }
 /// Delay after the last keystroke before clearing typing state.
 const COMPOSING_TIMEOUT: Duration = Duration::from_secs(4);
+/// How often others are told again that one is still typing. With the pause of
+/// `COMPOSING_TIMEOUT` added it stays under `TYPING_TIMEOUT`, after which
+/// Solmu itself takes such a mark away.
+const COMPOSING_RENEWAL: Duration = Duration::from_secs(6);
 /// How long an info toast stays, including its fade.
 pub const INFO_TOAST_LIFETIME: Duration = Duration::from_millis(3200);
 /// An Undo toast stays long enough to read and reach.
 pub const UNDO_TOAST_LIFETIME: Duration = Duration::from_secs(8);
 /// Error toasts kept on screen at once; older ones give way to newer ones.
 const MAX_ERROR_TOASTS: usize = 3;
+/// How long a large profile picture that did not arrive is left alone, as the
+/// small ones are.
+const AVATAR_RETRY: Duration = Duration::from_secs(900);
 /// Typing-state timeout when no stop event arrives.
 const TYPING_TIMEOUT: Duration = Duration::from_secs(12);
 /// How long other apps' media stays paused while the next voice message of a
@@ -605,6 +612,8 @@ pub struct App {
     pending_edit: Option<(u64, String, ChatId, String, String)>,
     next_edit_request: u64,
     composing: bool,
+    /// When others were last told so.
+    composing_told: Option<Instant>,
     last_keystroke: Option<Instant>,
     /// The search pane beside the open chat: its query, day filter and the
     /// matches it lists.
@@ -1110,6 +1119,31 @@ pub(crate) struct AttachmentDraft {
     pub(crate) pending: Vec<Staged>,
     pub(crate) view_once: bool,
     quoting: Option<crate::model::ReplyTarget>,
+}
+
+/// Why a search in a person's chats ended early, for the reader.
+fn linked_search_note(locale: crate::i18n::Locale, why: String) -> String {
+    use crate::backend::beeper::linked_search::{CHAT_NOT_OPENED, LIMIT, STOPPED};
+    use crate::i18n::gettext;
+    match why.as_str() {
+        CHAT_NOT_OPENED => gettext(
+            locale,
+            "One of the linked chats could not be opened, so the search stopped. What it found before that is listed.",
+        ),
+        STOPPED => gettext(
+            locale,
+            "The search stopped before it was done. What it found before that is listed.",
+        ),
+        LIMIT => gettext(
+            locale,
+            "Older messages were not searched. Narrow the search or pick a day to find them.",
+        ),
+        "Message search is not available right now." => {
+            gettext(locale, "Message search is not available right now.")
+        }
+        _ => return why,
+    }
+    .into_owned()
 }
 
 /// Attachment pending in the composer.
@@ -1743,6 +1777,7 @@ impl App {
             unsent_voice_source: None,
             unsent_voice_quote: None,
             composing: false,
+            composing_told: None,
             last_keystroke: None,
             chat_search_open: false,
             info: None,
@@ -5223,8 +5258,19 @@ impl App {
 
     /// Returns or requests one source's full-size profile picture.
     fn source_avatar_full(&mut self, id: &str) -> Option<PathBuf> {
+        self.source_avatar_full_at(id, Instant::now())
+    }
+
+    fn source_avatar_full_at(&mut self, id: &str, now: Instant) -> Option<PathBuf> {
         if let Some(known) = self.avatars_full.get(id) {
-            return known.clone();
+            let retry = known.is_none()
+                && self
+                    .avatars_full_missed
+                    .get(id)
+                    .is_some_and(|at| now.duration_since(*at) > AVATAR_RETRY);
+            if !retry {
+                return known.clone();
+            }
         }
         if self.avatar_full_requests.insert(id.to_owned()) {
             self.backend.send(Command::FetchAvatar {
@@ -6356,7 +6402,8 @@ impl App {
                     self.chat_search_pending = running;
                     self.chat_search_truncated = partial;
                     self.linked_search_progress = Some((completed, total, pages));
-                    self.beeper_chat_search_error = error;
+                    self.beeper_chat_search_error =
+                        error.map(|error| linked_search_note(self.locale, error));
                     self.chat_search_selected = None;
                 }
             }
@@ -6562,6 +6609,9 @@ impl App {
                         && let Some(key) = cache.keys().next().cloned()
                     {
                         cache.remove(&key);
+                        if full {
+                            self.avatars_full_missed.remove(&key);
+                        }
                     }
                 }
                 // A changed picture arrives under the file name of the one it
@@ -6573,6 +6623,11 @@ impl App {
                 }
                 let previous = if full {
                     self.avatar_full_requests.remove(&id);
+                    if path.is_none() {
+                        self.avatars_full_missed.insert(id.clone(), Instant::now());
+                    } else {
+                        self.avatars_full_missed.remove(&id);
+                    }
                     self.avatars_full.insert(id, path)
                 } else {
                     self.avatar_requests.remove(&id);
@@ -6932,6 +6987,14 @@ impl App {
                         "Reminder set. It goes away if someone writes first.").into_owned(),
                     crate::backend::beeper::REMINDER_CLEARED => crate::i18n::gettext(self.locale,
                         "Reminder cleared.").into_owned(),
+                    crate::backend::beeper::REACTION_NOT_ADDED => crate::i18n::gettext(self.locale,
+                        "Could not add the reaction. Check the message before you try again.").into_owned(),
+                    crate::backend::beeper::REACTION_GONE => crate::i18n::gettext(self.locale,
+                        "Nobody has that reaction on the message any more.").into_owned(),
+                    crate::backend::beeper::REACTION_NOT_REMOVED => crate::i18n::gettext(self.locale,
+                        "Could not remove the reaction. Check the message before you try again.").into_owned(),
+                    crate::backend::beeper::REACTION_NOT_YOURS => crate::i18n::gettext(self.locale,
+                        "Could not find your reaction, so nothing was removed.").into_owned(),
                     "Beeper reports that a message failed to send" => crate::i18n::gettext(self.locale,
                         "Beeper reports that a message failed to send").into_owned(),
                     "Beeper forward confirmation timed out; check history before retrying" => crate::i18n::gettext(self.locale,
@@ -7784,7 +7847,7 @@ impl App {
 
     /// `id`, and the chats linked to the same person as it: what the
     /// list shows as one row.
-    fn chats_of_row(&self, id: &ChatId) -> Vec<ChatId> {
+    pub(crate) fn chats_of_row(&self, id: &ChatId) -> Vec<ChatId> {
         let mut row = vec![id.clone()];
         let person = self.chat(id).and_then(|chat| {
             let mut people = self.settings.beeper.people.iter();
@@ -9811,13 +9874,21 @@ impl App {
 
     /// Updates typing state after composer changes.
     pub fn note_keystroke(&mut self) {
-        self.last_keystroke = Some(Instant::now());
-        if !self.composing
+        self.note_keystroke_at(Instant::now());
+    }
+
+    fn note_keystroke_at(&mut self, now: Instant) {
+        self.last_keystroke = Some(now);
+        let due = self
+            .composing_told
+            .is_none_or(|told| now.duration_since(told) >= COMPOSING_RENEWAL);
+        if (!self.composing || due)
             && self.account().settings.send_typing
             && !self.settings.beeper.incognito
             && let Some(chat) = self.open_chat.clone()
         {
             self.composing = true;
+            self.composing_told = Some(now);
             self.backend.send(Command::Composing {
                 chat,
                 composing: true,
@@ -10051,7 +10122,27 @@ impl App {
         if text.is_empty() {
             return;
         }
+        let (typed, selected) = (text.clone(), self.composer_mentions.clone());
         let (text, mentions) = self.encode_composer_mentions(&chat, text);
+        if self.editing.is_some()
+            && !mentions.is_empty()
+            && self
+                .chat(&chat)
+                .is_some_and(|chat| chat.backend_account.is_some())
+        {
+            // An edit carries text only. It stays in the composer to change.
+            self.composer = typed;
+            self.composer_mentions = selected;
+            self.focus_composer = true;
+            self.toast_error(
+                crate::i18n::gettext(
+                    self.locale,
+                    "A mention cannot be added to a sent message. Take it out, or send a new message.",
+                )
+                .into_owned(),
+            );
+            return;
+        }
         let mention_everyone = self.chat(&chat).is_some_and(Chat::can_mention_everyone)
             && crate::mentions::has_everyone_token(&text);
         self.emoji_start = None;
@@ -12564,6 +12655,7 @@ impl App {
                         Err(error) => self.toast_error(match error {
                             crate::rich_edit::Error::Unsupported => crate::i18n::gettext(self.locale, "This message has formatting that cannot be safely reconstructed as Markdown. No edit started.").into_owned(),
                             crate::rich_edit::Error::Unavailable => crate::i18n::gettext(self.locale, "The current message could not be loaded. No edit started.").into_owned(),
+                            crate::rich_edit::Error::Mention => crate::i18n::gettext(self.locale, "A message that mentions someone cannot be edited in Solmu.").into_owned(),
                         }),
                     }
                 }
@@ -14077,6 +14169,11 @@ impl App {
                 }
             }
             Action::SearchMore => {
+                self.search_awaited = self.is_connected().then(|| self.search.trim().to_owned());
+                // What failed is being tried again.
+                if let Some((_, stop, _)) = &mut self.beeper_search_state {
+                    *stop = None;
+                }
                 self.backend.send(Command::SearchMessagesMore {
                     query: self.search.trim().into(),
                 });
@@ -34070,6 +34167,98 @@ mod person_tests {
             2,
             "no local link, no merge"
         );
+    }
+
+    /// An edit carries only text, so a mention in it cannot be sent. Solmu
+    /// says so while the edit is still there to change.
+    #[test]
+    fn an_edit_with_a_new_mention_stays_and_says_why() {
+        let mut app = linked_unread_app();
+        app.settings.beeper.people.clear();
+        app.chats[0].participants = vec!["100200@synthetic".into()];
+        app.open_chat = Some("ada-wa".into());
+        app.editing = Some("message".into());
+        let (backend, mut commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        app.composer_mentions = vec![ComposerMention::new(
+            "100200@synthetic".into(),
+            "Boris".into(),
+        )];
+        let text = "Ask @Boris about it";
+        app.send_text("ada-wa".into(), text.into(), None);
+        let edits = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter(|command| matches!(command, Command::EditText { .. }));
+        assert_eq!(edits.count(), 0, "no edit that is bound to fail is sent");
+        assert_eq!(app.editing.as_deref(), Some("message"));
+        assert_eq!(app.composer, text);
+        assert_eq!(app.composer_mentions.len(), 1);
+        let told = &app.toasts.last().expect("it says why").message;
+        assert!(told.contains("mention"), "{told}");
+    }
+
+    /// Solmu itself takes a typing mark away after `TYPING_TIMEOUT`, so
+    /// somebody who writes for longer has to be told of again before that.
+    #[test]
+    fn writing_a_long_message_keeps_telling_that_one_is_typing() {
+        let mut app = linked_unread_app();
+        app.settings.beeper.people.clear();
+        app.open_chat = Some("ada-wa".into());
+        let (backend, mut commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        let start = Instant::now();
+        let mut told = Vec::new();
+        for second in 0..=60 {
+            app.note_keystroke_at(start + Duration::from_secs(second));
+            while let Ok(command) = commands.try_recv() {
+                if matches!(
+                    command,
+                    Command::Composing {
+                        composing: true,
+                        ..
+                    }
+                ) {
+                    told.push(second);
+                }
+            }
+        }
+        assert_eq!(told.first(), Some(&0));
+        let limit = TYPING_TIMEOUT.as_secs();
+        for (at, next) in told.iter().zip(told.iter().skip(1).chain([&60])) {
+            assert!(next - at < limit, "silent from {at} to {next}: {told:?}");
+        }
+        assert!(told.len() <= 13, "not with every key: {told:?}");
+    }
+
+    /// A picture that did not arrive may arrive later. The small ones are
+    /// asked for again after a quarter of an hour; so are the large ones.
+    #[test]
+    fn a_large_picture_that_failed_is_asked_for_again_later() {
+        let mut app = linked_unread_app();
+        let (backend, mut commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        let mut asked = move || {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter(|command| matches!(command, Command::FetchAvatar { full: true, .. }))
+                .count()
+        };
+        let start = Instant::now();
+        assert_eq!(app.source_avatar_full_at("ada-wa", start), None);
+        assert_eq!(asked(), 1);
+        app.apply_backend_event(
+            Event::Avatar {
+                id: "ada-wa".into(),
+                full: true,
+                path: None,
+                pixels: 0,
+            },
+            true,
+        );
+        app.source_avatar_full_at("ada-wa", start + Duration::from_secs(60));
+        assert_eq!(asked(), 0, "not at once");
+        app.source_avatar_full_at("ada-wa", start + Duration::from_secs(1000));
+        assert_eq!(asked(), 1, "later");
+        app.source_avatar_full_at("ada-wa", start + Duration::from_secs(1001));
+        assert_eq!(asked(), 0, "once at a time");
     }
 }
 

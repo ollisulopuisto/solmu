@@ -223,6 +223,21 @@ pub fn archive_refusal(chat: &Chat) -> Option<&'static str> {
         .then_some("Archive support not confirmed by this chat's bridge")
 }
 
+/// Every chat behind the selected rows, once each: a linked person's row
+/// stands for all of their chats.
+fn archive_targets(app: &App, selected: &[String]) -> Vec<(String, crate::merged::Member)> {
+    let mut targets: Vec<(String, crate::merged::Member)> = Vec::new();
+    for id in selected.iter().flat_map(|id| app.chats_of_row(id)) {
+        if targets.iter().any(|(known, _)| *known == id) {
+            continue;
+        }
+        let selected = app.batch_ui.selected_identities.get(&id).cloned();
+        let identity = selected.or_else(|| app.chat(&id).and_then(crate::merged::Member::of));
+        targets.extend(identity.map(|identity| (id, identity)));
+    }
+    targets
+}
+
 pub fn dialogs(app: &mut App, ctx: &egui::Context) {
     if !app.batch_ui.reviewing_archive {
         return;
@@ -317,9 +332,10 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
             {
                 let request = next_request();
                 app.batch_ui.request = Some(request);
-                app.batch_ui.results = ids
+                let targets = archive_targets(app, &ids);
+                app.batch_ui.results = targets
                     .iter()
-                    .map(|chat| Item {
+                    .map(|(chat, _)| Item {
                         chat: chat.clone(),
                         message: None,
                         everyone: false,
@@ -327,11 +343,11 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
                         result: None,
                     })
                     .collect();
-                for chat in &ids {
+                for (chat, expected) in targets {
                     app.actions.push(Action::BatchArchive {
                         request,
-                        expected: app.batch_ui.selected_identities[chat].clone(),
-                        chat: chat.clone(),
+                        expected,
+                        chat,
                     });
                 }
                 app.batch_ui.selected_chats.clear();
@@ -810,5 +826,93 @@ mod tests {
             app.batch_ui.results.is_empty(),
             "receipt cleanup must run even while results are hidden"
         );
+    }
+
+    /// One row of the list is all of a linked person's chats, so archiving
+    /// the row among others archives them all, as its own menu does.
+    #[test]
+    fn archiving_selected_rows_covers_every_chat_of_a_linked_person() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            Default::default(),
+        );
+        let chat = |id: &str, account: &str| {
+            let mut chat = Chat::new(id.into(), "Synthetic".into());
+            chat.kind = crate::model::ChatKind::Direct;
+            chat.backend_origin = Some("local".into());
+            chat.backend_account = Some(account.into());
+            chat.mutation_capabilities.archive = Some(true);
+            chat
+        };
+        app.chats = vec![
+            chat("ada-one", "one"),
+            chat("ada-two", "two"),
+            chat("boris", "one"),
+        ];
+        let member = |index: usize| crate::merged::Member::of(&app.chats[index]).unwrap();
+        let person = crate::merged::Person {
+            name: "Ada".into(),
+            members: vec![member(0), member(1)],
+            primary: None,
+            other_names: Vec::new(),
+        };
+        app.settings.beeper.people = vec![person];
+        toggle_chat(&mut app, "ada-one");
+        toggle_chat(&mut app, "boris");
+        app.batch_ui.reviewing_archive = true;
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut frame = |events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 700.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| dialogs(&mut app, ui.ctx()),
+            );
+            output.textures_delta.clear();
+            output.shapes.iter().find_map(|clipped| {
+                let egui::Shape::Text(text) = &clipped.shape else {
+                    return None;
+                };
+                (text.galley.text() == "Archive").then(|| text.visual_bounding_rect().center())
+            })
+        };
+        frame(Vec::new());
+        frame(Vec::new());
+        let at = frame(Vec::new()).expect("the dialog has an Archive button");
+        frame(vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            frame(vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        let archived: Vec<_> = app
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::BatchArchive { chat, expected, .. } => {
+                    assert!(expected.matches(app.chat(chat).unwrap()), "{chat}");
+                    Some(chat.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(archived, ["ada-one", "ada-two", "boris"]);
+        let waited: Vec<_> = app
+            .batch_ui
+            .results
+            .iter()
+            .map(|r| r.chat.as_str())
+            .collect();
+        assert_eq!(waited, archived, "each has a result to wait for");
     }
 }

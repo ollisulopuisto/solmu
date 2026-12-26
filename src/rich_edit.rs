@@ -6,6 +6,9 @@ use scraper::{ElementRef, Html, Node};
 pub enum Error {
     Unsupported,
     Unavailable,
+    /// It mentions somebody. An edit carries text only, so the mention would
+    /// become plain text.
+    Mention,
 }
 impl From<&str> for Error {
     fn from(_: &str) -> Self {
