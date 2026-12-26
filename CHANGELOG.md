@@ -18,6 +18,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Every chat's right-click menu has **Notification sound** and **Voice message speed** again, for that chat only. The choice stays, and for a linked person it holds in all their chats.
 - A setting that Solmu does not know, for example after going back from a newer
   version, no longer resets all the others. If the settings of an account are
   damaged, read receipts and typing stay off until you turn them on.

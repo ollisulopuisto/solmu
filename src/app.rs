@@ -3115,6 +3115,7 @@ impl App {
                 chat.kind = crate::model::ChatKind::Group;
             }
             chat.last_activity = saved.last_activity;
+            self.apply_choice(&mut chat);
             let mut messages = saved.messages;
             for message in &mut messages {
                 if message.from_me {
@@ -5981,6 +5982,7 @@ impl App {
                 self.end_saved_view(&chats);
                 for chat in &mut chats {
                     self.apply_silence(chat);
+                    self.apply_choice(chat);
                 }
                 for chat in &chats {
                     if chat.unread == 0 {
@@ -8016,6 +8018,56 @@ impl App {
         }
     }
 
+    /// Gives a chat from the service the sound and voice speed chosen here.
+    fn apply_choice(&self, chat: &mut Chat) {
+        if let Some(choice) = self.settings.chat_choices.get(&chat.id) {
+            chat.notification_sound = choice.sound.clone();
+            chat.voice_speed = choice.voice_speed;
+        }
+    }
+
+    /// Changes what is chosen for one chat, and keeps it. A linked person is
+    /// one row in the list, so the choice holds for all their chats.
+    fn choose_for_chat(
+        &mut self,
+        chat: &ChatId,
+        change: impl Fn(&mut crate::settings::ChatChoice),
+    ) {
+        for chat in self.chats_of_row(chat) {
+            let choices = &mut self.settings.chat_choices;
+            let choice = choices.entry(chat.clone()).or_default();
+            change(choice);
+            let choice = choice.clone();
+            if choice == Default::default() {
+                choices.remove(&chat);
+            }
+            if let Some(known) = self.chat_mut(&chat) {
+                known.notification_sound = choice.sound;
+                known.voice_speed = choice.voice_speed;
+            }
+        }
+        self.mark_settings_dirty();
+    }
+
+    /// `id`, and the unlocked chats linked to the same person as it.
+    fn chats_of_row(&self, id: &ChatId) -> Vec<ChatId> {
+        let mut row = vec![id.clone()];
+        let person = self.chat(id).filter(|chat| !chat.locked).and_then(|chat| {
+            let mut people = self.settings.beeper.people.iter();
+            people.find(|person| person.members.iter().any(|m| m.matches(chat)))
+        });
+        if let Some(person) = person {
+            row.extend(
+                self.chats
+                    .iter()
+                    .filter(|c| !c.locked && c.id != *id)
+                    .filter(|c| person.members.iter().any(|m| m.matches(c)))
+                    .map(|c| c.id.clone()),
+            );
+        }
+        row
+    }
+
     fn defer_restored_linked_source(&mut self, chat: &Chat) {
         let linked = self.open_chat.as_deref().is_some_and(|open| {
             self.read_chat_ids_with_incoming(open, Some(chat))
@@ -8059,6 +8111,7 @@ impl App {
         let is_reading = live && reading && !awaiting_history && self.chat_view();
         let mut chat = chat;
         self.apply_silence(&mut chat);
+        self.apply_choice(&mut chat);
         if chat.unread == 0 {
             self.clear_chat_notifications(&chat.id);
             // Read on another device: the chat's next message may notify at once.
@@ -15108,10 +15161,7 @@ impl App {
                     .send(Command::SetGroupPicture { chat, jpeg: None });
             }
             Action::SetChatSound { chat, sound } => {
-                if let Some(known) = self.chat_mut(&chat) {
-                    known.notification_sound = sound.clone();
-                }
-                self.backend.send(Command::SetChatSound { chat, sound });
+                self.choose_for_chat(&chat, |choice| choice.sound = sound.clone());
             }
             Action::PickChatSound(chat) => self.backend.send(Command::PickChatSound(chat)),
             Action::SetChatVoiceSpeed { chat, speed } => self.set_chat_voice_speed(chat, speed),
@@ -16374,12 +16424,8 @@ impl App {
     /// Settings.
     fn set_chat_voice_speed(&mut self, chat: ChatId, speed: Option<f32>) {
         let speed = speed.map(crate::audio::supported_speed);
-        if let Some(known) = self.chat_mut(&chat) {
-            known.voice_speed = speed;
-        }
+        self.choose_for_chat(&chat, |choice| choice.voice_speed = speed);
         self.sync_voice_speed();
-        self.backend
-            .send(Command::SetChatVoiceSpeed { chat, speed });
     }
 
     /// Plays the clip in the player at the speed of its own chat, which may
@@ -37379,6 +37425,73 @@ mod conversation_palette_tests {
         let chat = app.chat("chat-1").unwrap();
         assert!(!chat.archived);
         assert!(!chat.muted(crate::util::now()));
+    }
+
+    /// The chat list is read again every few seconds and knows nothing of what
+    /// was chosen here, so each reading took the choice away.
+    #[test]
+    fn a_chats_own_sound_and_voice_speed_outlive_the_next_chat_list() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        let (mut app, _events) = App::headless(dirs.clone(), Settings::default());
+        let ctx = egui::Context::default();
+        let own = |app: &App| {
+            let chat = app.chat("chat-1").unwrap();
+            (chat.notification_sound.clone(), chat.voice_speed)
+        };
+        let chosen = (Some(NotificationSound::Alert), Some(1.5));
+        app.chats = vec![beeper_chat("chat-1"), beeper_chat("chat-2")];
+        app.apply(
+            Action::SetChatSound {
+                chat: "chat-1".into(),
+                sound: chosen.0.clone(),
+            },
+            &ctx,
+        );
+        app.apply(
+            Action::SetChatVoiceSpeed {
+                chat: "chat-1".into(),
+                speed: chosen.1,
+            },
+            &ctx,
+        );
+        assert_eq!(own(&app), chosen);
+        let list = || vec![beeper_chat("chat-1"), beeper_chat("chat-2")];
+        app.apply_backend_event(Event::Chats(list()), true);
+        assert_eq!(own(&app), chosen, "after the list was read again");
+        app.apply_backend_event(Event::ChatUpdated(Box::new(beeper_chat("chat-1"))), true);
+        assert_eq!(own(&app), chosen, "after the chat changed");
+        let other = app.chat("chat-2").unwrap();
+        assert_eq!(
+            (&other.notification_sound, other.voice_speed),
+            (&None, None)
+        );
+
+        // A restart reads them back from the settings.
+        let saved = serde_json::to_string(&app.settings).unwrap();
+        let (mut later, _events) = App::headless(dirs, serde_json::from_str(&saved).unwrap());
+        later.apply_backend_event(Event::Chats(list()), true);
+        assert_eq!(own(&later), chosen, "after a restart");
+
+        // "Default" takes the choice back for good.
+        for app in [&mut app, &mut later] {
+            app.apply(
+                Action::SetChatSound {
+                    chat: "chat-1".into(),
+                    sound: None,
+                },
+                &ctx,
+            );
+            app.apply(
+                Action::SetChatVoiceSpeed {
+                    chat: "chat-1".into(),
+                    speed: None,
+                },
+                &ctx,
+            );
+            app.apply_backend_event(Event::Chats(list()), true);
+            assert_eq!(own(app), (None, None));
+        }
     }
 
     #[test]
