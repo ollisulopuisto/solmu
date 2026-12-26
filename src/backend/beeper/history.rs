@@ -536,6 +536,15 @@ fn load_page(
             if !older && let Some(event) = api.preview_of(chat, &page.items) {
                 emit(event);
             }
+            if !older
+                && page.has_more
+                && let Some(first) = messages.first()
+            {
+                emit(Event::HistoryFrom {
+                    chat: chat.clone(),
+                    first: (first.timestamp, first.id.clone()),
+                });
+            }
             emit(Event::Messages {
                 chat: chat.clone(),
                 messages,

@@ -119,6 +119,11 @@ impl Inner {
         locked(&self.state).closed
     }
 
+    fn is_live(&self, chat: &ChatId) -> bool {
+        let state = locked(&self.state);
+        state.open.as_ref() == Some(chat) || state.watched.contains(chat)
+    }
+
     fn with_applied<R>(&self, chat: &ChatId, f: impl FnOnce(&mut HashSet<String>) -> R) -> R {
         let mut own = locked(&self.applied).remove(chat).unwrap_or_default();
         let result = f(&mut own);
@@ -187,8 +192,7 @@ impl Polls {
 
     /// Whether the chat is open or watched: its new messages show at once.
     pub(super) fn is_live(&self, chat: &ChatId) -> bool {
-        let state = locked(&self.inner.state);
-        state.open.as_ref() == Some(chat) || state.watched.contains(chat)
+        self.inner.is_live(chat)
     }
 
     pub(super) fn is_dead(&self, chat: &ChatId) -> bool {
@@ -307,6 +311,7 @@ impl State {
 
 fn serve(inner: &Inner, api: &Api, lanes: &Lanes, emit: &dyn Fn(Event)) {
     let mut pending: Vec<Pending> = Vec::new();
+    let mut listed = None;
     loop {
         let due = {
             let mut state = locked(&inner.state);
@@ -346,15 +351,55 @@ fn serve(inner: &Inner, api: &Api, lanes: &Lanes, emit: &dyn Fn(Event)) {
             Due::Chats => {
                 let _span = crate::perf::timer("poll:inventory");
                 let mut accounts = locked(&inner.state).accounts.clone();
-                let connected = refresh_inventory(api, &mut accounts, emit);
-                let mut state = locked(&inner.state);
-                state.accounts = accounts;
-                state.connected = Some(connected);
+                let (connected, newest) = read_inventory(api, &mut accounts, emit);
+                {
+                    let mut state = locked(&inner.state);
+                    state.accounts = accounts;
+                    state.connected = Some(connected);
+                }
+                announce_listed(inner, api, lanes, &mut listed, newest, emit);
             }
             Due::Receipts => {
                 let _span = crate::perf::timer("poll:receipts");
                 refresh_receipts(inner, api, lanes, emit);
             }
+        }
+    }
+}
+
+/// Announces the chats' newest messages that the last list did not have. The
+/// push feed tells of a message sooner; this is for when it is missing or its
+/// payload could not be used. The first list tells only where to start from.
+fn announce_listed(
+    inner: &Inner,
+    api: &Api,
+    lanes: &Lanes,
+    listed: &mut Option<HashMap<ChatId, String>>,
+    newest: Vec<ListedMessage>,
+    emit: &dyn Fn(Event),
+) {
+    if newest.is_empty() {
+        return;
+    }
+    let ids = newest
+        .iter()
+        .map(|new| (new.chat.clone(), new.message.id.clone()));
+    let Some(before) = listed.replace(ids.collect()) else {
+        return;
+    };
+    for ListedMessage {
+        chat,
+        unread,
+        message,
+    } in newest
+    {
+        // The open chats are read on their own timer.
+        if unread && before.get(&chat) != Some(&message.id) && !inner.is_live(&chat) {
+            lanes.hold(&chat, |_| {
+                inner.with_applied(&chat, |told| {
+                    announce(api, &chat, &[message], told, emit);
+                });
+            });
         }
     }
 }

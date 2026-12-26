@@ -236,12 +236,15 @@ fn receipts(app: &mut App, ui: &mut egui::Ui, chat: &str, id: &str, message: &Me
         );
         return;
     };
-    if receipts.recipients.is_empty() {
-        // Nobody is named: what the message itself says is what is known.
+    let read = matches!(
+        message.status,
+        Delivery::Read | Delivery::ReadBySome | Delivery::Played
+    );
+    if receipts.recipients.is_empty() || (read && receipts.read().is_empty()) {
+        // No reader is named: what the message itself says is what is known.
         direct(app, ui, message);
-    } else {
-        group(app, ui, &receipts);
     }
+    group(app, ui, &receipts);
 }
 
 /// The message as its bubble shows it, shortened to a few lines.
