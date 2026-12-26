@@ -18,6 +18,13 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Attachments download side by side. A long video no longer holds up other
+  pictures, profile pictures or **Clear…** in Settings, and a file that is
+  already here opens without asking Beeper for it.
+- A file that is too large to download says which limit it is over, your own
+  **Cache limit** or Solmu's, and how large both are. On a picture the reason
+  shows under the pointer.
+- Long chats open, scroll and resize faster.
 - **@** beside a group's unread count tells that an unread message mentions you
   or everyone. The chat opens at the first one.
 - Messages that come while you read a chat are marked read, so its sender and

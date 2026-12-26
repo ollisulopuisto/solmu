@@ -1,3 +1,29 @@
+## 2026-12-26: Downloads side by side, and long chats that cost less
+
+Branch `claude/faster-files-and-chats`, on top of `claude/unread-and-notifications`.
+Five changes, each with tests that failed first (`tests/download_limits.rs`,
+`tests/downloads_side_by_side.rs`, `tests/frame_cost.rs`, `idle_tests` in
+`src/ui/mod.rs`, and one in `src/ui/reply_threads.rs`):
+
+- **Limits**: `Event::Media` carries a `DownloadError`. `TooLarge` knows whose
+  limit it was and the sizes, and only the other errors are searched for the
+  403 or 404 of an expired file.
+- **Downloads**: `src/backend/beeper/downloads.rs` has the queue, four threads
+  and the room each transfer sets aside in the media cache. One thread leaves
+  files over 8 MiB to the others. A transfer that fits only without the others
+  waits for them, and asks for its file again afterwards. A profile picture
+  never waits: it may put the cache over its limit by 2 MiB for a moment.
+- **Reply index**: `fingerprint` in `reply_threads.rs` hashes what the index
+  reads. Anything new that `index_loaded` reads must go in there too.
+- **Texts**: `RunWidths` measures a text when its row is laid out, with the ones
+  before it in its run. Pictures and carousels are measured at once, because
+  their width depends on the window at that moment. The first frame of a chat
+  with unread messages still lays out every row to place the divider.
+- **Days**: `days_of` looks each message's day up once for a frame.
+
+What is drawn was compared before and after for the last three: 2,544 frames
+of twelve synthetic chats, and none differed.
+
 ## 2026-12-26: Unread marks and notifications say what is so
 
 Branch `claude/unread-and-notifications`, on top of `claude/silent-stays-silent`.
