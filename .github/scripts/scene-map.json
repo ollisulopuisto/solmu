@@ -1149,7 +1149,7 @@
     "src/ui/new_group.rs": "c211ef87b13e81912da5b5c9255403c726322c29e2e2c9d5aa2bd14d756bb6c5",
     "src/ui/new_message.rs": "c155178fc95904662c498c72818269808d998dc44d3451aa323c126e2dd33c6d",
     "src/ui/palette.rs": "e78b0eee6c6f01921262c0ec34426950dec3aa8329b24a1511fb1270364f2851",
-    "src/ui/pane.rs": "3c267a2b346a3a26a2dff4f5844e5dd189d5a55759d3122212de535f388d2dc8",
+    "src/ui/pane.rs": "ec90bee8b6cc22712010b1d732c111c4f6f5c14ef1eb679f1a18019396b20333",
     "src/ui/pending_picture_preview.rs": "82aed7e93e8aba8ff3b02bec123e89f1312693c5f36571abf231db5ee42995ce",
     "src/ui/picker.rs": "0a9df22b542763bed7e170e4cbb10a5e90b313f4698e41a6a574e004a6135b81",
     "src/ui/polls.rs": "03b38d32bf24c1cf1e20df8d0fae76f74e2f2f47e5ce9082f880bb884334ec6d",
