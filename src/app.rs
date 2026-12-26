@@ -637,6 +637,8 @@ pub struct App {
     /// Whether the chat changed while a listing was on its way, so it is
     /// asked for again once that one is in.
     info_media_stale: bool,
+    /// Messages deleted while a listing was on its way.
+    info_media_gone: Vec<String>,
     /// The thumbnails the panel has registered with egui, freed when it
     /// closes or a listing drops them, rather than when they fall out of
     /// the resident window.
@@ -1782,6 +1784,7 @@ impl App {
             info_voice_expanded: HashSet::new(),
             info_media_pending: false,
             info_media_stale: false,
+            info_media_gone: Vec::new(),
             info_textures: HashSet::new(),
             info_uris: Vec::new(),
             info_released: Vec::new(),
@@ -3055,6 +3058,12 @@ impl App {
                 id: chat.id.clone(),
                 name: chat.name.clone(),
                 group: chat.kind == crate::model::ChatKind::Group,
+                source: crate::snapshot::Source {
+                    account: chat.backend_account.clone(),
+                    origin: chat.backend_origin.clone(),
+                    network: chat.network.clone(),
+                    network_name: chat.backend_network.clone(),
+                },
                 last_activity: chat.last_activity,
                 locked: chat.locked,
                 disappearing: chat.ephemeral_expiration.is_some(),
@@ -3161,6 +3170,10 @@ impl App {
             if saved.group {
                 chat.kind = crate::model::ChatKind::Group;
             }
+            chat.backend_account = saved.source.account;
+            chat.backend_origin = saved.source.origin;
+            chat.network = saved.source.network;
+            chat.backend_network = saved.source.network_name;
             chat.last_activity = saved.last_activity;
             self.apply_choice(&mut chat);
             let mut messages = saved.messages;
@@ -3202,8 +3215,12 @@ impl App {
     /// chats that are no longer listed go with it.
     fn end_saved_view(&mut self, live: &[Chat]) {
         if !std::mem::replace(&mut self.live_list_seen, true) {
-            // Who has read a message could not be known until now.
+            // Who has read a message could not be known until now, and the
+            // open info panel's list could not be asked for.
             self.receipts_watch = None;
+            if self.info_media_failed {
+                self.request_info_media();
+            }
         }
         if !self.saved_view {
             return;
@@ -5010,7 +5027,10 @@ impl App {
                                 .inbox
                         }) {
                         crate::settings::BeeperInbox::All => true,
-                        crate::settings::BeeperInbox::Unread => chat.looks_unread(),
+                        // What is unread is not known from a saved copy.
+                        crate::settings::BeeperInbox::Unread => {
+                            self.saved_view || chat.looks_unread()
+                        }
                         crate::settings::BeeperInbox::None => false,
                     }
             })
@@ -6312,6 +6332,7 @@ impl App {
                     .collect();
                 let incoming_ids: std::collections::HashSet<String> =
                     messages.iter().map(|message| message.id.clone()).collect();
+                let more_to_list = live && !older && self.brings_shared_items(&chat, &messages);
                 // `conversations` comes through DerefMut, so its entry borrow
                 // covers all of `self`; keep quote-fetch bookkeeping outside it.
                 let (was_empty, bare, still_unresolved) = {
@@ -6435,6 +6456,9 @@ impl App {
                 if !older {
                     self.refresh_viewer_album(&chat);
                 }
+                if more_to_list {
+                    self.refresh_info_media(&chat);
+                }
                 if live && self.open_chat.as_deref() == Some(chat.as_str()) {
                     if !older && self.scroll_anchor.is_none() && (self.at_bottom || was_empty) {
                         self.scroll_to_bottom = true;
@@ -6479,8 +6503,12 @@ impl App {
                     });
                 if current {
                     self.info_media_pending = false;
+                    let gone = std::mem::take(&mut self.info_media_gone);
                     match result {
-                        Ok(media) => {
+                        Ok(mut media) => {
+                            for id in gone {
+                                media.forget(&id);
+                            }
                             self.info_media_failed = false;
                             self.set_info_media(media);
                             if std::mem::take(&mut self.info_media_stale) {
@@ -6492,13 +6520,6 @@ impl App {
                             self.info_media_stale = false;
                         }
                     }
-                }
-            }
-            // The worker's word that what the panel lists changed; the
-            // transcript's own events are not read for it.
-            Event::ChatSharedChanged(chat) => {
-                if live {
-                    self.refresh_info_media(&chat);
                 }
             }
             Event::LinkedSearch {
@@ -6902,6 +6923,9 @@ impl App {
                 }
                 // A photo that left the chat leaves the album on screen.
                 self.refresh_viewer_album(&chat);
+                if live {
+                    self.forget_shared_items(&chat, &id);
+                }
                 // A deleted message leaves the line under the header and
                 // the mark on its bubble behind.
                 if let Some(pins) = self.chat_pins.get_mut(&chat) {
@@ -8290,6 +8314,7 @@ impl App {
         self.info_media_request += 1;
         self.info_media_pending = false;
         self.info_media_stale = false;
+        self.info_media_gone.clear();
         self.info_media_failed = false;
     }
 
@@ -8326,8 +8351,40 @@ impl App {
         }
     }
 
-    /// Keeps the panel's listing current after `chat` gained, changed or
-    /// lost a message: one request at a time, and one more once it is in.
+    /// Whether these messages hold something the open panel lists for `chat`
+    /// that its transcript did not have. The first page of a chat does not
+    /// count: the panel asks for its list on its own when it opens.
+    fn brings_shared_items(&self, chat: &str, messages: &[Message]) -> bool {
+        self.info.as_ref().is_some_and(|info| info.chat == chat)
+            && self.conversations.get(chat).is_some_and(|known| {
+                !known.messages.is_empty()
+                    && messages.iter().any(|message| {
+                        message.is_shared_item()
+                            && !known
+                                .message(&message.id)
+                                .is_some_and(Message::is_shared_item)
+                    })
+            })
+    }
+
+    /// Takes a deleted message off the open panel's listing. An answer on its
+    /// way may still hold it, so it is taken off that one too.
+    fn forget_shared_items(&mut self, chat: &str, id: &str) {
+        if self.info.as_ref().is_none_or(|info| info.chat != chat) {
+            return;
+        }
+        if self.info_media_pending {
+            self.info_media_gone.push(id.to_owned());
+        }
+        if let Some(mut listing) = self.info_media.clone()
+            && listing.forget(id)
+        {
+            self.set_info_media(listing);
+        }
+    }
+
+    /// Keeps the panel's listing current after `chat` gained something it
+    /// lists: one request at a time, and one more once it is in.
     fn refresh_info_media(&mut self, chat: &str) {
         if self.info.as_ref().is_none_or(|info| info.chat != chat) || !self.info_media_allowed() {
             return;
@@ -30791,8 +30848,13 @@ mod tests {
         assert!(!app.info_media_allowed(), "the media section does not");
         assert!(media_requests(&mut commands).is_empty(), "nothing is asked");
         assert!(!app.info_media_pending);
-        // A change in that chat does not ask either.
-        events_for(&mut app, Event::ChatSharedChanged(mira.into()));
+        // A new picture in that chat does not ask either.
+        app.conversations
+            .entry(mira.into())
+            .or_default()
+            .messages
+            .push(message(mira, "text", 1));
+        events_for(&mut app, page(mira, vec![picture(mira, "photo", 2)], false));
         assert!(media_requests(&mut commands).is_empty());
     }
 
@@ -30872,7 +30934,14 @@ mod tests {
         for id in ["old", "kept"] {
             crate::image_cache::include(&ctx, &uri(id), b"picture");
         }
-        events.send(Event::ChatSharedChanged(ada.into())).unwrap();
+        app.conversations
+            .entry(ada.into())
+            .or_default()
+            .messages
+            .push(message(ada, "text", 1));
+        events
+            .send(page(ada, vec![picture(ada, "new", 2)], false))
+            .unwrap();
         app.handle_events();
         let request = media_requests(&mut commands)[0].1;
         events
@@ -30943,8 +31012,19 @@ mod tests {
         app.apply(Action::OpenChat(ada.into()), &ctx);
         app.apply(Action::OpenInfo(ada.into()), &ctx);
         let uri = crate::ui::info::thumbnail_uri(ada, "photo");
-        for listed in [&["photo"][..], &[], &["photo"]] {
-            events.send(Event::ChatSharedChanged(ada.into())).unwrap();
+        app.conversations
+            .entry(ada.into())
+            .or_default()
+            .messages
+            .push(message(ada, "text", 1));
+        for (new, listed) in [
+            ("first", &["photo"][..]),
+            ("second", &[]),
+            ("third", &["photo"]),
+        ] {
+            events
+                .send(page(ada, vec![picture(ada, new, 2)], false))
+                .unwrap();
             app.handle_events();
             let request = media_requests(&mut commands)
                 .last()
@@ -31096,19 +31176,8 @@ mod tests {
         );
     }
 
-    /// The worker says when what the panel lists changed in the archive;
-    /// the app asks again on that word alone, one request at a time.
-    /// Receipts, reactions, pages and even new messages in the transcript
-    /// are not that word.
-    #[test]
-    fn the_workers_change_signal_refreshes_the_listing_one_request_at_a_time() {
-        let mut app = app();
-        let (backend, mut commands, events) = Backend::recording_with_events();
-        app.backend = backend;
-        let ctx = egui::Context::default();
-        let (ada, bob) = ("1@s.whatsapp.net", "2@s.whatsapp.net");
-        app.chats.push(Chat::new(ada.into(), "Ada".into()));
-        let picture = |id: &str, timestamp: i64| Message {
+    fn picture(chat: &str, id: &str, timestamp: i64) -> Message {
+        Message {
             content: Content::Image {
                 motion: None,
                 caption: None,
@@ -31122,70 +31191,186 @@ mod tests {
                     state: MediaState::Idle,
                 },
             },
-            ..message(ada, id, timestamp)
-        };
+            ..message(chat, id, timestamp)
+        }
+    }
+
+    /// Ada's chat with one picture, open with its info panel, and the panel's
+    /// listing in.
+    fn panel_beside_a_picture(
+        app: &mut App,
+        commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>,
+        events: &std::sync::mpsc::Sender<Event>,
+    ) -> &'static str {
+        let ada = "1@s.whatsapp.net";
+        let ctx = egui::Context::default();
+        app.chats.push(Chat::new(ada.into(), "Ada".into()));
         app.conversations.insert(
             ada.into(),
             Conversation {
                 requested: true,
                 complete: true,
-                messages: vec![picture("photo", 10)],
+                messages: vec![picture(ada, "photo", 10)],
                 ..Default::default()
             },
         );
         app.apply(Action::OpenChat(ada.into()), &ctx);
         app.apply(Action::OpenInfo(ada.into()), &ctx);
-        let request = media_requests(&mut commands)[0].1;
+        let request = media_requests(commands)[0].1;
         events
             .send(media_listing(request, ada, &["photo"]))
             .unwrap();
         app.handle_events();
-        let mut read = picture("photo", 10);
+        ada
+    }
+
+    fn page(chat: &str, messages: Vec<Message>, older: bool) -> Event {
+        Event::Messages {
+            chat: chat.into(),
+            messages,
+            older,
+            complete: true,
+        }
+    }
+
+    /// The panel's list is asked for again when the chat gets something it
+    /// lists, one request at a time. Asking reads the chat's history, so
+    /// receipts, reactions, plain texts, older pages and a page that brings
+    /// nothing new do not ask.
+    #[test]
+    fn something_new_to_list_refreshes_the_listing_one_request_at_a_time() {
+        let mut app = app();
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ada = panel_beside_a_picture(&mut app, &mut commands, &events);
+        let mut read = picture(ada, "photo", 10);
         read.status = Delivery::Read;
         events.send(Event::MessageUpdated(Box::new(read))).unwrap();
-        let mut liked = picture("photo", 10);
+        let mut liked = picture(ada, "photo", 10);
         liked.reactions.push(crate::model::Reaction {
             sender: ada.into(),
             from_me: false,
             emoji: "❤️".into(),
         });
-        events.send(Event::MessageUpdated(Box::new(liked))).unwrap();
+        events.send(page(ada, vec![liked], false)).unwrap();
         events
-            .send(Event::Messages {
-                chat: ada.into(),
-                messages: vec![picture("older", 1)],
-                older: true,
-                complete: true,
-            })
+            .send(page(ada, vec![picture(ada, "older", 1)], true))
             .unwrap();
         events
-            .send(Event::Messages {
-                chat: ada.into(),
-                messages: vec![picture("fresh", 12)],
-                older: false,
-                complete: true,
-            })
+            .send(page(ada, vec![message(ada, "text", 11)], false))
             .unwrap();
-        events.send(Event::ChatSharedChanged(bob.into())).unwrap();
+        // A picture on its way is not on the server's list yet.
+        let mut sending = picture(ada, "mine", 12);
+        sending.from_me = true;
+        sending.status = Delivery::Pending;
+        events
+            .send(page(ada, vec![sending.clone()], false))
+            .unwrap();
         app.handle_events();
         assert!(
             media_requests(&mut commands).is_empty(),
-            "the transcript's events are not the archive's word"
+            "nothing new to list"
         );
-        events.send(Event::ChatSharedChanged(ada.into())).unwrap();
-        events.send(Event::ChatSharedChanged(ada.into())).unwrap();
+        let mut sent = sending;
+        sent.status = Delivery::Sent;
+        events.send(page(ada, vec![sent], false)).unwrap();
         app.handle_events();
         let asked = media_requests(&mut commands);
-        assert_eq!(asked.len(), 1, "one request at a time");
+        assert_eq!(asked.len(), 1, "a sent picture is asked for");
+        let fresh = vec![picture(ada, "fresh", 13)];
+        events.send(page(ada, fresh.clone(), false)).unwrap();
+        events.send(page(ada, fresh, false)).unwrap();
+        app.handle_events();
+        assert!(
+            media_requests(&mut commands).is_empty(),
+            "one request at a time"
+        );
         events
-            .send(media_listing(asked[0].1, ada, &["fresh", "photo"]))
+            .send(media_listing(asked[0].1, ada, &["mine", "photo"]))
             .unwrap();
         app.handle_events();
         assert_eq!(
             media_requests(&mut commands).len(),
             1,
-            "the change during the wait is asked for once it is over"
+            "what came during the wait is asked for once it is over"
         );
+    }
+
+    /// A list asked for before a deletion can still hold the picture.
+    #[test]
+    fn a_picture_deleted_while_the_listing_is_on_its_way_stays_away() {
+        let mut app = app();
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ada = panel_beside_a_picture(&mut app, &mut commands, &events);
+        events
+            .send(page(ada, vec![picture(ada, "fresh", 13)], false))
+            .unwrap();
+        app.handle_events();
+        let asked = media_requests(&mut commands);
+        assert_eq!(asked.len(), 1, "positive control: a listing is on its way");
+        events
+            .send(Event::MessageDeleted {
+                chat: ada.into(),
+                id: "photo".into(),
+            })
+            .unwrap();
+        events
+            .send(media_listing(asked[0].1, ada, &["fresh", "photo"]))
+            .unwrap();
+        app.handle_events();
+        let listed = &app.info_media.as_ref().unwrap().media;
+        let listed: Vec<_> = listed.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(listed, ["fresh"]);
+    }
+
+    /// Opened before a connection, the panel says that it could not list the
+    /// media. The first live chat list asks again.
+    #[test]
+    fn a_listing_that_failed_before_the_first_chat_list_is_asked_for_again() {
+        let mut app = app();
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ada = "1@s.whatsapp.net";
+        let list = || Event::Chats(vec![Chat::new(ada.into(), "Ada".into())]);
+        app.chats.push(Chat::new(ada.into(), "Ada".into()));
+        let ctx = egui::Context::default();
+        app.apply(Action::OpenChat(ada.into()), &ctx);
+        app.apply(Action::OpenInfo(ada.into()), &ctx);
+        let asked = media_requests(&mut commands);
+        assert_eq!(asked.len(), 1, "positive control: the panel asked");
+        events
+            .send(Event::ChatShared {
+                request: asked[0].1,
+                result: Err("not connected".into()),
+            })
+            .unwrap();
+        app.handle_events();
+        assert!(app.info_media_failed);
+        for asked in [1, 0] {
+            events.send(list()).unwrap();
+            app.handle_events();
+            assert_eq!(media_requests(&mut commands).len(), asked);
+        }
+    }
+
+    /// A deleted picture leaves the panel at once, without a new request.
+    #[test]
+    fn a_deleted_picture_leaves_the_panels_listing() {
+        let mut app = app();
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ada = panel_beside_a_picture(&mut app, &mut commands, &events);
+        events
+            .send(Event::MessageDeleted {
+                chat: ada.into(),
+                id: "photo".into(),
+            })
+            .unwrap();
+        app.handle_events();
+        let listing = app.info_media.as_ref().expect("the listing stays");
+        assert!(listing.media.is_empty(), "the deleted picture is gone");
+        assert!(media_requests(&mut commands).is_empty());
     }
 
     /// A locked member's panel opened while the locked folder was open goes
@@ -39104,6 +39289,7 @@ mod snapshot_view_tests {
                 id: "chat-a".into(),
                 name: "Ada".into(),
                 group: false,
+                source: snapshot::Source::default(),
                 last_activity: 10,
                 locked: false,
                 disappearing: false,
@@ -39134,6 +39320,33 @@ mod snapshot_view_tests {
         let held = app.conversations.get("chat-a").expect("saved messages");
         assert_eq!(held.messages.len(), 1);
         assert!(app.showing_saved_view());
+    }
+
+    /// The saved copy does not say what is unread, so an account set to show
+    /// unread chats only had none until the live list came.
+    #[test]
+    fn an_account_that_lists_unread_chats_only_keeps_its_saved_ones() {
+        let (mut app, _root) = app();
+        let mut live = live_chat("chat-a");
+        live.backend_origin = Some("server".into());
+        live.backend_account = Some("signal".into());
+        app.settings.beeper.accounts.insert(
+            live.backend_settings_key().unwrap(),
+            crate::settings::BeeperAccountPreferences {
+                inbox: crate::settings::BeeperInbox::Unread,
+                ..Default::default()
+            },
+        );
+        let mut snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        snapshot.chats[0].source = snapshot::Source {
+            account: live.backend_account.clone(),
+            origin: live.backend_origin.clone(),
+            ..Default::default()
+        };
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        assert_eq!(app.visible_chats().len(), 1, "saved");
+        app.apply_backend_event(Event::Chats(vec![live]), true);
+        assert_eq!(app.visible_chats().len(), 0, "live, with nothing unread");
     }
 
     #[test]

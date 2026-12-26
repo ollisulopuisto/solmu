@@ -5132,6 +5132,10 @@ pub fn run_timed(
                         }));
                     },
                     Ok(Command::WatchReceipts(None)) => {},
+                    // The panel says so, and asks again once the chats are in.
+                    Ok(Command::ListChatShared { request, .. }) => emit(Event::ChatShared {
+                        request, result: Err("Beeper is not connected yet".into()),
+                    }),
                     // Updates come from GitHub, not Beeper.
                     Ok(command @ (Command::CheckForUpdates | Command::InspectUpdate | Command::DownloadUpdate { .. } | Command::InstallUpdate { .. })) => {
                         super::update_commands::spawn(command, &events, &waker);

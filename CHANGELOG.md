@@ -18,6 +18,11 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Chats shown while Solmu is starting or offline have the same menu as always.
+  It used to offer "Lock chat" there, and the lock was forgotten once the chats
+  had loaded.
+- A chat's info panel lists new pictures, voice messages, documents and links
+  while it is open, and drops deleted ones.
 - An attachment whose file is gone from this computer offers its download again.
 
 ## 26.12.10
