@@ -1857,7 +1857,10 @@ fn account_choices(ui: &mut egui::Ui, app: &mut App, id: &str) {
             });
             ui.end_row();
             detail_label(ui, &palette, &gettext(locale, "Background"));
-            let pick = if palette.dark {
+            // Light and dark chats have a background each: this is the one
+            // the account's chats are drawn with.
+            let dark = palette.themed(settings.theme).dark;
+            let pick = if dark {
                 &mut settings.dark_background
             } else {
                 &mut settings.background
@@ -1871,7 +1874,7 @@ fn account_choices(ui: &mut egui::Ui, app: &mut App, id: &str) {
                 )
                 .show_ui(ui, |ui| {
                     ui.selectable_value(pick, None, gettext(locale, "Follow global setting"));
-                    for color in WallpaperColor::choices(palette.dark).iter().copied() {
+                    for color in WallpaperColor::choices(dark).iter().copied() {
                         ui.selectable_value(pick, Some(color), wallpaper_label(locale, color));
                     }
                 });
@@ -3378,6 +3381,26 @@ mod tests {
                 .any(|action| matches!(action, Action::SettingsChanged)),
             "picking a theme marks the settings changed"
         );
+        // The chats are dark now though the window is light, so the
+        // background picked is the one for dark chats.
+        app.palette = Palette::light();
+        frame(&mut app, vec![]);
+        let find = |text: &str| painted.borrow().iter().find(|t| t.0 == text).map(|t| t.1);
+        let row = find("Background").expect("the row's label").center().y;
+        let value = painted
+            .borrow()
+            .iter()
+            .find(|t| t.0 == "Global" && (t.1.center().y - row).abs() < 8.0)
+            .expect("its menu")
+            .1;
+        frame(&mut app, click(value.center()));
+        frame(&mut app, vec![]);
+        let pick = WallpaperColor::choices(true)[1];
+        let item = find(&wallpaper_label(app.locale, pick)).expect("a colour in the menu");
+        frame(&mut app, click(item.center()));
+        frame(&mut app, vec![]);
+        let kept = &app.settings.beeper.accounts[&account];
+        assert_eq!((kept.background, kept.dark_background), (None, Some(pick)));
     }
 
     #[test]

@@ -2425,29 +2425,14 @@ impl App {
     /// Nothing here mutates the global palette, so the override can never
     /// bleed into the chrome, the chat list or other accounts' chats.
     pub fn conversation_palette(&self) -> crate::theme::Palette {
-        let choice = self
-            .current_chat()
-            .and_then(|chat| chat.backend_account.as_deref())
-            .and_then(|account| self.settings.beeper.accounts.get(account))
-            .and_then(|prefs| prefs.theme);
-        let palette = match choice {
-            None | Some(crate::settings::ThemeChoice::System) => self.palette,
-            Some(crate::settings::ThemeChoice::Light) => crate::theme::Palette::light(),
-            Some(crate::settings::ThemeChoice::Dark) => crate::theme::Palette::dark(),
-            // Messages follows the override's own light/dark; without one it
-            // keeps the window's dark sense so the greys never clash.
-            Some(crate::settings::ThemeChoice::Messages) => {
-                if self.palette.dark {
-                    crate::theme::Palette::messages()
-                } else {
-                    crate::theme::Palette::messages_light()
-                }
-            }
-        };
-        crate::theme::Palette {
-            solid: self.palette.solid,
-            ..palette
-        }
+        self.account_look()
+            .map_or(self.palette, |prefs| self.palette.themed(prefs.theme))
+    }
+
+    /// What Settings has for the open chat's account, if anything.
+    fn account_look(&self) -> Option<&crate::settings::BeeperAccountPreferences> {
+        let key = self.current_chat()?.backend_settings_key()?;
+        self.settings.beeper.accounts.get(&key)
     }
 
     pub fn wallpaper(&self) -> crate::wallpaper::Look {
@@ -2464,17 +2449,13 @@ impl App {
     fn wallpaper_for(&self, palette: &crate::theme::Palette) -> crate::wallpaper::Look {
         // An open chat on a Beeper account may override the background for
         // that account; everything else follows the global pick.
-        let account_pick = self
-            .current_chat()
-            .and_then(|chat| chat.backend_account.as_deref())
-            .and_then(|account| self.settings.beeper.accounts.get(account))
-            .and_then(|prefs| {
-                if palette.dark {
-                    prefs.dark_background
-                } else {
-                    prefs.background
-                }
-            });
+        let account_pick = self.account_look().and_then(|prefs| {
+            if palette.dark {
+                prefs.dark_background
+            } else {
+                prefs.background
+            }
+        });
         let mut color = account_pick
             .map(|pick| pick.color32(palette))
             .unwrap_or_else(|| self.settings.wallpaper_background(palette));
@@ -36389,13 +36370,14 @@ mod network_tint_tests {
     fn an_account_background_override_wins_over_the_network_tint() {
         let mut app = app();
         let chat = whatsapp_chat();
+        let account = chat.backend_settings_key().unwrap();
         app.open_chat = Some(chat.id.clone());
         app.chats = vec![chat];
         app.palette.dark = false;
         app.settings
             .beeper
             .accounts
-            .entry("wa".into())
+            .entry(account)
             .or_default()
             .background = Some(WallpaperColor::Tangaroa);
         assert_eq!(
