@@ -227,3 +227,22 @@ fn a_chat_read_without_receipts_stays_read() {
     bench.list(1);
     assert_eq!(bench.app.chats[0].unread, 1);
 }
+
+/// A chat that notifies once and then waits starts anew when it is read. Read
+/// on another device, it kept waiting.
+#[test]
+fn a_chat_read_on_another_device_notifies_at_once() {
+    let mut bench = Bench::new();
+    bench.app.account_mut().settings.limit_notifications =
+        crate::settings::NotificationLimit::Direct;
+    bench.app.window_focused = false;
+    let shown = |bench: &mut Bench, id: &str| {
+        bench.comes(id);
+        std::mem::take(&mut bench.app.notifications.shown).len()
+    };
+    assert_eq!(shown(&mut bench, "m3"), 1);
+    bench.list(1);
+    assert_eq!(shown(&mut bench, "m4"), 0, "still unread, so it waits");
+    bench.list(0);
+    assert_eq!(shown(&mut bench, "m5"), 1);
+}
