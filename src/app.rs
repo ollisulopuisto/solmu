@@ -30935,19 +30935,8 @@ mod tests {
         );
     }
 
-    /// The worker says when what the panel lists changed in the archive;
-    /// the app asks again on that word alone, one request at a time.
-    /// Receipts, reactions, pages and even new messages in the transcript
-    /// are not that word.
-    #[test]
-    fn the_workers_change_signal_refreshes_the_listing_one_request_at_a_time() {
-        let mut app = app();
-        let (backend, mut commands, events) = Backend::recording_with_events();
-        app.backend = backend;
-        let ctx = egui::Context::default();
-        let (ada, bob) = ("1@s.whatsapp.net", "2@s.whatsapp.net");
-        app.chats.push(Chat::new(ada.into(), "Ada".into()));
-        let picture = |id: &str, timestamp: i64| Message {
+    fn picture(chat: &str, id: &str, timestamp: i64) -> Message {
+        Message {
             content: Content::Image {
                 motion: None,
                 caption: None,
@@ -30961,70 +30950,128 @@ mod tests {
                     state: MediaState::Idle,
                 },
             },
-            ..message(ada, id, timestamp)
-        };
+            ..message(chat, id, timestamp)
+        }
+    }
+
+    /// Ada's chat with one picture, open with its info panel, and the panel's
+    /// listing in.
+    fn panel_beside_a_picture(
+        app: &mut App,
+        commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>,
+        events: &std::sync::mpsc::Sender<Event>,
+    ) -> &'static str {
+        let ada = "1@s.whatsapp.net";
+        let ctx = egui::Context::default();
+        app.chats.push(Chat::new(ada.into(), "Ada".into()));
         app.conversations.insert(
             ada.into(),
             Conversation {
                 requested: true,
                 complete: true,
-                messages: vec![picture("photo", 10)],
+                messages: vec![picture(ada, "photo", 10)],
                 ..Default::default()
             },
         );
         app.apply(Action::OpenChat(ada.into()), &ctx);
         app.apply(Action::OpenInfo(ada.into()), &ctx);
-        let request = media_requests(&mut commands)[0].1;
+        let request = media_requests(commands)[0].1;
         events
             .send(media_listing(request, ada, &["photo"]))
             .unwrap();
         app.handle_events();
-        let mut read = picture("photo", 10);
+        ada
+    }
+
+    fn page(chat: &str, messages: Vec<Message>, older: bool) -> Event {
+        Event::Messages {
+            chat: chat.into(),
+            messages,
+            older,
+            complete: true,
+        }
+    }
+
+    /// The panel's list is asked for again when the chat gets something it
+    /// lists, one request at a time. Asking reads the chat's history, so
+    /// receipts, reactions, plain texts, older pages and a page that brings
+    /// nothing new do not ask.
+    #[test]
+    fn something_new_to_list_refreshes_the_listing_one_request_at_a_time() {
+        let mut app = app();
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ada = panel_beside_a_picture(&mut app, &mut commands, &events);
+        let mut read = picture(ada, "photo", 10);
         read.status = Delivery::Read;
         events.send(Event::MessageUpdated(Box::new(read))).unwrap();
-        let mut liked = picture("photo", 10);
+        let mut liked = picture(ada, "photo", 10);
         liked.reactions.push(crate::model::Reaction {
             sender: ada.into(),
             from_me: false,
             emoji: "❤️".into(),
         });
-        events.send(Event::MessageUpdated(Box::new(liked))).unwrap();
+        events.send(page(ada, vec![liked], false)).unwrap();
         events
-            .send(Event::Messages {
-                chat: ada.into(),
-                messages: vec![picture("older", 1)],
-                older: true,
-                complete: true,
-            })
+            .send(page(ada, vec![picture(ada, "older", 1)], true))
             .unwrap();
         events
-            .send(Event::Messages {
-                chat: ada.into(),
-                messages: vec![picture("fresh", 12)],
-                older: false,
-                complete: true,
-            })
+            .send(page(ada, vec![message(ada, "text", 11)], false))
             .unwrap();
-        events.send(Event::ChatSharedChanged(bob.into())).unwrap();
+        // A picture on its way is not on the server's list yet.
+        let mut sending = picture(ada, "mine", 12);
+        sending.from_me = true;
+        sending.status = Delivery::Pending;
+        events
+            .send(page(ada, vec![sending.clone()], false))
+            .unwrap();
         app.handle_events();
         assert!(
             media_requests(&mut commands).is_empty(),
-            "the transcript's events are not the archive's word"
+            "nothing new to list"
         );
-        events.send(Event::ChatSharedChanged(ada.into())).unwrap();
-        events.send(Event::ChatSharedChanged(ada.into())).unwrap();
+        let mut sent = sending;
+        sent.status = Delivery::Sent;
+        events.send(page(ada, vec![sent], false)).unwrap();
         app.handle_events();
         let asked = media_requests(&mut commands);
-        assert_eq!(asked.len(), 1, "one request at a time");
+        assert_eq!(asked.len(), 1, "a sent picture is asked for");
+        let fresh = vec![picture(ada, "fresh", 13)];
+        events.send(page(ada, fresh.clone(), false)).unwrap();
+        events.send(page(ada, fresh, false)).unwrap();
+        app.handle_events();
+        assert!(
+            media_requests(&mut commands).is_empty(),
+            "one request at a time"
+        );
         events
-            .send(media_listing(asked[0].1, ada, &["fresh", "photo"]))
+            .send(media_listing(asked[0].1, ada, &["mine", "photo"]))
             .unwrap();
         app.handle_events();
         assert_eq!(
             media_requests(&mut commands).len(),
             1,
-            "the change during the wait is asked for once it is over"
+            "what came during the wait is asked for once it is over"
         );
+    }
+
+    /// A deleted picture leaves the panel at once, without a new request.
+    #[test]
+    fn a_deleted_picture_leaves_the_panels_listing() {
+        let mut app = app();
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ada = panel_beside_a_picture(&mut app, &mut commands, &events);
+        events
+            .send(Event::MessageDeleted {
+                chat: ada.into(),
+                id: "photo".into(),
+            })
+            .unwrap();
+        app.handle_events();
+        let listing = app.info_media.as_ref().expect("the listing stays");
+        assert!(listing.media.is_empty(), "the deleted picture is gone");
+        assert!(media_requests(&mut commands).is_empty());
     }
 
     /// A locked member's panel opened while the locked folder was open goes
