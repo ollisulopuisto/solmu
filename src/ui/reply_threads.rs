@@ -19,6 +19,8 @@ struct Frame {
     scope: egui::Id,
     account: String,
     ids: Vec<String>,
+    /// The [`fingerprint`] of the messages the index was made of.
+    loaded: u64,
     replies: HashMap<Key, Vec<Key>>,
     parents: HashMap<Key, Key>,
     rects: HashMap<Key, egui::Rect>,
@@ -68,6 +70,7 @@ impl Default for Frame {
             scope: egui::Id::NULL,
             account: String::new(),
             ids: vec![],
+            loaded: 0,
             replies: HashMap::new(),
             parents: HashMap::new(),
             rects: HashMap::new(),
@@ -173,6 +176,8 @@ struct Index {
     originals: HashMap<Key, Original>,
 }
 fn index_loaded(app: &App, ids: &[String]) -> Index {
+    #[cfg(test)]
+    super::tally::add("replies indexed");
     let mut messages: Vec<&Message> = Vec::new();
     for chat in ids.iter().filter_map(|id| app.chat(id)) {
         let Some(conversation) = app.conversations.get(&chat.id) else {
@@ -191,32 +196,63 @@ fn index_loaded(app: &App, ids: &[String]) -> Index {
         originals,
     }
 }
+/// Everything [`index_loaded`] reads, as one number. While it stays the same
+/// the index does too, so a still chat does not copy the ids of all its
+/// messages in every frame.
+fn fingerprint(app: &App, ids: &[String]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    for chat in ids
+        .iter()
+        .filter_map(|id| app.chat(id).filter(|c| !c.locked))
+    {
+        let Some(conversation) = app.conversations.get(&chat.id) else {
+            continue;
+        };
+        let hidden = hidden_in(app, chat);
+        conversation.complete.hash(&mut hash);
+        conversation.loading_older.hash(&mut hash);
+        conversation.messages.len().hash(&mut hash);
+        for m in &conversation.messages {
+            m.chat.hash(&mut hash);
+            m.id.hash(&mut hash);
+            hidden.contains(m.id.as_str()).hash(&mut hash);
+            matches!(m.content, crate::model::Content::Revoked).hash(&mut hash);
+            m.quoted.as_ref().map(|q| (&q.chat, &q.id)).hash(&mut hash);
+        }
+    }
+    hash.finish()
+}
 pub fn begin(app: &App, ui: &egui::Ui, ids: &[String]) {
     let scope = scope(app, ids);
-    // The composer is drawn before the messages, which set up their frame
-    // again. Nothing loads in between, so they keep the index it made, and a
-    // tooltip it deferred in this pass waits for their `finish`.
     let pass = ui.ctx().cumulative_pass_nr();
-    let earlier = frame(ui.ctx()).and_then(|shared| {
-        let mut f = shared.lock().unwrap_or_else(|e| e.into_inner());
-        (f.pass == pass).then(|| std::mem::take(&mut *f))
+    let earlier = frame(ui.ctx()).map_or_else(Frame::default, |shared| {
+        std::mem::take(&mut *shared.lock().unwrap_or_else(|e| e.into_inner()))
     });
-    let (tip, made) = match earlier {
-        Some(f) => (
-            f.tip,
-            (f.scope == scope && f.ids == ids).then_some(Index {
-                replies: f.replies,
-                parents: f.parents,
-                originals: f.originals,
-            }),
-        ),
-        None => (None, None),
+    // The composer is drawn before the messages, which set up their frame
+    // again. Nothing loads in between, so they need not look for a change, and
+    // a tooltip it deferred in this pass waits for their `finish`.
+    let again = earlier.pass == pass;
+    let tip = earlier.tip.filter(|_| again);
+    let same_view = earlier.scope == scope && earlier.ids == ids;
+    let loaded = if again && same_view {
+        earlier.loaded
+    } else {
+        fingerprint(app, ids)
     };
     let Index {
         replies,
         parents,
         originals,
-    } = made.unwrap_or_else(|| index_loaded(app, ids));
+    } = if same_view && earlier.loaded == loaded {
+        Index {
+            replies: earlier.replies,
+            parents: earlier.parents,
+            originals: earlier.originals,
+        }
+    } else {
+        index_loaded(app, ids)
+    };
     #[cfg(feature = "demo")]
     if crate::demo::reply_thread() {
         let marker = scope.with("demo-seeded");
@@ -258,6 +294,7 @@ pub fn begin(app: &App, ui: &egui::Ui, ids: &[String]) {
                 scope,
                 account: app.account().id.0.clone(),
                 ids: ids.to_vec(),
+                loaded,
                 replies,
                 parents,
                 active,
@@ -1488,6 +1525,63 @@ mod tests {
         });
         (dir, app, ctx)
     }
+    /// Who answers whom is worked out again only when something it is made of
+    /// changes: the messages, their quotes, what is hidden and what is loaded.
+    #[test]
+    fn a_still_chat_keeps_its_reply_index() {
+        let (_dir, mut app, _) = seeded();
+        let ctx = egui::Context::default();
+        let indexed = |app: &App| {
+            super::super::tally::take("replies indexed");
+            let mut output = ctx.run_ui(Default::default(), |ui| begin(app, ui, &["a".into()]));
+            output.textures_delta.clear();
+            super::super::tally::take("replies indexed")
+        };
+        fn chat(app: &mut App) -> &mut crate::app::Conversation {
+            app.conversations.get_mut("a").unwrap()
+        }
+        assert_eq!(indexed(&app), 1, "a chat seen for the first time");
+        assert_eq!(indexed(&app), 0, "nothing changed");
+
+        let reply = m("a", "3", Some(("a", "0")));
+        chat(&mut app).messages.push(reply.clone());
+        assert_eq!(indexed(&app), 1, "a new message");
+        assert_eq!(original(&ctx, &reply), Some(Original::Unloaded));
+        chat(&mut app).loading_older = true;
+        assert_eq!(indexed(&app), 1, "older messages on their way");
+        assert_eq!(original(&ctx, &reply), Some(Original::Loading));
+        chat(&mut app).loading_older = false;
+        chat(&mut app).complete = true;
+        assert_eq!(indexed(&app), 1, "no older messages");
+        assert_eq!(original(&ctx, &reply), Some(Original::Unavailable));
+
+        let first = m("a", "0", None);
+        chat(&mut app).messages.insert(0, first.clone());
+        assert_eq!(indexed(&app), 1, "an older message");
+        assert_eq!(original(&ctx, &reply), None);
+        assert!(has_replies(&ctx, &first));
+        let member = app.later_key(app.chat("a").unwrap());
+        app.settings
+            .beeper
+            .hidden_messages
+            .push(crate::hidden_messages::HiddenMessage {
+                member,
+                message: "0".into(),
+            });
+        assert_eq!(indexed(&app), 1, "a message hidden");
+        assert!(!has_replies(&ctx, &first));
+        app.settings.beeper.hidden_messages.clear();
+        assert_eq!(indexed(&app), 1, "and shown again");
+        assert!(has_replies(&ctx, &first));
+        chat(&mut app).messages[0].content = crate::model::Content::Revoked;
+        assert_eq!(indexed(&app), 1, "a message deleted");
+        assert!(!has_replies(&ctx, &first));
+        chat(&mut app).messages[3].quoted = m("a", "3", Some(("a", "1"))).quoted;
+        assert_eq!(indexed(&app), 1, "a reply to another message");
+        assert_eq!(original(&ctx, &reply), None);
+        assert_eq!(indexed(&app), 0, "nothing changed");
+    }
+
     #[test]
     fn thread_media_send_defaults_and_retry_quotes_are_preserved() {
         use crate::backend::{Backend, Command};

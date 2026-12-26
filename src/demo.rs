@@ -22910,12 +22910,11 @@ mod tests {
         let mut card = 0.;
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             ui.set_width(780.);
-            let key = crate::ui::conversation::width_key(&linked);
-            plain =
-                crate::ui::conversation::linked_run_widths(&app, ui, &[&linked], &mut book)[&key];
+            plain = crate::ui::conversation::linked_run_widths(&app, ui, &[&linked], &mut book)
+                .at(ui, 0);
             linked.content = original.clone();
-            card =
-                crate::ui::conversation::linked_run_widths(&app, ui, &[&linked], &mut book)[&key];
+            card = crate::ui::conversation::linked_run_widths(&app, ui, &[&linked], &mut book)
+                .at(ui, 0);
         });
         out.textures_delta.clear();
         assert!(card >= 319., "preview gets the card minimum: {card}");
@@ -22926,9 +22925,8 @@ mod tests {
         // A narrow pane's cap is measured after reserving the network chip.
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             ui.set_width(300.);
-            let key = crate::ui::conversation::width_key(&linked);
-            card =
-                crate::ui::conversation::linked_run_widths(&app, ui, &[&linked], &mut book)[&key];
+            card = crate::ui::conversation::linked_run_widths(&app, ui, &[&linked], &mut book)
+                .at(ui, 0);
             let expected =
                 ((ui.available_width() - 20. - ui.spacing().item_spacing.x) * 0.72 - 20.).max(0.);
             assert!(
