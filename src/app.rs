@@ -2655,6 +2655,14 @@ impl App {
         }
     }
 
+    /// Opens a group invite that came from outside Solmu: at its start, from
+    /// another launch, or kept by the app lock. It goes to WhatsApp Web, since
+    /// the invite's own page would hand the link back to Solmu.
+    pub fn open_group_invite(&mut self, code: &str) {
+        self.actions
+            .push(Action::OpenUrl(format!("whatsapp://chat/?code={code}")));
+    }
+
     fn handle_control_commands(&mut self) {
         let Some(queue) = &self.control_commands else {
             return;
@@ -2669,8 +2677,7 @@ impl App {
                 ControlCommand::Ping => {}
                 ControlCommand::OpenInvite(code) => {
                     self.actions.push(Action::ShowWindow);
-                    self.actions
-                        .push(Action::OpenUrl(format!("whatsapp://chat/?code={code}")));
+                    self.open_group_invite(&code);
                 }
                 ControlCommand::OpenChat(request) => {
                     // The chat is only visible in a window, so a run
@@ -15783,10 +15790,7 @@ impl App {
                     });
                 }
             }
-            Deferred::Invite(code) => {
-                self.actions
-                    .push(Action::OpenUrl(format!("whatsapp://chat/?code={code}")));
-            }
+            Deferred::Invite(code) => self.open_group_invite(&code),
         }
     }
 
@@ -33970,6 +33974,25 @@ mod app_lock_tests {
 
         assert_eq!(opened(&ctx), [INVITE_PAGE], "the unlock opens the invite");
         assert!(app.app_lock.deferred.is_empty(), "and forgets it");
+    }
+
+    /// The program starts with a link: locked or not, it ends on the page
+    /// that does not hand the link back to Solmu.
+    #[test]
+    fn an_invite_at_the_start_opens_on_whatsapp_web() {
+        let ctx = egui::Context::default();
+        let mut app = app_with(settings(None));
+        app.open_group_invite("AbCdEf1234567890XyZ");
+        app.apply_actions(&ctx);
+        assert_eq!(opened(&ctx), [INVITE_PAGE]);
+
+        let ctx = egui::Context::default();
+        let mut app = app_with(settings(Some(PASSWORD)));
+        app.open_group_invite("AbCdEf1234567890XyZ");
+        app.apply_actions(&ctx);
+        assert_eq!(opened(&ctx), Vec::<String>::new(), "the lock holds it");
+        try_password(&mut app, &ctx, PASSWORD);
+        assert_eq!(opened(&ctx), [INVITE_PAGE]);
     }
 
     /// An invite and a chat asked for while locked open in the order they

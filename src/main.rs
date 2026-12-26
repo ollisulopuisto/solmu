@@ -429,9 +429,7 @@ fn run() -> eframe::Result<()> {
             .push(solmu::model::Action::OpenWhatsApp(request.clone()));
     }
     if let Some(code) = &invite {
-        app.actions.push(solmu::model::Action::OpenUrl(format!(
-            "https://chat.whatsapp.com/{code}"
-        )));
+        app.open_group_invite(code);
     }
     #[cfg(feature = "demo")]
     if demo {
