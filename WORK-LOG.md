@@ -6,7 +6,10 @@ picture, voice message, document or link showed up only after the panel was
 closed and opened, and a deleted one stayed. Something new to list now asks for
 the list again, one request at a time; a page that brings nothing new does not
 ask, because the answer reads the chat's history. A deleted message leaves the
-list at once. `Event::ChatSharedChanged` is gone.
+list at once, and an answer that was on its way when it was deleted. Before a
+connection the panel says that it could not list the media, rather than waiting
+for ever, and the first live chat list asks again. `Event::ChatSharedChanged` is
+gone.
 
 ## 2026-12-25: The text cache makes room for the chat on screen
 

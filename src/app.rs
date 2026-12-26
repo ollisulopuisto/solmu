@@ -633,6 +633,8 @@ pub struct App {
     /// Whether the chat changed while a listing was on its way, so it is
     /// asked for again once that one is in.
     info_media_stale: bool,
+    /// Messages deleted while a listing was on its way.
+    info_media_gone: Vec<String>,
     /// The thumbnails the panel has registered with egui, freed when it
     /// closes or a listing drops them, rather than when they fall out of
     /// the resident window.
@@ -1776,6 +1778,7 @@ impl App {
             info_voice_expanded: HashSet::new(),
             info_media_pending: false,
             info_media_stale: false,
+            info_media_gone: Vec::new(),
             info_textures: HashSet::new(),
             info_uris: Vec::new(),
             info_released: Vec::new(),
@@ -3148,8 +3151,12 @@ impl App {
     /// chats that are no longer listed go with it.
     fn end_saved_view(&mut self, live: &[Chat]) {
         if !std::mem::replace(&mut self.live_list_seen, true) {
-            // Who has read a message could not be known until now.
+            // Who has read a message could not be known until now, and the
+            // open info panel's list could not be asked for.
             self.receipts_watch = None;
+            if self.info_media_failed {
+                self.request_info_media();
+            }
         }
         if !self.saved_view {
             return;
@@ -6418,8 +6425,12 @@ impl App {
                     });
                 if current {
                     self.info_media_pending = false;
+                    let gone = std::mem::take(&mut self.info_media_gone);
                     match result {
-                        Ok(media) => {
+                        Ok(mut media) => {
+                            for id in gone {
+                                media.forget(&id);
+                            }
                             self.info_media_failed = false;
                             self.set_info_media(media);
                             if std::mem::take(&mut self.info_media_stale) {
@@ -6834,7 +6845,7 @@ impl App {
                 // A photo that left the chat leaves the album on screen.
                 self.refresh_viewer_album(&chat);
                 if live {
-                    self.forget_shared_items(&chat, gone);
+                    self.forget_shared_items(&chat, &id);
                 }
                 // A deleted message leaves the line under the header and
                 // the mark on its bubble behind.
@@ -8217,6 +8228,7 @@ impl App {
         self.info_media_request += 1;
         self.info_media_pending = false;
         self.info_media_stale = false;
+        self.info_media_gone.clear();
         self.info_media_failed = false;
     }
 
@@ -8269,25 +8281,18 @@ impl App {
             })
     }
 
-    /// Takes deleted messages off the open panel's listing. An answer on its
-    /// way may still hold them, so one more is asked for once it is in.
-    fn forget_shared_items(&mut self, chat: &str, gone: impl Fn(&str) -> bool) {
+    /// Takes a deleted message off the open panel's listing. An answer on its
+    /// way may still hold it, so it is taken off that one too.
+    fn forget_shared_items(&mut self, chat: &str, id: &str) {
         if self.info.as_ref().is_none_or(|info| info.chat != chat) {
             return;
         }
-        self.info_media_stale |= self.info_media_pending;
-        let Some(mut listing) = self.info_media.clone() else {
-            return;
-        };
-        let items = |listing: &ChatMedia| {
-            listing.media.len() + listing.docs.len() + listing.voice.len() + listing.links.len()
-        };
-        let before = items(&listing);
-        listing.media.retain(|message| !gone(&message.id));
-        listing.docs.retain(|message| !gone(&message.id));
-        listing.voice.retain(|message| !gone(&message.id));
-        listing.links.retain(|link| !gone(&link.message));
-        if items(&listing) != before {
+        if self.info_media_pending {
+            self.info_media_gone.push(id.to_owned());
+        }
+        if let Some(mut listing) = self.info_media.clone()
+            && listing.forget(id)
+        {
             self.set_info_media(listing);
         }
     }
@@ -31155,6 +31160,64 @@ mod tests {
             1,
             "what came during the wait is asked for once it is over"
         );
+    }
+
+    /// A list asked for before a deletion can still hold the picture.
+    #[test]
+    fn a_picture_deleted_while_the_listing_is_on_its_way_stays_away() {
+        let mut app = app();
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ada = panel_beside_a_picture(&mut app, &mut commands, &events);
+        events
+            .send(page(ada, vec![picture(ada, "fresh", 13)], false))
+            .unwrap();
+        app.handle_events();
+        let asked = media_requests(&mut commands);
+        assert_eq!(asked.len(), 1, "positive control: a listing is on its way");
+        events
+            .send(Event::MessageDeleted {
+                chat: ada.into(),
+                id: "photo".into(),
+            })
+            .unwrap();
+        events
+            .send(media_listing(asked[0].1, ada, &["fresh", "photo"]))
+            .unwrap();
+        app.handle_events();
+        let listed = &app.info_media.as_ref().unwrap().media;
+        let listed: Vec<_> = listed.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(listed, ["fresh"]);
+    }
+
+    /// Opened before a connection, the panel says that it could not list the
+    /// media. The first live chat list asks again.
+    #[test]
+    fn a_listing_that_failed_before_the_first_chat_list_is_asked_for_again() {
+        let mut app = app();
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ada = "1@s.whatsapp.net";
+        let list = || Event::Chats(vec![Chat::new(ada.into(), "Ada".into())]);
+        app.chats.push(Chat::new(ada.into(), "Ada".into()));
+        let ctx = egui::Context::default();
+        app.apply(Action::OpenChat(ada.into()), &ctx);
+        app.apply(Action::OpenInfo(ada.into()), &ctx);
+        let asked = media_requests(&mut commands);
+        assert_eq!(asked.len(), 1, "positive control: the panel asked");
+        events
+            .send(Event::ChatShared {
+                request: asked[0].1,
+                result: Err("not connected".into()),
+            })
+            .unwrap();
+        app.handle_events();
+        assert!(app.info_media_failed);
+        for asked in [1, 0] {
+            events.send(list()).unwrap();
+            app.handle_events();
+            assert_eq!(media_requests(&mut commands).len(), asked);
+        }
     }
 
     /// A deleted picture leaves the panel at once, without a new request.
