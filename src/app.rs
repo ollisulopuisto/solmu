@@ -685,8 +685,6 @@ pub struct App {
     pub message_receipts: Option<crate::model::MessageReceipts>,
     /// The group message the backend is following receipts for.
     pub(crate) receipts_watch: Option<(ChatId, String)>,
-    /// The group invite link being previewed or joined.
-    pub invite: Option<crate::model::GroupInvite>,
     /// Where the unread messages began when the open chat was opened.
     pub unread_divider: Option<UnreadDivider>,
     /// Messages selected in a chat, in the chat's order.
@@ -1824,7 +1822,6 @@ impl App {
             chat_lock_check: Default::default(),
             message_receipts: None,
             receipts_watch: None,
-            invite: None,
             unread_divider: None,
             selection: None,
             selection_anchor: None,
@@ -2268,7 +2265,6 @@ impl App {
         self.pending.clear();
         self.pending_view_once = false;
         self.forget_unstaged_pictures();
-        self.invite = None;
         self.message_receipts = None;
         self.receipts_watch = None;
         self.unread_divider = None;
@@ -2704,7 +2700,7 @@ impl App {
                 ControlCommand::OpenInvite(code) => {
                     self.actions.push(Action::ShowWindow);
                     self.actions
-                        .push(Action::OpenUrl(format!("https://chat.whatsapp.com/{code}")));
+                        .push(Action::OpenUrl(format!("whatsapp://chat/?code={code}")));
                 }
                 ControlCommand::OpenChat(request) => {
                     // The chat is only visible in a window, so a run
@@ -7185,43 +7181,6 @@ impl App {
                 // was opened while the dialog was up.
                 self.actions
                     .push(Action::SetNotificationSound { mention, sound });
-            }
-            Event::InvitePreview { code, result } => {
-                use crate::model::InviteState;
-                if let Some(invite) = self.invite.as_mut().filter(|invite| invite.code == code) {
-                    invite.state = match result {
-                        Ok(info) => InviteState::Ready(info),
-                        Err(error) => InviteState::Failed(error),
-                    };
-                }
-            }
-            Event::InviteJoined { code, result } => {
-                if self
-                    .invite
-                    .as_ref()
-                    .is_some_and(|invite| invite.code == code)
-                {
-                    match result {
-                        Ok((id, pending)) => {
-                            self.invite = None;
-                            if live && self.dialog == Some(Dialog::JoinGroup) {
-                                self.dialog = None;
-                            }
-                            if pending {
-                                self.toast(
-                                    "Request sent. An admin must approve it before you join.",
-                                );
-                            } else if live {
-                                self.actions.push(Action::OpenChat(id));
-                            }
-                        }
-                        Err(error) => {
-                            if let Some(invite) = self.invite.as_mut() {
-                                invite.state = crate::model::InviteState::Failed(error);
-                            }
-                        }
-                    }
-                }
             }
             Event::NewGroupPicture(result) => match result {
                 Ok(path) => {
@@ -12630,13 +12589,8 @@ impl App {
             }
             Action::OpenUrl(url) => {
                 let url = self.link_action_url(&url);
-                if let Some(code) = crate::safety::group_invite_code(&url) {
-                    self.invite = Some(crate::model::GroupInvite {
-                        code: code.clone(),
-                        state: crate::model::InviteState::Loading,
-                    });
-                    self.dialog = Some(Dialog::JoinGroup);
-                    self.backend.send(Command::PreviewInvite(code));
+                if let Some(page) = crate::safety::group_invite_page(&url) {
+                    ctx.open_url(egui::OpenUrl::new_tab(page));
                 } else if let Some(request) = crate::target::parse(&url) {
                     // A WhatsApp send link in a message opens that chat here.
                     self.apply(Action::OpenWhatsApp(request), ctx);
@@ -14325,7 +14279,6 @@ impl App {
                 }
                 self.dialog = None;
                 self.forward_dialog_hidden = false;
-                self.invite = None;
                 self.forward_search.clear();
                 self.forward_recipients.clear();
                 self.forward_reviewing = false;
@@ -14522,25 +14475,6 @@ impl App {
             }
             Action::ToggleFoldAllGroups => {
                 self.flat_group_ui.fold = Some(crate::ui::flat_groups::Fold::Toggle);
-            }
-            Action::JoinGroup => {
-                use crate::model::InviteState;
-                let ready = self.invite.as_ref().and_then(|invite| match &invite.state {
-                    InviteState::Ready(info) => {
-                        Some((info.id.clone(), invite.code.clone(), info.clone()))
-                    }
-                    _ => None,
-                });
-                if let Some((id, code, info)) = ready {
-                    if self.chats.iter().any(|chat| chat.id == id) {
-                        self.invite = None;
-                        self.dialog = None;
-                        self.actions.push(Action::OpenChat(id));
-                    } else if let Some(invite) = self.invite.as_mut() {
-                        invite.state = InviteState::Joining(info);
-                        self.backend.send(Command::JoinInvite(code));
-                    }
-                }
             }
             Action::MuteAllChannels(mute) => {
                 let channels: Vec<ChatId> = self
@@ -16195,7 +16129,7 @@ impl App {
             }
             Deferred::Invite(code) => {
                 self.actions
-                    .push(Action::OpenUrl(format!("https://chat.whatsapp.com/{code}")));
+                    .push(Action::OpenUrl(format!("whatsapp://chat/?code={code}")));
             }
         }
     }
@@ -25948,39 +25882,40 @@ mod tests {
         assert!(app.unread_divider.is_none());
     }
 
+    /// The addresses handed to the browser so far.
+    pub(super) fn opened(ctx: &egui::Context) -> Vec<String> {
+        ctx.output(|output| {
+            output
+                .commands
+                .iter()
+                .filter_map(|command| match command {
+                    egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
+    /// The invite's own page hands a `whatsapp:` link back to Solmu, so that
+    /// one goes to WhatsApp Web instead of to the same page again.
     #[test]
-    fn an_invite_link_is_previewed_and_joined_inside_the_app() {
-        use crate::model::{InviteInfo, InviteState};
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        let ctx = egui::Context::default();
-        app.apply(
-            Action::OpenUrl("https://chat.whatsapp.com/AbCdEf1234567890XyZ".into()),
-            &ctx,
-        );
-        assert_eq!(app.dialog, Some(Dialog::JoinGroup));
-        assert!(matches!(
-            commands.try_recv(),
-            Ok(Command::PreviewInvite(code)) if code == "AbCdEf1234567890XyZ"
-        ));
-        let info = InviteInfo {
-            id: "1@g.us".into(),
-            subject: "Club".into(),
-            description: None,
-            members: 3,
-            approval: false,
-        };
-        app.invite.as_mut().unwrap().state = InviteState::Ready(info);
-        app.apply(Action::JoinGroup, &ctx);
-        assert!(matches!(commands.try_recv(), Ok(Command::JoinInvite(_))));
-        assert!(matches!(
-            app.invite.as_ref().unwrap().state,
-            InviteState::Joining(_)
-        ));
-        // A second click while joining sends nothing more.
-        app.apply(Action::JoinGroup, &ctx);
-        assert!(commands.try_recv().is_err());
+    fn an_invite_link_opens_in_the_browser() {
+        for (link, page) in [
+            (
+                "https://chat.whatsapp.com/AbCdEf1234567890XyZ",
+                "https://chat.whatsapp.com/AbCdEf1234567890XyZ",
+            ),
+            (
+                "whatsapp://chat/?code=AbCdEf1234567890XyZ",
+                "https://web.whatsapp.com/accept?code=AbCdEf1234567890XyZ",
+            ),
+        ] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.apply(Action::OpenUrl(link.into()), &ctx);
+            assert_eq!(opened(&ctx), [page], "{link}");
+            assert_eq!(app.dialog, None, "{link}");
+        }
     }
 
     /// Create sends the draft once; WhatsApp's answer opens the group and
@@ -34314,10 +34249,12 @@ mod name_tests {
 
 #[cfg(test)]
 mod app_lock_tests {
+    use super::tests::opened;
     use super::*;
     use crate::app_lock::{Clock, Form, FormError, FormMode};
     use std::sync::{Arc, Mutex};
 
+    const INVITE_PAGE: &str = "https://web.whatsapp.com/accept?code=AbCdEf1234567890XyZ";
     const PASSWORD: &str = "open-sesame";
     const CHAT: &str = "1@s.whatsapp.net";
 
@@ -34493,7 +34430,7 @@ mod app_lock_tests {
             Action::OpenUrl("https://chat.whatsapp.com/AbCdEf1234567890XyZ".into()),
             &ctx,
         );
-        assert!(app.invite.is_none(), "the lock hides the invite");
+        assert_eq!(opened(&ctx), Vec::<String>::new(), "the lock holds it");
         assert_eq!(
             app.app_lock.deferred,
             vec![crate::app_lock::Deferred::Invite(
@@ -34503,11 +34440,7 @@ mod app_lock_tests {
 
         try_password(&mut app, &ctx, PASSWORD);
 
-        assert_eq!(
-            app.invite.as_ref().map(|invite| invite.code.as_str()),
-            Some("AbCdEf1234567890XyZ"),
-            "the unlock shows the invite"
-        );
+        assert_eq!(opened(&ctx), [INVITE_PAGE], "the unlock opens the invite");
         assert!(app.app_lock.deferred.is_empty(), "and forgets it");
     }
 
@@ -34534,7 +34467,7 @@ mod app_lock_tests {
         assert_eq!(app.open_chat.as_deref(), Some(CHAT));
         assert!(app.dialog.is_none(), "the chat came after the invite");
 
-        // The chat first, then the invite: the invite stays up over it.
+        // The chat first, then the invite: both open.
         let mut app = app_with(settings(Some(PASSWORD)));
         app.chats = vec![Chat::new(CHAT.into(), "Ada Lovelace".into())];
         app.apply(
@@ -34548,14 +34481,7 @@ mod app_lock_tests {
         app.apply(Action::OpenUrl(INVITE.into()), &ctx);
         try_password(&mut app, &ctx, PASSWORD);
         assert_eq!(app.open_chat.as_deref(), Some(CHAT));
-        assert_eq!(
-            app.invite.as_ref().map(|invite| invite.code.as_str()),
-            Some("AbCdEf1234567890XyZ")
-        );
-        assert!(
-            app.dialog == Some(Dialog::JoinGroup),
-            "the invite came after the chat"
-        );
+        assert_eq!(opened(&ctx).last().map(String::as_str), Some(INVITE_PAGE));
 
         // A second request of a kind replaces the first, keeping its turn
         // after everything asked for in between.

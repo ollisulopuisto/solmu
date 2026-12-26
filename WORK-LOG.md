@@ -1,3 +1,12 @@
+## 2026-12-25: Group invite links open in the browser
+
+Branch `claude/invite-links`, on top of `claude/favorite-stickers`. A
+`chat.whatsapp.com` link opened a dialog that looked the group up through the
+old WhatsApp backend, so it loaded for ever. `safety::group_invite_page` now
+gives the address for the browser. A `whatsapp:` invite goes to WhatsApp Web,
+because the invite's own page can hand it back to Solmu. The dialog, its
+commands, events and demo scene are gone.
+
 ## 2026-12-25: Favorite stickers are kept
 
 Branch `claude/favorite-stickers`, on top of `claude/choose-files-again`. "Add to

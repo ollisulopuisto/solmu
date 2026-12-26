@@ -52,7 +52,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::TranscriptionLanguage { .. } => 380.0,
                 Dialog::UnlockLockedChats | Dialog::ConfirmLockChat(_) => 380.0,
-                Dialog::ConfirmDeleteChat(_) | Dialog::JoinGroup => 380.0,
+                Dialog::ConfirmDeleteChat(_) => 380.0,
                 Dialog::ConfirmClearChat(_) => 380.0,
                 Dialog::ConfirmDeleteMessage { .. } | Dialog::ConfirmDeleteSelection { .. } => {
                     380.0
@@ -136,7 +136,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     confirm_delete_messages(app, ui, &chat, &messages, for_everyone, true);
                 }
                 Dialog::Forward { messages, .. } => forward(app, ui, &messages),
-                Dialog::JoinGroup => join_group(app, ui),
                 Dialog::StickerPack => sticker_pack(app, ui),
                 Dialog::StickerMaker => sticker_maker(app, ui),
                 Dialog::MessageInfo { chat, message } => {
@@ -1250,93 +1249,6 @@ fn confirm_clear_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {
         &crate::i18n::gettext(locale, "Clear chat"),
         [Action::ClearChat(id.to_owned())],
     );
-}
-
-fn join_group(app: &mut App, ui: &mut egui::Ui) {
-    use crate::model::InviteState;
-    let palette = app.palette;
-    let Some(invite) = app.invite.clone() else {
-        app.actions.push(Action::CloseDialog);
-        return;
-    };
-    let (info, joining) = match &invite.state {
-        InviteState::Loading => {
-            title(ui, app, &crate::i18n::gettext(app.locale, "Group invite"));
-            ui.horizontal(|ui| {
-                crate::motion::egui_spinner(ui);
-                ui.label(
-                    egui::RichText::new(crate::i18n::gettext(app.locale, "Looking up the group…"))
-                        .color(palette.secondary),
-                );
-            });
-            cancel_row(app, ui);
-            return;
-        }
-        InviteState::Failed(error) => {
-            title(ui, app, &crate::i18n::gettext(app.locale, "Group invite"));
-            theme::paragraph(ui, error, theme::regular(13.5), palette.text);
-            cancel_row(app, ui);
-            return;
-        }
-        InviteState::Ready(info) => (info, false),
-        InviteState::Joining(info) => (info, true),
-    };
-    super::widgets::rich_text(ui, &info.subject, theme::semibold(17.0), palette.text);
-    let members = crate::i18n::ngettext(app.locale, "{} member", "{} members", info.members as u32)
-        .replace("{}", &info.members.to_string());
-    ui.label(egui::RichText::new(members).color(palette.secondary));
-    if let Some(description) = &info.description {
-        ui.add_space(4.0);
-        egui::ScrollArea::vertical()
-            .max_height(140.0)
-            .show(ui, |ui| {
-                super::widgets::rich_text(ui, description, theme::regular(13.5), palette.text);
-            });
-    }
-    let member = app.chats.iter().any(|chat| chat.id == info.id);
-    if info.approval && !member {
-        ui.add_space(4.0);
-        theme::paragraph(
-            ui,
-            crate::i18n::gettext(
-                app.locale,
-                "An admin must approve your request before you join.",
-            ),
-            theme::regular(13.0),
-            palette.secondary,
-        );
-    }
-    ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let label = match (member, info.approval) {
-                (true, _) => crate::i18n::gettext(app.locale, "Open chat"),
-                (false, true) => crate::i18n::gettext(app.locale, "Request to join"),
-                (false, false) => crate::i18n::gettext(app.locale, "Join group"),
-            };
-            let button_text = if joining {
-                crate::i18n::gettext(app.locale, "Joining…")
-            } else {
-                label
-            };
-            let join = ui.add_enabled_ui(!joining, |ui| {
-                theme::pill_button(ui, &palette, &button_text, true)
-            });
-            if join.inner.clicked() {
-                app.actions.push(Action::JoinGroup);
-            }
-            if theme::pill_button(
-                ui,
-                &palette,
-                &crate::i18n::gettext(app.locale, "Cancel"),
-                false,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::CloseDialog);
-            }
-        });
-    });
 }
 
 fn cancel_row(app: &mut App, ui: &mut egui::Ui) {

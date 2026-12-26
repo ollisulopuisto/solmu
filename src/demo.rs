@@ -5313,21 +5313,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 });
                 app.scroll_to_bottom = true;
             }
-            "invite" => {
-                app.invite = Some(crate::model::GroupInvite {
-                    code: "DemoInviteCode123".into(),
-                    state: crate::model::InviteState::Ready(crate::model::InviteInfo {
-                        id: "120363000000000000@g.us".into(),
-                        subject: "Analytical Engine Club 🛠️".into(),
-                        description: Some(
-                            "Notes, diagrams and bad puns about difference engines.".into(),
-                        ),
-                        members: 42,
-                        approval: true,
-                    }),
-                });
-                app.dialog = Some(Dialog::JoinGroup);
-            }
             "delete-message" => {
                 app.dialog = app
                     .open_chat
@@ -12343,7 +12328,6 @@ mod tests {
             "toasts",
             "delete-chat",
             "clear-chat",
-            "invite",
             "unread-divider",
             "quotes",
             "quote-jump",
