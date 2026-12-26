@@ -22508,6 +22508,76 @@ mod tests {
         assert!(offers("pregnant", "🤰"));
         assert!(offers("thumbsup", "👍"));
     }
+
+    /// A picture that did not download says why under the pointer; so does a
+    /// video with a still, round or not.
+    #[test]
+    fn a_video_that_did_not_download_says_why_under_the_pointer() {
+        const WHY: &str = "This file is 20 MiB, more than allowed";
+        for note in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let (mut app, _) = App::headless(
+                crate::paths::AppDirs::under(directory.path()),
+                Default::default(),
+            );
+            app.chats = vec![Chat::new("chat".into(), "Synthetic".into())];
+            let mut clip = crate::model::tests::message("chat", "clip", 1_700_000_000, false);
+            clip.thumbnail = Some(b"not a picture".to_vec());
+            clip.content = Content::Video {
+                caption: None,
+                media: Media {
+                    mime: "video/mp4".into(),
+                    size: 1000,
+                    width: Some(400),
+                    height: Some(300),
+                    album: None,
+                    path: None,
+                    state: MediaState::Failed(WHY.into()),
+                },
+                seconds: Some(5),
+                gif: false,
+                note,
+            };
+            let id = clip.id.clone();
+            let conversation = app.conversations.entry("chat".into()).or_default();
+            conversation.messages = vec![clip];
+            conversation.complete = true;
+            conversation.requested = true;
+            app.open_chat = Some("chat".into());
+            app.link = crate::backend::LinkStatus::Connected;
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let mut time = 0.0;
+            let mut frame = |events: Vec<egui::Event>| {
+                time += 1.0;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        time: Some(time),
+                        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900., 700.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| show(&mut app, ui),
+                );
+                output.textures_delta.clear();
+                output.shapes.iter().any(|clipped| {
+                    matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text().contains(WHY))
+                })
+            };
+            for _ in 0..4 {
+                assert!(!frame(Vec::new()), "nothing is said before it is asked");
+            }
+            let bubble = ctx
+                .data(|data| data.get_temp::<Rect>(bubble_id("chat", &id).with("rect")))
+                .expect("the video is on screen");
+            for nudge in [1.0, 0.0] {
+                let at = bubble.center() + vec2(nudge, 0.0);
+                frame(vec![egui::Event::PointerMoved(at)]);
+            }
+            let told = (0..4).any(|_| frame(Vec::new()));
+            assert!(told, "round: {note}: nothing under the pointer says why");
+        }
+    }
 }
 
 #[cfg(test)]

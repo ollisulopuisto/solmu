@@ -1125,7 +1125,7 @@
     "src/ui/batch_actions.rs": "b4afc7f6d19a0ab813bf022963803aa6cb897aec6d1298abbfb1cbeedc51d198",
     "src/ui/call_log.rs": "55d19b34f4b8478f1345d98a118e740a1400d4aaa7cf2097a14869926cb3badc",
     "src/ui/chats.rs": "85fd1cc63d2a0943af3beeaaa5911f9154327df3ad89e25f9e50bfce8b8b25f1",
-    "src/ui/conversation.rs": "1cca9efb27b64ac3848e74a9b795d59ce4a075ff10f41c83b5ecc534f52206d8",
+    "src/ui/conversation.rs": "85073bf7b1cac817e33eaf4d089dd80d9fa5c67a1a0c561ad96342a4c66e9f27",
     "src/ui/dialogs.rs": "2237816db759912bf636e02ae0943b286f79c305c1f4075381b353c810fb2b45",
     "src/ui/flat_groups.rs": "579f4a7b139c5b39aff008450677c6484d9e26db2676b03e55882b011e5cbb91",
     "src/ui/focus.rs": "6e870b1230be19ed74f43fb553904b94c76d212091c8de1851ee1dc96c969c7b",
