@@ -5318,7 +5318,12 @@ mod tests {
         app.link = crate::backend::LinkStatus::Connected;
         app.chats = vec![Chat::new("harbour".into(), "Harbour".into())];
         app.search = "harbour".into();
-        app.search_hits = vec![message_at("harbour", "harbour trip", 1_700_000_000)];
+        app.search_hits = vec![crate::model::tests::message(
+            "harbour",
+            "harbour trip",
+            1_700_000_000,
+            false,
+        )];
         app.beeper_search_state = Some(("harbour".into(), stop, true));
         let ctx = egui::Context::default();
         app.attach(&ctx);
