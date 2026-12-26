@@ -17,17 +17,11 @@ pub struct SwitcherEntry {
 /// The recent chats matching a query, most recent last. Pure over app
 /// state, so the matching is testable without a frame.
 ///
-/// Tabs whose chat is not loaded (or is gone) and locked chats outside
-/// the unlocked folder stay out: they cannot be opened from here either.
+/// Tabs whose chat is not loaded (or is gone) stay out: they cannot be opened from here either.
 pub fn entries(app: &App, query: &str) -> Vec<SwitcherEntry> {
     let needle = crate::util::search_key(query.trim());
     let mut out = Vec::new();
-    let all: Vec<_> = app
-        .chats
-        .iter()
-        .filter(|chat| !chat.locked)
-        .map(|chat| chat.id.clone())
-        .collect();
+    let all: Vec<_> = app.chats.iter().map(|chat| chat.id.clone()).collect();
     let ids = if needle.is_empty() {
         &app.open_tabs
     } else {
@@ -37,9 +31,6 @@ pub fn entries(app: &App, query: &str) -> Vec<SwitcherEntry> {
         let Some(chat) = app.chat(id) else {
             continue;
         };
-        if chat.locked && !app.locked_folder_open() {
-            continue;
-        }
         let title = app.chat_title(chat);
         if !needle.is_empty() && !keyword_match(&app.chat_search_names(chat), &needle) {
             continue;
@@ -336,9 +327,6 @@ mod tests {
             super::super::palette::entries(&app, "Lauri Ojanen").is_empty(),
             "Cmd+P searches actions/filters, not chat members"
         );
-        app.chats[0].locked = true;
-        assert!(entries(&app, "lauri").is_empty());
-        assert!(super::super::palette::entries(&app, "lauri").is_empty());
     }
 
     #[test]
@@ -447,15 +435,6 @@ mod tests {
         let rows = entries(&app, "");
         assert!(!rows[0].detail.contains("current"));
         assert_eq!(rows[1].detail, "IRC · current");
-    }
-
-    #[test]
-    fn locked_chats_stay_out_until_the_folder_is_unlocked() {
-        let (_root, mut app) = app();
-        chat(&mut app, "1@example", "Ada", "WhatsApp");
-        chat(&mut app, "2@example", "Secret", "WhatsApp");
-        app.chats[1].locked = true;
-        assert_eq!(entries(&app, "").len(), 1);
     }
 
     #[test]

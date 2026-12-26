@@ -209,7 +209,6 @@ struct Sample {
     pinned: bool,
     muted: bool,
     archived: bool,
-    locked: bool,
     lines: &'static [(bool, &'static str)],
 }
 
@@ -254,7 +253,6 @@ const SAMPLES: &[Sample] = &[
         pinned: true,
         muted: false,
         archived: false,
-        locked: false,
         lines: &[
             (false, "Did the analytical engine build finish?"),
             (true, "Yes! It compiles on stable now, no nightly needed."),
@@ -276,7 +274,6 @@ const SAMPLES: &[Sample] = &[
         pinned: false,
         muted: true,
         archived: false,
-        locked: false,
         lines: &[
             (false, "Anyone at the meetup tonight?"),
             (true, "I'll be there around 19:00"),
@@ -292,7 +289,6 @@ const SAMPLES: &[Sample] = &[
         pinned: false,
         muted: false,
         archived: false,
-        locked: false,
         lines: &[
             (true, "Found the bug. It was a moth."),
             (false, "Literally?"),
@@ -307,7 +303,6 @@ const SAMPLES: &[Sample] = &[
         pinned: false,
         muted: false,
         archived: false,
-        locked: false,
         lines: &[
             (false, "Talk is cheap. Show me the code."),
             (true, "Pushed 😌"),
@@ -321,7 +316,6 @@ const SAMPLES: &[Sample] = &[
         pinned: false,
         muted: false,
         archived: false,
-        locked: false,
         lines: &[
             (false, "Dinner on Sunday at 13:00?"),
             (true, "We'll be there"),
@@ -336,7 +330,6 @@ const SAMPLES: &[Sample] = &[
         pinned: false,
         muted: false,
         archived: false,
-        locked: false,
         lines: &[
             (false, "The landing software held up."),
             (true, "Never doubted it."),
@@ -350,7 +343,6 @@ const SAMPLES: &[Sample] = &[
         pinned: false,
         muted: false,
         archived: false,
-        locked: false,
         lines: &[
             (
                 false,
@@ -363,17 +355,6 @@ const SAMPLES: &[Sample] = &[
         ],
     },
     Sample {
-        id: "972501234567@s.whatsapp.net",
-        name: "Yael",
-        minutes_ago: 60 * 3,
-        unread: 1,
-        pinned: false,
-        muted: false,
-        archived: false,
-        locked: true,
-        lines: &[(false, "הכלב הגדול קפץ"), (true, "OK הכלב end")],
-    },
-    Sample {
         id: "33612345678@s.whatsapp.net",
         name: "Dentist",
         minutes_ago: 60 * 24 * 12,
@@ -381,7 +362,6 @@ const SAMPLES: &[Sample] = &[
         pinned: false,
         muted: false,
         archived: true,
-        locked: false,
         lines: &[(false, "Reminder: your appointment is on Tuesday at 9:30.")],
     },
     Sample {
@@ -392,7 +372,6 @@ const SAMPLES: &[Sample] = &[
         pinned: false,
         muted: false,
         archived: false,
-        locked: false,
         lines: &[(false, "A new client build is out.")],
     },
 ];
@@ -710,7 +689,7 @@ pub fn populate(app: &mut App) {
         chat.unread = sample.unread;
         // Seven favorites, in the phone's order rather than by recency.
         // The sidebar's favorites bar wraps the six that are not pinned
-        // onto a second row (locked Yael stays out) and shows each badge
+        // onto a second row and shows each badge
         // variant: a muted count, a lone dot and no badge.
         chat.favorite = matches!(
             sample.name,
@@ -742,7 +721,6 @@ pub fn populate(app: &mut App) {
         };
         chat.muted_until = sample.muted.then_some(0);
         chat.archived = sample.archived;
-        chat.locked = sample.locked;
         // Someone in Rust Berlin mentioned us among its unread messages.
         if sample.name == "Rust Berlin" {
             chat.unread_mention = std::num::NonZeroU32::new(1);
@@ -3358,7 +3336,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.open_tabs = app
                     .chats
                     .iter()
-                    .filter(|chat| !chat.locked)
                     .take(4)
                     .map(|chat| chat.id.clone())
                     .collect();
@@ -3943,8 +3920,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "short-chat" => short_chat_sample(app),
             "chat-menu" => app.open_chat_menu = Some(app.chats[0].id.clone()),
-            // Reply later / Read later: flagged rows carry the clock and
-            // list marks, and the chip row shows both filters.
             "send-later-menu" | "send-later-calendar" | "send-later-recurring" => {
                 app.composer = "Laitan luonnoksen tulemaan.".into();
                 app.send_later_chat = app.open_chat.clone();
@@ -3975,18 +3950,19 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     app.dialog = Some(Dialog::SendLater);
                 }
             }
+            // Chats marked Needs me as a whole carry a bookmark.
             "later" => {
-                let reply = app.later_key(&app.chats[0]);
-                app.settings.beeper.reply_later.push(reply);
-                let read = app.later_key(&app.chats[1]);
-                app.settings.beeper.read_later.push(read);
+                for index in [0, 1] {
+                    let key = app.later_key(&app.chats[index]);
+                    app.settings.beeper.needs_me_chats.push(key);
+                }
             }
-            // After `linked`: the older read-later mark sits on the Signal
+            // After `linked`: the chat-level mark sits on the Signal
             // chat while the row carries the WhatsApp one; its menu is open.
             "linked-later-menu" => {
                 if let Some(signal) = app.chats.iter().find(|chat| chat.id.ends_with("@signal")) {
                     let key = app.later_key(signal);
-                    app.settings.beeper.read_later.push(key);
+                    app.settings.beeper.needs_me_chats.push(key);
                 }
                 // Not a favorite, so the rail has no chip opening a second
                 // copy of the menu.
@@ -4265,25 +4241,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     }
                 }
             }
-            "shared-contact" => {
-                let chat = SAMPLES[0].id;
-                let now = crate::util::now();
-                app.conversations
-                    .entry(chat.into())
-                    .or_default()
-                    .messages
-                    .push(message(
-                        chat,
-                        "shared-contact",
-                        false,
-                        now,
-                        Content::Contact {
-                            display_name: "Contact from sender".into(),
-                            vcard: "BEGIN:VCARD\nVERSION:3.0\nFN:Jordan Rivera\nTEL;TYPE=CELL;waid=15550002222:+1 555-000-2222\nEND:VCARD".into(),
-                        },
-                    ));
-                app.open_chat = Some(chat.into());
-            }
             "note-playing" => video_sample(app, Some("demo-note")),
             "interactive" | "interactive-media" => {
                 interactive_sample(app, part == "interactive-media")
@@ -4311,17 +4268,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "thread-marks" => thread_marks_sample(app),
             "thread-marks-album" => thread_marks_album_sample(app),
             "bubble-joints" => bubble_joints_sample(app),
-            "locked" => {
-                app.chats[0].locked = true;
-                app.open_chat = None;
-            }
-            "locked-prompt" => {
-                app.chats[0].locked = true;
-                app.settings.set_chat_lock_code(Some("demo-code"));
-                app.dialog = Some(crate::model::Dialog::UnlockLockedChats);
-                app.open_chat = None;
-            }
-            "locked-setup" => app.dialog = Some(crate::model::Dialog::UnlockLockedChats),
             // The app lock's screen, over the sample chats it hides.
             "app-lock" => app_lock_sample(app),
             "app-lock-wrong" => {
@@ -4355,7 +4301,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "new-message-selected"
             | "new-message-many-files"
-            | "new-message-locked"
             | "audience-results"
             | "ghost-compose" => {
                 for chat in &mut app.chats {
@@ -4370,10 +4315,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     })
                     .map(|chat| crate::ui::flat_groups::member(app, chat))
                     .collect();
-                if matches!(
-                    part,
-                    "new-message-selected" | "new-message-many-files" | "new-message-locked"
-                ) {
+                if matches!(part, "new-message-selected" | "new-message-many-files") {
                     app.dialog = Some(crate::model::Dialog::NewChat);
                     app.new_message.members = members[..2].to_vec();
                     app.new_message.text = "Meet by the entrance at 18:00?".into();
@@ -4385,13 +4327,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                             .save(&path)
                             .unwrap();
                         app.new_message.files = vec![path; 12];
-                    }
-                    if part == "new-message-locked" {
-                        let member = app.new_message.members[0].clone();
-                        if let Some(chat) = app.chats.iter_mut().find(|chat| chat.id == member.chat)
-                        {
-                            chat.locked = true;
-                        }
                     }
                 } else if part == "ghost-compose" {
                     // Two chats picked in the chat list and messaged
@@ -4497,15 +4432,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     chat.participants = ids;
                     app.open_chat = Some(chat.id.clone());
                 }
-            }
-            "locked-open" => {
-                app.chats[0].locked = true;
-                app.settings.set_chat_lock_code(Some("demo-code"));
-                app.open_chat = None;
-                app.actions
-                    .push(crate::model::Action::UnlockLockedFolder("demo-code".into()));
-                app.actions
-                    .push(crate::model::Action::OpenChat(app.chats[0].id.clone()));
             }
             "sidebar-unread" => {
                 linked_sample(app);
@@ -5303,12 +5229,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     });
                 }
             }
-            "new-contact" => app.dialog = Some(Dialog::NewContact),
-            // A formatted number with no name: the dialog offers Message.
-            "new-contact-number" => {
-                app.dialog = Some(Dialog::NewContact);
-                app.new_contact_phone = "+1 (555) 010-4477".to_owned();
-            }
             // The switcher under our avatar open with the one account.
             "account-menu" => app.account_menu = true,
             // A second number linked beside the first, with unread chats of
@@ -5614,41 +5534,27 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.reply_to = Some("refined-reply-two".into());
                 app.focus_composer = true;
             }
-            "private-reply" | "private-reply-menu" | "private-reply-locked-source" => {
+            "private-reply" | "private-reply-source-gone" => {
                 let group = SAMPLES[1].id;
-                app.open_chat = Some(group.into());
-                if part == "private-reply-menu" {
-                    app.open_message_menu = Some("group-photo".into());
-                    app.scroll_to_bottom = false;
-                    app.scroll_anchor = Some("group-photo".into());
-                } else if part == "private-reply-locked-source" {
-                    let recipient = app.conversations[group]
-                        .message("group-photo")
-                        .unwrap()
-                        .sender
-                        .clone();
-                    if !app.chats.iter().any(|chat| chat.id == recipient) {
-                        app.chats.push(Chat::new(
-                            recipient.clone(),
-                            "Private recipient fixture".into(),
-                        ));
-                    }
-                    app.conversations.entry(recipient.clone()).or_default();
-                    app.open_chat = Some(recipient);
-                    app.reply_to = Some(crate::model::ReplyTarget {
-                        id: "group-photo".into(),
-                        chat: Some(group.into()),
-                    });
-                    app.chats
-                        .iter_mut()
-                        .find(|chat| chat.id == group)
-                        .unwrap()
-                        .locked = true;
-                } else {
-                    app.actions.push(crate::model::Action::ReplyPrivately {
-                        chat: group.into(),
-                        message: "group-photo".into(),
-                    });
+                let recipient = app.conversations[group]
+                    .message("group-photo")
+                    .unwrap()
+                    .sender
+                    .clone();
+                if !app.chats.iter().any(|chat| chat.id == recipient) {
+                    app.chats.push(Chat::new(
+                        recipient.clone(),
+                        "Private recipient fixture".into(),
+                    ));
+                }
+                app.conversations.entry(recipient.clone()).or_default();
+                app.open_chat = Some(recipient);
+                app.reply_to = Some(crate::model::ReplyTarget {
+                    id: "group-photo".into(),
+                    chat: Some(group.into()),
+                });
+                if part == "private-reply-source-gone" {
+                    app.chats.retain(|chat| chat.id != group);
                 }
             }
             "edit-markdown" | "edit-markdown-before" => {
@@ -5782,8 +5688,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "nosidebar" | "rail" => app.sidebar_visible = false,
             "queue-counts" => {
                 app.chats.clear();
-                app.settings.beeper.reply_later.clear();
-                app.settings.beeper.read_later.clear();
+                app.settings.beeper.needs_me_chats.clear();
                 for i in 0..12 {
                     let mut chat = Chat::new(
                         format!("count-{i}@s.whatsapp.net"),
@@ -5793,18 +5698,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     chat.backend_account = Some("demo".into());
                     chat.last_activity = i + 1;
                     chat.unread = if i < 3 { 2 } else { 0 };
-                    if i < 5 {
-                        app.settings
-                            .beeper
-                            .reply_later
-                            .push(crate::merged::Member::of(&chat).unwrap());
-                    }
-                    if i >= 10 {
-                        app.settings
-                            .beeper
-                            .read_later
-                            .push(crate::merged::Member::of(&chat).unwrap());
-                    }
                     app.chats.push(chat);
                 }
                 app.open_chat = None;
@@ -8981,6 +8874,13 @@ mod tests {
             let body = "اتصل على +99 (999) 99999-9999";
             row.content = Content::text(body);
             row.from_me = false;
+            let mut direct = Chat::new("!number:demo.example".into(), "Number".into());
+            direct.kind = crate::model::ChatKind::Direct;
+            direct.backend_network = Some("WhatsApp".into());
+            direct.backend_account = Some("wa-personal".into());
+            direct.backend_origin = Some("http://localhost:23374".into());
+            direct.handles = vec!["+99999999999999".into()];
+            app.chats.push(direct);
 
             let ctx = egui::Context::default();
             app.attach(&ctx);
@@ -9064,20 +8964,10 @@ mod tests {
                 .data(|data| data.get_temp::<egui::Rect>(phone_last.with("test-message-action")))
                 .unwrap();
             click(&mut app, message_rect);
-            // The menu is activated through the existing NewContact command,
-            // whose worker path checks whether the number is registered.
-            assert!(
-                app.backend
-                    .take_demo_commands()
-                    .iter()
-                    .any(|command| matches!(
-                        command,
-                        crate::backend::Command::NewContact {
-                            phone,
-                            full_name: None,
-                            ..
-                        } if phone == "99999999999999"
-                    ))
+            assert_eq!(
+                app.open_chat.as_deref(),
+                Some("!number:demo.example"),
+                "the chat with that number opens"
             );
         }
     }
@@ -10575,43 +10465,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn locked_folder_chats_accept_messages() {
-        let mut app = app();
-        apply_flags(&mut app, Some("locked-open"));
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        render(&mut app, &ctx);
-        assert!(
-            app.search.is_empty(),
-            "unlocking must not expose the code in search"
-        );
-        ctx.enable_accesskit();
-        assert!(app.current_chat().unwrap().can_send());
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1180.0, 780.0),
-                )),
-                ..Default::default()
-            },
-            |ui| app.frame_ui(ui),
-        );
-        output.textures_delta.clear();
-        let tree = output.platform_output.accesskit_update.unwrap();
-        let labels: Vec<_> = tree
-            .nodes
-            .iter()
-            .filter_map(|(_, node)| node.label().or_else(|| node.value()))
-            .collect();
-        assert!(
-            !labels.contains(&"Locked chats are read-only in Solmu"),
-            "{labels:?}"
-        );
-        assert!(!labels.contains(&"admins"));
-    }
-
     /// Every label and value in the accessibility tree of one frame.
     fn accessible_labels(app: &mut App, ctx: &egui::Context) -> Vec<String> {
         render(app, ctx);
@@ -10893,7 +10746,7 @@ mod tests {
 
     /// Favorites the given chats in the given order, so the favorites bar -
     /// and Command+digit with it - numbers them ahead of every other chat.
-    /// Channels, locked, archived and pinned chats stay off the bar.
+    /// Channels, archived and pinned chats stay off the bar.
     fn favorite_first(app: &mut App, ids: &[String]) {
         for chat in &mut app.chats {
             chat.favorite = false;
@@ -11207,7 +11060,7 @@ mod tests {
         let bar: Vec<String> = app
             .visible_chats()
             .iter()
-            .filter(|chat| !chat.is_channel() && !chat.locked && !chat.archived && !chat.pinned)
+            .filter(|chat| !chat.is_channel() && !chat.archived && !chat.pinned)
             .take(2)
             .map(|chat| chat.id.clone())
             .collect();
@@ -11866,7 +11719,7 @@ mod tests {
         let bar: Vec<String> = app
             .visible_chats()
             .iter()
-            .filter(|chat| !chat.is_channel() && !chat.locked && !chat.archived && !chat.pinned)
+            .filter(|chat| !chat.is_channel() && !chat.archived && !chat.pinned)
             .take(digits.len())
             .map(|chat| chat.id.clone())
             .collect();
@@ -12189,10 +12042,6 @@ mod tests {
             "quote-paragraph,light",
             "bot-table",
             "bot-table,light",
-            "locked",
-            "locked-open",
-            "locked-prompt",
-            "locked-setup",
             "app-lock",
             "app-lock-wrong",
             "app-lock-lost",
@@ -12205,7 +12054,6 @@ mod tests {
             "new-group",
             "new-group-name",
             "new-group-creating",
-            "new-contact-number",
             "carousel-viewer",
             "media-album",
             "media-album-before",
@@ -12244,7 +12092,6 @@ mod tests {
             "video-portrait",
             "video-portrait-playing",
             "video-expanded",
-            "shared-contact",
             "note-playing",
             "empty",
             "rtl",
@@ -12320,7 +12167,6 @@ mod tests {
             "remove-pack",
             "delete-selection",
             "select-delete",
-            "new-contact",
             "accounts",
             "accounts,light",
             "accounts-closed",
@@ -12357,10 +12203,8 @@ mod tests {
             "reply",
             "private-reply",
             "private-reply,light",
-            "private-reply-menu",
-            "private-reply-menu,light",
-            "private-reply-locked-source",
-            "private-reply-locked-source,light",
+            "private-reply-source-gone",
+            "private-reply-source-gone,light",
             "edit",
             "unsent-voice",
             "draft-label",
@@ -12584,7 +12428,6 @@ mod tests {
             ("calls,nosidebar", wide),
             ("archived", wide),
             ("archived,nosidebar", wide),
-            ("locked-open", wide),
             ("app-lock", wide),
             ("login", wide),
             ("offline", wide),
@@ -13534,7 +13377,6 @@ mod tests {
             let mut chat = source.clone();
             chat.id = format!("synthetic-audience-{index}");
             chat.name = format!("Recipient {index}");
-            chat.locked = false;
             let member = crate::ui::flat_groups::member(&app, &chat);
             app.new_message.members.push(member);
             app.chats.push(chat);
@@ -13559,18 +13401,23 @@ mod tests {
     }
 
     #[test]
-    fn new_message_many_files_keeps_send_control_inside_view_and_locked_names_hidden() {
+    fn new_message_many_files_keeps_send_control_inside_view() {
         use egui::accesskit::Role;
         for (page, size) in [
             ("new-message-many-files", egui::vec2(1180.0, 780.0)),
             ("new-message-many-files", egui::vec2(800.0, 600.0)),
-            ("new-message-locked", egui::vec2(1180.0, 780.0)),
+            ("new-message-selected", egui::vec2(1180.0, 780.0)),
         ] {
             let mut app = app();
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
             app.attach(&ctx);
             apply_flags(&mut app, Some(page));
+            if page == "new-message-selected" {
+                // One of the two is gone from the list of chats.
+                let gone = app.new_message.members[0].chat.clone();
+                app.chats.retain(|chat| chat.id != gone);
+            }
             let mut nodes = Vec::new();
             for _ in 0..8 {
                 let mut output = ctx.run_ui(
@@ -13588,8 +13435,7 @@ mod tests {
                 }
             }
             let labels: Vec<_> = nodes.iter().filter_map(|(_, node)| node.label()).collect();
-            if page == "new-message-locked" {
-                assert!(!labels.iter().any(|label| label.contains("Ada Lovelace")));
+            if page == "new-message-selected" {
                 assert!(
                     labels
                         .iter()
@@ -13650,7 +13496,7 @@ mod tests {
         use egui::accesskit::Role;
         let (mut app, ctx) = new_group_dialog();
         let labels = accessible_labels(&mut app, &ctx);
-        for row in ["New message", "New group", "Add contact"] {
+        for row in ["New message", "New group"] {
             assert!(labels.iter().any(|label| label == row), "{labels:?}");
         }
         press_labelled(&mut app, &ctx, "New group", Role::Button);
@@ -15531,7 +15377,7 @@ mod tests {
     #[test]
     fn typing_and_clearing_a_draft_do_not_reorder_the_chat_list() {
         let mut app = app();
-        let draft = SAMPLES[8].id;
+        let draft = SAMPLES[7].id;
         app.chat_mut(draft).unwrap().archived = false;
         let ctx = egui::Context::default();
         app.attach(&ctx);
@@ -15544,7 +15390,7 @@ mod tests {
         // Dentist is archived in the fixtures; the parked draft needs a
         // visible, non-favorite home, so bring it back to the list first.
         for chat in &mut app.chats {
-            if chat.id.as_str() == SAMPLES[8].id {
+            if chat.id.as_str() == SAMPLES[7].id {
                 chat.archived = false;
             }
         }
@@ -16278,47 +16124,6 @@ mod tests {
             render(&mut app, &ctx);
             assert!(control(&ctx, Stop::ViewOnce).is_none(), "{kind}");
         }
-    }
-
-    /// New contact with a blank name messages a formatted number without
-    /// saving it, and refuses a number that formatting cannot explain.
-    #[test]
-    fn new_contact_messages_a_formatted_number_left_unnamed() {
-        let mut app = app();
-        app.backend.record_demo_commands();
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        app.actions
-            .push(crate::model::Action::ShowDialog(Dialog::NewContact));
-        render(&mut app, &ctx);
-        app.backend.take_demo_commands();
-        let submit = |app: &mut App, phone: &str| {
-            app.new_contact_phone = phone.into();
-            ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("new-contact-phone")));
-            render(app, &ctx);
-            frame_with(
-                app,
-                &ctx,
-                vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
-            );
-            app.backend.take_demo_commands()
-        };
-        for refused in ["123", "+1 555 123 4567 ext. 89", "+1 (555 123-4567"] {
-            assert!(
-                !submit(&mut app, refused)
-                    .iter()
-                    .any(|command| matches!(command, crate::backend::Command::NewContact { .. })),
-                "{refused}"
-            );
-        }
-        assert!(
-            submit(&mut app, "+1 (555) 123-4567")
-                .iter()
-                .any(|command| matches!(command,
-            crate::backend::Command::NewContact { phone, full_name, first_name, .. }
-                if phone == "15551234567" && full_name.is_none() && first_name.is_none()))
-        );
-        assert!(app.new_contact_pending);
     }
 
     /// Timestamp fallback uses the existing tile/menu/selection machinery.
@@ -18693,7 +18498,7 @@ mod tests {
             let target = app
                 .chats
                 .iter()
-                .find(|chat| chat.id != open && !chat.archived && !chat.locked)
+                .find(|chat| chat.id != open && !chat.archived)
                 .unwrap()
                 .clone();
             let ctx = egui::Context::default();
@@ -20525,7 +20330,6 @@ mod tests {
             "unknown",
             "read-only",
             "left",
-            "locked",
             "account",
             "bridge",
             "duplicate",
@@ -20564,7 +20368,6 @@ mod tests {
                         .read_only = true
                 }
                 "left" => app.chats.iter_mut().find(|c| c.id == chat).unwrap().left = true,
-                "locked" => app.chats.iter_mut().find(|c| c.id == chat).unwrap().locked = true,
                 "account" => member.account = "other-account".into(),
                 "bridge" => {
                     app.chats
@@ -20717,59 +20520,6 @@ mod tests {
                         crate::backend::Command::PrepareClipboardImage(copied) if copied == &path
                     )),
                 "the image goes to the clipboard"
-            );
-        }
-    }
-
-    #[test]
-    fn enter_submits_the_locked_chat_code_and_keeps_wrong_codes_locked() {
-        for code in ["wrong-code", "demo-code"] {
-            let mut app = app();
-            apply_flags(&mut app, Some("locked-prompt"));
-            let ctx = egui::Context::default();
-            app.attach(&ctx);
-            render(&mut app, &ctx);
-            frame_with(&mut app, &ctx, vec![egui::Event::Text(code.into())]);
-            assert_eq!(app.chat_lock_entry, code);
-            frame_with(
-                &mut app,
-                &ctx,
-                vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
-            );
-            assert_eq!(app.locked_folder, code == "demo-code");
-            assert_eq!(app.dialog.is_none(), code == "demo-code");
-        }
-    }
-
-    #[test]
-    fn enter_creates_a_lock_code_only_when_confirmation_matches() {
-        for confirmation in ["different", "fixture-code"] {
-            let mut app = app();
-            apply_flags(&mut app, Some("locked-setup"));
-            let ctx = egui::Context::default();
-            app.attach(&ctx);
-            render(&mut app, &ctx);
-            frame_with(
-                &mut app,
-                &ctx,
-                vec![egui::Event::Text("fixture-code".into())],
-            );
-            frame_with(
-                &mut app,
-                &ctx,
-                vec![key(egui::Key::Tab, egui::Modifiers::NONE)],
-            );
-            frame_with(&mut app, &ctx, vec![egui::Event::Text(confirmation.into())]);
-            assert_eq!(app.chat_lock_confirm, confirmation);
-            frame_with(
-                &mut app,
-                &ctx,
-                vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
-            );
-            assert_eq!(app.locked_folder, confirmation == "fixture-code");
-            assert_eq!(
-                app.settings.verifies_chat_lock_code("fixture-code"),
-                confirmation == "fixture-code"
             );
         }
     }
@@ -24499,58 +24249,6 @@ mod tests {
         );
     }
 
-    /// Whether AccessKit reports the button with this label as disabled.
-    fn button_disabled(app: &mut App, ctx: &egui::Context, label: &str) -> bool {
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1180.0, 780.0),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                let ctx = ui.ctx().clone();
-                app.background_frame(&ctx);
-                app.frame_ui(ui);
-            },
-        );
-        output.textures_delta.clear();
-        let tree = output
-            .platform_output
-            .accesskit_update
-            .expect("accessibility tree");
-        tree.nodes
-            .iter()
-            // The composer field is also labelled "Message"; match buttons only.
-            .find(|(_, node)| {
-                node.role() == egui::accesskit::Role::Button && node.label() == Some(label)
-            })
-            .unwrap_or_else(|| panic!("no {label} button"))
-            .1
-            .is_disabled()
-    }
-
-    /// A button that cannot act yet must say so, on screen and to screen
-    /// readers, instead of looking like any other button and ignoring clicks.
-    #[test]
-    fn number_dialogs_disable_their_actions_until_the_number_is_complete() {
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-
-        let mut app = self::app();
-        apply_flags(&mut app, Some("new-contact"));
-        app.attach(&ctx);
-        render(&mut app, &ctx);
-        assert!(button_disabled(&mut app, &ctx, "Message"));
-        assert!(button_disabled(&mut app, &ctx, "Save contact"));
-        assert!(!button_disabled(&mut app, &ctx, "Cancel"));
-        app.new_contact_phone = "15551234567".into();
-        render(&mut app, &ctx);
-        assert!(!button_disabled(&mut app, &ctx, "Message"));
-        assert!(!button_disabled(&mut app, &ctx, "Save contact"));
-    }
-
     /// A chat of four short messages with its composer in use.
     fn chat_to_label() -> (App, egui::Context) {
         let mut app = app();
@@ -25676,71 +25374,6 @@ mod tests {
         assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
     }
 
-    /// Checks that the group context menu opens the sender draft without dispatching a message.
-    #[test]
-    fn the_group_menu_opens_a_private_reply_without_sending() {
-        for light in [false, true] {
-            let ctx = egui::Context::default();
-            ctx.enable_accesskit();
-            let mut app = app();
-            apply_flags(
-                &mut app,
-                Some(if light {
-                    "private-reply-menu,light"
-                } else {
-                    "private-reply-menu"
-                }),
-            );
-            app.attach(&ctx);
-            render(&mut app, &ctx);
-            app.backend.record_demo_commands();
-            let original = app
-                .conversations
-                .get(SAMPLES[1].id)
-                .unwrap()
-                .message("group-photo")
-                .unwrap()
-                .clone();
-            let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
-            let (_, _, position) = nodes
-                .iter()
-                .find(|(label, _, _)| label == "Reply privately")
-                .expect("the group menu offers private replies");
-            let position = *position;
-            let press = |pressed| egui::Event::PointerButton {
-                pos: position,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            accessible_nodes(
-                &mut app,
-                &ctx,
-                vec![egui::Event::PointerMoved(position), press(true)],
-            );
-            accessible_nodes(&mut app, &ctx, vec![press(false)]);
-            render(&mut app, &ctx);
-            assert_eq!(app.open_chat.as_deref(), Some(original.sender.as_str()));
-            assert_eq!(
-                app.reply_to.as_ref().unwrap().chat.as_deref(),
-                Some(SAMPLES[1].id)
-            );
-            assert!(
-                ctx.data(
-                    |data| data.get_temp::<egui::Rect>(crate::ui::conversation::reply_strip_id())
-                )
-                .is_some(),
-                "the source-group quote remains visible in the DM"
-            );
-            assert!(
-                !app.backend
-                    .take_demo_commands()
-                    .iter()
-                    .any(|command| matches!(command, crate::backend::Command::SendText { .. })),
-                "opening the private reply sends nothing"
-            );
-        }
-    }
     /// Checks that evicting a source page keeps the private quote target rather than silently clearing it.
     #[test]
     fn a_private_reply_keeps_its_quote_when_the_source_page_is_missing() {
@@ -25755,12 +25388,12 @@ mod tests {
         assert_eq!(app.reply_to, Some(target));
     }
 
-    /// A locked group's cached quote must not appear in the direct-chat composer.
+    /// The cached quote of a group that is gone must not appear in the direct-chat composer.
     #[test]
-    fn a_private_reply_hides_cached_locked_source_content() {
+    fn a_private_reply_hides_the_cached_content_of_a_source_gone() {
         for theme in [
-            "private-reply-locked-source",
-            "private-reply-locked-source,light",
+            "private-reply-source-gone",
+            "private-reply-source-gone,light",
         ] {
             let ctx = egui::Context::default();
             let mut app = app();
@@ -25903,7 +25536,7 @@ mod tests {
                 let ctx = egui::Context::default();
                 ctx.enable_accesskit();
                 let mut app = app();
-                apply_flags(&mut app, Some("private-reply-locked-source"));
+                apply_flags(&mut app, Some("private-reply-source-gone"));
                 app.locale = locale;
                 app.sidebar_visible = false;
                 app.attach(&ctx);
@@ -26044,7 +25677,7 @@ mod tests {
         let bar: Vec<String> = app
             .visible_chats()
             .iter()
-            .filter(|chat| !chat.is_channel() && !chat.locked && !chat.archived && !chat.pinned)
+            .filter(|chat| !chat.is_channel() && !chat.archived && !chat.pinned)
             .take(2)
             .map(|chat| chat.id.clone())
             .collect();
@@ -27681,38 +27314,12 @@ mod tests {
     }
 
     #[test]
-    fn filters_keep_their_columns_and_locked_is_only_shown_when_needed() {
-        use crate::ui::rail::{Destination, destination_id};
+    fn filters_keep_their_columns() {
         let mut app = app();
-        for chat in &mut app.chats {
-            chat.locked = false;
-        }
         app.open_chat = None;
         let ctx = egui::Context::default();
         app.attach(&ctx);
         render(&mut app, &ctx);
-        assert!(
-            ctx.read_response(destination_id(Destination::Locked))
-                .is_none(),
-            "no locked chats: no Locked in the rail"
-        );
-        app.chats[0].locked = true;
-        render(&mut app, &ctx);
-        let locked = ctx
-            .read_response(destination_id(Destination::Locked))
-            .expect("Locked joins the rail's bottom group")
-            .rect;
-        let settings = ctx
-            .read_response(destination_id(Destination::Settings))
-            .unwrap()
-            .rect;
-        // The compact rail stacks the bottom group one plate per row:
-        // Locked joins the centered column directly above Settings.
-        assert!(
-            (locked.center().x - settings.center().x).abs() < 0.5
-                && (settings.top() - locked.bottom() - 4.0).abs() < 0.5,
-            "Locked stacks directly above Settings: {locked:?} {settings:?}"
-        );
         let chip = |mode: crate::model::ListMode| {
             ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("list-mode", mode.key()))))
                 .unwrap()
@@ -28213,7 +27820,7 @@ mod tests {
         }
     }
 
-    /// The theme row links to the website's guide to writing a theme.
+    /// The theme row links to the guide to writing a theme.
     #[test]
     fn the_theme_row_opens_the_guide_to_making_a_theme() {
         let mut app = app();
@@ -28266,7 +27873,14 @@ mod tests {
                     }),
             );
         }
-        assert_eq!(opened, ["https://zapfast.rocks/themes/"]);
+        let [guide] = opened.as_slice() else {
+            panic!("one page opens: {opened:?}");
+        };
+        let ours = "https://github.com/ollisulopuisto/solmu/blob/main/";
+        let page = guide.strip_prefix(ours).expect(guide);
+        let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(page);
+        let page = std::fs::read_to_string(page).expect(guide);
+        assert!(page.contains("\ntitle: Making a theme\n"), "{guide}");
     }
 
     /// The chat list is one clickable surface: each row starts where the one
@@ -28675,7 +28289,7 @@ mod tests {
             count(&clipped.shape, &mut buttons);
         }
         // Search and Info; More is not a framed button. Needs me belongs to
-        // messages, so the header has no read-later or reply-later button.
+        // messages, so the header has no Needs me button.
         assert_eq!(buttons, 2, "the header's framed buttons: search and info");
     }
 
@@ -30037,7 +29651,6 @@ mod tests {
                 Stop::Starred,
                 Stop::Saved,
                 Stop::Archived,
-                Stop::Locked,
                 Stop::Settings,
                 Stop::Profile,
                 Stop::Search,
@@ -30156,7 +29769,6 @@ mod tests {
                         Stop::Starred,
                         Stop::Saved,
                         Stop::Archived,
-                        Stop::Locked,
                         Stop::Settings,
                         Stop::Profile,
                         Stop::Sidebar
@@ -30190,7 +29802,6 @@ mod tests {
     #[test]
     fn dialogs_keep_local_navigation_and_single_focus_borders() {
         for page in [
-            "locked-setup",
             "poll-create",
             "new-chat",
             "new-group",
@@ -33426,13 +33037,12 @@ mod rail_tests {
                 assert!(rail.contains_rect(*rect), "{macos}: {rect:?} in {rail:?}");
             }
             // The compact rail stacks the bottom group one plate per row
-            // in Starred, Saved, Archived, Locked, Settings order, 4 points
+            // in Starred, Saved, Archived, Settings order, 4 points
             // apart, centered in the rail.
             let bottom: Vec<egui::Rect> = [
                 Destination::Starred,
                 Destination::Saved,
                 Destination::Archived,
-                Destination::Locked,
                 Destination::Settings,
             ]
             .into_iter()
@@ -33535,7 +33145,6 @@ mod rail_tests {
                         Stop::Starred,
                         Stop::Saved,
                         Stop::Archived,
-                        Stop::Locked,
                         Stop::Settings,
                         Stop::Profile,
                     ];

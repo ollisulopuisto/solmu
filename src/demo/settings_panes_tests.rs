@@ -282,7 +282,6 @@ fn inventory() -> Vec<(&'static str, &'static str, &'static str)> {
             "Download files automatically",
             "Chats",
         ),
-        ("Locked chats code", "Locked chats", "Privacy"),
         // Notifications.
         (
             "Desktop notifications",

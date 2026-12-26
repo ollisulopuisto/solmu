@@ -28,7 +28,7 @@ While the saved view is on screen:
 - At most five chats: the one you had open first, then the most recently
   active ones that were loaded.
 - At most the 60 newest messages of each, without picture thumbnails.
-- Never locked chats, chats with disappearing messages, revoked messages, or
+- Never chats with disappearing messages, revoked messages, or
   view-once messages.
 - Only the Beeper account that was showing.
 

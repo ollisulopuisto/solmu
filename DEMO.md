@@ -83,10 +83,9 @@ Use `--demo-page chat-menu` to preview the compact chat context menu,
 the bubble, `motion-preview` opens the photo in the full-window viewer, and
 `motion-viewer` plays its clip there over the photo. `carousel-viewer` opens a
 carousel card's picture in the viewer, among the card's other pictures.
-`--demo-page private-reply-menu` shows a group message's menu with **Reply
-privately**, `private-reply` the sender's chat with the group quote in the
-composer, and `private-reply-locked-source` the same quote while its group is
-locked.
+`--demo-page private-reply` shows a one-to-one chat with a quote from a group in
+the composer, and `private-reply-source-gone` the same quote while its group is
+not in the list.
 `--demo-page call-bubbles` ends a group with one call entry of each kind
 (answered with a length, unanswered, missed and declined, voice and video,
 ours and members'), and `call-entries` files the sample calls in a chat.
@@ -95,12 +94,10 @@ ours and members'), and `call-entries` files the sample calls in a chat.
 `video-playing` or `note-playing` starts one of them, silently.
 `video-portrait` and `video-portrait-playing` show the same clip sent upright
 (9:16), for the player bar in a narrow bubble.
-Locked chats preview with `channel`, `locked`, `locked-open` (the code is
-`demo-code`), `locked-prompt`, `locked-setup`, and `keyring`; the app lock
-with `app-lock` (the password is `demo-password`), `app-lock-wrong`,
-`app-lock-forgot`, `app-lock-settings`, and `app-lock-setup`. `new-chat`,
-`new-contact`, `unnamed-group`, and `react-picker` show those dialogs
-(`new-contact-number` with a formatted number and no name); `new-group` New
+`channel` shows a channel and `keyring` the screen for a missing key; the app lock
+previews with `app-lock` (the password is `demo-password`), `app-lock-wrong`,
+`app-lock-lost`, `app-lock-settings`, and `app-lock-setup`. `new-chat`,
+`unnamed-group`, and `react-picker` show those dialogs; `new-group` New
 chat's New group with two people picked and a search, `new-group-name` the
 group being named, and `new-group-creating` it on its way; `group-info`,
 `group-info-rename`, and `group-info-locked` a group's editable info;
@@ -132,8 +129,7 @@ the second and third picture. Hover over the photo to show the previous/next
 arrows on it, or use Left/Right arrow keys. Use `--demo-hover 590,450` to
 include the arrows in a screenshot.
 
-Use `--demo-page shared-contact` for an offline shared-contact card with synthetic
-vCard data, or `--demo-page interactive` for text and button messages, or
+Use `--demo-page interactive` for text and button messages, or
 `--demo-page interactive-media` for messages with an image, and
 `--demo-page interactive-list` for a list message,
 `--demo-page interactive-list-dialog` for its grouped choice dialog, `--demo-page carousel`
@@ -190,7 +186,7 @@ python3 scripts/render-demo.py raw.mp4 tour.json whats-new.mp4 --scale 1.5
 
 `--demo-page select-card` selects the last of three sent messages, a tall card with a picture, in the first chat: the selection mode that used to bounce. `--demo-page search-more` shows the chat list's search with more message pages to load (the Load more messages link at the end of the Messages section), `search-more-error` the same search after a page failed, and `search-more-limit` the search stopped at its page limit. `--demo-page scope-search` shows Unread with scoped search and an outside-scope hint; `scope-group` combines Unread and Groups. `grid` shows three synthetic incoming group messages on one bubble column. Add `,light` for the light palette and `--demo --demo-macos` for native Mac layout preview.
 
-The four queue segments remain visible while typing. Filters composes category, favorites, Unreplied and network/account choices rather than replacing the queue. All selects the whole current scope; Reset view removes the scope while preserving the query. The outside count covers available chat and backend message matches, not an estimated total across unloaded server pages. Unknown-chat and locked-chat message hits do not enter scoped results. Hide the chat list is in Filters and still uses Cmd+B (Ctrl+B off Mac).
+The two queue segments remain visible while typing. Filters composes category, favorites, Unreplied and network/account choices rather than replacing the queue. All selects the whole current scope; Reset view removes the scope while preserving the query. The outside count covers available chat and backend message matches, not an estimated total across unloaded server pages. Message hits in unknown chats do not enter scoped results. Hide the chat list is in Filters and still uses Cmd+B (Ctrl+B off Mac).
 
 `--demo-page day-separators` shows five synthetic calendar days: today, yesterday,
 two days ago, three days ago and the previous year, for checking localized date labels.
@@ -198,7 +194,7 @@ Use `linked-day-separators` for the same dates in a linked-person timeline.
 
 `--demo-page incognito` turns off read receipts and typing for the sample account, which shows the Incognito chip after "online" in the open chat's header; add `,light` for the light theme and `--demo-size 400x780` for the narrowest window.
 
-`--demo-page queue-counts` shows 12 available chats, 3 unread, 5 Reply later and 2 Read later. Add `,queue-counts-off` for the original icon-only control, `,light` for light theme, or `,settings-search=queue` for the preference. Counts are local queue items, not message totals.
+`--demo-page queue-counts` shows 12 available chats, 3 of them unread. Add `,queue-counts-off` for icons without a count, `,light` for light theme, or `,settings-search=queue` for the preference. Counts are local queue items, not message totals.
 
 `--demo-page focus-header`, `focus-search` and `focus-row` hold keyboard focus on the chat header's Search button, the chat search field or Grace Hopper's chat row, as after Tab, to capture the focus ring. Add `,light` for the light theme.
 

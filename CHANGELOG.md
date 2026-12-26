@@ -80,6 +80,10 @@ Older releases (`v0.24.21` and before) keep their numbers.
 - "Chat theme" and "Background" of one account in Settings change the look of its chats. They used to do nothing.
 - A group invite link that starts Solmu opens on WhatsApp Web, as it does when Solmu is already running.
 - "Add to favorites" refuses a moving GIF or PNG sticker and says why. It used to keep a still picture of it.
+- "Reply later" and "Read later" are one list, **Needs me**. Your marks move to it, and Ctrl+Alt+3 and Ctrl+Alt+4 no longer pick the old lists.
+- **Help** and the link to the theme guide open Solmu's own pages. They used to open those of the project Solmu builds on.
+- The old "Locked chats" code is gone from Settings. No Beeper chat could be locked with it, and no chat is hidden by it. The app lock stays.
+- "New contact", contact cards and "Reply privately" are gone. They never worked with Beeper.
 
 ## 26.12.10
 

@@ -44,13 +44,11 @@ impl Person {
                 && chats.iter().filter(|chat| chat.id == member.chat).count() == 1
                 && chats.iter().any(|chat| {
                     member.matches(chat)
-                        && !chat.locked
                         && chat.kind == crate::model::ChatKind::Direct
                         && chat.backend_origin == current.backend_origin
                 })
         };
-        if current.locked
-            || chats.iter().filter(|chat| chat.id == current.id).count() != 1
+        if chats.iter().filter(|chat| chat.id == current.id).count() != 1
             || current.kind != crate::model::ChatKind::Direct
             || !self.members.iter().any(|member| member.matches(current))
         {
@@ -299,18 +297,17 @@ mod tests {
     }
 
     #[test]
-    fn linked_avatar_rejects_locked_replaced_missing_ambiguous_and_foreign_sources() {
+    fn linked_avatar_rejects_replaced_missing_ambiguous_and_foreign_sources() {
         let (person, chats) = avatar_fixture();
-        for variant in 0..6 {
+        for variant in 0..5 {
             let mut changed = chats.clone();
             match variant {
-                0 => changed[1].locked = true,
-                1 => changed[1].backend_account = Some("replacement".into()),
-                2 => changed[1].backend_origin = Some("another server".into()),
-                3 => {
+                0 => changed[1].backend_account = Some("replacement".into()),
+                1 => changed[1].backend_origin = Some("another server".into()),
+                2 => {
                     changed.remove(1);
                 }
-                4 => changed.push(changed[1].clone()),
+                3 => changed.push(changed[1].clone()),
                 _ => changed[1].kind = crate::model::ChatKind::Group,
             }
             let ids: Vec<_> = person
@@ -320,9 +317,6 @@ mod tests {
                 .collect();
             assert_eq!(ids, ["first", "last"], "variant {variant}");
         }
-        let mut locked = chats[0].clone();
-        locked.locked = true;
-        assert!(person.avatar_members(&chats, &locked).is_empty());
         let foreign = Chat::new("not linked".into(), "Foreign".into());
         assert!(person.avatar_members(&chats, &foreign).is_empty());
     }

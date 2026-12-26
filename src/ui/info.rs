@@ -148,11 +148,6 @@ fn contents(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
     };
     match view {
         InfoView::Overview => overview(app, ui, &chat, overlay),
-        // A locked chat's media is never drawn: the overview shows instead.
-        InfoView::Media(_) if !app.info_media_allowed() => {
-            app.actions.push(Action::ShowInfo(InfoView::Overview));
-            overview(app, ui, &chat, overlay);
-        }
         InfoView::Media(tab) => media_view(app, ui, &chat, tab, overlay),
         // Only the group's admins see its permissions.
         InfoView::Permissions
@@ -656,12 +651,8 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                 theme::selectable_text(ui, description, theme::regular(13.5), palette.text);
             });
     }
-    // A locked chat's media stays in the locked folder: the section is not
-    // there, rather than empty.
-    if app.info_media_allowed() {
-        ui.add_space(8.0);
-        media_row(app, ui, id, overlay);
-    }
+    ui.add_space(8.0);
+    media_row(app, ui, id, overlay);
     if shown.can_manage {
         ui.add_space(4.0);
         let label = crate::i18n::gettext(app.locale, "Group permissions");
@@ -889,13 +880,6 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
                 id: id.to_owned(),
                 name: shown.name.trim_start_matches('~').to_owned(),
             }],
-        ));
-    }
-    if let Some(phone) = &shown.phone {
-        extras.push((
-            Icon::Copy,
-            "Copy number".to_owned(),
-            vec![Action::CopyText(format!("+{phone}"))],
         ));
     }
     // The Section control: the same quick list as the header chip and the

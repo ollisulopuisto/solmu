@@ -1,95 +1,60 @@
 ---
 title: Getting Started
-description: Install Solmu, link your phone, and load chat history.
+description: Install Solmu and connect it to your Beeper Server.
 nav_order: 2
 ---
 
-## Install
+## Before you start
 
-The [Download page](/download/) has packages and archives for Linux,
-macOS, and Windows.
+Solmu needs a Beeper Server or Beeper Desktop that already runs and has your
+networks connected. It does not install Beeper or link networks.
 
-Or build from source with a recent stable [Rust](https://rustup.rs):
+## On a Mac
 
-```sh
-git clone https://github.com/crmne/zapfast zapfast
-cd solmu
-cargo install --path .
-solmu
-```
+1. Install the app from the [Download page](/download/).
+2. Open it. In the Connect window, enter the host name or address of the
+   computer that runs Beeper Server, and your user name there.
+3. Choose whether to enable sending, typing and marking chats read. Without it
+   Solmu only reads.
 
-On Linux, `cargo install` puts the binary on your `PATH` but does not add a
-launcher entry. To get one (Solmu under your application launcher, with its
-own icon and no terminal), install a release build instead:
+The app opens an SSH tunnel to that computer. It needs a working SSH key and a
+host key you already trust, and never asks for an SSH password. The computer must
+stay awake and reachable while you use Solmu. The
+[README](https://github.com/ollisulopuisto/solmu/blob/main/README.md#first-connection)
+lists what the host must have.
 
-```sh
-cargo build --release --locked
-packaging/install-user.sh
-```
+## From source
 
-This installs the binary, the icon, and a desktop file under `~/.local` (or
-`$PREFIX`) and writes that desktop file's `Exec=` as the quoted full path to the
-binary it just installed, so the entry works even when `~/.local/bin` is not on
-the session's `PATH`. `install-user.sh` is Linux-only; on macOS and Windows a
-source build has no launcher integration.
-
-The build needs a C/C++ toolchain, CMake, and Perl (for the bundled
-OpenSSL); `rust-toolchain.toml` pins the Rust version. On Linux it also needs
-egui's development libraries, ALSA, and PipeWire with clang (the PipeWire
-output's bindings are generated at build time). libopus and the H.264 decoder
-build from source. On Arch Linux:
-
-```sh
-sudo pacman -S --needed alsa-lib pipewire clang libxkbcommon wayland cmake perl
-```
-
-On Debian 13, Ubuntu 24.04 or newer:
+The build needs a C/C++ toolchain, CMake and Perl; `rust-toolchain.toml` pins the
+Rust version. On Debian 13, Ubuntu 24.04 or newer:
 
 ```sh
 sudo apt install build-essential cmake perl clang libclang-dev libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
 ```
 
-With Nix, `nix develop` provides the toolchain and every native dependency,
-and `nix run .#solmu` builds and runs it.
+On Arch Linux:
 
-The packaged desktop entry is `packaging/applications/solmu.desktop`;
-`packaging/install-user.sh` derives the user copy above from it.
+```sh
+sudo pacman -S --needed alsa-lib pipewire clang libxkbcommon wayland cmake perl
+```
 
-## Link with your phone
+With Nix, `nix develop` provides everything. Then:
 
-On first launch, Solmu follows your system appearance. Choose another theme
-in **Settings > Appearance**; Solmu remembers your choice.
+```sh
+git clone https://github.com/ollisulopuisto/solmu.git
+cd solmu
+cargo build --locked --release --bin solmu
+```
 
-Solmu links as a companion device, like WhatsApp Web. Start it and either:
+A client built this way is connected with environment variables. The README shows
+how to try it [against a mock server](https://github.com/ollisulopuisto/solmu/blob/main/README.md#build-from-source)
+with made-up chats.
 
-- scan the QR code with your phone (WhatsApp, **Settings**, **Linked
-  devices**, **Link a device**). The phone's camera app also reads the code
-  and opens **Linked devices** in WhatsApp, or
-- click **Link with phone number** and enter the eight-character code on your
-  phone.
+On Linux, `packaging/install-user.sh` installs a release build with its icon and
+desktop file under `~/.local`, or under `$PREFIX`.
 
-The link survives restarts. Your phone does not need to stay on the same
-network or be online to read messages already stored in Solmu.
+## First look
 
-Add accounts in Beeper: Solmu shows the chats of every account there. If an
-earlier version linked several numbers here, click your own picture at the
-bottom of the rail beside the chat list to switch between them; a dot on it
-means another number has unread chats. `Ctrl+Alt+Right` and `Ctrl+Alt+Left` (Command+Option+arrow
-keys on macOS) switch to the next or previous number. Each number keeps its own keys, archive, media, and
-notification, receipt, download, and wallpaper settings. To silence a number
-without unlinking it, click the bell beside it in the switcher: it stays
-connected and its chats stay readable, but it sends no desktop notifications
-until you click the bell again. A muted number shows a crossed-out bell there,
-and its unread chats count toward neither the dot nor the app icon's badge.
-
-## Message history
-
-After linking, the phone sends recent history. The chat list appears within
-seconds, and messages can take a few minutes to finish loading. Solmu stores
-new messages in its own archive. When you scroll past the stored history,
-Solmu asks your phone for older messages. The phone must be online.
-
-## Try it in your own chat
-
-Use WhatsApp's **Message yourself** chat to try messages, reactions, edits,
-voice messages, and attachments privately.
+Solmu follows your system's appearance; choose another theme in **Settings >
+Appearance**. Chats and messages come from Beeper, where you also add accounts, and older messages load as you
+scroll up. Read [the guide](/using-solmu/) next.

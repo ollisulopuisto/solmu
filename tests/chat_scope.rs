@@ -31,9 +31,7 @@ fn composed_scope_survives_actions_and_search() {
     group.kind = ChatKind::Group;
     group.unread = 1;
     let direct = Chat::new("peer@s.whatsapp.net".into(), "Needle peer".into());
-    let mut locked = Chat::new("secret@s.whatsapp.net".into(), "Needle secret".into());
-    locked.locked = true;
-    app.chats = vec![group, direct, locked];
+    app.chats = vec![group, direct];
     app.actions.push(Action::SetChatFilter(ChatFilter::Unread));
     app.actions.push(Action::SetChatFilter(ChatFilter::Groups));
     frame(&mut app, &ctx);
