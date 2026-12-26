@@ -18,6 +18,17 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- While you write a long message, the others keep seeing that you are typing. It used to be told once, when you began.
+- Editing a message that mentions someone says that Solmu cannot do that. It used to blame the formatting. A mention you add while editing is not lost: the edit stays in the message field with the reason.
+- **Archive selected…** archives all chats of a linked person, as the menu of one chat does.
+- The Search button of a linked person's chat lights up while its search is open, and a second click closes the search.
+- "Load more messages" in the chat list's search asks for a page once, however often you click.
+- The sticker picker shows only the tabs that have stickers, and its search field only when a search can find something. With Beeper it used to open on an empty tab.
+- Profile pictures that did not arrive are fetched later. In a long list, all but the first few could be missing until the next start.
+- A failed reaction, and a search in a linked person's chats that stops early, say what happened in plain words.
+- A video that did not download says why under the pointer, as a picture does.
+- The chat menu is as wide as its widest item. "Hide and mute indefinitely" was cut short.
+- The line that says that message search failed starts where the headings below it do.
 - Attachments download side by side. A long video no longer holds up other
   pictures, profile pictures or **Clear…** in Settings, and a file that is
   already here opens without asking Beeper for it.

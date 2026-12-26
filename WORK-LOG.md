@@ -1,3 +1,34 @@
+## 2026-12-26: What failed is said, and eleven small defects
+
+Branch `claude/say-what-failed`, on top of `claude/unread-and-notifications`,
+`claude/search-and-reactions` and `claude/faster-files-and-chats`. Eleven
+changes, one commit each, with the tests in the commits before them:
+
+- **Editing:** `rich_edit::Error::Mention`. An edit carries text only, so
+  `App::send_text` keeps an edit with a mention in the composer. Sending
+  mentions is not touched.
+- **Typing:** `COMPOSING_RENEWAL`, six seconds, is chosen from Solmu's own
+  `TYPING_TIMEOUT`. Beeper documents no time of its own that we know of.
+- **Selection:** `archive_targets` in `src/ui/batch_actions.rs` uses
+  `App::chats_of_row`, as the single action does. The dialog still counts rows.
+- **Search:** `Action::SearchMore` sets `search_awaited`, so the link in the chat
+  list gives way to a spinner. The linked header's button follows
+  `chat_search_open`.
+- **Stickers:** `shelf_offered` in `src/ui/picker.rs`. The adapter knows only
+  favorites; the other tabs return by themselves if it ever fills them.
+- **Profile pictures:** the queue to the picture thread has no limit any more,
+  because the window asks for each picture once. `avatars_full_missed` has the
+  time of each failure.
+- **Texts:** the adapter sends constants, the window translates them, and the
+  server's answer goes to the log. Errors of a download other than its size are
+  still shown as they come.
+- **Menu:** `row_menu_width` measures every item. A new item goes in there too;
+  `no_item_of_a_chats_menu_is_cut_short` tells when it is forgotten.
+
+Left alone on purpose: the mention sound when notifications hide the message
+(it would tell more than the notification may), and accounts hidden from the
+inbox, which have a "Notify" setting of their own.
+
 ## 2026-12-26: Downloads side by side, and long chats that cost less
 
 Branch `claude/faster-files-and-chats`, on top of `claude/unread-and-notifications`.
