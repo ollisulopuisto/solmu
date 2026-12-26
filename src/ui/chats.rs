@@ -4603,6 +4603,21 @@ mod tests {
         assert!(!counts.contains(&"0".to_owned()));
     }
 
+    /// The archive lists every archived chat, read or not, so it has no
+    /// choice between all and unread.
+    #[test]
+    fn the_archive_offers_no_choice_of_queue() {
+        let (_root, mut app, _, ctx) = rail_app(2);
+        let mut drawn = |archived| {
+            app.show_archived = archived;
+            let mut output = ctx.run_ui(Default::default(), |ui| facet_row(&mut app, ui));
+            output.textures_delta.clear();
+            output.shapes.len()
+        };
+        assert!(drawn(false) > 0, "the list itself has the choice");
+        assert_eq!(drawn(true), 0);
+    }
+
     #[test]
     fn the_collapsed_list_lays_out_only_the_avatars_on_screen() {
         let (_directory, mut app, ids, ctx) = rail_app(2_000);
@@ -5121,21 +5136,6 @@ mod tests {
         }
     }
 
-    /// The line about a failed search starts where the headings under it do,
-    /// and stays within the list.
-    #[test]
-    fn the_search_error_lines_up_with_the_headings() {
-        let (_directory, mut app, ctx) = searched(Some(SearchStop::Failed));
-        results_frame(&mut app, &ctx, Vec::new());
-        let texts = results_frame(&mut app, &ctx, Vec::new());
-        let rect = |label: &str| {
-            let mut found = texts.iter().filter(|(text, _)| text == label);
-            found
-                .next()
-                .unwrap_or_else(|| panic!("no {label:?}: {texts:?}"))
-                .1
-        };
-        let error = rect("Message search is not available right now.");
     /// The items of a chat's menu have their texts under each other.
     #[test]
     fn the_items_of_a_chats_menu_line_up() {
@@ -5174,6 +5174,21 @@ mod tests {
         }
     }
 
+    /// The line about a failed search starts where the headings under it do,
+    /// and stays within the list.
+    #[test]
+    fn the_search_error_lines_up_with_the_headings() {
+        let (_directory, mut app, ctx) = searched(Some(SearchStop::Failed));
+        results_frame(&mut app, &ctx, Vec::new());
+        let texts = results_frame(&mut app, &ctx, Vec::new());
+        let rect = |label: &str| {
+            let mut found = texts.iter().filter(|(text, _)| text == label);
+            found
+                .next()
+                .unwrap_or_else(|| panic!("no {label:?}: {texts:?}"))
+                .1
+        };
+        let error = rect("Message search is not available right now.");
         for heading in ["Chats", "Messages"] {
             assert_eq!(error.left(), rect(heading).left(), "{heading}");
         }
