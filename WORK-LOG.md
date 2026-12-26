@@ -41,7 +41,19 @@ Branch `claude/download-again`, on top of `claude/who-has-read`. When the file
 of an attachment was gone, Solmu said "Download it again" and sent
 `Command::AttachmentMissing`, which only the old WhatsApp backend answered. The
 message kept the path of the lost file, so there was no download button. The app
-now forgets the path itself, and the command is gone.
+now forgets the path itself, in every loaded chat and in the info panel's list,
+and the command is gone.
+
+## 2026-12-25: Message info says who has read a group message
+
+Branch `claude/who-has-read`, on top of `claude/invite-links`. The window sent
+`Command::WatchReceipts`, which only the old WhatsApp backend answered, so it
+said "Loading…" for ever. The Beeper backend now asks for the message once and
+answers with the people its `seen` and `deliveredToUsers` name. A network that
+names nobody, or a failed request, falls back to the message's own state. Before
+a connection the answer names nobody, and the app asks again with the first live
+chat list. The saved audience, "remaining" and "Played by" are gone: nothing
+supplies them.
 
 ## 2026-12-25: Group invite links open in the browser
 
@@ -51,14 +63,6 @@ old WhatsApp backend, so it loaded for ever. `safety::group_invite_page` now
 gives the address for the browser. A `whatsapp:` invite goes to WhatsApp Web,
 because the invite's own page can hand it back to Solmu. The dialog, its
 commands, events and demo scene are gone.
-## 2026-12-25: Message info says who has read a group message
-
-Branch `claude/who-has-read`, on top of `claude/invite-links`. The window sent
-`Command::WatchReceipts`, which only the old WhatsApp backend answered, so it
-said "Loading…" for ever. The Beeper backend now asks for the message once and
-answers with the people its `seen` and `deliveredToUsers` name. A network that
-names nobody, or a failed request, falls back to the message's own state. The
-saved audience, "remaining" and "Played by" are gone: nothing supplies them.
 
 ## 2026-12-25: Favorite stickers are kept
 
@@ -69,7 +73,36 @@ account's folder and removes it again, from `local_files.rs`, so no connection
 is needed. `Event::FavoriteStickers` answers, and the app says it only then. A
 sticker that is not WebP is kept as one; the copy has the hash of the original
 as its name, which is how a favorite is recognised in a chat. An animated
-sticker in another format keeps its first frame.
+sticker in another format keeps its first frame. The favorites are read at start,
+before the connection, so a sticker opened from a chat says at once whether it is
+one. The newest are listed first. Favorites no longer sync with a phone, and the
+picker and the guide no longer say they do.
+
+## 2026-12-26: "No results" waits for the answer
+
+Branch `claude/search-still-running`. The chat list's search said "No results"
+from the first letter until the server answered, and kept the last query's
+messages under a new one. `App::search_awaited` holds the query that is not
+answered yet: until it is, `ui/chats.rs` shows the spinner, and
+`scoped_search_hits` keeps an older hit only if it has the new words. An answer,
+a failed search or a lost connection ends the wait.
+
+## 2026-12-26: The launcher test notes the tunnel before it says so
+
+Branch `claude/launcher-test-order`. `the_launcher_opens_offline_and_connects_when_the_server_answers`
+failed once on a busy macOS runner: the token came before the tunnel. The made-up
+`ssh` said READY first and wrote its line in `order` after that, so the client
+could write its own in between. The launcher does wait for READY before it hands
+the token over.
+
+## 2026-12-26: Searches reach Low Priority chats
+
+Branch `claude/low-priority-chats`. Beeper's message search leaves out messages
+in Low Priority chats unless `excludeLowPriority=false` is sent. Only the search
+inside a chat sent it. Now the search in every chat, the reader (`read_api.rs`)
+and the check before a scheduled message is sent again (`scheduler_api.rs`) do
+too. The last one runs in the Send Later service, so it needs that updated.
+`tests/low_priority_search.rs` asks a made-up Beeper that has the same default.
 
 ## 2026-12-25: Choosing a sound or a wallpaper works again
 
@@ -79,7 +112,14 @@ image…" for the wallpaper sent commands only the old WhatsApp backend answered
 So did "Remove image": the copy stayed on disk and `account.rs` found it at the
 next start. `src/backend/local_files.rs` now answers all four, with the dialogs
 the old backend had. `choose` takes the dialog as an argument, so the tests open
-none.
+none. A copy that cannot be deleted is told, since the next start would show it
+again, and a sound picked while the account was changed is kept.
+
+## 2026-12-26: Retry the download of the pinned scanners
+
+Branch `claude/retry-tool-downloads`. GitHub answered 403 once when CI fetched
+cargo-audit for #830, and the dependency check failed without running. The two
+downloads now try again up to five times. The checksum is still checked.
 
 ## 2026-12-25: "Open" beside the log works again
 
@@ -87,7 +127,59 @@ Branch `claude/open-the-log`, on top of `claude/keep-chat-choices`. The button i
 Settings, Advanced sent `Command::OpenLog`, which only the old WhatsApp backend
 answered. `src/backend/local_files.rs` now answers it, as it does saving and
 copying, so it works without a connection. `tests/open_log.rs` asks for a log
-that does not exist and waits for the message, so no program opens in a test.
+that does not exist and waits for the message. `open_or_reveal` starts no program
+when neither the file nor its folder is there, so none opens in the test either.
+
+## 2026-12-26: No hole in a chat opened again
+
+Branch `claude/no-hole-in-history`. Opening a chat reads its newest page only,
+and the window put it right after the messages it still had. When more than one
+page had come meanwhile, the ones between were missing without a trace, and a
+chat read to its beginning once never asked for them. The page's first message
+now comes ahead of it (`Event::HistoryFrom`). Unless the window has that message
+already, it lets the older ones go (`App::restart_history`), and scrolling up
+reads them again in order. After a jump to an old message, such as a search
+result, everything from there on is read at once. `src/app/reopen_tests.rs` runs
+the window against a made-up server.
+
+## 2026-12-26: A message notifies in every chat
+
+Branch `claude/notify-every-chat`, on top of `claude/mentions-on-every-network`.
+Only the open chat, and the other chats of the same linked person, ever sent
+`Event::Incoming`, which is the one thing that notifies. Everything else moved
+its row in the list without a sound. A second fault hid the first message of a
+quiet chat: it was dropped because the chat's unread count, which the list
+brings later, was still zero.
+
+- `announce` in `src/backend/beeper.rs` tells of a pushed message in any chat,
+  once, if it is at most a minute old. The conversation itself is still read
+  only when the chat opens.
+- Without the push feed, `announce_listed` in `polls.rs` compares each chat's
+  newest message with the list before it. Of several new messages in a chat
+  between two lists only the newest is told.
+- `App::message_came` counts the chat as unread at once, and keeps a message
+  whose chat the list does not have yet until it does.
+- A list asked for before a pushed message is asked for again
+  (`Api::something_changed`): its old "nothing unread" would take the
+  notification away.
+- A linked person's chats are one conversation, so none of them notifies while
+  it is being read.
+
+## 2026-12-26: A mention notifies on every network
+
+Branch `claude/mentions-on-every-network`, on top of
+`claude/open-the-log`. Settings promise that mentions and replies to you still
+notify when group messages are off. Solmu knew only the first account's id
+as yours, never read the mention list the server sends, and left the author of a
+quoted message empty, so the promise held for marked-up mentions on one account.
+
+- `Api::addressed` marks the message of an `Event::Incoming`: a mention under
+  the account's id, under an id the chat marks as ours, or of "@room", and a
+  reply to our own message. An original that is not on the same page is asked for
+  once. The conversation's copy is left as the network sent it.
+- `App::addresses_us` compares with the id of the chat's own account
+  (`App::own_id_on`). An id nobody told is empty and no longer matches an
+  unknown author, which had made every reply count as a reply to us.
 
 ## 2026-12-25: A chat keeps its own sound and voice speed
 
@@ -95,7 +187,10 @@ Branch `claude/keep-chat-choices`, on top of `claude/no-dead-controls`. A chat's
 own notification sound and voice message speed were sent to the old archive,
 which nothing answers any more, so the next reading of the chat list (15 s at
 most) took them away. They are now in `Settings::chat_choices` and put back on
-each chat that arrives, as `Settings::silenced` is. "Default" removes them.
+each chat that arrives, as `Settings::silenced` is. "Default" removes them. The
+chat menu offered the two only for chats of the old backend, which no live chat
+is; it now offers them for every chat. A linked person's choice goes to all their
+unlocked chats (`App::chats_of_row`). Found in the review of the queue.
 
 ## 2026-12-25: No controls that do nothing
 
@@ -134,6 +229,13 @@ Send as `SendTypedMedia`. The reply stays until then, and an open thread's
 latest message is looked up at Send, not at the pick. The launch tour presses
 Enter to send its sticker. `Command::SendGif` and `Command::SendSticker` have
 no sender left; they go with the other unused commands.
+
+## 2026-12-25: A test's token no longer meets the counter
+
+Branch `claude/steady-token-test`. `linked_read` tests compared new tokens with
+a fixed 17, but every test in the process draws tokens from the same counter,
+so the seventeenth request could fail the test. They now hold a token the
+counter does not reach.
 
 ## 2026-12-25: Asking for news no longer wakes the window
 
