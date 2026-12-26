@@ -619,6 +619,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 });
             });
         });
+    if crate::theme::chrome_in_headers(ui.ctx()) {
+        super::banner(app, ui);
+    }
     if let Some(error) = routing_error {
         ui.colored_label(egui::Color32::YELLOW, error);
     }

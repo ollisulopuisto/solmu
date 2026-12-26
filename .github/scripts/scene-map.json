@@ -1129,7 +1129,7 @@
     "src/ui/lock.rs": "a5123224030514b981185a149bb6ffa9a7df25d9f6416acb594f6768c4797713",
     "src/ui/login.rs": "f9c2394714af2fe908c94b2d7f5108d7ca80f4ac964fa0efb990959970a6fb04",
     "src/ui/media_tools.rs": "c9c9cfc29957f618930bce26dbd37c8b527d89b607dfbf64ab7c718b2875339e",
-    "src/ui/merged.rs": "f203e248ab23a8ad74b4789e70836da29e6b594829797d5918c9df85743503c8",
+    "src/ui/merged.rs": "ddaf13237f967bb54107886da7b67bacc1250039ae4449b69c71f65c20b2d911",
     "src/ui/message_key_menu.rs": "fe82bff378f32928f51151c8ea1fc819cad4b0e327497879873241a62da2bd01",
     "src/ui/message_labels.rs": "36c5f0bc209f1af2d67be3b447eb10496a88774c409f9e9e8d11a33bc8b7a529",
     "src/ui/mod.rs": "b848fd124304bee398f04a23737a5515698a8115d662e048451aa9d63b4a3734",
