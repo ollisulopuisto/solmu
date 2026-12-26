@@ -36307,6 +36307,33 @@ mod person_tests {
             "no local link, no merge"
         );
     }
+
+    /// An edit carries only text, so a mention in it cannot be sent. Solmu
+    /// says so while the edit is still there to change.
+    #[test]
+    fn an_edit_with_a_new_mention_stays_and_says_why() {
+        let mut app = linked_unread_app();
+        app.settings.beeper.people.clear();
+        app.chats[0].participants = vec!["100200@synthetic".into()];
+        app.open_chat = Some("ada-wa".into());
+        app.editing = Some("message".into());
+        let (backend, mut commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        app.composer_mentions = vec![ComposerMention::new(
+            "100200@synthetic".into(),
+            "Boris".into(),
+        )];
+        let text = "Ask @Boris about it";
+        app.send_text("ada-wa".into(), text.into(), None);
+        let edits = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter(|command| matches!(command, Command::EditText { .. }));
+        assert_eq!(edits.count(), 0, "no edit that is bound to fail is sent");
+        assert_eq!(app.editing.as_deref(), Some("message"));
+        assert_eq!(app.composer, text);
+        assert_eq!(app.composer_mentions.len(), 1);
+        let told = &app.toasts.last().expect("it says why").message;
+        assert!(told.contains("mention"), "{told}");
+    }
 }
 
 /// Local voice-note transcription wiring: the service address gates the
