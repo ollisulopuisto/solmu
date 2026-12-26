@@ -3416,6 +3416,8 @@ mod linked_header_copy_tests {
         app.chats = chats;
         app.settings.beeper.people = vec![person];
         app.open_chat = Some(open.id.clone());
+        // Without a connection the macOS header has a banner of its own.
+        app.link = crate::backend::LinkStatus::Connected;
         app.locale = locale;
         let ctx = egui::Context::default();
         app.attach(&ctx);
