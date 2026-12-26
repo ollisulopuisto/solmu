@@ -366,3 +366,38 @@ fn a_saved_chat_offers_what_a_live_one_does() {
     assert!(offers("Remind me"), "a live chat's menu has it");
     assert_eq!(app.chat(ada).unwrap().backend_account, account);
 }
+
+/// A shortcut or the command palette can filter the list, and nothing said so:
+/// chats were just missing.
+#[test]
+fn a_filtered_list_names_its_filters_and_offers_every_chat() {
+    use crate::model::{Action, ChatFilter};
+    let (mut app, ctx) = at("");
+    app.beeper_network_filter = None;
+    let names = |app: &mut App| -> Vec<String> {
+        let nodes = shown(app, &ctx);
+        nodes.into_iter().map(|(name, _, _)| name).collect()
+    };
+    let button = "Show all chats".to_owned();
+    assert!(!names(&mut app).contains(&button), "nothing is filtered");
+    let every = app.visible_chats().len();
+
+    app.apply(Action::SetChatFilter(ChatFilter::Groups), &ctx);
+    app.apply(Action::SetChatFilter(ChatFilter::Unread), &ctx);
+    app.beeper_unreplied = true;
+    assert!(app.visible_chats().len() < every, "positive control");
+    let nodes = shown(&mut app, &ctx);
+    let named = |name: &str| nodes.iter().any(|(label, _, _)| label == name);
+    assert!(named("Unread, Groups, Unreplied"), "{nodes:?}");
+    assert!(click(&mut app, &ctx, &nodes, &button), "a way back");
+    assert_eq!(app.visible_chats().len(), every);
+    assert!(!names(&mut app).contains(&button));
+
+    // A chosen network is lit in the sidebar, and stays chosen.
+    app.beeper_network_filter = Some("Signal".into());
+    assert!(!names(&mut app).contains(&button));
+    app.apply(Action::SetChatFilter(ChatFilter::Favorites), &ctx);
+    let nodes = shown(&mut app, &ctx);
+    assert!(click(&mut app, &ctx, &nodes, &button));
+    assert_eq!(app.beeper_network_filter.as_deref(), Some("Signal"));
+}
