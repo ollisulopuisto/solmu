@@ -32,11 +32,13 @@ fn answering(body: &'static str) -> (SocketAddr, Receiver<String>) {
     (address, lines)
 }
 
-/// Runs the test called `name` again in a program of its own, with a proxy
-/// for everything in its environment. True in that program.
-fn with_proxy(name: &str) -> bool {
+/// Runs `check` in a program of its own, a copy of the test called `name`, with
+/// a proxy for everything in its environment, and makes sure that the proxy
+/// hears nothing.
+fn beside_a_proxy(name: &str, check: impl FnOnce()) {
     if std::env::var_os(WITH_PROXY).is_some() {
-        return true;
+        check();
+        return;
     }
     let (proxy, heard) = answering("[]");
     let mut again = Command::new(std::env::current_exe().unwrap());
@@ -47,38 +49,40 @@ fn with_proxy(name: &str) -> bool {
     for name in ["NO_PROXY", "no_proxy"] {
         again.env_remove(name);
     }
-    let status = again.env(WITH_PROXY, "1").status().unwrap();
+    let output = again.env(WITH_PROXY, "1").output().unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
     assert!(
         heard.try_recv().is_err(),
         "the proxy heard of a local request"
     );
-    assert!(status.success());
-    false
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("1 passed"), "{name} did not run: {said}");
 }
 
 #[test]
 fn send_later_requests_do_not_go_through_a_proxy() {
-    if !with_proxy("send_later_requests_do_not_go_through_a_proxy") {
-        return;
-    }
-    let (service, heard) = answering("[]");
-    let client =
-        solmu::scheduler_client::SchedulerClient::new(&format!("http://{service}"), "synthetic")
-            .unwrap();
-    assert_eq!(client.list().map(|queue| queue.len()), Ok(0));
-    let line = heard.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(line, "GET /v1/scheduled HTTP/1.1");
+    beside_a_proxy("send_later_requests_do_not_go_through_a_proxy", || {
+        let (service, heard) = answering("[]");
+        let client = solmu::scheduler_client::SchedulerClient::new(
+            &format!("http://{service}"),
+            "synthetic",
+        )
+        .unwrap();
+        assert_eq!(client.list().map(|queue| queue.len()), Ok(0));
+        let line = heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(line, "GET /v1/scheduled HTTP/1.1");
+    });
 }
 
 #[test]
 fn scheduled_messages_do_not_go_through_a_proxy() {
-    if !with_proxy("scheduled_messages_do_not_go_through_a_proxy") {
-        return;
-    }
-    let (beeper, heard) = answering(r#"{"pendingMessageID":"synthetic"}"#);
-    let mut sender =
-        solmu::scheduler_api::ServerSender::new(format!("http://{beeper}"), "synthetic").unwrap();
-    sender.send_api_text("chat", "Synthetic");
-    let line = heard.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(line, "POST /v1/chats/chat/messages HTTP/1.1");
+    beside_a_proxy("scheduled_messages_do_not_go_through_a_proxy", || {
+        let (beeper, heard) = answering(r#"{"pendingMessageID":"synthetic"}"#);
+        let mut sender =
+            solmu::scheduler_api::ServerSender::new(format!("http://{beeper}"), "synthetic")
+                .unwrap();
+        sender.send_api_text("chat", "Synthetic");
+        let line = heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(line, "POST /v1/chats/chat/messages HTTP/1.1");
+    });
 }

@@ -725,8 +725,7 @@ fn decode_with_ffmpeg(path: &Path, limit: usize) -> Option<Decoded> {
             "-of",
             "csv=p=0",
         ])
-        .args(crate::media_tools::ONLY_THIS_VIDEO)
-        .arg(path)
+        .args(crate::media_tools::video_input(path))
         .output()
         .ok()?;
     let dimensions = String::from_utf8_lossy(&probe.stdout);
@@ -737,9 +736,7 @@ fn decode_with_ffmpeg(path: &Path, limit: usize) -> Option<Decoded> {
     let fps = 15u32;
     let mut child = Command::new(crate::media_tools::resolve("ffmpeg").ok()?)
         .args(["-v", "error"])
-        .args(crate::media_tools::ONLY_THIS_VIDEO)
-        .arg("-i")
-        .arg(path)
+        .args(crate::media_tools::video_input(path))
         .args([
             "-an",
             "-vf",
@@ -825,24 +822,19 @@ mod tests {
         }
     }
 
-    /// The real tools, where they are installed: a video is read, and a list
-    /// that names one is not followed.
+    /// A video is read, and a list that names one is not followed.
     #[test]
+    #[ignore = "needs ffmpeg and ffprobe"]
     fn a_received_file_is_read_as_a_video_or_not_at_all() {
         let folder = tempfile::tempdir().unwrap();
         let video = folder.path().join("video.mkv");
-        let made = crate::media_tools::detect("ffmpeg").is_ok_and(|ffmpeg| {
-            Command::new(ffmpeg)
-                .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=d=1:s=64x48"])
-                .args(["-c:v", "mpeg4"])
-                .arg(&video)
-                .stdin(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success())
-        });
-        if !made {
-            return;
-        }
+        let made = Command::new(crate::media_tools::detect("ffmpeg").unwrap())
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=d=1:s=64x48"])
+            .args(["-c:v", "mpeg4"])
+            .arg(&video)
+            .stdin(Stdio::null())
+            .status();
+        assert!(made.is_ok_and(|status| status.success()));
         let list = folder.path().join("list.mkv");
         std::fs::write(&list, "ffconcat version 1.0\nfile video.mkv\n").unwrap();
         let read = decode_with_ffmpeg(&video, 1).expect("the video is read");
