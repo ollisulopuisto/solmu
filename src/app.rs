@@ -36432,6 +36432,31 @@ mod conversation_palette_tests {
         );
     }
 
+    /// Settings keeps the choices under the account and the server it is on,
+    /// because two servers can have accounts of the same name.
+    #[test]
+    fn the_look_chosen_in_settings_reaches_the_accounts_chats() {
+        use crate::settings::WallpaperColor;
+        let mut app = app();
+        app.palette = Palette::light();
+        open_account_chat(&mut app, "wa");
+        app.chats[0].backend_origin = Some("http://127.0.0.1:23374".into());
+        let key = app.chats[0].backend_settings_key().unwrap();
+        let prefs = app.settings.beeper.accounts.entry(key).or_default();
+        prefs.background = Some(WallpaperColor::Tangaroa);
+        assert_eq!(
+            app.conversation_wallpaper().color,
+            WallpaperColor::Tangaroa.color32(&app.palette),
+            "Background"
+        );
+        let key = app.chats[0].backend_settings_key().unwrap();
+        app.settings.beeper.accounts.get_mut(&key).unwrap().theme = Some(ThemeChoice::Dark);
+        assert_eq!(app.conversation_palette(), Palette::dark(), "Chat theme");
+        // The same name on another server is another account.
+        app.chats[0].backend_origin = Some("http://127.0.0.1:23375".into());
+        assert_eq!(app.conversation_palette(), Palette::light());
+    }
+
     #[test]
     fn a_chat_without_an_account_keeps_the_global_palette() {
         let mut app = app();
