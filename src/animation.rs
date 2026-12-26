@@ -692,6 +692,24 @@ pub(crate) fn avcc_to_annex_b(out: &mut Vec<u8>, sample: &[u8]) {
     }
 }
 
+/// The size `ffmpeg` scales a video of `width` by `height` to: within the
+/// largest frame kept, in the same shape and with an even height.
+fn ffmpeg_size(width: u32, height: u32) -> Option<(u32, u32)> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let (wide, tall) = (u64::from(width), u64::from(height));
+    let mut out = (width.min(MAX_WIDTH), 0);
+    out.1 = (tall * u64::from(out.0) / wide).min(u64::from(u32::MAX)) as u32;
+    if out.1 > MAX_HEIGHT {
+        out = (
+            ((wide * u64::from(MAX_HEIGHT) / tall) as u32).max(1),
+            MAX_HEIGHT,
+        );
+    }
+    Some((out.0, out.1.max(2) & !1))
+}
+
 fn decode_with_ffmpeg(path: &Path, limit: usize) -> Option<Decoded> {
     if !ffmpeg_present() {
         return None;
@@ -707,6 +725,7 @@ fn decode_with_ffmpeg(path: &Path, limit: usize) -> Option<Decoded> {
             "-of",
             "csv=p=0",
         ])
+        .args(crate::media_tools::ONLY_THIS_VIDEO)
         .arg(path)
         .output()
         .ok()?;
@@ -714,15 +733,12 @@ fn decode_with_ffmpeg(path: &Path, limit: usize) -> Option<Decoded> {
     let mut parts = dimensions.trim().split(',');
     let width: u32 = parts.next()?.trim().parse().ok()?;
     let height: u32 = parts.next()?.trim().parse().ok()?;
-    if width == 0 || height == 0 {
-        return None;
-    }
-    let out_width = width.min(MAX_WIDTH);
-    // Use even dimensions and preserve aspect ratio.
-    let out_height = ((height as u64 * out_width as u64 / width as u64) as u32).max(2) & !1;
+    let (out_width, out_height) = ffmpeg_size(width, height)?;
     let fps = 15u32;
     let mut child = Command::new(crate::media_tools::resolve("ffmpeg").ok()?)
-        .args(["-v", "error", "-i"])
+        .args(["-v", "error"])
+        .args(crate::media_tools::ONLY_THIS_VIDEO)
+        .arg("-i")
         .arg(path)
         .args([
             "-an",
@@ -795,6 +811,44 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_video_frame_from_ffmpeg_keeps_its_shape_within_the_largest_frame() {
+        assert_eq!(ffmpeg_size(640, 480), Some((320, 240)));
+        assert_eq!(ffmpeg_size(100, 51), Some((100, 50)));
+        assert_eq!(ffmpeg_size(1080, 1920), Some((320, 568)));
+        assert_eq!(ffmpeg_size(0, 480), None);
+        for (width, height) in [(320, 16_384), (1, u32::MAX), (u32::MAX, 1), (4000, 60_000)] {
+            let (wide, tall) = ffmpeg_size(width, height).unwrap();
+            assert!((1..=MAX_WIDTH).contains(&wide), "{width}x{height}: {wide}");
+            assert!((2..=MAX_HEIGHT).contains(&tall), "{width}x{height}: {tall}");
+        }
+    }
+
+    /// The real tools, where they are installed: a video is read, and a list
+    /// that names one is not followed.
+    #[test]
+    fn a_received_file_is_read_as_a_video_or_not_at_all() {
+        let folder = tempfile::tempdir().unwrap();
+        let video = folder.path().join("video.mkv");
+        let made = crate::media_tools::detect("ffmpeg").is_ok_and(|ffmpeg| {
+            Command::new(ffmpeg)
+                .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=d=1:s=64x48"])
+                .args(["-c:v", "mpeg4"])
+                .arg(&video)
+                .stdin(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        });
+        if !made {
+            return;
+        }
+        let list = folder.path().join("list.mkv");
+        std::fs::write(&list, "ffconcat version 1.0\nfile video.mkv\n").unwrap();
+        let read = decode_with_ffmpeg(&video, 1).expect("the video is read");
+        assert_eq!(read.frames[0].0.size, [64, 48]);
+        assert!(decode_with_ffmpeg(&list, 1).is_none());
+    }
 
     /// A video being sent gets its picture, size, and length from its bytes.
     #[test]

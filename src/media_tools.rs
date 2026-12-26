@@ -15,6 +15,16 @@ pub fn resolve(tool: &str) -> Result<PathBuf, String> {
     resolve_for(tool, configured().as_deref())
 }
 
+/// What `ffmpeg` and `ffprobe` may open for a received file: the file itself,
+/// and only as a video. A playlist names other files or addresses to read,
+/// whatever its own name says. These go before the input.
+pub const ONLY_THIS_VIDEO: [&str; 4] = [
+    "-protocol_whitelist",
+    "file",
+    "-format_whitelist",
+    "mov,matroska,avi,mpegts,mpeg,flv,ogg,asf",
+];
+
 /// The setup check and playback resolve the same proposed preference.
 pub fn resolve_for(tool: &str, selected: Option<&Path>) -> Result<PathBuf, String> {
     resolve_preference(tool, selected, || detect(tool))
