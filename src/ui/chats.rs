@@ -5431,6 +5431,27 @@ mod tests {
             }
         }
     }
+
+    /// The line about a failed search starts where the headings under it do,
+    /// and stays within the list.
+    #[test]
+    fn the_search_error_lines_up_with_the_headings() {
+        let (_directory, mut app, ctx) = searched(Some(SearchStop::Failed));
+        results_frame(&mut app, &ctx, Vec::new());
+        let texts = results_frame(&mut app, &ctx, Vec::new());
+        let rect = |label: &str| {
+            let mut found = texts.iter().filter(|(text, _)| text == label);
+            found
+                .next()
+                .unwrap_or_else(|| panic!("no {label:?}: {texts:?}"))
+                .1
+        };
+        let error = rect("Message search is not available right now.");
+        for heading in ["Chats", "Messages"] {
+            assert_eq!(error.left(), rect(heading).left(), "{heading}");
+        }
+        assert!(error.right() <= 320.0 - 14.0, "{error:?}");
+    }
 }
 
 #[cfg(test)]
