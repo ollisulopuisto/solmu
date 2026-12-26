@@ -34798,6 +34798,53 @@ mod app_lock_tests {
         assert_eq!(shown.body, "the engine is ready");
     }
 
+    /// The unread count comes with the next chat list, so the first message in
+    /// a chat with nothing unread arrives while its count is still zero.
+    #[test]
+    fn the_first_unread_message_in_a_chat_notifies() {
+        let mut app = unlocked_app();
+        let message = incoming(&mut app);
+        app.chats[0].unread = 0;
+        let arrives = |app: &mut App, message: &Message| {
+            let (chat, message) = (CHAT.into(), Box::new(message.clone()));
+            app.apply_backend_event(Event::Incoming { chat, message }, true);
+            std::mem::take(&mut app.notifications.shown).len()
+        };
+        assert_eq!(arrives(&mut app, &message), 1);
+        assert_eq!(app.chats[0].unread, 1, "the row shows it at once");
+
+        // The count is the list's to raise, and an old message is no news.
+        app.chats[0].unread = 7;
+        arrives(&mut app, &message);
+        assert_eq!(app.chats[0].unread, 7);
+        app.chats[0].unread = 0;
+        let mut old = message.clone();
+        old.timestamp -= 3600;
+        assert_eq!(arrives(&mut app, &old), 0);
+        assert_eq!(app.chats[0].unread, 0);
+
+        // Someone who is reading the chat sees the message there.
+        app.window_focused = true;
+        app.open_chat = Some(CHAT.into());
+        assert_eq!(arrives(&mut app, &message), 0);
+        assert_eq!(app.chats[0].unread, 0);
+    }
+
+    /// Somebody new writes: the message comes before the list has their chat.
+    #[test]
+    fn a_message_that_comes_before_its_chat_still_notifies() {
+        let mut app = unlocked_app();
+        let message = Box::new(incoming(&mut app));
+        let chats = std::mem::take(&mut app.chats);
+        let chat = CHAT.into();
+        app.apply_backend_event(Event::Incoming { chat, message }, true);
+        assert_eq!(app.notifications.shown.len(), 0);
+        app.apply_backend_event(Event::Chats(chats.clone()), true);
+        assert_eq!(app.notifications.shown.len(), 1);
+        app.apply_backend_event(Event::Chats(chats), true);
+        assert_eq!(app.notifications.shown.len(), 1, "once");
+    }
+
     /// We have an id of our own on every network, and only the first account's
     /// was known: with group messages off, a mention anywhere else was lost.
     #[test]
