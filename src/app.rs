@@ -34182,6 +34182,27 @@ mod app_lock_tests {
         assert_eq!(shown.body, "the engine is ready");
     }
 
+    /// "No sound" was forgotten when the notification hid the message, so the
+    /// chat rang behind the lock and with notification content turned off.
+    #[test]
+    fn a_chat_set_to_no_sound_stays_silent_without_content() {
+        use crate::settings::NotificationSound;
+        let mut app = unlocked_app();
+        let message = incoming(&mut app);
+        assert_ne!(app.settings.message_sound, NotificationSound::None);
+        app.chats[0].notification_sound = Some(NotificationSound::None);
+        app.settings.notification_content = false;
+        app.maybe_notify(CHAT, &message);
+        app.settings.notification_content = true;
+        app.lock_app();
+        app.maybe_notify(CHAT, &message);
+        assert_eq!(app.notifications.shown.len(), 2);
+        for shown in &app.notifications.shown {
+            assert_eq!(shown.body, "New message");
+            assert_eq!(shown.sound, NotificationSound::None);
+        }
+    }
+
     #[test]
     fn limited_direct_chats_notify_once_until_the_chat_is_opened() {
         let mut app = unlocked_app();
