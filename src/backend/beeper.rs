@@ -16275,3 +16275,36 @@ mod code_language_bridge_tests {
         assert!(html_code_language(r#"code class="language-zsh`bad""#).is_none());
     }
 }
+
+/// What the chat list says of a chat's unread messages. With the native
+/// tests only.
+#[cfg(all(test, feature = "demo"))]
+mod unread_marks {
+    use super::*;
+
+    fn listed(kind: &str, extra: serde_json::Value) -> Chat {
+        let mut chat = serde_json::json!({
+            "id": "club", "accountID": "made-up", "network": "Made up",
+            "title": "Club", "type": kind, "unreadCount": 3
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            chat[key] = value.clone();
+        }
+        map_chat(&serde_json::from_value(chat).unwrap(), &|_| {
+            "Made up".into()
+        })
+    }
+
+    #[test]
+    fn an_unread_mention_in_a_group_is_known() {
+        let mentions = |kind: &str, count: i64| {
+            let count = serde_json::json!({ "unreadMentionsCount": count });
+            listed(kind, count).unread_mention.is_some()
+        };
+        assert!(mentions("group", 1));
+        assert!(!mentions("group", 0));
+        assert!(!mentions("single", 1), "all of it is for us");
+        let silent = listed("group", serde_json::json!({}));
+        assert!(silent.unread_mention.is_none());
+    }
+}

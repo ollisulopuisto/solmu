@@ -906,6 +906,10 @@
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
     },
+    "src/app/reading_tests.rs": {
+      "coverage": [],
+      "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
+    },
     "src/app/reopen_tests.rs": {
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
@@ -984,7 +988,7 @@
     "src/account.rs": "e3b49e89798ce7f51943edcb81a3d9b20c0b834be93e9da15c5bdceb37e6d9e7",
     "src/animation.rs": "f1984252ecd8f81c7cdfd7db4eedc3fab8b6b5eae7874597e1e55a73c1f02199",
     "src/announcer.rs": "3469f8de6f6091cebc711d08d8776c77168aec7dea4ba72d86e488f2ed3d82ae",
-    "src/app.rs": "583d459bccd9d8d9743e29a1cc133b6ed3bb4e09bf3850d2b7c1e5b33d309bfb",
+    "src/app.rs": "3dba0c5225dc11203299a1c770cdec232c5e6d3000cc37d48f0604674a61937f",
     "src/app_lock.rs": "b017d4b4c54f7121ec0e0274661bbff6b6195d4af403fa9433d5d0440e7f653b",
     "src/appearance.rs": "cd41099dffe17762fb8cbd77e1d782ebf74e7ac2a751d4be82d45a33329775f4",
     "src/archive/drafts.rs": "aee6cfa0d2a606ccad14e5133109ef38257a112f8a8f9b7dda168d1359595e82",
@@ -1006,7 +1010,7 @@
     "src/backend/beeper/send_later.rs": "e29779fc3dd6559a4864a87e23d76e4e40b4c07c8d334fe8559a5bcf27680067",
     "src/backend/beeper/shared.rs": "9326aec5bfe886e3261a31f871c61373db3411e232794b5f84ae1a96b957ba34",
     "src/backend/beeper/ws.rs": "1920c78ce4411f319d7f6fcfc975326d8ee5596ed533615e7b57a05b28cf826f",
-    "src/backend/beeper.rs": "25bcdb84bd66f80a3ef90876162ff53ad1246f6cb77cc4c5d309f70f5eae3ede",
+    "src/backend/beeper.rs": "a0482223f16c6434a9197d13e1965b4ad0c7162858ab7ea753d70d99bd28891d",
     "src/backend/linked_media.rs": "1c0c4b91f748e4721d21a8069a0a0d987ba2a7cd37b6c6ce4de4b6c67cdbe690",
     "src/backend/local_ai.rs": "613afcc6926c639022c01eb2b674426cc7cbd4d6c42b08cc45f2dd1bfaf010df",
     "src/backend/local_files.rs": "db9eb812ee0983b6077d511b1757dc4460a402c1a1482b4099a04b875a734f9e",

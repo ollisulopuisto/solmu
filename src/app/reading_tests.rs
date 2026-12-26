@@ -1,0 +1,137 @@
+//! What reading a chat does: its unread marks, its notifications, and the way
+//! to a message the reader is taken to.
+
+use super::*;
+
+const CHAT: &str = "ada";
+
+fn message(id: &str, ago: i64) -> Message {
+    Message {
+        id: id.into(),
+        chat: CHAT.into(),
+        sender: "@ada:local".into(),
+        sender_name: Some("Ada".into()),
+        from_me: false,
+        timestamp: crate::util::now() - ago,
+        content: Content::text(id),
+        status: Delivery::None,
+        delivered_at: None,
+        read_at: None,
+        quoted: None,
+        reactions: Vec::new(),
+        history_order: None,
+        edited: false,
+        mentions: Vec::new(),
+        forwarded: false,
+        thumbnail: None,
+        refused: false,
+    }
+}
+
+/// The chat as the list tells it, with `unread` messages nobody has read.
+fn listed(unread: u32) -> Chat {
+    let mut chat = Chat::new(CHAT.into(), "Ada".into());
+    chat.unread = unread;
+    chat.last_activity = crate::util::now();
+    chat
+}
+
+struct Bench {
+    app: App,
+    commands: tokio::sync::mpsc::UnboundedReceiver<Command>,
+    ctx: egui::Context,
+    _root: tempfile::TempDir,
+}
+
+impl Bench {
+    /// Solmu connected, with the chat, two messages of it, and none opened.
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(root.path()), Settings::default());
+        let (backend, commands) = Backend::recording();
+        app.backend = backend;
+        app.link = LinkStatus::Connected;
+        app.chats = vec![listed(0)];
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut bench = Self {
+            app,
+            commands,
+            ctx,
+            _root: root,
+        };
+        bench.page(vec![message("m1", 200), message("m2", 100)]);
+        bench
+    }
+
+    /// The newest page of the chat, or messages that came after it.
+    fn page(&mut self, messages: Vec<Message>) {
+        self.tell(Event::Messages {
+            chat: CHAT.into(),
+            messages,
+            older: false,
+            complete: false,
+        });
+    }
+
+    fn tell(&mut self, event: Event) {
+        self.app.apply_backend_event(event, true);
+    }
+
+    fn list(&mut self, unread: u32) {
+        self.tell(Event::Chats(vec![listed(unread)]));
+    }
+
+    /// A new message comes.
+    fn comes(&mut self, id: &str) {
+        let message = message(id, 0);
+        self.page(vec![message.clone()]);
+        self.tell(Event::Incoming {
+            chat: CHAT.into(),
+            message: Box::new(message),
+        });
+    }
+
+    fn sent(&mut self) -> Vec<Command> {
+        std::iter::from_fn(|| self.commands.try_recv().ok()).collect()
+    }
+}
+
+/// A deleted message was searched for with every new one: through the chat's
+/// whole history, or up to the page limit, again and again.
+#[test]
+fn a_message_that_is_gone_is_not_searched_for_again() {
+    let mut bench = Bench::new();
+    let searches = |bench: &mut Bench| {
+        let sent = bench.sent().into_iter();
+        sent.filter(|command| matches!(command, Command::LoadUntil { id, .. } if id == "gone"))
+            .count()
+    };
+    let jump = |bench: &mut Bench| {
+        let (chat, message) = (CHAT.into(), "gone".into());
+        let ctx = bench.ctx.clone();
+        bench.app.apply(Action::OpenMessage { chat, message }, &ctx);
+    };
+    // How the search ends when no page holds the message.
+    let ends = |bench: &mut Bench| {
+        bench.tell(Event::Messages {
+            chat: CHAT.into(),
+            messages: vec![message("m0", 300)],
+            older: true,
+            complete: false,
+        });
+        bench.tell(Event::BeeperHistoryState {
+            chat: CHAT.into(),
+            error: Some("not reached".into()),
+        });
+    };
+    jump(&mut bench);
+    assert_eq!(searches(&mut bench), 1, "the jump looks for it");
+    ends(&mut bench);
+    bench.comes("m3");
+    bench.comes("m4");
+    assert_eq!(searches(&mut bench), 0, "and gives up");
+
+    jump(&mut bench);
+    assert_eq!(searches(&mut bench), 1, "until the reader asks again");
+}
