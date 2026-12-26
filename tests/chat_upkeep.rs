@@ -18,6 +18,10 @@ struct Club {
     deleted: bool,
     /// Answers nothing until this is off again.
     busy: bool,
+    /// The chat has older messages.
+    longer: bool,
+    /// Solmu waits for those older messages.
+    asked: bool,
 }
 
 struct Solmu {
@@ -77,6 +81,7 @@ impl Drop for Solmu {
     fn drop(&mut self) {
         if let Ok(mut club) = self.club.lock() {
             club.busy = false;
+            club.longer = false;
         }
         let _ = self.commands.send(Command::Shutdown);
     }
@@ -91,9 +96,15 @@ fn answer(mut stream: std::net::TcpStream, state: &Mutex<Club>) {
     while state.lock().unwrap().busy {
         std::thread::sleep(Duration::from_millis(20));
     }
-    let club = *state.lock().unwrap();
     let head = String::from_utf8_lossy(&head).into_owned();
     let path = head.split_whitespace().nth(1).unwrap_or("").to_owned();
+    if path.contains("/club/messages") && path.contains("cursor=") {
+        state.lock().unwrap().asked = true;
+        while state.lock().unwrap().longer {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let club = *state.lock().unwrap();
     let (status, body) = if path.starts_with("/v1/accounts") {
         ("200 OK", "[]".to_owned())
     } else if path.starts_with("/v1/ws") || (path.contains("/club/") && club.unknown) {
@@ -105,7 +116,7 @@ fn answer(mut stream: std::net::TcpStream, state: &Mutex<Club>) {
             "text": "hello", "type": "TEXT", "isSender": false, "isDeleted": club.deleted
         });
         let page = serde_json::json!({
-            "items": [message], "hasMore": false, "oldestCursor": "1", "newestCursor": "1"
+            "items": [message], "hasMore": club.longer, "oldestCursor": "1", "newestCursor": "1"
         });
         ("200 OK", page.to_string())
     } else if path.starts_with("/v1/chats?") || path == "/v1/chats" {
@@ -169,6 +180,37 @@ fn a_message_deleted_by_someone_leaves_the_open_chat() {
     // As the timer does every half a minute.
     solmu.send(Command::Resumed);
     let gone = solmu.hears(10, |event| match event {
+        Event::MessageDeleted { chat, id } => Some((chat, id)),
+        _ => None,
+    });
+    assert_eq!(gone, Some(("club".into(), "m1".into())));
+}
+
+/// The read that notices a deletion does not run beside another read of the
+/// same chat. It has to come soon after it, not half a minute later.
+#[test]
+fn a_deletion_is_noticed_after_a_slow_page_of_the_same_chat() {
+    let solmu = Solmu::new(Club {
+        longer: true,
+        ..Club::default()
+    });
+    let load = |before| Command::LoadChat {
+        chat: "club".into(),
+        before,
+    };
+    solmu.send(load(None));
+    assert!(solmu.hears(30, has_messages).is_some(), "the first page");
+    solmu.send(load(Some((0, "m1".to_owned()))));
+    let until = Instant::now() + Duration::from_secs(30);
+    while !solmu.club.lock().unwrap().asked {
+        assert!(Instant::now() < until, "older messages are not asked for");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    solmu.club.lock().unwrap().deleted = true;
+    solmu.send(Command::Resumed);
+    std::thread::sleep(Duration::from_secs(2));
+    solmu.club.lock().unwrap().longer = false;
+    let gone = solmu.hears(12, |event| match event {
         Event::MessageDeleted { chat, id } => Some((chat, id)),
         _ => None,
     });
