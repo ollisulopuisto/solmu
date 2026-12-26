@@ -1304,6 +1304,24 @@ mod idle_tests {
         );
     }
 
+    /// The day of each message decides where a date goes. One look at the
+    /// clock's rules for each is enough, with a few more for the rows on
+    /// screen.
+    #[test]
+    fn a_still_long_chat_looks_up_each_day_once() {
+        let (_root, mut app, ctx) = long_chat(600);
+        for _ in 0..12 {
+            draw(&mut app, &ctx, 1180.0);
+        }
+        super::tally::take("days looked up");
+        draw(&mut app, &ctx, 1180.0);
+        let looked_up = super::tally::take("days looked up");
+        assert!(
+            looked_up <= 600 + 600 / 2,
+            "{looked_up} lookups for 600 messages"
+        );
+    }
+
     use super::*;
 
     #[test]
