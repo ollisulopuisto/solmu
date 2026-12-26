@@ -17,7 +17,8 @@ image…" for the wallpaper sent commands only the old WhatsApp backend answered
 So did "Remove image": the copy stayed on disk and `account.rs` found it at the
 next start. `src/backend/local_files.rs` now answers all four, with the dialogs
 the old backend had. `choose` takes the dialog as an argument, so the tests open
-none.
+none. A copy that cannot be deleted is told, since the next start would show it
+again, and a sound picked while the account was changed is kept.
 
 ## 2026-12-25: "Open" beside the log works again
 
@@ -25,7 +26,8 @@ Branch `claude/open-the-log`, on top of `claude/keep-chat-choices`. The button i
 Settings, Advanced sent `Command::OpenLog`, which only the old WhatsApp backend
 answered. `src/backend/local_files.rs` now answers it, as it does saving and
 copying, so it works without a connection. `tests/open_log.rs` asks for a log
-that does not exist and waits for the message, so no program opens in a test.
+that does not exist and waits for the message. `open_or_reveal` starts no program
+when neither the file nor its folder is there, so none opens in the test either.
 
 ## 2026-12-25: A chat keeps its own sound and voice speed
 
@@ -33,7 +35,10 @@ Branch `claude/keep-chat-choices`, on top of `claude/no-dead-controls`. A chat's
 own notification sound and voice message speed were sent to the old archive,
 which nothing answers any more, so the next reading of the chat list (15 s at
 most) took them away. They are now in `Settings::chat_choices` and put back on
-each chat that arrives, as `Settings::silenced` is. "Default" removes them.
+each chat that arrives, as `Settings::silenced` is. "Default" removes them. The
+chat menu offered the two only for chats of the old backend, which no live chat
+is; it now offers them for every chat. A linked person's choice goes to all their
+unlocked chats (`App::chats_of_row`). Found in the review of the queue.
 
 ## 2026-12-25: No controls that do nothing
 
