@@ -24671,6 +24671,31 @@ mod tests {
         assert!(!egui::Popup::is_any_open(&ctx), "the pick closes the menu");
     }
 
+    /// How far a search in a linked person's chats has come is told inside the
+    /// pane, starting where the messages found under it do.
+    #[test]
+    fn the_progress_of_a_linked_search_stays_inside_its_pane() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        apply_flags(&mut app, Some("linked-api-search"));
+        render(&mut app, &ctx);
+        let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        let left = |label: &str| {
+            let mut found = shapes.iter().filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.visual_bounding_rect().left())
+                }
+                _ => None,
+            });
+            found.next().unwrap_or_else(|| panic!("no {label:?}"))
+        };
+        // The progress follows a turning circle, 14 points wide.
+        let (progress, found) = (left("1/2"), left("Yesterday"));
+        assert!(progress >= found + 13.0, "{progress} beside {found}");
+    }
+
     #[test]
     fn muting_a_chat_takes_effect_at_once() {
         let mut app = app();
