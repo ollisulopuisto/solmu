@@ -25,6 +25,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 - "Choose a file…" for a notification sound and "Choose image…" for the wallpaper work again. A wallpaper image you remove no longer comes back at the next start.
 - A notification sound or voice message speed chosen for one chat stays chosen. It used to go back to Default within seconds.
 - "Open" beside the log in Settings, Advanced opens the log again. If that fails, Solmu says so.
+- Every chat's right-click menu has **Notification sound** and **Voice message speed** again, for that chat only. The choice stays, and for a linked person it holds in all their chats.
 - A setting that Solmu does not know, for example after going back from a newer
   version, no longer resets all the others. If the settings of an account are
   damaged, read receipts and typing stay off until you turn them on.
