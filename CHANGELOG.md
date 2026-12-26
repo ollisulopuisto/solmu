@@ -19,6 +19,9 @@ Older releases (`v0.24.21` and before) keep their numbers.
 ## Unreleased
 
 - An attachment whose file is gone from this computer offers its download again.
+
+## 26.12.10
+
 - A WhatsApp group invite link opens in the browser. It used to open a window that never finished loading.
 - "Message info" on a group message shows who has read it and who has received it, where the network tells. It used to stay at "Loading…".
 - "Add to favorites" on a sticker keeps it for the sticker picker. It used to say so and keep nothing.
