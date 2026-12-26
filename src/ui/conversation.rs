@@ -9477,6 +9477,8 @@ fn natural_body_width(
     cap: f32,
     grow: bool,
 ) -> f32 {
+    #[cfg(test)]
+    super::tally::add("texts measured");
     if text.len() > markup::BALANCED_BODY_MAX_BYTES
         || text.contains("```")
         || markup::table::has_table(text)
