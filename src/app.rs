@@ -3115,6 +3115,7 @@ impl App {
                 chat.kind = crate::model::ChatKind::Group;
             }
             chat.last_activity = saved.last_activity;
+            self.apply_choice(&mut chat);
             let mut messages = saved.messages;
             for message in &mut messages {
                 if message.from_me {
@@ -8025,24 +8026,46 @@ impl App {
         }
     }
 
-    /// Changes what is chosen for one chat, and keeps it.
+    /// Changes what is chosen for one chat, and keeps it. A linked person is
+    /// one row in the list, so the choice holds for all their chats.
     fn choose_for_chat(
         &mut self,
         chat: &ChatId,
-        change: impl FnOnce(&mut crate::settings::ChatChoice),
+        change: impl Fn(&mut crate::settings::ChatChoice),
     ) {
-        let choices = &mut self.settings.chat_choices;
-        let choice = choices.entry(chat.clone()).or_default();
-        change(choice);
-        let choice = choice.clone();
-        if choice == Default::default() {
-            choices.remove(chat);
-        }
-        if let Some(known) = self.chat_mut(chat) {
-            known.notification_sound = choice.sound;
-            known.voice_speed = choice.voice_speed;
+        for chat in self.chats_of_row(chat) {
+            let choices = &mut self.settings.chat_choices;
+            let choice = choices.entry(chat.clone()).or_default();
+            change(choice);
+            let choice = choice.clone();
+            if choice == Default::default() {
+                choices.remove(&chat);
+            }
+            if let Some(known) = self.chat_mut(&chat) {
+                known.notification_sound = choice.sound;
+                known.voice_speed = choice.voice_speed;
+            }
         }
         self.mark_settings_dirty();
+    }
+
+    /// `id`, and the unlocked chats linked to the same person as it.
+    fn chats_of_row(&self, id: &ChatId) -> Vec<ChatId> {
+        let mut row = vec![id.clone()];
+        let person = self.chat(id).filter(|chat| !chat.locked).and_then(|chat| {
+            let mut people = self.settings.beeper.people.iter();
+            people.find(|person| person.members.iter().any(|m| m.matches(chat)))
+        });
+        if let Some(person) = person {
+            row.extend(
+                self.chats
+                    .iter()
+                    .filter(|c| !c.locked && c.id != *id)
+                    .filter(|c| person.members.iter().any(|m| m.matches(c)))
+                    .map(|c| c.id.clone()),
+            );
+        }
+        row
     }
 
     fn defer_restored_linked_source(&mut self, chat: &Chat) {
@@ -15138,7 +15161,7 @@ impl App {
                     .send(Command::SetGroupPicture { chat, jpeg: None });
             }
             Action::SetChatSound { chat, sound } => {
-                self.choose_for_chat(&chat, |choice| choice.sound = sound);
+                self.choose_for_chat(&chat, |choice| choice.sound = sound.clone());
             }
             Action::PickChatSound(chat) => self.backend.send(Command::PickChatSound(chat)),
             Action::SetChatVoiceSpeed { chat, speed } => self.set_chat_voice_speed(chat, speed),
