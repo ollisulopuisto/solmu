@@ -32,6 +32,24 @@ before the connection, so a sticker opened from a chat says at once whether it i
 one. The newest are listed first. Favorites no longer sync with a phone, and the
 picker and the guide no longer say they do.
 
+## 2026-12-26: "No results" waits for the answer
+
+Branch `claude/search-still-running`. The chat list's search said "No results"
+from the first letter until the server answered, and kept the last query's
+messages under a new one. `App::search_awaited` holds the query that is not
+answered yet: until it is, `ui/chats.rs` shows the spinner, and
+`scoped_search_hits` keeps an older hit only if it has the new words. An answer,
+a failed search or a lost connection ends the wait.
+
+## 2026-12-26: Searches reach Low Priority chats
+
+Branch `claude/low-priority-chats`. Beeper's message search leaves out messages
+in Low Priority chats unless `excludeLowPriority=false` is sent. Only the search
+inside a chat sent it. Now the search in every chat, the reader (`read_api.rs`)
+and the check before a scheduled message is sent again (`scheduler_api.rs`) do
+too. The last one runs in the Send Later service, so it needs that updated.
+`tests/low_priority_search.rs` asks a made-up Beeper that has the same default.
+
 ## 2026-12-25: Choosing a sound or a wallpaper works again
 
 Branch `claude/choose-files-again`, on top of `claude/open-the-log`. "Choose a
@@ -51,6 +69,18 @@ answered. `src/backend/local_files.rs` now answers it, as it does saving and
 copying, so it works without a connection. `tests/open_log.rs` asks for a log
 that does not exist and waits for the message. `open_or_reveal` starts no program
 when neither the file nor its folder is there, so none opens in the test either.
+
+## 2026-12-26: No hole in a chat opened again
+
+Branch `claude/no-hole-in-history`. Opening a chat reads its newest page only,
+and the window put it right after the messages it still had. When more than one
+page had come meanwhile, the ones between were missing without a trace, and a
+chat read to its beginning once never asked for them. The page's first message
+now comes ahead of it (`Event::HistoryFrom`). Unless the window has that message
+already, it lets the older ones go (`App::restart_history`), and scrolling up
+reads them again in order. After a jump to an old message, such as a search
+result, everything from there on is read at once. `src/app/reopen_tests.rs` runs
+the window against a made-up server.
 
 ## 2026-12-26: A message notifies in every chat
 
@@ -139,6 +169,13 @@ Send as `SendTypedMedia`. The reply stays until then, and an open thread's
 latest message is looked up at Send, not at the pick. The launch tour presses
 Enter to send its sticker. `Command::SendGif` and `Command::SendSticker` have
 no sender left; they go with the other unused commands.
+
+## 2026-12-25: A test's token no longer meets the counter
+
+Branch `claude/steady-token-test`. `linked_read` tests compared new tokens with
+a fixed 17, but every test in the process draws tokens from the same counter,
+so the seventeenth request could fail the test. They now hold a token the
+counter does not reach.
 
 ## 2026-12-25: Asking for news no longer wakes the window
 

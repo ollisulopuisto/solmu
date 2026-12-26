@@ -112,7 +112,7 @@ mod tests {
     fn every_operation_is_defined_for_every_state() {
         let r = Restoration {
             member: member(),
-            token: 17,
+            token: HELD,
         };
         let states = [
             State::Absent,
@@ -126,17 +126,17 @@ mod tests {
             let mut state = initial.clone();
             let token = state.request();
             if matches!(initial, State::Pending(_)) {
-                assert_eq!(token, Some(17));
+                assert_eq!(token, Some(HELD));
                 assert_eq!(state, State::Requested(r.clone()));
             } else {
                 assert_eq!(token, None);
                 assert_eq!(state, initial);
             }
             for success in [false, true] {
-                for token in [16, 17, 18] {
+                for token in [HELD - 1, HELD, HELD + 1] {
                     let mut state = initial.clone();
                     state.complete(token, success);
-                    let expected = if matches!(initial, State::Requested(_)) && token == 17 {
+                    let expected = if matches!(initial, State::Requested(_)) && token == HELD {
                         if success {
                             State::Loaded(r.clone())
                         } else {
@@ -152,7 +152,7 @@ mod tests {
             state.retry();
             if initial.pending() {
                 assert!(matches!(state, State::Pending(_)));
-                assert_ne!(state.request(), Some(17));
+                assert_ne!(state.request(), Some(HELD));
             } else {
                 assert_eq!(state, initial);
             }
@@ -170,7 +170,7 @@ mod tests {
             scoped.retain_scope(true);
             assert_eq!(scoped, initial);
             scoped.retain_scope(false);
-            scoped.complete(17, true);
+            scoped.complete(HELD, true);
             assert_eq!(scoped, State::Absent);
             assert_eq!(initial.failed(), matches!(initial, State::Failed(_)));
             let mut state = initial.clone();
@@ -192,9 +192,13 @@ mod tests {
             let mut state = initial;
             state.restore(r.member.clone());
             assert!(matches!(state, State::Pending(_)));
-            assert_ne!(state.request(), Some(17));
+            assert_ne!(state.request(), Some(HELD));
         }
     }
+
+    /// A token of a request made earlier. Tests run side by side and share
+    /// `NEXT`, so it is one that counting up from 1 does not reach.
+    const HELD: u64 = u64::MAX - 1;
 
     #[test]
     fn transition_table_and_stale_completions() {
