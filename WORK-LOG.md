@@ -18,6 +18,22 @@ copying, so it works without a connection. `tests/open_log.rs` asks for a log
 that does not exist and waits for the message. `open_or_reveal` starts no program
 when neither the file nor its folder is there, so none opens in the test either.
 
+## 2026-12-26: A mention notifies on every network
+
+Branch `claude/mentions-on-every-network`, on top of
+`claude/open-the-log`. Settings promise that mentions and replies to you still
+notify when group messages are off. Solmu knew only the first account's id
+as yours, never read the mention list the server sends, and left the author of a
+quoted message empty, so the promise held for marked-up mentions on one account.
+
+- `Api::addressed` marks the message of an `Event::Incoming`: a mention under
+  the account's id, under an id the chat marks as ours, or of "@room", and a
+  reply to our own message. An original that is not on the same page is asked for
+  once. The conversation's copy is left as the network sent it.
+- `App::addresses_us` compares with the id of the chat's own account
+  (`App::own_id_on`). An id nobody told is empty and no longer matches an
+  unknown author, which had made every reply count as a reply to us.
+
 ## 2026-12-25: A chat keeps its own sound and voice speed
 
 Branch `claude/keep-chat-choices`, on top of `claude/no-dead-controls`. A chat's
