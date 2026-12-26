@@ -312,11 +312,11 @@ impl CustomImage {
 
 /// Reads an image for display, no larger than [`MAX_SIDE`].
 pub fn decode(path: &Path) -> Result<ColorImage, String> {
-    let decoded = image::ImageReader::open(path)
+    let reader = image::ImageReader::open(path)
         .and_then(image::ImageReader::with_guessed_format)
-        .map_err(|error| error.to_string())?
-        .decode()
         .map_err(|error| error.to_string())?;
+    let decoded =
+        crate::decode_guard::picture(|| reader.decode().map_err(|error| error.to_string()))?;
     let rgba = bounded(decoded).to_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
     Ok(ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
@@ -337,8 +337,9 @@ fn bounded(image: image::DynamicImage) -> image::DynamicImage {
 pub fn import(source: &Path, state: &Path) -> Result<PathBuf, String> {
     let bytes = std::fs::read(source).map_err(|error| error.to_string())?;
     let format = image::guess_format(&bytes).map_err(|_| "not an image".to_owned())?;
-    let decoded =
-        image::load_from_memory_with_format(&bytes, format).map_err(|error| error.to_string())?;
+    let decoded = crate::decode_guard::picture(|| {
+        image::load_from_memory_with_format(&bytes, format).map_err(|error| error.to_string())
+    })?;
     let (contents, extension) = if decoded.width().max(decoded.height()) > MAX_SIDE {
         encode(&bounded(decoded))?
     } else {

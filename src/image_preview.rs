@@ -495,7 +495,7 @@ impl StripPictures {
                 .name("viewer-strip-pictures".into())
                 .spawn(move || {
                     while let Ok(job) = rx.recv() {
-                        let Ok(picture) = make(&job.path) else {
+                        let Ok(picture) = crate::decode_guard::picture(|| make(&job.path)) else {
                             continue;
                         };
                         let mut made = shared.lock().unwrap_or_else(|e| e.into_inner());

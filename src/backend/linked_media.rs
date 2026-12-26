@@ -226,10 +226,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
-    Ok(reader
-        .decode()
-        .map_err(|_| "Could not decode sticker picture")?
-        .to_rgba8())
+    crate::decode_guard::picture(|| reader.decode().map_err(|error| error.to_string()))
+        .map(|picture| picture.to_rgba8())
+        .map_err(|_| "Could not decode sticker picture".into())
 }
 
 fn make_sticker(

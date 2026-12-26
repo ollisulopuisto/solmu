@@ -8,3 +8,7 @@ pub fn guarded<T>(decode: impl FnOnce() -> T) -> Option<T> {
 pub fn picture_file_fits(_path: &std::path::Path) -> bool {
     true
 }
+
+pub fn picture<T>(decode: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    decode()
+}
