@@ -3910,6 +3910,8 @@ struct View<'a> {
     /// Every chat, to find the one with a phone number in a message.
     chats: &'a [Chat],
     me: Option<&'a str>,
+    /// Our own id on this chat's account.
+    me_here: Option<&'a str>,
     auto_download: bool,
     connected: bool,
     poll_voting: &'a HashSet<(ChatId, String)>,
@@ -4394,6 +4396,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         chat,
         chats: &app.chats,
         me: app.me.as_deref(),
+        me_here: app.own_id_in(chat),
         preview_worker: app.link_previews.as_ref(),
         local_previews: !app.window_hidden,
         auto_previews: app.settings.auto_link_previews && app.window_focused,
@@ -9494,7 +9497,7 @@ fn natural_body_width(
 
 /// Whether a quote is of one of our own messages.
 fn quotes_me(view: &View<'_>, quoted: &crate::model::Quoted) -> bool {
-    view.me == Some(quoted.sender.as_str())
+    [view.me, view.me_here].contains(&Some(quoted.sender.as_str()))
 }
 
 /// The name a quote's block draws for its sender, and the message label
@@ -10922,6 +10925,7 @@ pub(crate) fn list_menu(
         chat,
         chats: &app.chats,
         me: app.me.as_deref(),
+        me_here: app.own_id_in(chat),
         preview_worker: app.link_previews.as_ref(),
         local_previews: false,
         auto_previews: false,
@@ -11031,6 +11035,7 @@ pub(crate) fn linked_bubble(
         chat,
         chats: &app.chats,
         me: app.me.as_deref(),
+        me_here: app.own_id_in(chat),
         preview_worker: app.link_previews.as_ref(),
         local_previews: !app.window_hidden,
         auto_previews: app.settings.auto_link_previews && app.window_focused,
@@ -21896,6 +21901,7 @@ mod tests {
             chat: &chat,
             chats: &[],
             me: None,
+            me_here: None,
             auto_download: app.settings.auto_download,
             connected: false,
             poll_voting: &app.poll_voting,

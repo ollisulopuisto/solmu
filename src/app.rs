@@ -2911,21 +2911,38 @@ impl App {
             .collect()
     }
 
+    /// Our own id on the account of `chat`. One that nobody told is empty.
+    pub(crate) fn own_id_in(&self, chat: &Chat) -> Option<&str> {
+        self.own_id_on(chat.backend_account.as_deref()?)
+            .filter(|id| !id.is_empty())
+    }
+
+    /// Every id that is ours in `chat`: each account has one of its own.
+    fn our_ids_in(&self, chat: &Chat) -> Vec<&str> {
+        self.our_ids()
+            .into_iter()
+            .filter(|id| !id.is_empty())
+            .chain(self.own_id_in(chat))
+            .collect()
+    }
+
+    /// Whether `id` is ours on any account.
+    pub(crate) fn is_us(&self, id: &str) -> bool {
+        let mut accounts = self.beeper_accounts.values().flatten();
+        !id.is_empty()
+            && (self.me.as_deref() == Some(id)
+                || accounts.any(|account| account.own_user_id.as_deref() == Some(id)))
+    }
+
     /// Whether a message mentions us or replies to one of our messages. A
     /// mention may name us by phone number or by privacy id; the worker files
     /// both under the phone number once it knows the pair, and the raw token
     /// keeps the privacy id recognisable before then.
     fn addresses_us(&self, message: &Message) -> bool {
-        // Every account has an id of its own; one that nobody told is empty.
-        let here = self
-            .chat(&message.chat)
-            .and_then(|chat| self.own_id_on(chat.backend_account.as_deref()?));
-        let ours: Vec<&str> = self
-            .our_ids()
-            .into_iter()
-            .chain(here)
-            .filter(|id| !id.is_empty())
-            .collect();
+        let ours = match self.chat(&message.chat) {
+            Some(chat) => self.our_ids_in(chat),
+            None => self.our_ids(),
+        };
         let is_us = |id: &str| ours.contains(&id);
         let mentioned = message
             .mentions
@@ -3440,7 +3457,7 @@ impl App {
     /// contact the phone has not sent since first names were kept) the first
     /// word of the name; a phone number and our own "You" stay whole.
     pub fn short_name<'a>(&'a self, id: &str, name: &'a str) -> &'a str {
-        if self.me.as_deref() == Some(id) || name.starts_with('+') {
+        if self.is_us(id) || name.starts_with('+') {
             return name;
         }
         if let Some(first) = self.contacts.get(id).and_then(Contact::first_name) {
@@ -3450,7 +3467,7 @@ impl App {
     }
 
     pub fn display_name_or(&self, id: &str, hint: Option<&str>) -> String {
-        if self.me.as_deref() == Some(id) {
+        if self.is_us(id) {
             return "You".to_owned();
         }
         self.person_name(id, hint)
@@ -3461,7 +3478,7 @@ impl App {
         if id == crate::mentions::ALL_ID {
             return crate::mentions::ALL_USER.to_owned();
         }
-        if self.me.as_deref() == Some(id) {
+        if self.is_us(id) {
             return self
                 .me_name
                 .clone()
@@ -3692,11 +3709,7 @@ impl App {
     /// on screen. `None` for ourselves, and when more than one chat fits.
     pub fn direct_chat_with(&self, person: &str) -> Option<&Chat> {
         let account = self.chat(self.open_chat.as_deref()?)?;
-        let ours = self
-            .beeper_accounts
-            .values()
-            .flatten()
-            .any(|account| account.own_user_id.as_deref() == Some(person));
+        let ours = self.is_us(person);
         let mut found = self.chats.iter().filter(|chat| {
             chat.kind == crate::model::ChatKind::Direct
                 && chat.backend_account == account.backend_account
@@ -3873,15 +3886,15 @@ impl App {
 
     /// Group members sorted by name, then phone number, with our id last.
     pub fn participant_list(&self, chat: &Chat) -> Vec<(String, String)> {
-        let me = self.me.as_deref();
+        let ours = self.our_ids_in(chat);
         let mut named = Vec::new();
         let mut numbers = Vec::new();
         for id in chat
             .participants
             .iter()
-            .filter(|id| Some(id.as_str()) != me)
+            .filter(|id| !ours.contains(&id.as_str()))
         {
-            let name = self.display_name(id);
+            let name = self.person_name(id, None);
             if name.starts_with('+') || name == "Unknown" {
                 numbers.push((id.clone(), name));
             } else {
@@ -3902,10 +3915,12 @@ impl App {
             .collect();
         numbers.sort_by(|a, b| a.1.cmp(&b.1));
         named.extend(numbers);
-        if let Some(me) = me
-            && chat.participants.iter().any(|id| id == me)
-        {
-            named.push((me.to_owned(), "You".to_owned()));
+        let us = chat
+            .participants
+            .iter()
+            .find(|id| ours.contains(&id.as_str()));
+        if let Some(us) = us {
+            named.push((us.clone(), "You".to_owned()));
         }
         named
     }
@@ -3920,11 +3935,12 @@ impl App {
         }
         let needle = crate::util::search_needle(query);
         let digits: String = query.chars().filter(char::is_ascii_digit).collect();
+        let ours = self.our_ids_in(chat);
         let mut found: Vec<(String, String)> = self
             .participant_list(chat)
             .into_iter()
             .filter(|(id, name)| {
-                if self.me.as_deref() == Some(id) {
+                if ours.contains(&id.as_str()) {
                     return false;
                 }
                 if needle.is_empty() {
@@ -3952,16 +3968,16 @@ impl App {
     }
 
     pub fn participant_names(&self, chat: &Chat) -> String {
-        let me = self.me.as_deref();
+        let ours = self.our_ids_in(chat);
         let mut names = Vec::new();
         let mut numbers = Vec::new();
         let mut seen = HashSet::new();
         for id in chat
             .participants
             .iter()
-            .filter(|id| Some(id.as_str()) != me && seen.insert(id.as_str()))
+            .filter(|id| !ours.contains(&id.as_str()) && seen.insert(id.as_str()))
         {
-            let name = self.display_name(id);
+            let name = self.person_name(id, None);
             if name.starts_with('+') || name == "Unknown" {
                 numbers.push(name);
             } else {
@@ -3994,7 +4010,7 @@ impl App {
         }
         numbers.sort();
         counted.extend(numbers);
-        if chat.participants.iter().any(|id| Some(id.as_str()) == me) {
+        if chat.lists_any(&ours) {
             counted.push("You".to_owned());
         }
         counted.join(", ")

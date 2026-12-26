@@ -327,7 +327,7 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     let window = ui.ctx().content_rect().height();
     let photo = (ui.available_width() * 0.55).clamp(120.0, 200.0);
     let picture = app.avatar_full(id).or_else(|| app.avatar(id));
-    let mine = app.me.as_deref() == Some(id);
+    let mine = app.is_us(id);
     let editable = shown.phone.is_some() && !mine;
     // Saving or cancelling leaves the editor buffer checked out.
     let mut editing = app.contact_edit.take().filter(|_| editable);
@@ -1315,7 +1315,7 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, photo: 
         });
     }
     if let Some(member) = open
-        && Some(member.as_str()) != app.me.as_deref()
+        && !app.is_us(&member)
     {
         app.actions.push(Action::OpenInfo(member));
     }
