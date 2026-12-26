@@ -1368,11 +1368,9 @@ fn archive_action(app: &App) -> Option<Action> {
 }
 
 /// Ctrl+Alt+Right shows the next linked number, Ctrl+Alt+Left the
-/// previous, in the switcher's order and wrapping around. An account
-/// still being added is left through its own Cancel, not by these keys.
+/// previous, in the switcher's order and wrapping around.
 fn account_switch_action(app: &App, forward: bool) -> Option<Action> {
     if !app.has_several_accounts()
-        || app.adding_account
         || app.dialog.is_some()
         || app.show_update
         || app.picker.is_some()
@@ -4271,7 +4269,7 @@ mod tests {
     }
 
     #[test]
-    fn command_option_arrows_need_a_second_number_that_is_not_being_added() {
+    fn command_option_arrows_need_a_second_number() {
         let (_root, mut single, _ids) = app_with_chats(1);
         let ctx = egui::Context::default();
         let modifiers = Modifiers::COMMAND | Modifiers::ALT;
@@ -4279,13 +4277,6 @@ mod tests {
         assert!(
             single.actions.is_empty(),
             "one number has nothing to switch to"
-        );
-        let (_root, mut app) = app_with_two_numbers();
-        app.adding_account = true;
-        assert!(press(&mut app, &ctx, Key::ArrowRight, modifiers));
-        assert!(
-            app.actions.is_empty(),
-            "a number being added keeps its Cancel"
         );
     }
 

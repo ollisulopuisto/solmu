@@ -67,3 +67,10 @@ pub mod flat_groups;
 pub mod literal_hints;
 
 pub mod target;
+
+// The proxy from Settings belongs to the app; the full tree tests it.
+pub mod proxy {
+    pub fn client_builder() -> Result<reqwest::blocking::ClientBuilder, String> {
+        Ok(reqwest::blocking::Client::builder())
+    }
+}

@@ -16,7 +16,7 @@ pub(crate) mod picture_edit;
 
 // Re-exported so the picker can detect pasted Signal pack links.
 pub mod beeper;
-mod linked_media;
+pub(crate) mod linked_media;
 pub mod local_ai;
 mod local_files;
 pub(crate) mod sticker_store;

@@ -340,8 +340,6 @@ fn inventory() -> Vec<(&'static str, &'static str, &'static str)> {
         ),
         ("Proxy", "Proxy", "General"),
         ("GIPHY API key", "GIPHY key", "Advanced"),
-        // Account.
-        ("Account", "Add account", "Accounts"),
         // Files.
         ("Local app data", "App data", "General"),
         ("Downloads", "Downloads", "General"),
@@ -418,12 +416,19 @@ fn every_setting_of_the_long_page_is_in_exactly_one_pane_and_fits() {
         .data(|data| data.get_temp::<egui::Rangef>(crate::ui::settings::column_id()))
         .expect("the settings column is laid out");
     for (index, shown) in panes.iter().enumerate() {
+        // Macs have one more row in General, "Allow App Nap". Its room is kept
+        // everywhere, so that a page too long there fails on every system.
+        let bottom = if PANES[index] == "General" && !crate::biometrics::supported() {
+            WINDOW.y - 47.0
+        } else {
+            WINDOW.y
+        };
         for painted in shown
             .texts
             .iter()
             .filter(|painted| column.contains(painted.rect.left()))
         {
-            if painted.rect.bottom() > WINDOW.y {
+            if painted.rect.bottom() > bottom {
                 problems.push(format!(
                     "{:?} needs scrolling in {}: {:?}",
                     painted.text, PANES[index], painted.rect
@@ -512,7 +517,6 @@ fn search_opens_the_pane_with_the_match_and_marks_the_row() {
         ("enter sends", "Chats", "Enter sends"),
         ("mention sound", "Notifications", "Mention sound"),
         ("incognito", "Privacy", "Read without marking chats read"),
-        ("add account", "Accounts", "Add account"),
         ("ffmpeg", "Advanced", "ffmpeg"),
     ] {
         app.settings_search = query.into();

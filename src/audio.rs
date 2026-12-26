@@ -688,8 +688,8 @@ fn is_video_file(path: &Path) -> bool {
 fn extract_audio_with_ffmpeg(path: &Path) -> Result<Vec<f32>, String> {
     use std::process::{Command, Stdio};
     let output = Command::new(crate::media_tools::resolve("ffmpeg")?)
-        .args(["-v", "error", "-nostdin", "-i"])
-        .arg(path)
+        .args(["-v", "error", "-nostdin"])
+        .args(crate::media_tools::video_input(path))
         .args(["-vn", "-ac", "1", "-ar"])
         .arg(crate::voice::RATE.to_string())
         .args(["-t", &(VIDEO_AUDIO_LIMIT_SECS + 1).to_string()])

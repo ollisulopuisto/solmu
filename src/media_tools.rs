@@ -15,6 +15,20 @@ pub fn resolve(tool: &str) -> Result<PathBuf, String> {
     resolve_for(tool, configured().as_deref())
 }
 
+/// The input arguments of `ffmpeg` and `ffprobe` for a received file: they open
+/// the file itself, and only as a video. A playlist names other files or
+/// addresses to read, whatever its own name says.
+pub fn video_input(path: &Path) -> [&std::ffi::OsStr; 6] {
+    [
+        "-protocol_whitelist".as_ref(),
+        "file".as_ref(),
+        "-format_whitelist".as_ref(),
+        "mov,matroska,avi,mpegts,mpeg,flv,ogg,asf".as_ref(),
+        "-i".as_ref(),
+        path.as_os_str(),
+    ]
+}
+
 /// The setup check and playback resolve the same proposed preference.
 pub fn resolve_for(tool: &str, selected: Option<&Path>) -> Result<PathBuf, String> {
     resolve_preference(tool, selected, || detect(tool))
@@ -118,6 +132,19 @@ fn resolve_in(tool: &str, dirs: &[PathBuf]) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The limits only count for an input that comes after them.
+    #[test]
+    fn a_received_video_is_opened_alone_and_only_as_a_video() {
+        let input = video_input(Path::new("clip.mp4")).map(|part| part.to_str().unwrap());
+        assert_eq!(input[..2], ["-protocol_whitelist", "file"]);
+        assert_eq!(input[2], "-format_whitelist");
+        for list in ["concat", "hls", "dash", "image2", "sdp"] {
+            assert!(!input[3].split(',').any(|format| format == list), "{list}");
+        }
+        assert_eq!(input[4..], ["-i", "clip.mp4"]);
+    }
+
     #[test]
     fn finder_launch_without_homebrew_path_keeps_shell_precedence_and_fallbacks() {
         let shell = vec![PathBuf::from("/usr/bin"), PathBuf::from("/bin")];

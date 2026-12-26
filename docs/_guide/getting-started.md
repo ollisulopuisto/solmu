@@ -56,5 +56,5 @@ desktop file under `~/.local`, or under `$PREFIX`.
 ## First look
 
 Solmu follows your system's appearance; choose another theme in **Settings >
-Appearance**. Chats and messages come from Beeper, and older messages load as you
+Appearance**. Chats and messages come from Beeper, where you also add accounts, and older messages load as you
 scroll up. Read [the guide](/using-solmu/) next.

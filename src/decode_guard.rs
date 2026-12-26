@@ -42,6 +42,12 @@ pub fn guarded<T>(decode: impl FnOnce() -> T) -> Option<T> {
     result
 }
 
+/// The picture `decode` makes, or why there is none: a decoder that panics on
+/// a broken file is an error like any other.
+pub fn picture<T>(decode: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    guarded(decode).unwrap_or_else(|| Err("the picture is broken".into()))
+}
+
 /// Ends the process on a panic outside [`guarded`], after the hook already
 /// installed has recorded it. Call it once that hook is in place.
 pub fn abort_outside() {
@@ -201,6 +207,12 @@ pub(crate) mod tests {
     fn a_decoder_that_panics_gives_nothing_and_the_thread_goes_on() {
         assert_eq!(guarded(|| 7), Some(7));
         assert_eq!(guarded(|| -> u8 { panic!("synthetic") }), None);
+        assert_eq!(picture(|| Ok(7)), Ok(7));
+        assert_eq!(
+            picture::<u8>(|| Err("unreadable".into())),
+            Err("unreadable".into())
+        );
+        assert!(picture(|| -> Result<u8, String> { panic!("synthetic") }).is_err());
         assert!(!GUARDED.get(), "the next panic is no decoder's");
         assert_eq!(
             guarded(|| {

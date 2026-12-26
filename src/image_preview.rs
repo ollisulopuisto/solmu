@@ -495,7 +495,7 @@ impl StripPictures {
                 .name("viewer-strip-pictures".into())
                 .spawn(move || {
                     while let Ok(job) = rx.recv() {
-                        let Ok(picture) = make(&job.path) else {
+                        let Ok(picture) = crate::decode_guard::picture(|| make(&job.path)) else {
                             continue;
                         };
                         let mut made = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -662,6 +662,26 @@ mod strip_picture_tests {
         let ctx = egui::Context::default();
         assert!(ready(&pictures, &ctx, "m1", &broken).is_none());
         assert_eq!(*tries.lock().unwrap(), 1);
+    }
+
+    /// A decoder that gives up on a broken photo costs that photo its strip
+    /// picture, and the ones after it are still made.
+    #[test]
+    fn a_photo_the_decoder_gives_up_on_leaves_the_others() {
+        let directory = tempfile::tempdir().unwrap();
+        let broken = directory.path().join("broken.jpg");
+        let good = photo(directory.path(), 300, 200);
+        let pictures = StripPictures::with_maker({
+            let broken = broken.clone();
+            Arc::new(move |path: &Path| {
+                assert!(path != broken, "synthetic");
+                strip_picture(path)
+            })
+        });
+        let ctx = egui::Context::default();
+        assert!(pictures.get(&ctx, "chat", "m1", None, &broken).is_none());
+        assert!(ready(&pictures, &ctx, "m2", &good).is_some());
+        assert!(pictures.get(&ctx, "chat", "m1", None, &broken).is_none());
     }
 }
 

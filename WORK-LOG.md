@@ -1,3 +1,35 @@
+## 2026-12-26: Proxy, received files and links, reviewed for safety
+
+Branch `claude/safer-inputs`, on top of `claude/faster-files-and-chats`. Eight
+changes. The tests for the proxy, the accounts, the strip pictures, e-mail links
+and local services came first; those for GIF search, the push connection and received videos
+are in the commits of their changes.
+
+- **Proxy**: `src/proxy.rs` gives a client or an error, never a client without
+  the chosen proxy. Use `client_builder()` for reqwest and `ureq_proxy()?` for
+  ureq in anything new that goes to the internet. The Beeper API keeps its own
+  client: this setting does not apply to it.
+- **Local services**: `safety::service_client` makes the client for a service at
+  an address, and leaves the proxy out when that address is this computer.
+- **Accounts**: `Action::AddAccount` is gone, because each `Account` starts a
+  worker on the one Beeper session. Rosters with several numbers still open.
+- **Decoders**: `decode_guard::picture` wraps every picture decode. A panic
+  outside it ends the app on purpose.
+- **ffmpeg**: arguments for a received file start with
+  `media_tools::ONLY_THIS_VIDEO`.
+- **E-mail links** keep `to`, `cc`, `bcc`, `subject` and `body`.
+- **Push connection**: the handshake answer may have 16 KiB.
+- **Receipts and deletions** (`src/backend/beeper/polls.rs`): a chat that is busy
+  with another request at its turn is read on the next round of new messages.
+  It used to lose its turn, which CI showed as a failing `chat_upkeep` test.
+
+Also read and left as they were: link previews, the app lock, the control
+socket, `solmu-reader` and its grants, sign-in, private files, file names and
+quarantine marks, logs and panic logs, themes and settings files. `Cargo.lock`
+was compared with the RustSec advisories: no known vulnerability, and four
+crates are marked unmaintained (`ttf-parser`, `zvariant`, `zvariant_derive`,
+`zbus_names`).
+
 ## 2026-12-26: Downloads side by side, and long chats that cost less
 
 Branch `claude/faster-files-and-chats`, on top of `claude/unread-and-notifications`.

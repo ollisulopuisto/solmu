@@ -19889,10 +19889,33 @@ mod tests {
             let ctx = egui::Context::default();
             app.attach(&ctx);
             let texts = window_texts(&mut app, &ctx);
-            assert!(texts.iter().any(|text| text == "Add account"), "{texts:?}");
+            assert!(!texts.iter().any(|text| text == "Add account"), "{texts:?}");
             let offered = texts.iter().any(|text| text == "Remove this account");
             assert_eq!(offered, expected, "{texts:?}");
             assert!(!texts.iter().any(|text| text.contains("Unlink")));
+        }
+    }
+
+    /// A proxy saved by hand that cannot be read says so on its own row.
+    #[test]
+    fn settings_say_that_the_proxy_cannot_be_read() {
+        for (proxy, unreadable) in [
+            ("", false),
+            ("socks5h://127.0.0.1:9050", false),
+            ("socks4://127.0.0.1:9050", true),
+        ] {
+            let mut app = app();
+            app.page = Page::Settings;
+            app.settings.settings_pane = crate::settings::SettingsPane::General;
+            app.settings.proxy = proxy.into();
+            // Only this row, so it is not below the edge of the window.
+            app.settings_search = "proxy".into();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let texts = window_texts(&mut app, &ctx);
+            assert!(texts.iter().any(|text| text == "Proxy"), "{texts:?}");
+            let told = texts.iter().any(|text| text.contains("cannot be read"));
+            assert_eq!(told, unreadable, "{proxy}: {texts:?}");
         }
     }
 
@@ -21074,11 +21097,10 @@ mod tests {
         }
     }
 
-    /// Our avatar opens the accounts and "Add account", nothing else: the
-    /// settings have their own button beside it. With one number that is how
-    /// a second one is added.
+    /// Our avatar opens the accounts, nothing else: the settings have their own
+    /// button beside it, and accounts are added in Beeper.
     #[test]
-    fn the_switcher_lists_only_accounts_and_adding_one() {
+    fn the_switcher_lists_only_accounts() {
         let mut app = app();
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
@@ -21110,13 +21132,12 @@ mod tests {
                 .filter_map(|(_, node)| node.label().map(str::to_owned))
                 .collect();
         }
-        assert!(labels.contains(&"Add account".to_owned()), "{labels:?}");
         let name = app.account().display_label(app.locale);
         assert!(
             labels.iter().any(|label| label.starts_with(&name)),
             "the one account is listed: {labels:?}"
         );
-        for gone in ["Profile and settings", "Close settings"] {
+        for gone in ["Add account", "Profile and settings", "Close settings"] {
             assert!(!labels.contains(&gone.to_owned()), "{gone}: {labels:?}");
         }
     }

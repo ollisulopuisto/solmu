@@ -529,8 +529,6 @@ pub struct App {
     pub roster: AccountRoster,
     pub accounts: Vec<Account>,
     pub active: usize,
-    pub adding_account: bool,
-    /// The account on screen when "Add account" was chosen, for Cancel.
     /// Whether the account switcher under our own avatar is open.
     pub account_menu: bool,
     pub palette: Palette,
@@ -1704,7 +1702,6 @@ impl App {
             roster,
             accounts,
             active,
-            adding_account: false,
             account_menu: false,
             palette,
             custom_themes: theme::Catalog::default(),
@@ -2120,18 +2117,11 @@ impl App {
         if index == self.active {
             return;
         }
-        // An account left before it was linked was never really added.
-        let abandoned =
-            (self.adding_account && !self.is_linked()).then(|| self.account().id.clone());
         self.park_composer();
         self.forward_dialog_hidden = matches!(self.dialog, Some(Dialog::Forward { .. }))
             || (self.composed_forward_running() && !self.forward_view_closed);
         self.clear_account_ui();
         self.active = index;
-        self.adding_account = false;
-        if let Some(abandoned) = abandoned {
-            self.remove_account(abandoned);
-        }
         self.restore_composer();
         if (self.forward_dialog_hidden
             || (self.composed_forward_running() && !self.forward_view_closed))
@@ -2254,40 +2244,6 @@ impl App {
         self.cursor_followed = None;
     }
 
-    fn add_account(&mut self) {
-        let id = self.roster.allocate();
-        let account = if self
-            .accounts
-            .iter()
-            .all(|account| account.backend.is_offline())
-        {
-            match Account::detached(&self.dirs, id, crate::settings::AccountSettings::default()) {
-                Ok((account, _)) => account,
-                Err(error) => {
-                    self.toast_error(format!("Could not add an account: {error}"));
-                    return;
-                }
-            }
-        } else {
-            match Account::spawn(&self.dirs, id, &self.settings, &self.waker) {
-                Ok(account) => account,
-                Err(error) => {
-                    self.toast_error(format!("Could not add an account: {error}"));
-                    return;
-                }
-            }
-        };
-        self.park_composer();
-        self.clear_account_ui();
-        self.accounts.push(account);
-        self.active = self.accounts.len() - 1;
-        self.adding_account = true;
-        self.page = Page::Chats;
-        self.restore_composer();
-        self.save_roster();
-        self.nav_history.clear();
-    }
-
     /// Asks an account's backend to go; its folders are deleted once it has
     /// stopped. The last account stays: the window always shows one.
     fn remove_account(&mut self, id: AccountId) {
@@ -2340,7 +2296,6 @@ impl App {
             self.active = self.accounts.len() - 1;
         }
         if removing_active {
-            self.adding_account = false;
             self.restore_composer();
             self.page = Page::Chats;
             self.wallpaper_image.reload();
@@ -14686,7 +14641,6 @@ impl App {
             // Route through the configured window-close behavior.
             Action::CloseWindow => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::SwitchAccount(id) => self.switch_account(&id),
-            Action::AddAccount => self.add_account(),
             Action::RemoveAccount(id) => self.remove_account(id),
             Action::ClearMediaCache(id) => {
                 if let Some(account) = self.accounts.iter_mut().find(|known| known.id == id) {
@@ -19964,14 +19918,11 @@ mod tests {
     #[test]
     fn a_second_account_is_remembered_with_the_one_on_screen() {
         let directory = tempfile::tempdir().unwrap();
-        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
-        assert!(!app.has_several_accounts());
-        let ctx = egui::Context::default();
-        app.apply(Action::AddAccount, &ctx);
+        let (mut app, _commands) = two_accounts(directory.path());
+        app.roster.allocate();
+        app.active = 1;
         assert!(app.has_several_accounts());
-        assert_eq!(app.account().id.as_str(), "2");
-        assert!(app.adding_account);
-        app.link = LinkStatus::Connected;
+        let ctx = egui::Context::default();
         let first = AccountId::first();
         app.apply(Action::SwitchAccount(first.clone()), &ctx);
         assert_eq!(app.account().id, first);
@@ -20011,27 +19962,6 @@ mod tests {
         app.focus_messages = true;
         app.apply(Action::SwitchAccount(AccountId::parse("2").unwrap()), &ctx);
         assert!(!app.focus_messages);
-    }
-
-    #[test]
-    fn leaving_an_account_before_it_is_linked_removes_it() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
-        let ctx = egui::Context::default();
-        app.apply(Action::AddAccount, &ctx);
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        // Connecting still counts as linked; a brand-new account that has
-        // no session yet is logged out.
-        app.link = LinkStatus::LoggedOut;
-        app.apply(Action::SwitchAccount(AccountId::first()), &ctx);
-        assert_eq!(app.account().id, AccountId::first());
-        assert!(!app.adding_account);
-        assert!(
-            std::iter::from_fn(|| commands.try_recv().ok())
-                .any(|command| matches!(command, Command::RemoveAccount)),
-            "the unlinked account is removed"
-        );
     }
 
     /// The real backend answers the removal, so the account leaves the list
@@ -36576,7 +36506,17 @@ mod linked_attachment_tests {
             },
             true,
         );
-        app.add_account();
+        app.park_composer();
+        app.clear_account_ui();
+        let (second, _events) = Account::detached(
+            &app.dirs,
+            AccountId::parse("2").unwrap(),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        app.accounts.push(second);
+        app.active = 1;
+        app.restore_composer();
         let original = root.path().join("original.webp");
         std::fs::write(&original, b"original").unwrap();
         app.stage(Pending::Document(original.clone()));

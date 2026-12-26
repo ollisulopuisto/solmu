@@ -40,7 +40,7 @@ impl SchedulerClient {
             auth.set_sensitive(true);
             headers.insert(reqwest::header::AUTHORIZATION, auth);
         }
-        let http = Client::builder()
+        let http = crate::safety::service_client(base_url)
             .default_headers(headers)
             .timeout(std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS))
             .build()

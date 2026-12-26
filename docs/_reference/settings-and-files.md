@@ -75,10 +75,11 @@ next time the settings are saved.
   never translated by it.
 - **Check for updates** and **Download updates automatically**. Restarting stays
   your choice.
-- **Proxy**: for updates and the speech model. It accepts `socks5h://host:port`, `socks5://host:port` and `http://host:port`, each
+- **Proxy**: for updates, GIF search and the speech model. It accepts `socks5h://host:port`, `socks5://host:port` and `http://host:port`, each
   with an optional `user:password@`; a bare `host:port` is an HTTP proxy. When it
   is empty, `ALL_PROXY` or `HTTPS_PROXY` from the environment is used, and
-  `NO_PROXY` is honored.
+  `NO_PROXY` is honored. While the address cannot be read, those three wait
+  instead of going without the proxy.
 - **Downloads**, **App data** and **Storage used**: the folders and their size.
 
 **Appearance**
