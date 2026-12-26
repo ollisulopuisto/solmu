@@ -2006,6 +2006,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn clearing_the_media_cache_is_asked_in_the_readers_language() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = crate::app::App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            Default::default(),
+        );
+        app.locale = crate::i18n::Locale::German;
+        app.dialog = Some(crate::model::Dialog::ConfirmClearMediaCache(
+            app.account().id.clone(),
+        ));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(Default::default(), |ui| super::show(&mut app, ui.ctx()));
+            output.textures_delta.clear();
+            texts = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+        }
+        for label in ["Medien-Cache leeren?", "Abbrechen"] {
+            assert!(texts.iter().any(|text| text == label), "{label}: {texts:?}");
+        }
+    }
+
     use crate::theme;
 
     /// The fills and label colours a `danger_button` paints in one frame
