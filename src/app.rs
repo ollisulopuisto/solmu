@@ -17598,6 +17598,9 @@ fn transcripts_to_keep<'a>(
 mod chat_names_tests;
 
 #[cfg(test)]
+mod reopen_tests;
+
+#[cfg(test)]
 mod update_check_tests;
 
 #[cfg(test)]
