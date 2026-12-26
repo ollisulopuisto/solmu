@@ -1,3 +1,12 @@
+## 2026-12-25: The text cache makes room for the chat on screen
+
+Branch `claude/prepared-text-cache`, on top of `claude/cull-events`. A message
+is parsed and wrapped once and then drawn from a cache of 1024 bodies. The cache
+never dropped any, so after a few long chats every new message was prepared
+again on every frame until a restart. A full cache now drops the older half of
+the bodies that are not on screen. A selection over more rows than fit still
+keeps the same subset, which is why nothing was dropped before.
+
 ## 2026-12-25: Events that never happen are gone
 
 Branch `claude/cull-events`, on top of `claude/cull-commands`. `Event` had 34
