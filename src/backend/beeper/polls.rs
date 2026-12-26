@@ -124,6 +124,18 @@ impl Inner {
         state.open.as_ref() == Some(chat) || state.watched.contains(chat)
     }
 
+    /// The open chat and the watched ones.
+    fn live(&self) -> Vec<ChatId> {
+        let state = locked(&self.state);
+        let mut chats = state.watched.clone();
+        if let Some(open) = &state.open
+            && !chats.contains(open)
+        {
+            chats.push(open.clone());
+        }
+        chats
+    }
+
     fn with_applied<R>(&self, chat: &ChatId, f: impl FnOnce(&mut HashSet<String>) -> R) -> R {
         let mut own = locked(&self.applied).remove(chat).unwrap_or_default();
         let result = f(&mut own);
@@ -312,6 +324,8 @@ impl State {
 fn serve(inner: &Inner, api: &Api, lanes: &Lanes, emit: &dyn Fn(Event)) {
     let mut pending: Vec<Pending> = Vec::new();
     let mut listed = None;
+    // The chats whose receipts could not be read at their turn.
+    let mut late: Vec<ChatId> = Vec::new();
     loop {
         let due = {
             let mut state = locked(&inner.state);
@@ -347,6 +361,8 @@ fn serve(inner: &Inner, api: &Api, lanes: &Lanes, emit: &dyn Fn(Event)) {
                     }
                 }
                 pending.retain(|send| !inner.closed() && keeps_following(api, send, emit));
+                late.retain(|chat| inner.is_live(chat));
+                late = refresh_receipts(late, api, lanes, emit);
             }
             Due::Chats => {
                 let _span = crate::perf::timer("poll:inventory");
@@ -362,7 +378,7 @@ fn serve(inner: &Inner, api: &Api, lanes: &Lanes, emit: &dyn Fn(Event)) {
             }
             Due::Receipts => {
                 let _span = crate::perf::timer("poll:receipts");
-                refresh_receipts(inner, api, lanes, emit);
+                late = refresh_receipts(inner.live(), api, lanes, emit);
             }
         }
     }
@@ -480,21 +496,16 @@ fn keeps_following(api: &Api, send: &Pending, emit: &dyn Fn(Event)) -> bool {
 /// position, composer and read state are untouched and no extra notifications
 /// fire (no Incoming events here). A linked person's other chats are watched,
 /// not open, and their ticks stall the same way, so every watched chat is
-/// refreshed.
-fn refresh_receipts(inner: &Inner, api: &Api, lanes: &Lanes, emit: &dyn Fn(Event)) {
-    let targets = {
-        let state = locked(&inner.state);
-        let mut targets = state.watched.clone();
-        if let Some(open) = &state.open
-            && !targets.contains(open)
-        {
-            targets.push(open.clone());
-        }
-        targets
-    };
-    for chat in &targets {
-        // Skipped while a page of the chat loads: that page is newer.
-        lanes.hold(chat, |_| {
+/// refreshed. Returns the chats that were busy with another request, to be
+/// read as soon as it is over.
+fn refresh_receipts(
+    mut chats: Vec<ChatId>,
+    api: &Api,
+    lanes: &Lanes,
+    emit: &dyn Fn(Event),
+) -> Vec<ChatId> {
+    chats.retain(|chat| {
+        let read = lanes.hold(chat, |_| {
             let page = api.settled(RETRIES, || api.list_messages(chat, None, None));
             let Ok(page) = page else {
                 return;
@@ -517,7 +528,9 @@ fn refresh_receipts(inner: &Inner, api: &Api, lanes: &Lanes, emit: &dyn Fn(Event
                 });
             }
         });
-    }
+        read.is_none()
+    });
+    chats
 }
 
 #[cfg(test)]
