@@ -28194,7 +28194,7 @@ mod tests {
         }
     }
 
-    /// The theme row links to the website's guide to writing a theme.
+    /// The theme row links to the guide to writing a theme.
     #[test]
     fn the_theme_row_opens_the_guide_to_making_a_theme() {
         let mut app = app();
@@ -28247,7 +28247,14 @@ mod tests {
                     }),
             );
         }
-        assert_eq!(opened, ["https://zapfast.rocks/themes/"]);
+        let [guide] = opened.as_slice() else {
+            panic!("one page opens: {opened:?}");
+        };
+        let ours = "https://github.com/ollisulopuisto/solmu/blob/main/";
+        let page = guide.strip_prefix(ours).expect(guide);
+        let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(page);
+        let page = std::fs::read_to_string(page).expect(guide);
+        assert!(page.contains("\ntitle: Themes\n"), "{guide}");
     }
 
     /// The chat list is one clickable surface: each row starts where the one
