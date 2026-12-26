@@ -1,5 +1,7 @@
 ## 2026-12-26: Small repairs: menus, failure texts and limits
 
+Branch `claude/small-repairs`, on top of `claude/say-what-failed`.
+
 - The search pane of a linked chat: its progress, Retry, error and note start
   where the found messages do.
 - A chat's menu: "Assign section", "Move to…" and "Select for archive" are drawn
@@ -36,8 +38,8 @@ are in the commits of their changes.
   worker on the one Beeper session. Rosters with several numbers still open.
 - **Decoders**: `decode_guard::picture` wraps every picture decode. A panic
   outside it ends the app on purpose.
-- **ffmpeg**: arguments for a received file start with
-  `media_tools::ONLY_THIS_VIDEO`.
+- **ffmpeg**: arguments for a received file come from
+  `media_tools::video_input`.
 - **E-mail links** keep `to`, `cc`, `bcc`, `subject` and `body`.
 - **Push connection**: the handshake answer may have 16 KiB.
 
