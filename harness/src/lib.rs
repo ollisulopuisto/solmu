@@ -49,6 +49,9 @@ pub mod voice {
     pub fn encode(_: &[f32]) -> Result<Vec<u8>, String> { Err("Opus encoder is not part of the adapter harness".into()) }
 }
 
+// Opening files needs a desktop, which this portable adapter harness has not.
+pub mod opener { pub fn open_or_reveal(_: &std::path::Path) -> Result<(), String> { Ok(()) } }
+
 pub mod rich_edit;
 
 pub mod audience_queue;
