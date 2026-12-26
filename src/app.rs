@@ -2861,8 +2861,8 @@ impl App {
     /// content turned off: "New message" from Solmu, without the chat, the
     /// sender, the text or a picture, so the desktop shows nothing the lock
     /// screen hides. A chat's own sound and the mention sound would tell who
-    /// wrote, so only the message sound plays, still silent for groups when
-    /// group sounds are off. The click target stays inside Solmu: it opens
+    /// wrote, so only the message sound plays, still silent for a chat set to
+    /// "No sound" and for groups when group sounds are off. The click target stays inside Solmu: it opens
     /// the message, once unlocked behind the lock.
     fn notify_without_content(
         &mut self,
@@ -2873,13 +2873,18 @@ impl App {
     ) {
         self.wants_attention = true;
         let (title, body) = crate::notify::locked_lines(self.locale);
-        let account_sound = self.chat(chat_id).and_then(|chat| {
+        let quiet_or_account_sound = self.chat(chat_id).and_then(|chat| {
+            // Silence tells nobody who wrote.
+            let silent = Some(crate::settings::NotificationSound::None);
+            if chat.notification_sound == silent {
+                return silent;
+            }
             self.settings
                 .beeper
                 .account(chat.backend_settings_key().as_deref())
                 .sound
         });
-        let sound = notification_sound(&self.settings, account_sound, is_group, false);
+        let sound = notification_sound(&self.settings, quiet_or_account_sound, is_group, false);
         let waker = self.waker.clone();
         self.notifications.show(
             title,
@@ -4723,12 +4728,33 @@ impl App {
     }
 
     pub fn clear_chat_scope(&mut self) {
+        self.clear_list_filters();
+        self.select_beeper_scope(None, None);
+    }
+
+    /// Lists every chat again, of the chosen network if there is one.
+    pub fn clear_list_filters(&mut self) {
         self.chat_filter = ChatFilter::All;
         self.category_filter = None;
         self.favorites_only = false;
         self.beeper_unreplied = false;
-        self.select_beeper_scope(None, None);
         self.remember_list_filter();
+    }
+
+    /// The names of the filters on the chat list. A chosen network is not one
+    /// of them: its plate in the sidebar is lit.
+    pub fn list_filter_names(&self) -> Vec<std::borrow::Cow<'static, str>> {
+        let queue = Some(self.chat_filter).filter(|queue| *queue != ChatFilter::All);
+        let favorites = self.favorites_only.then_some(ChatFilter::Favorites);
+        [queue, self.category_filter, favorites]
+            .into_iter()
+            .flatten()
+            .map(|filter| filter.label(self.locale))
+            .chain(
+                self.beeper_unreplied
+                    .then(|| crate::i18n::gettext(self.locale, "Unreplied")),
+            )
+            .collect()
     }
 
     pub fn scoped_search_hits(&self) -> Vec<Message> {
@@ -7802,7 +7828,45 @@ impl App {
         self.mark_settings_dirty();
     }
 
-    /// `id`, and the unlocked chats linked to the same person as it.
+    fn set_muted(&mut self, chat: ChatId, until: Option<i64>) {
+        let beeper = self
+            .chat(&chat)
+            .is_some_and(|known| known.backend_account.is_some());
+        if let Some(known) = self.chat_mut(&chat) {
+            known.muted_until = until;
+        }
+        if beeper {
+            // Mutes on Beeper chats are an app-level promise too: they hold
+            // here even where the bridge drops them.
+            self.silence_mute(&chat, until);
+        }
+        // Timed Beeper mute is local. Clear any old remote forever mute so it
+        // cannot resurrect when the local deadline ends.
+        let remote = if beeper && until.is_some_and(|end| end > 0) {
+            None
+        } else {
+            until
+        };
+        self.backend.send(Command::SetMuted(chat, remote));
+    }
+
+    fn set_archived(&mut self, chat: ChatId, archived: bool) {
+        let beeper = self
+            .chat(&chat)
+            .is_some_and(|known| known.backend_account.is_some());
+        if !beeper {
+            if let Some(known) = self.chat_mut(&chat) {
+                known.archived = archived;
+            }
+            if archived && self.open_chat.as_deref() == Some(chat.as_str()) {
+                self.actions.push(Action::CloseChat);
+            }
+        }
+        self.backend.send(Command::SetArchived(chat, archived));
+    }
+
+    /// `id`, and the unlocked chats linked to the same person as it: what the
+    /// list shows as one row.
     fn chats_of_row(&self, id: &ChatId) -> Vec<ChatId> {
         let mut row = vec![id.clone()];
         let person = self.chat(id).filter(|chat| !chat.locked).and_then(|chat| {
@@ -13248,25 +13312,9 @@ impl App {
                 ctx.request_repaint();
             }
             Action::SetMuted(chat, until) => {
-                let beeper = self
-                    .chat(&chat)
-                    .is_some_and(|known| known.backend_account.is_some());
-                if let Some(known) = self.chat_mut(&chat) {
-                    known.muted_until = until;
+                for chat in self.chats_of_row(&chat) {
+                    self.set_muted(chat, until);
                 }
-                if beeper {
-                    // Mutes on Beeper chats are an app-level promise too:
-                    // they hold here even where the bridge drops them.
-                    self.silence_mute(&chat, until);
-                }
-                // Timed Beeper mute is local. Clear any old remote forever
-                // mute so it cannot resurrect when the local deadline ends.
-                let remote = if beeper && until.is_some_and(|end| end > 0) {
-                    None
-                } else {
-                    until
-                };
-                self.backend.send(Command::SetMuted(chat, remote));
             }
             Action::SetLocked(chat, locked) => {
                 if let Some(known) = self.chat_mut(&chat) {
@@ -13725,18 +13773,9 @@ impl App {
                 });
             }
             Action::SetArchived(chat, archived) => {
-                let beeper = self
-                    .chat(&chat)
-                    .is_some_and(|known| known.backend_account.is_some());
-                if !beeper {
-                    if let Some(known) = self.chat_mut(&chat) {
-                        known.archived = archived;
-                    }
-                    if archived && self.open_chat.as_deref() == Some(chat.as_str()) {
-                        self.actions.push(Action::CloseChat);
-                    }
+                for chat in self.chats_of_row(&chat) {
+                    self.set_archived(chat, archived);
                 }
-                self.backend.send(Command::SetArchived(chat, archived));
             }
             // The chat leaves the list once the phone confirmed, through
             // `Event::ChatRemoved`.
@@ -34269,6 +34308,27 @@ mod app_lock_tests {
         assert_eq!(shown.body, "the engine is ready");
     }
 
+    /// "No sound" was forgotten when the notification hid the message, so the
+    /// chat rang behind the lock and with notification content turned off.
+    #[test]
+    fn a_chat_set_to_no_sound_stays_silent_without_content() {
+        use crate::settings::NotificationSound;
+        let mut app = unlocked_app();
+        let message = incoming(&mut app);
+        assert_ne!(app.settings.message_sound, NotificationSound::None);
+        app.chats[0].notification_sound = Some(NotificationSound::None);
+        app.settings.notification_content = false;
+        app.maybe_notify(CHAT, &message);
+        app.settings.notification_content = true;
+        app.lock_app();
+        app.maybe_notify(CHAT, &message);
+        assert_eq!(app.notifications.shown.len(), 2);
+        for shown in &app.notifications.shown {
+            assert_eq!(shown.body, "New message");
+            assert_eq!(shown.sound, NotificationSound::None);
+        }
+    }
+
     /// The unread count comes with the next chat list, so the first message in
     /// a chat with nothing unread arrives while its count is still zero.
     #[test]
@@ -34807,6 +34867,49 @@ mod person_tests {
             Member::of(&tg).unwrap(),
         ]));
         app
+    }
+
+    /// A linked person is one row in the list, but muting it muted one of their
+    /// chats: messages from the other network still made a sound.
+    #[test]
+    fn muting_or_archiving_a_linked_person_holds_for_all_their_chats() {
+        let mut app = linked_unread_app();
+        let mut locked = member_chat("ada-signal", "signal", 0, 5);
+        locked.locked = true;
+        let person = &mut app.settings.beeper.people[0];
+        person.members.push(Member::of(&locked).unwrap());
+        app.chats.push(locked);
+        app.chats.push(member_chat("boris", "telegram", 0, 1));
+        let (backend, mut commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let row = ["ada-wa", "ada-tg"];
+        for until in [Some(0), None] {
+            app.apply(Action::SetMuted("ada-wa".into(), until), &ctx);
+            for chat in &app.chats {
+                let muted = until.is_some() && row.contains(&chat.id.as_str());
+                assert_eq!(chat.muted(crate::util::now()), muted, "{}", chat.id);
+                assert_eq!(app.settings.silenced.contains_key(&chat.id), muted);
+            }
+            let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+                .filter_map(|command| match command {
+                    Command::SetMuted(chat, sent) if sent == until => Some(chat),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(sent, row);
+        }
+        for archived in [true, false] {
+            app.apply(Action::SetArchived("ada-tg".into(), archived), &ctx);
+            let mut sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+                .filter_map(|command| match command {
+                    Command::SetArchived(chat, sent) if sent == archived => Some(chat),
+                    _ => None,
+                })
+                .collect();
+            sent.sort();
+            assert_eq!(sent, ["ada-tg", "ada-wa"]);
+        }
     }
 
     /// Opening a linked person, or reopening it from one of its member chats

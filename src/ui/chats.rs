@@ -395,6 +395,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
             ui.ctx()
                 .data_mut(|data| data.insert_temp(header_row_id(), row.response.rect));
             ui.add_space(6.0);
+            filter_row(app, ui);
             if app.search.trim().is_empty() {
                 super::flat_groups::controls(app, ui);
             }
@@ -428,6 +429,34 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                 app.clear_chat_scope();
             }
         });
+}
+
+/// What the list is filtered to, while it is, and the way back to every chat.
+/// The filters are chosen with a shortcut or in the command palette, so
+/// nothing else says why chats are missing.
+fn filter_row(app: &mut App, ui: &mut egui::Ui) {
+    let names = app.list_filter_names();
+    if names.is_empty() {
+        return;
+    }
+    let palette = app.palette;
+    let all = crate::i18n::gettext(app.locale, "Show all chats");
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), 32.0),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            if theme::soft_button(ui, &palette, None, &all, false)
+                .tab_stop(Stop::ShowAllChats)
+                .clicked()
+            {
+                app.clear_list_filters();
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                theme::text(ui, names.join(", "), theme::medium(13.0), palette.accent);
+            });
+        },
+    );
+    ui.add_space(6.0);
 }
 
 fn queue_width(available: f32) -> f32 {

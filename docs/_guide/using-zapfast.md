@@ -715,8 +715,9 @@ The tabs under the search bar show every chat (**Recent**), the unread ones
 (**Needs me**). The command palette (`Ctrl+P`, or Command+P on macOS) and the
 [numbered shortcuts](#numbered-sidebar-shortcuts) narrow the list further, to
 **Private** (one-to-one chats), **Favorites** (in your phone's order),
-**Groups** or **Channels**. Choose the same filter again to drop it, or click a
-tab to drop every filter. **Archived**, in the rail on the left above
+**Groups** or **Channels**. While the list is filtered, a row above it names the
+filters. **Show all chats** beside them drops every filter; choosing the same
+filter again drops that one. **Archived**, in the rail on the left above
 **Settings**, opens the archived chats in the list, and shows how many of them
 are unread.
 While you search, the names of people you have not talked to for a week or a

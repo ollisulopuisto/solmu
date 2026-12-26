@@ -1,3 +1,30 @@
+## 2026-12-26: A filtered chat list says what it shows
+
+Branch `claude/name-the-filter`, on top of `claude/mute-a-person`. The filters
+are chosen with Ctrl+Alt+1..9 or in the command palette, and nothing in the
+window told that one was on. `filter_row` in `src/ui/chats.rs` names them above
+the list while there are any, with "Show all chats" beside them. Without a filter
+there is no row, so the list looks as before. A chosen network is not named: its
+icon in the sidebar is lit, and the button keeps it.
+
+## 2026-12-26: a chat without sound stays silent behind the lock
+
+- "No sound" was forgotten when a notification hides the message: behind the
+  app lock, with notification content off, or without previews. It now holds
+  there too. A chat's own sound still does not play in those notifications,
+  because it would tell who wrote.
+- This pull request also carries the ones about muting a linked person and
+  naming the chat list's filters.
+
+## 2026-12-26: Muting a linked person mutes all their chats
+
+Branch `claude/mute-a-person`, on top of `claude/cull-undrawn`. The chat list
+shows a linked person as one row, and "Mark as read" covers all their chats, but
+mute and archive reached only the chat the row stood for. `Action::SetMuted` and
+`Action::SetArchived` now go through `App::chats_of_row`, as the sound and voice
+speed do. A locked chat of the person is left alone: the row does not show it.
+Selecting several chats for archiving is a path of its own and was not changed.
+
 ## 2026-12-26: Window code that nobody could reach is gone
 
 Branch `claude/cull-undrawn`, on top of `claude/cull-labels`. Nothing in the app
