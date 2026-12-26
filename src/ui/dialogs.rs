@@ -1572,26 +1572,6 @@ fn confirm_remove_sticker_pack(
 
 fn confirm_clear_media(app: &mut App, ui: &mut egui::Ui, id: crate::model::AccountId) {
     let locale = app.locale;
-    let account = app
-        .accounts
-        .iter()
-        .find(|account| account.id == id)
-        .map(|account| account.display_label(locale))
-        .unwrap_or_default();
-    if crate::backend::beeper::BeeperConfig::from_env().is_some() {
-        confirm_destructive(
-            app,
-            ui,
-            "Clear disposable Beeper media?",
-            &[
-                "Deletes only this client's disposable Beeper media across connected accounts. Message history and saved downloads stay untouched.",
-                "An evicted original can be fetched again only if Beeper or the network still has it. This does not clean or limit backend storage.",
-            ],
-            "Clear cache",
-            [Action::ClearMediaCache(id)],
-        );
-        return;
-    }
     confirm_destructive(
         app,
         ui,
@@ -1599,13 +1579,9 @@ fn confirm_clear_media(app: &mut App, ui: &mut egui::Ui, id: crate::model::Accou
         &[
             &crate::i18n::gettext(
                 locale,
-                "This deletes the photos, videos, stickers and files {account} downloaded to this computer. Messages stay, and attachments download again when you open them, while WhatsApp still has them.",
-            )
-            .replace("{account}", &account),
-            &crate::i18n::gettext(
-                locale,
-                "Files in a download folder you chose are kept.",
+                "This deletes the photos, videos and files that Solmu downloaded to show them, for all your accounts. Messages stay, and what you open again is downloaded again if its network still has it.",
             ),
+            &crate::i18n::gettext(locale, "Files you saved elsewhere are kept."),
         ],
         &crate::i18n::gettext(locale, "Clear"),
         [Action::ClearMediaCache(id)],
