@@ -1057,7 +1057,7 @@
     "src/local_whisper.rs": "3f193e489b978271908b0ced29573315a7621e697300c55699e552f9715c6b0a",
     "src/macos.rs": "90cdd8d514c7922b2a8c73decdef806150a317be08d91526ccc51315a9f83fd0",
     "src/main.rs": "1428ef63eb4c420511575094ffd1dc3fc881a0e6c7116287b7107fbb2fd7c172",
-    "src/markup.rs": "bf973c3a9cbddb141e0956a26d7be86649756a559d7157d6ca56f83add103db0",
+    "src/markup.rs": "5469ceb0a5fb5772627dbdec82fbae0ec183f72bd1b7f3ed3f42a756b0b3adba",
     "src/markup/table.rs": "7d4c181443b1fa7597ef0b1e2fe7a1bf0fd6fc5f9b3ec2fe9f3c1dc89c9ad444",
     "src/media_pause.rs": "21c9fa7e5446a8fa4e8046f379c678ad6341f7e54e0afa575dace7c2269d05ec",
     "src/media_tool_setup.rs": "eebbd76f917e33930c0142ba820afc86e77a75b9d0ac6c2402a017caf1757af5",

@@ -947,14 +947,46 @@ impl Prepared {
 #[derive(Default)]
 struct PreparedCache {
     generation: u32,
-    entries: std::collections::HashMap<PreparedKey, Arc<Prepared>>,
+    entries: std::collections::HashMap<PreparedKey, Entry>,
+    /// The pass that last looked for entries to drop.
+    swept: Option<u64>,
 }
 
-/// How many prepared bodies are cached. Covers a long chat's loaded set;
-/// past the cap new bodies are laid out fresh every frame rather than
-/// evicting, because evicting under a full-timeline scan (an active text
-/// selection lays out every loaded row) thrashes the cache into permanent
-/// misses. An over-cap chat keeps a stable cached subset instead.
+struct Entry {
+    prepared: Arc<Prepared>,
+    /// The pass that last drew it.
+    used: u64,
+}
+
+impl PreparedCache {
+    /// Drops the older half of the bodies that neither this pass nor the one
+    /// before it drew. A body on screen is never dropped for another, so a
+    /// full-timeline scan (an active text selection lays out every loaded
+    /// row) keeps a stable subset instead of missing every time.
+    fn make_room(&mut self, pass: u64) {
+        if self.swept.replace(pass) == Some(pass) {
+            return;
+        }
+        let idle = |entry: &Entry| entry.used + 1 < pass;
+        let mut ages: Vec<u64> = self
+            .entries
+            .values()
+            .filter(|entry| idle(entry))
+            .map(|entry| entry.used)
+            .collect();
+        if ages.is_empty() {
+            return;
+        }
+        let middle = ages.len() / 2;
+        let cut = *ages.select_nth_unstable(middle).1;
+        self.entries
+            .retain(|_, entry| !idle(entry) || entry.used > cut);
+    }
+}
+
+/// How many prepared bodies are cached. Covers a long chat's loaded set.
+/// Past the cap a new body takes the place of ones no longer on screen, and
+/// while there are none it is laid out fresh every frame.
 const PREPARED_CAP: usize = 1024;
 
 // Prepared jobs depend on this context's font definitions and measurements.
@@ -1000,24 +1032,34 @@ pub fn layout_balanced(
         ui.pixels_per_point(),
     );
     let cache = prepared_cache(ui.ctx());
+    let pass = ui.ctx().cumulative_pass_nr();
     {
         let mut cache = cache.lock().unwrap_or_else(|p| p.into_inner());
         if cache.generation != key.font_generation {
             cache.entries.clear();
             cache.generation = key.font_generation;
         }
-        if let Some(prepared) = cache.entries.get(&key)
-            && prepared.text.as_ref() == text
-            && prepared.mentions.as_ref() == mentions
+        if let Some(entry) = cache.entries.get_mut(&key)
+            && entry.prepared.text.as_ref() == text
+            && entry.prepared.mentions.as_ref() == mentions
         {
-            return Arc::new(prepared.draw(ui));
+            entry.used = pass;
+            return Arc::new(entry.prepared.draw(ui));
         }
     }
     let prepared = Prepared::build(ui, text, mentions, style, max_width, grow_emoji);
     let laid = Arc::new(prepared.draw(ui));
     let mut cache = cache.lock().unwrap_or_else(|p| p.into_inner());
+    if cache.entries.len() >= PREPARED_CAP {
+        cache.make_room(pass);
+    }
     if cache.entries.len() < PREPARED_CAP {
-        cache.entries.insert(key, Arc::new(prepared));
+        let prepared = Arc::new(prepared);
+        let entry = Entry {
+            prepared,
+            used: pass,
+        };
+        cache.entries.insert(key, entry);
     }
     laid
 }
