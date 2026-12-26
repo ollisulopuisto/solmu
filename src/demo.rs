@@ -28254,7 +28254,7 @@ mod tests {
         let page = guide.strip_prefix(ours).expect(guide);
         let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(page);
         let page = std::fs::read_to_string(page).expect(guide);
-        assert!(page.contains("\ntitle: Themes\n"), "{guide}");
+        assert!(page.contains("\ntitle: Making a theme\n"), "{guide}");
     }
 
     /// The chat list is one clickable surface: each row starts where the one

@@ -461,7 +461,6 @@ fn no_code_is_asked_for_chats_that_cannot_be_locked() {
     let file = folder.path().join("settings.json");
     let mut old = serde_json::to_value(&app.settings).unwrap();
     old["chat_lock_code"] = "0001".into();
-    old["reduce_motion"] = true.into();
     std::fs::write(&file, old.to_string()).unwrap();
     let settings = crate::settings::Settings::load(&file);
     settings.save(&file).unwrap();
