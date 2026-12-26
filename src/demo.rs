@@ -142,6 +142,8 @@ pub fn rail_content_height() -> f32 {
 mod beeper_controls_tests;
 #[cfg(test)]
 mod chat_names_tests;
+#[cfg(all(test, feature = "demo"))]
+mod chat_search_tests;
 #[cfg(test)]
 mod composer_align_tests;
 #[cfg(test)]
