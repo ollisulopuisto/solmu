@@ -18,6 +18,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- A search says "No results" only when the whole search is done. Until then it shows that it is searching, and no longer lists messages found with the words you typed before.
 - A new message notifies in every chat. Only the chat that was open used to notify, and not for the first message after you had read it.
 - Someone who mentions you or replies to you in a group notifies you on every network, also when group messages are off. It used to work on your first account only, and not for replies.
 - A notification sound or voice message speed chosen for one chat stays chosen. It used to go back to Default within seconds.

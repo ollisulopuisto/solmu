@@ -1,3 +1,12 @@
+## 2026-12-26: "No results" waits for the answer
+
+Branch `claude/search-still-running`. The chat list's search said "No results"
+from the first letter until the server answered, and kept the last query's
+messages under a new one. `App::search_awaited` holds the query that is not
+answered yet: until it is, `ui/chats.rs` shows the spinner, and
+`scoped_search_hits` keeps an older hit only if it has the new words. An answer,
+a failed search or a lost connection ends the wait.
+
 ## 2026-12-25: "Open" beside the log works again
 
 Branch `claude/open-the-log`, on top of `claude/keep-chat-choices`. The button in

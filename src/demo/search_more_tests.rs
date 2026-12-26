@@ -552,3 +552,16 @@ fn messages_found_with_other_words_are_not_shown_under_the_new_ones() {
     search(&mut bench, "zebra crossing");
     assert_eq!(bench.app.scoped_search_hits().len(), 0);
 }
+
+/// Nothing answers once the connection is lost, so nothing is waited for.
+#[test]
+fn a_lost_connection_ends_the_wait() {
+    use crate::backend::{Event, LinkStatus};
+    let mut bench = Bench::page("search");
+    search(&mut bench, "zebra crossing");
+    assert!(bench.app.search_running());
+    for link in [LinkStatus::Connecting, LinkStatus::Connected] {
+        bench.app.apply_backend_event(Event::Link(link), true);
+        assert!(!bench.app.search_running());
+    }
+}

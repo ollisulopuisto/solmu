@@ -572,6 +572,8 @@ pub struct App {
     /// Message search across chats: the query, why it stopped short (the
     /// interface words it), and whether more pages wait.
     pub beeper_search_state: Option<(String, Option<crate::backend::SearchStop>, bool)>,
+    /// The search in every chat that has not been answered yet.
+    search_awaited: Option<String>,
     composer_mentions: Vec<ComposerMention>,
     /// Byte offset of the `:` starting the active emoji query.
     pub emoji_start: Option<usize>,
@@ -1760,6 +1762,7 @@ impl App {
             ahead_of_list: Vec::new(),
             quote_fetches: std::collections::HashSet::new(),
             beeper_search_state: None,
+            search_awaited: None,
             composer_mentions: Vec::new(),
             emoji_start: None,
             text_replacements: None,
@@ -3007,6 +3010,11 @@ impl App {
         if let Some(tray) = &mut self.tray {
             tray.attach();
         }
+    }
+
+    /// Whether an answer to what is in the chat list's search is on its way.
+    pub fn search_running(&self) -> bool {
+        self.search_awaited.as_deref() == Some(self.search.trim())
     }
 
     pub fn is_connected(&self) -> bool {
@@ -4831,9 +4839,12 @@ impl App {
     }
 
     pub fn scoped_search_hits(&self) -> Vec<Message> {
+        // What the last search found, until this one is answered.
+        let (running, query) = (self.search_running(), self.search.trim());
         let mut hits: Vec<Message> = self
             .search_hits
             .iter()
+            .filter(|message| !running || message.text_matching(query).is_some())
             .filter(|message| {
                 self.chat(&message.chat)
                     .is_some_and(|chat| !chat.locked && self.chat_scope_matches(chat))
@@ -6571,6 +6582,7 @@ impl App {
                         .filter(|message| self.chat(&message.chat).is_some_and(|chat| !chat.locked))
                         .collect();
                 } else if query == self.search.trim() {
+                    self.search_awaited = None;
                     // Locked chats' messages stay out of plain search.
                     self.search_hits = messages
                         .into_iter()
@@ -7706,6 +7718,9 @@ impl App {
                 truncated,
             } => {
                 if query == self.search.trim() {
+                    if error == Some(crate::backend::SearchStop::Failed) {
+                        self.search_awaited = None;
+                    }
                     self.beeper_search_state = Some((query, error, truncated));
                 }
             }
@@ -8024,6 +8039,10 @@ impl App {
             _ => {}
         }
         self.link = status;
+        if !self.link.is_connected() {
+            // What was asked for is not answered any more.
+            self.search_awaited = None;
+        }
     }
 
     /// Records or lifts the hidden half of a Beeper chat's Silence promise,
@@ -14795,8 +14814,10 @@ impl App {
                     self.close_locked_folder();
                 }
                 if query.is_empty() || self.locked_folder_open() || self.secret_code_matched() {
+                    self.search_awaited = None;
                     self.search_hits.clear();
                 } else {
+                    self.search_awaited = self.is_connected().then(|| query.clone());
                     self.backend.send(Command::SearchMessages { query });
                 }
             }
