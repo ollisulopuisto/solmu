@@ -151,6 +151,12 @@ mod tests {
                 id: chat.into(),
                 name: "Ada".into(),
                 group: false,
+                source: snapshot::Source {
+                    account: Some("signal".into()),
+                    origin: Some("http://synthetic.invalid".into()),
+                    network: Some("Signal".into()),
+                    network_name: Some("Signal".into()),
+                },
                 last_activity: 10,
                 locked: false,
                 disappearing: false,

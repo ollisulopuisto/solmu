@@ -3058,6 +3058,12 @@ impl App {
                 id: chat.id.clone(),
                 name: chat.name.clone(),
                 group: chat.kind == crate::model::ChatKind::Group,
+                source: crate::snapshot::Source {
+                    account: chat.backend_account.clone(),
+                    origin: chat.backend_origin.clone(),
+                    network: chat.network.clone(),
+                    network_name: chat.backend_network.clone(),
+                },
                 last_activity: chat.last_activity,
                 locked: chat.locked,
                 disappearing: chat.ephemeral_expiration.is_some(),
@@ -3164,6 +3170,10 @@ impl App {
             if saved.group {
                 chat.kind = crate::model::ChatKind::Group;
             }
+            chat.backend_account = saved.source.account;
+            chat.backend_origin = saved.source.origin;
+            chat.network = saved.source.network;
+            chat.backend_network = saved.source.network_name;
             chat.last_activity = saved.last_activity;
             self.apply_choice(&mut chat);
             let mut messages = saved.messages;
@@ -5017,7 +5027,10 @@ impl App {
                                 .inbox
                         }) {
                         crate::settings::BeeperInbox::All => true,
-                        crate::settings::BeeperInbox::Unread => chat.looks_unread(),
+                        // What is unread is not known from a saved copy.
+                        crate::settings::BeeperInbox::Unread => {
+                            self.saved_view || chat.looks_unread()
+                        }
                         crate::settings::BeeperInbox::None => false,
                     }
             })
@@ -39276,6 +39289,7 @@ mod snapshot_view_tests {
                 id: "chat-a".into(),
                 name: "Ada".into(),
                 group: false,
+                source: snapshot::Source::default(),
                 last_activity: 10,
                 locked: false,
                 disappearing: false,
@@ -39306,6 +39320,33 @@ mod snapshot_view_tests {
         let held = app.conversations.get("chat-a").expect("saved messages");
         assert_eq!(held.messages.len(), 1);
         assert!(app.showing_saved_view());
+    }
+
+    /// The saved copy does not say what is unread, so an account set to show
+    /// unread chats only had none until the live list came.
+    #[test]
+    fn an_account_that_lists_unread_chats_only_keeps_its_saved_ones() {
+        let (mut app, _root) = app();
+        let mut live = live_chat("chat-a");
+        live.backend_origin = Some("server".into());
+        live.backend_account = Some("signal".into());
+        app.settings.beeper.accounts.insert(
+            live.backend_settings_key().unwrap(),
+            crate::settings::BeeperAccountPreferences {
+                inbox: crate::settings::BeeperInbox::Unread,
+                ..Default::default()
+            },
+        );
+        let mut snapshot = saved(vec![message("chat-a", "m1", false, Delivery::None)]);
+        snapshot.chats[0].source = snapshot::Source {
+            account: live.backend_account.clone(),
+            origin: live.backend_origin.clone(),
+            ..Default::default()
+        };
+        app.apply_backend_event(Event::Snapshot(snapshot), true);
+        assert_eq!(app.visible_chats().len(), 1, "saved");
+        app.apply_backend_event(Event::Chats(vec![live]), true);
+        assert_eq!(app.visible_chats().len(), 0, "live, with nothing unread");
     }
 
     #[test]

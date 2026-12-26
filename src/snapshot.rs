@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::{ChatId, Content, Message};
 
 /// The layout of the stored payload. A snapshot of another version is dropped.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// Chats kept: the most recently opened ones.
 pub const MAX_CHATS: usize = 5;
 /// Newest messages kept per chat, about two screens.
@@ -21,12 +21,24 @@ pub const MAX_MESSAGES: usize = 60;
 /// Seconds after which a snapshot is not shown.
 pub const MAX_AGE_SECS: i64 = 7 * 24 * 60 * 60;
 
+/// The connected account a chat belongs to. Without it the window takes a
+/// saved chat for one of the old backend's and offers what does nothing.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Source {
+    pub account: Option<String>,
+    pub origin: Option<String>,
+    /// The network as the chat list names it.
+    pub network: Option<String>,
+    pub network_name: Option<String>,
+}
+
 /// One kept chat and its newest messages, oldest first.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChatSnapshot {
     pub id: ChatId,
     pub name: String,
     pub group: bool,
+    pub source: Source,
     pub last_activity: i64,
     pub messages: Vec<Message>,
 }
@@ -49,6 +61,7 @@ pub struct Candidate {
     pub id: ChatId,
     pub name: String,
     pub group: bool,
+    pub source: Source,
     pub last_activity: i64,
     pub locked: bool,
     pub disappearing: bool,
@@ -95,6 +108,7 @@ pub fn build(
                 id: chat.id,
                 name: chat.name,
                 group: chat.group,
+                source: chat.source,
                 last_activity: chat.last_activity,
                 messages,
             }
@@ -156,6 +170,7 @@ mod tests {
             id: id.into(),
             name: format!("Chat {id}"),
             group: false,
+            source: Source::default(),
             last_activity: NOW,
             locked: false,
             disappearing: false,
