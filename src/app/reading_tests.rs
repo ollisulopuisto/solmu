@@ -149,3 +149,61 @@ fn the_open_chat_notifies_from_its_first_message_when_asked() {
     bench.comes("m4");
     assert_eq!(bench.app.notifications.shown.len(), 1);
 }
+
+impl Bench {
+    /// Draws the window and says which chats were marked read, and whether
+    /// their senders are told.
+    fn marked_read(&mut self) -> Vec<(ChatId, bool)> {
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = self.ctx.run_ui(input, |ui| {
+                self.app.background_frame(ui.ctx());
+                self.app.frame_ui(ui);
+            });
+            output.textures_delta.clear();
+        }
+        let sent = self.sent().into_iter();
+        sent.filter_map(|command| match command {
+            Command::MarkRead { chat, receipts } => Some((chat, receipts)),
+            _ => None,
+        })
+        .collect()
+    }
+}
+
+/// Only opening a chat, or coming back to the window, marked it read. What
+/// came while the reader was in it stayed unread on every other device.
+#[test]
+fn a_message_read_as_it_comes_is_marked_read() {
+    let mut bench = Bench::new();
+    bench.app.open_chat(CHAT.into());
+    assert_eq!(bench.marked_read(), [], "nothing is unread");
+
+    bench.comes("m3");
+    assert_eq!(bench.marked_read(), [(CHAT.into(), true)]);
+    assert_eq!(bench.marked_read(), [], "once");
+
+    // Nobody has seen a message that did not load.
+    bench.tell(Event::BeeperHistoryState {
+        chat: CHAT.into(),
+        error: Some("not loaded".into()),
+    });
+    bench.comes("m4");
+    assert_eq!(bench.marked_read(), []);
+    bench.tell(Event::BeeperHistoryState {
+        chat: CHAT.into(),
+        error: None,
+    });
+    assert_eq!(bench.marked_read(), [(CHAT.into(), true)]);
+
+    // Neither has anybody who reads unseen.
+    bench.app.settings.beeper.incognito = true;
+    bench.comes("m5");
+    assert_eq!(bench.marked_read(), []);
+}
