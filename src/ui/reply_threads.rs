@@ -173,6 +173,8 @@ struct Index {
     originals: HashMap<Key, Original>,
 }
 fn index_loaded(app: &App, ids: &[String]) -> Index {
+    #[cfg(test)]
+    super::tally::add("replies indexed");
     let mut messages: Vec<&Message> = Vec::new();
     for chat in ids
         .iter()
@@ -1491,6 +1493,63 @@ mod tests {
         });
         (dir, app, ctx)
     }
+    /// Who answers whom is worked out again only when something it is made of
+    /// changes: the messages, their quotes, what is hidden and what is loaded.
+    #[test]
+    fn a_still_chat_keeps_its_reply_index() {
+        let (_dir, mut app, _) = seeded();
+        let ctx = egui::Context::default();
+        let indexed = |app: &App| {
+            super::super::tally::take("replies indexed");
+            let mut output = ctx.run_ui(Default::default(), |ui| begin(app, ui, &["a".into()]));
+            output.textures_delta.clear();
+            super::super::tally::take("replies indexed")
+        };
+        fn chat(app: &mut App) -> &mut crate::app::Conversation {
+            app.conversations.get_mut("a").unwrap()
+        }
+        assert_eq!(indexed(&app), 1, "a chat seen for the first time");
+        assert_eq!(indexed(&app), 0, "nothing changed");
+
+        let reply = m("a", "3", Some(("a", "0")));
+        chat(&mut app).messages.push(reply.clone());
+        assert_eq!(indexed(&app), 1, "a new message");
+        assert_eq!(original(&ctx, &reply), Some(Original::Unloaded));
+        chat(&mut app).loading_older = true;
+        assert_eq!(indexed(&app), 1, "older messages on their way");
+        assert_eq!(original(&ctx, &reply), Some(Original::Loading));
+        chat(&mut app).loading_older = false;
+        chat(&mut app).complete = true;
+        assert_eq!(indexed(&app), 1, "no older messages");
+        assert_eq!(original(&ctx, &reply), Some(Original::Unavailable));
+
+        let first = m("a", "0", None);
+        chat(&mut app).messages.insert(0, first.clone());
+        assert_eq!(indexed(&app), 1, "an older message");
+        assert_eq!(original(&ctx, &reply), None);
+        assert!(has_replies(&ctx, &first));
+        let member = app.later_key(app.chat("a").unwrap());
+        app.settings
+            .beeper
+            .hidden_messages
+            .push(crate::hidden_messages::HiddenMessage {
+                member,
+                message: "0".into(),
+            });
+        assert_eq!(indexed(&app), 1, "a message hidden");
+        assert!(!has_replies(&ctx, &first));
+        app.settings.beeper.hidden_messages.clear();
+        assert_eq!(indexed(&app), 1, "and shown again");
+        assert!(has_replies(&ctx, &first));
+        chat(&mut app).messages[0].content = crate::model::Content::Revoked;
+        assert_eq!(indexed(&app), 1, "a message deleted");
+        assert!(!has_replies(&ctx, &first));
+        chat(&mut app).messages[3].quoted = m("a", "3", Some(("a", "1"))).quoted;
+        assert_eq!(indexed(&app), 1, "a reply to another message");
+        assert_eq!(original(&ctx, &reply), None);
+        assert_eq!(indexed(&app), 0, "nothing changed");
+    }
+
     #[test]
     fn thread_media_send_defaults_and_retry_quotes_are_preserved() {
         use crate::backend::{Backend, Command};
