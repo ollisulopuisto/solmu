@@ -85,14 +85,6 @@ old WhatsApp backend, so it loaded for ever. `safety::group_invite_page` now
 gives the address for the browser. A `whatsapp:` invite goes to WhatsApp Web,
 because the invite's own page can hand it back to Solmu. The dialog, its
 commands, events and demo scene are gone.
-## 2026-12-25: Message info says who has read a group message
-
-Branch `claude/who-has-read`, on top of `claude/invite-links`. The window sent
-`Command::WatchReceipts`, which only the old WhatsApp backend answered, so it
-said "Loading…" for ever. The Beeper backend now asks for the message once and
-answers with the people its `seen` and `deliveredToUsers` name. A network that
-names nobody, or a failed request, falls back to the message's own state. The
-saved audience, "remaining" and "Played by" are gone: nothing supplies them.
 
 ## 2026-12-25: Favorite stickers are kept
 
@@ -127,6 +119,22 @@ answered. `src/backend/local_files.rs` now answers it, as it does saving and
 copying, so it works without a connection. `tests/open_log.rs` asks for a log
 that does not exist and waits for the message. `open_or_reveal` starts no program
 when neither the file nor its folder is there, so none opens in the test either.
+
+## 2026-12-26: A mention notifies on every network
+
+Branch `claude/mentions-on-every-network`, on top of
+`claude/open-the-log`. Settings promise that mentions and replies to you still
+notify when group messages are off. Solmu knew only the first account's id
+as yours, never read the mention list the server sends, and left the author of a
+quoted message empty, so the promise held for marked-up mentions on one account.
+
+- `Api::addressed` marks the message of an `Event::Incoming`: a mention under
+  the account's id, under an id the chat marks as ours, or of "@room", and a
+  reply to our own message. An original that is not on the same page is asked for
+  once. The conversation's copy is left as the network sent it.
+- `App::addresses_us` compares with the id of the chat's own account
+  (`App::own_id_on`). An id nobody told is empty and no longer matches an
+  unknown author, which had made every reply count as a reply to us.
 
 ## 2026-12-25: A chat keeps its own sound and voice speed
 
