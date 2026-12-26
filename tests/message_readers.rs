@@ -139,6 +139,13 @@ fn without_a_connection_nobody_is_named() {
         .send(Command::WatchReceipts(Some(("trip".into(), "ours".into()))))
         .unwrap();
     commands.send(Command::WatchReceipts(None)).unwrap();
+    // The info panel's list waits for an answer in the same way.
+    commands
+        .send(Command::ListChatShared {
+            chat: "trip".into(),
+            request: 7,
+        })
+        .unwrap();
     commands.send(Command::Shutdown).unwrap();
     worker.join().unwrap();
     let events: Vec<_> = events.try_iter().collect();
@@ -152,6 +159,16 @@ fn without_a_connection_nobody_is_named() {
         })
         .collect();
     assert_eq!(answers, [("ours", 0)]);
+    let listed = events.iter().filter(|event| {
+        matches!(
+            event,
+            Event::ChatShared {
+                request: 7,
+                result: Err(_)
+            }
+        )
+    });
+    assert_eq!(listed.count(), 1, "the panel stops waiting too");
     let told = events.iter().filter(|e| matches!(e, Event::Info(_)));
     assert_eq!(told.count(), 0, "the user asked for nothing that failed");
 }
