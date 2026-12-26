@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+## 26.12.11
+
 - A file that did not download says why in plain words: it is no longer
   available, the picture is too large to open, or this computer has no room.
 - An edit that could not be saved says so, with your text. It used to show the
