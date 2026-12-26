@@ -947,6 +947,9 @@ pub struct App {
     /// The opened chat, and how many messages in it were unread, while the
     /// page with the one that mentions us is on its way.
     mention_wanted: Option<(ChatId, u32)>,
+    /// Chats on screen with a message that came while they were read. They
+    /// are marked read once it is in view.
+    arrived: Vec<ChatId>,
     /// The current message of each chat's message list, by id: where the
     /// arrows move from and what a screen reader reads. A chat without one
     /// starts on its newest message.
@@ -1942,6 +1945,7 @@ impl App {
             scroll_anchor: None,
             jump_highlight: None,
             mention_wanted: None,
+            arrived: Vec::new(),
             message_cursor: HashMap::new(),
             cursor_followed: None,
             reveal_cursor: false,
@@ -2754,14 +2758,55 @@ impl App {
             }
             return;
         };
-        if news
-            && chat.unread == 0
-            && !self.is_being_read(&chat_id)
+        let unread = chat.unread;
+        if news && self.is_being_read(&chat_id) {
+            self.note_arrival(&chat_id);
+        } else if news
+            && unread == 0
             && let Some(chat) = self.chat_mut(&chat_id)
         {
             chat.unread = 1;
         }
         self.maybe_notify(&chat_id, &message);
+    }
+
+    fn note_arrival(&mut self, chat: &str) {
+        if !self.arrived.iter().any(|known| known == chat) {
+            self.arrived.push(chat.to_owned());
+        }
+    }
+
+    /// Marks read what came while the reader was in the chat, unless they are
+    /// further up, or the message did not load.
+    fn mark_arrivals_read(&mut self) {
+        if self.settings.beeper.incognito {
+            self.arrived.clear();
+        }
+        if self.arrived.is_empty() {
+            return;
+        }
+        let shown = match self.open_chat.clone() {
+            Some(open) => self.read_chat_ids(&open),
+            None => Vec::new(),
+        };
+        self.arrived.retain(|chat| shown.contains(chat));
+        if !self.at_bottom || self.app_lock.is_locked() {
+            return;
+        }
+        for chat in std::mem::take(&mut self.arrived) {
+            let waits = !self.is_being_read(&chat)
+                || self.beeper_history_errors.contains_key(&chat)
+                || self.beeper_live_errors.contains_key(&chat)
+                || self
+                    .conversations
+                    .get(&chat)
+                    .is_some_and(|history| history.linked_read.pending());
+            if waits {
+                self.arrived.push(chat);
+            } else {
+                self.mark_source_read(&chat);
+            }
+        }
     }
 
     /// Tells of the messages whose chat the list has now.
@@ -6000,7 +6045,24 @@ impl App {
                         self.defer_restored_linked_source(chat);
                     }
                 }
+                // What the list alone tells of. A chat it leaves unread after a
+                // failed read mark is not marked again and again.
+                let newer: Vec<ChatId> = chats
+                    .iter()
+                    .filter(|chat| {
+                        chat.unread > 0
+                            && self
+                                .chat(&chat.id)
+                                .is_some_and(|known| known.last_activity < chat.last_activity)
+                    })
+                    .map(|chat| chat.id.clone())
+                    .collect();
                 self.chats = chats;
+                for chat in newer {
+                    if live && self.is_being_read(&chat) {
+                        self.note_arrival(&chat);
+                    }
+                }
                 // A fresh list carries no favorite marks; the backend's
                 // numbering decides them.
                 if let Some(favorites) = self.favorites.clone() {
@@ -16475,6 +16537,7 @@ impl App {
         {
             self.mark_read_automatically(&open);
         }
+        self.mark_arrivals_read();
         // Coming back to the window (Alt+Tab, a screen reader dialog) leaves
         // the reader on whatever had focus, in any section: egui keeps it
         // while the window is away. Only with nothing focused does the

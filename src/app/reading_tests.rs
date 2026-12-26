@@ -201,6 +201,10 @@ impl Bench {
             });
             output.textures_delta.clear();
         }
+        self.sent_reads()
+    }
+
+    fn sent_reads(&mut self) -> Vec<(ChatId, bool)> {
         let sent = self.sent().into_iter();
         sent.filter_map(|command| match command {
             Command::MarkRead { chat, receipts } => Some((chat, receipts)),
@@ -278,4 +282,35 @@ fn a_chat_read_on_another_device_notifies_at_once() {
     assert_eq!(shown(&mut bench, "m4"), 0, "still unread, so it waits");
     bench.list(0);
     assert_eq!(shown(&mut bench, "m5"), 1);
+}
+
+/// A reader further up has not seen what came below, and is told how much.
+#[test]
+fn a_message_below_the_view_is_read_once_the_reader_gets_there() {
+    let mut bench = Bench::new();
+    bench.app.open_chat(CHAT.into());
+    bench.marked_read();
+    bench.app.at_bottom = false;
+    bench.comes("m3");
+    bench.app.mark_arrivals_read();
+    assert_eq!(bench.sent_reads(), []);
+    bench.app.at_bottom = true;
+    bench.app.mark_arrivals_read();
+    assert_eq!(bench.sent_reads(), [(CHAT.into(), true)]);
+}
+
+/// Beeper may refuse a read mark. The chat then stays unread, and is not
+/// marked again with every list.
+#[test]
+fn a_refused_read_mark_is_not_sent_with_every_list() {
+    let mut bench = Bench::new();
+    bench.app.open_chat(CHAT.into());
+    bench.marked_read();
+    let mut told = listed(1);
+    told.last_activity += 60;
+    bench.tell(Event::Chats(vec![told.clone()]));
+    assert_eq!(bench.marked_read(), [(CHAT.into(), true)]);
+    bench.tell(Event::Chats(vec![told]));
+    assert_eq!(bench.marked_read(), []);
+    assert_eq!(bench.app.chats[0].unread, 1);
 }
