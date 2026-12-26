@@ -689,3 +689,56 @@ fn general_has_a_check_now_button_under_updates() {
         "no Check Now button in General"
     );
 }
+
+/// A setting that does nothing because of another one says so in its own row,
+/// and only then.
+#[test]
+fn a_setting_held_back_by_another_one_says_so() {
+    type Hold = fn(&mut App, bool);
+    let cases: [(usize, &str, &str, Hold); 5] = [
+        (
+            0,
+            "Download updates automatically",
+            "Nothing downloads while \u{201c}Check for updates\u{201d} is off.",
+            |app, held| app.settings.check_for_updates = !held,
+        ),
+        (
+            3,
+            "Notify for group messages",
+            "Nothing notifies while \u{201c}Desktop notifications\u{201d} is off.",
+            |app, held| app.account_mut().settings.notifications = !held,
+        ),
+        (
+            3,
+            "Notify while the chat is open",
+            "Nothing notifies while \u{201c}Desktop notifications\u{201d} is off.",
+            |app, held| app.account_mut().settings.notifications = !held,
+        ),
+        (
+            4,
+            "Send read receipts",
+            "While Incognito is on, only when you mark a chat read yourself.",
+            |app, held| app.settings.beeper.incognito = held,
+        ),
+        (
+            4,
+            "Show when you are typing",
+            "Not shown while Incognito is on.",
+            |app, held| app.settings.beeper.incognito = held,
+        ),
+    ];
+    let (mut app, ctx) = settings_app();
+    let mut silent = Vec::new();
+    for (pane, name, hint, hold) in cases {
+        for held in [false, true] {
+            hold(&mut app, held);
+            let shown = choose(&mut app, &ctx, pane);
+            assert!(!shown.texts_named(name).is_empty(), "{name} is on the page");
+            if shown.texts_named(hint).is_empty() == held {
+                silent.push(format!("{name}, held back: {held}"));
+            }
+        }
+        hold(&mut app, false);
+    }
+    assert_eq!(silent, Vec::<String>::new());
+}
