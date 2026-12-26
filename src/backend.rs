@@ -1031,10 +1031,6 @@ pub enum Event {
         request: u64,
         result: Result<crate::model::ChatMedia, String>,
     },
-    /// What the info panel lists for a chat changed in the archive: a
-    /// picture, a video, a document or a linked text was filed, imported,
-    /// edited, revoked or deleted, or the chat was cleared.
-    ChatSharedChanged(ChatId),
     /// Beeper album page, cumulative within its exact source chat.
     BeeperViewerMedia {
         chat: ChatId,

@@ -842,6 +842,20 @@ mod local_preview_identity_tests {
 }
 
 impl Message {
+    /// Whether the info panel lists this message: a picture, a video, a voice
+    /// message, a document or a text with a web link that has left this
+    /// computer.
+    pub fn is_shared_item(&self) -> bool {
+        !(self.from_me && matches!(self.status, Delivery::Pending | Delivery::Failed))
+            && match &self.content {
+                Content::Image { .. }
+                | Content::Video { .. }
+                | Content::Document { .. }
+                | Content::Audio { .. } => true,
+                content => !content.web_links().is_empty(),
+            }
+    }
+
     /// Returns a valid individual sender only for an incoming, non-revoked group message.
     pub fn private_reply_recipient(&self) -> Option<&str> {
         (!self.from_me
@@ -904,6 +918,23 @@ pub struct ChatMedia {
     pub media_truncated: bool,
     pub docs_truncated: bool,
     pub links_truncated: bool,
+}
+
+impl ChatMedia {
+    /// Takes the message `id` off every list, with all its parts; whether it
+    /// was on any.
+    pub fn forget(&mut self, id: &str) -> bool {
+        let items = |media: &Self| {
+            media.media.len() + media.docs.len() + media.voice.len() + media.links.len()
+        };
+        let before = items(self);
+        for list in [&mut self.media, &mut self.docs, &mut self.voice] {
+            list.retain(|message| !is_message_or_part(&message.id, id));
+        }
+        self.links
+            .retain(|link| !is_message_or_part(&link.message, id));
+        items(self) != before
+    }
 }
 
 impl ChatMedia {
