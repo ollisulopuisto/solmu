@@ -1,3 +1,12 @@
+## 2026-12-26: A filtered chat list says what it shows
+
+Branch `claude/name-the-filter`, on top of `claude/mute-a-person`. The filters
+are chosen with Ctrl+Alt+1..9 or in the command palette, and nothing in the
+window told that one was on. `filter_row` in `src/ui/chats.rs` names them above
+the list while there are any, with "Show all chats" beside them. Without a filter
+there is no row, so the list looks as before. A chosen network is not named: its
+icon in the sidebar is lit, and the button keeps it.
+
 ## 2026-12-26: Muting a linked person mutes all their chats
 
 Branch `claude/mute-a-person`, on top of `claude/cull-undrawn`. The chat list
