@@ -7,6 +7,18 @@ copying, so it works without a connection. `tests/open_log.rs` asks for a log
 that does not exist and waits for the message. `open_or_reveal` starts no program
 when neither the file nor its folder is there, so none opens in the test either.
 
+## 2026-12-26: No hole in a chat opened again
+
+Branch `claude/no-hole-in-history`. Opening a chat reads its newest page only,
+and the window put it right after the messages it still had. When more than one
+page had come meanwhile, the ones between were missing without a trace, and a
+chat read to its beginning once never asked for them. The page's first message
+now comes ahead of it (`Event::HistoryFrom`). Unless the window has that message
+already, it lets the older ones go (`App::restart_history`), and scrolling up
+reads them again in order. After a jump to an old message, such as a search
+result, everything from there on is read at once. `src/app/reopen_tests.rs` runs
+the window against a made-up server.
+
 ## 2026-12-26: A mention notifies on every network
 
 Branch `claude/mentions-on-every-network`, on top of
