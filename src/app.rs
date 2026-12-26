@@ -563,6 +563,8 @@ pub struct App {
     /// Latest bridge roster names (id -> display name): the lowest name
     /// tier, refreshed wholesale whenever a chat sync carries them.
     pub roster_names: HashMap<String, String>,
+    /// Messages that came before the list had their chat: somebody new wrote.
+    ahead_of_list: Vec<Message>,
     /// Quote references already requested from the server (chat, quoted
     /// id): each is fetched once per session; failures keep the generic
     /// placeholder instead of re-fetching every batch.
@@ -570,6 +572,8 @@ pub struct App {
     /// Message search across chats: the query, why it stopped short (the
     /// interface words it), and whether more pages wait.
     pub beeper_search_state: Option<(String, Option<crate::backend::SearchStop>, bool)>,
+    /// The search in every chat that has not been answered yet.
+    search_awaited: Option<String>,
     composer_mentions: Vec<ComposerMention>,
     /// Byte offset of the `:` starting the active emoji query.
     pub emoji_start: Option<usize>,
@@ -1753,8 +1757,10 @@ impl App {
             beeper_live_errors: HashMap::new(),
             sender_names: HashMap::new(),
             roster_names: HashMap::new(),
+            ahead_of_list: Vec::new(),
             quote_fetches: std::collections::HashSet::new(),
             beeper_search_state: None,
+            search_awaited: None,
             composer_mentions: Vec::new(),
             emoji_start: None,
             text_replacements: None,
@@ -2747,6 +2753,48 @@ impl App {
         self.notifications.reset_throttle(&account, chat);
     }
 
+    /// A new message came. Its chat counts as unread at once: the list brings
+    /// the real count, but only after the message.
+    fn message_came(&mut self, chat_id: ChatId, message: Message) {
+        let news = crate::util::now() - message.timestamp <= crate::model::NEWS_SECS;
+        let Some(chat) = self.chat(&chat_id) else {
+            if news && self.ahead_of_list.len() < 64 {
+                self.ahead_of_list.push(Message {
+                    chat: chat_id,
+                    ..message
+                });
+            }
+            return;
+        };
+        if news
+            && chat.unread == 0
+            && !self.is_being_read(&chat_id)
+            && let Some(chat) = self.chat_mut(&chat_id)
+        {
+            chat.unread = 1;
+        }
+        self.maybe_notify(&chat_id, &message);
+    }
+
+    /// Tells of the messages whose chat the list has now.
+    fn place_early_messages(&mut self) {
+        for message in std::mem::take(&mut self.ahead_of_list) {
+            self.message_came(message.chat.clone(), message);
+        }
+    }
+
+    /// Whether the chat is on the screen of somebody who is looking: opened, or
+    /// shown with the opened chat of the same person.
+    fn is_being_read(&self, chat_id: &str) -> bool {
+        !self.events_hidden
+            && !self.window_hidden
+            && self.window_focused
+            && self.chat_view()
+            && self.open_chat.as_deref().is_some_and(|open| {
+                open == chat_id || self.read_chat_ids(open).iter().any(|id| id == chat_id)
+            })
+    }
+
     /// Sends a desktop notification for an unseen incoming message.
     fn maybe_notify(&mut self, chat_id: &str, message: &Message) {
         if !self.account().settings.notifications || self.power.conditions().display_off {
@@ -2766,12 +2814,7 @@ impl App {
         if !notification_eligible(chat, now, message.timestamp) {
             return;
         }
-        let reading = !self.events_hidden
-            && !self.window_hidden
-            && self.window_focused
-            && self.chat_view()
-            && self.open_chat.as_deref() == Some(chat_id);
-        if reading && !self.settings.beeper.notify_focused_chat {
+        if self.is_being_read(chat_id) && !self.settings.beeper.notify_focused_chat {
             return;
         }
         // A limited chat notifies once, then waits; opening it ends the wait.
@@ -2887,9 +2930,15 @@ impl App {
     /// both under the phone number once it knows the pair, and the raw token
     /// keeps the privacy id recognisable before then.
     fn addresses_us(&self, message: &Message) -> bool {
-        let ours: Vec<&str> = [self.me.as_deref(), self.me_lid.as_deref()]
+        // Every account has an id of its own; one that nobody told is empty.
+        let here = self
+            .chat(&message.chat)
+            .and_then(|chat| self.own_id_on(chat.backend_account.as_deref()?));
+        let ours: Vec<&str> = self
+            .our_ids()
             .into_iter()
-            .flatten()
+            .chain(here)
+            .filter(|id| !id.is_empty())
             .collect();
         let is_us = |id: &str| ours.contains(&id);
         let mentioned = message
@@ -2957,6 +3006,11 @@ impl App {
         if let Some(tray) = &mut self.tray {
             tray.attach();
         }
+    }
+
+    /// Whether an answer to what is in the chat list's search is on its way.
+    pub fn search_running(&self) -> bool {
+        self.search_awaited.as_deref() == Some(self.search.trim())
     }
 
     pub fn is_connected(&self) -> bool {
@@ -3111,6 +3165,7 @@ impl App {
                 chat.kind = crate::model::ChatKind::Group;
             }
             chat.last_activity = saved.last_activity;
+            self.apply_choice(&mut chat);
             let mut messages = saved.messages;
             for message in &mut messages {
                 if message.from_me {
@@ -3686,15 +3741,21 @@ impl App {
             chat.kind == crate::model::ChatKind::Direct
                 && chat.backend_origin.is_some()
                 && chat.participants.len() == 1
-                && chat.backend_account.as_deref().is_some_and(|account| {
-                    self.beeper_accounts
-                        .values()
-                        .flatten()
-                        .find(|a| a.id == account)
-                        .and_then(|a| a.own_user_id.as_deref())
-                        .is_some_and(|own| chat.participants[0] == own)
-                })
+                && chat
+                    .backend_account
+                    .as_deref()
+                    .and_then(|account| self.own_id_on(account))
+                    .is_some_and(|own| chat.participants[0] == own)
         })
+    }
+
+    /// Our own user id on a connected account, when the server tells it.
+    fn own_id_on(&self, account: &str) -> Option<&str> {
+        self.beeper_accounts
+            .values()
+            .flatten()
+            .find(|known| known.id == account)
+            .and_then(|known| known.own_user_id.as_deref())
     }
 
     /// Whether the chats come through Beeper: always in the app, and in the
@@ -4774,9 +4835,12 @@ impl App {
     }
 
     pub fn scoped_search_hits(&self) -> Vec<Message> {
+        // What the last search found, until this one is answered.
+        let (running, query) = (self.search_running(), self.search.trim());
         let mut hits: Vec<Message> = self
             .search_hits
             .iter()
+            .filter(|message| !running || message.text_matching(query).is_some())
             .filter(|message| {
                 self.chat(&message.chat)
                     .is_some_and(|chat| !chat.locked && self.chat_scope_matches(chat))
@@ -6046,7 +6110,9 @@ impl App {
                         self.ensure_loaded(&open);
                     }
                 }
+                self.place_early_messages();
             }
+            Event::HistoryFrom { chat, first } => self.restart_history(&chat, &first),
             Event::BeeperViewerMedia {
                 chat,
                 around,
@@ -6513,6 +6579,7 @@ impl App {
                         .filter(|message| self.chat(&message.chat).is_some_and(|chat| !chat.locked))
                         .collect();
                 } else if query == self.search.trim() {
+                    self.search_awaited = None;
                     // Locked chats' messages stay out of plain search.
                     self.search_hits = messages
                         .into_iter()
@@ -6520,7 +6587,7 @@ impl App {
                         .collect();
                 }
             }
-            Event::Incoming { chat, message } => self.maybe_notify(&chat, &message),
+            Event::Incoming { chat, message } => self.message_came(chat, *message),
             Event::ChatPreview {
                 chat,
                 activity,
@@ -7106,15 +7173,14 @@ impl App {
                 self.toast_error(format!("{message}: {error}"));
             }
             Event::NotificationSoundPicked { mention, path } => {
+                let sound = crate::settings::NotificationSound::Custom(path);
                 if live {
-                    crate::notify::play_sound(crate::settings::NotificationSound::Custom(
-                        path.clone(),
-                    ));
-                    self.actions.push(Action::SetNotificationSound {
-                        mention,
-                        sound: crate::settings::NotificationSound::Custom(path),
-                    });
+                    crate::notify::play_sound(sound.clone());
                 }
+                // One choice for all accounts: it holds even if another one
+                // was opened while the dialog was up.
+                self.actions
+                    .push(Action::SetNotificationSound { mention, sound });
             }
             Event::NewGroupPicture(result) => match result {
                 Ok(path) => {
@@ -7628,6 +7694,9 @@ impl App {
                 truncated,
             } => {
                 if query == self.search.trim() {
+                    if error == Some(crate::backend::SearchStop::Failed) {
+                        self.search_awaited = None;
+                    }
                     self.beeper_search_state = Some((query, error, truncated));
                 }
             }
@@ -7946,6 +8015,10 @@ impl App {
             _ => {}
         }
         self.link = status;
+        if !self.link.is_connected() {
+            // What was asked for is not answered any more.
+            self.search_awaited = None;
+        }
     }
 
     /// Records or lifts the hidden half of a Beeper chat's Silence promise,
@@ -8001,24 +8074,46 @@ impl App {
         }
     }
 
-    /// Changes what is chosen for one chat, and keeps it.
+    /// Changes what is chosen for one chat, and keeps it. A linked person is
+    /// one row in the list, so the choice holds for all their chats.
     fn choose_for_chat(
         &mut self,
         chat: &ChatId,
-        change: impl FnOnce(&mut crate::settings::ChatChoice),
+        change: impl Fn(&mut crate::settings::ChatChoice),
     ) {
-        let choices = &mut self.settings.chat_choices;
-        let choice = choices.entry(chat.clone()).or_default();
-        change(choice);
-        let choice = choice.clone();
-        if choice == Default::default() {
-            choices.remove(chat);
-        }
-        if let Some(known) = self.chat_mut(chat) {
-            known.notification_sound = choice.sound;
-            known.voice_speed = choice.voice_speed;
+        for chat in self.chats_of_row(chat) {
+            let choices = &mut self.settings.chat_choices;
+            let choice = choices.entry(chat.clone()).or_default();
+            change(choice);
+            let choice = choice.clone();
+            if choice == Default::default() {
+                choices.remove(&chat);
+            }
+            if let Some(known) = self.chat_mut(&chat) {
+                known.notification_sound = choice.sound;
+                known.voice_speed = choice.voice_speed;
+            }
         }
         self.mark_settings_dirty();
+    }
+
+    /// `id`, and the unlocked chats linked to the same person as it.
+    fn chats_of_row(&self, id: &ChatId) -> Vec<ChatId> {
+        let mut row = vec![id.clone()];
+        let person = self.chat(id).filter(|chat| !chat.locked).and_then(|chat| {
+            let mut people = self.settings.beeper.people.iter();
+            people.find(|person| person.members.iter().any(|m| m.matches(chat)))
+        });
+        if let Some(person) = person {
+            row.extend(
+                self.chats
+                    .iter()
+                    .filter(|c| !c.locked && c.id != *id)
+                    .filter(|c| person.members.iter().any(|m| m.matches(c)))
+                    .map(|c| c.id.clone()),
+            );
+        }
+        row
     }
 
     fn defer_restored_linked_source(&mut self, chat: &Chat) {
@@ -9525,6 +9620,49 @@ impl App {
                     .read_sent();
                 self.mark_source_read(id);
             }
+        }
+    }
+
+    /// The chat's newest page starts at `first`. Unless the messages here reach
+    /// it, others came between them, so the ones before the page are let go.
+    /// Scrolling up reads them again, with what came between.
+    fn restart_history(&mut self, chat: &str, first: &(i64, String)) {
+        let Some(history) = self.accounts[self.active].conversations.get_mut(chat) else {
+            return;
+        };
+        if history.message(&first.1).is_some() {
+            return;
+        }
+        let ours = |message: &Message| {
+            use crate::model::Delivery;
+            matches!(message.status, Delivery::Pending | Delivery::Failed)
+        };
+        let gone: Vec<String> = history
+            .messages
+            .iter()
+            .filter(|message| message.timestamp < first.0 && !ours(message))
+            .map(|message| message.id.clone())
+            .collect();
+        let Some(newest) = gone.last().cloned() else {
+            return;
+        };
+        history
+            .messages
+            .retain(|message| message.timestamp >= first.0 || ours(message));
+        for id in &gone {
+            history.width_book.invalidate(id);
+        }
+        history.rows.clear();
+        history.complete = false;
+        history.phone_exhausted = false;
+        // Whoever is further up reads one of them: the page's arrival loads
+        // everything down from there.
+        if self.open_chat.as_deref() == Some(chat) && !self.at_bottom {
+            let jumped = self.jump_highlight.as_ref();
+            let jumped = jumped.filter(|jump| jump.chat == chat);
+            let jumped = jumped.map(|jump| jump.message.clone());
+            let anchor = self.scroll_anchor.take().or(jumped).unwrap_or(newest);
+            self.scroll_anchor = Some(anchor);
         }
     }
 
@@ -14669,8 +14807,10 @@ impl App {
                     self.close_locked_folder();
                 }
                 if query.is_empty() || self.locked_folder_open() || self.secret_code_matched() {
+                    self.search_awaited = None;
                     self.search_hits.clear();
                 } else {
+                    self.search_awaited = self.is_connected().then(|| query.clone());
                     self.backend.send(Command::SearchMessages { query });
                 }
             }
@@ -15088,7 +15228,7 @@ impl App {
                     .send(Command::SetGroupPicture { chat, jpeg: None });
             }
             Action::SetChatSound { chat, sound } => {
-                self.choose_for_chat(&chat, |choice| choice.sound = sound);
+                self.choose_for_chat(&chat, |choice| choice.sound = sound.clone());
             }
             Action::PickChatSound(chat) => self.backend.send(Command::PickChatSound(chat)),
             Action::SetChatVoiceSpeed { chat, speed } => self.set_chat_voice_speed(chat, speed),
@@ -17449,7 +17589,7 @@ fn notification_eligible(chat: &Chat, now: i64, message_at: i64) -> bool {
     if chat.archived || chat.unread == 0 || chat.muted(now) || chat.locked {
         return false;
     }
-    now - message_at <= 60
+    now - message_at <= crate::model::NEWS_SECS
 }
 
 /// How many recent opens keep their transcripts in memory beside the open
@@ -17511,6 +17651,9 @@ fn transcripts_to_keep<'a>(
 
 #[cfg(test)]
 mod chat_names_tests;
+
+#[cfg(test)]
+mod reopen_tests;
 
 #[cfg(test)]
 mod update_check_tests;
@@ -34737,6 +34880,172 @@ mod app_lock_tests {
         let shown = app.notifications.shown.last().unwrap();
         assert_eq!(shown.title, "Ada Lovelace");
         assert_eq!(shown.body, "the engine is ready");
+    }
+
+    /// The unread count comes with the next chat list, so the first message in
+    /// a chat with nothing unread arrives while its count is still zero.
+    #[test]
+    fn the_first_unread_message_in_a_chat_notifies() {
+        let mut app = unlocked_app();
+        let message = incoming(&mut app);
+        app.chats[0].unread = 0;
+        let arrives = |app: &mut App, message: &Message| {
+            let (chat, message) = (CHAT.into(), Box::new(message.clone()));
+            app.apply_backend_event(Event::Incoming { chat, message }, true);
+            std::mem::take(&mut app.notifications.shown).len()
+        };
+        assert_eq!(arrives(&mut app, &message), 1);
+        assert_eq!(app.chats[0].unread, 1, "the row shows it at once");
+
+        // The count is the list's to raise, and an old message is no news.
+        app.chats[0].unread = 7;
+        arrives(&mut app, &message);
+        assert_eq!(app.chats[0].unread, 7);
+        app.chats[0].unread = 0;
+        let mut old = message.clone();
+        old.timestamp -= 3600;
+        assert_eq!(arrives(&mut app, &old), 0);
+        assert_eq!(app.chats[0].unread, 0);
+
+        // Someone who is reading the chat sees the message there.
+        app.window_focused = true;
+        app.open_chat = Some(CHAT.into());
+        assert_eq!(arrives(&mut app, &message), 0);
+        assert_eq!(app.chats[0].unread, 0);
+    }
+
+    /// A linked person's chats are read together, so a message in one of them
+    /// is no news to somebody who has another one open.
+    #[test]
+    fn a_linked_chat_is_quiet_while_the_person_is_read() {
+        let mut app = unlocked_app();
+        let message = incoming(&mut app);
+        app.chats[0].unread = 0;
+        app.chats.push(Chat::new("other".into(), "Ada".into()));
+        for chat in &mut app.chats {
+            chat.backend_origin = Some("origin".into());
+            chat.backend_account = Some("account".into());
+        }
+        let members = app.chats.iter().filter_map(crate::merged::Member::of);
+        app.settings.beeper.people.push(crate::merged::Person {
+            name: "Ada".into(),
+            members: members.collect(),
+            ..Default::default()
+        });
+        assert_eq!(app.settings.beeper.people[0].members.len(), 2);
+        app.window_focused = true;
+        app.open_chat = Some("other".into());
+        let arrives = |app: &mut App| {
+            let (chat, message) = (CHAT.into(), Box::new(message.clone()));
+            app.apply_backend_event(Event::Incoming { chat, message }, true);
+            std::mem::take(&mut app.notifications.shown).len()
+        };
+        assert_eq!(arrives(&mut app), 0);
+        assert_eq!(app.chats[0].unread, 0);
+        app.window_focused = false;
+        assert_eq!(arrives(&mut app), 1, "nobody is looking");
+    }
+
+    /// Somebody new writes: the message comes before the list has their chat.
+    #[test]
+    fn a_message_that_comes_before_its_chat_still_notifies() {
+        let mut app = unlocked_app();
+        let message = Box::new(incoming(&mut app));
+        let chats = std::mem::take(&mut app.chats);
+        let chat = CHAT.into();
+        app.apply_backend_event(Event::Incoming { chat, message }, true);
+        assert_eq!(app.notifications.shown.len(), 0);
+        app.apply_backend_event(Event::Chats(chats.clone()), true);
+        assert_eq!(app.notifications.shown.len(), 1);
+        app.apply_backend_event(Event::Chats(chats), true);
+        assert_eq!(app.notifications.shown.len(), 1, "once");
+    }
+
+    /// We have an id of our own on every network, and only the first account's
+    /// was known: with group messages off, a mention anywhere else was lost.
+    #[test]
+    fn a_mention_or_reply_notifies_on_every_account() {
+        let mut app = unlocked_app();
+        let plain = incoming(&mut app);
+        app.me = Some("@me-first:local".into());
+        let account = |id: &str, own: &str| crate::backend::BeeperAccountInfo {
+            id: id.into(),
+            name: id.into(),
+            network: id.into(),
+            status: "connected".into(),
+            own_user_id: Some(own.into()),
+        };
+        let accounts = vec![
+            account("first", "@me-first:local"),
+            account("second", "@me-second:local"),
+        ];
+        app.beeper_accounts.insert("origin".into(), accounts);
+        app.chats[0].kind = crate::model::ChatKind::Group;
+        app.chats[0].backend_account = Some("second".into());
+        app.settings.beeper.notify_group_messages = false;
+        let alert = app.settings.mention_sound.clone();
+        assert_ne!(alert, app.settings.message_sound);
+        let mut sounds = |message: &Message| {
+            app.notifications.shown.clear();
+            app.maybe_notify(CHAT, message);
+            let shown = app.notifications.shown.iter();
+            shown.map(|shown| shown.sound.clone()).collect::<Vec<_>>()
+        };
+        let mention = |id: &str| crate::model::MentionRef {
+            user: "Someone".into(),
+            id: id.into(),
+        };
+        let reply = |sender: &str| crate::model::Quoted {
+            labelled: None,
+            chat: None,
+            id: "earlier".into(),
+            sender: sender.into(),
+            sender_name: None,
+            summary: "earlier".into(),
+            mentions: Vec::new(),
+        };
+        assert!(sounds(&plain).is_empty(), "group messages are off");
+        let mut to_us = plain.clone();
+        to_us.mentions = vec![mention("@me-second:local")];
+        assert_eq!(sounds(&to_us), std::slice::from_ref(&alert), "a mention");
+        let mut answer = plain.clone();
+        answer.quoted = Some(reply("@me-second:local"));
+        assert_eq!(sounds(&answer), [alert], "a reply");
+
+        let mut to_others = plain.clone();
+        to_others.mentions = vec![mention("@grace:local")];
+        to_others.quoted = Some(reply("@grace:local"));
+        assert!(sounds(&to_others).is_empty());
+    }
+
+    /// The server may leave out who we are, and who wrote the original of a
+    /// reply. Two unknowns are not a match.
+    #[test]
+    fn a_reply_to_somebody_unknown_is_not_a_reply_to_us() {
+        let mut app = unlocked_app();
+        let mut message = incoming(&mut app);
+        app.apply_backend_event(
+            Event::Me {
+                id: String::new(),
+                lid: None,
+                name: None,
+                about: None,
+            },
+            true,
+        );
+        app.chats[0].kind = crate::model::ChatKind::Group;
+        app.settings.beeper.notify_group_messages = false;
+        message.quoted = Some(crate::model::Quoted {
+            labelled: None,
+            chat: None,
+            id: "earlier".into(),
+            sender: String::new(),
+            sender_name: None,
+            summary: "Reply to earlier message".into(),
+            mentions: Vec::new(),
+        });
+        app.maybe_notify(CHAT, &message);
+        assert!(app.notifications.shown.is_empty());
     }
 
     #[test]
