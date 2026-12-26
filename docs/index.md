@@ -1,12 +1,12 @@
 ---
 layout: home
 title: Solmu
-description: A fast, lightweight WhatsApp app for Linux, macOS, and Windows.
+description: A native desktop client for your Beeper chats.
 permalink: /
 hero:
   name: Solmu
-  text: WhatsApp, native and fast
-  tagline: A lightweight WhatsApp app for Linux, macOS, and Windows. Chat, send voice messages, and share files.
+  text: Your Beeper chats, native
+  tagline: One window for the networks connected to your Beeper Server, without a browser engine.
   actions:
     - theme: brand
       text: Download
@@ -16,7 +16,7 @@ hero:
       link: /what-is-solmu/
     - theme: alt
       text: GitHub
-      link: https://github.com/crmne/zapfast
+      link: https://github.com/ollisulopuisto/solmu
   image:
     dark: /screenshot.png
     light: /screenshot-light.png
@@ -25,24 +25,24 @@ hero:
     height: 1360
 
 features:
-  - icon: ⚡
-    title: Lightweight
-    details: Opens in under a second and uses about 200MB of RAM. No browser engine.
+  - icon: 💬
+    title: One list for every network
+    details: Recent, Unread and Needs me tabs, sections of your own, and filters for network and account.
+  - icon: 🔗
+    title: Linked people
+    details: Join one person's chats on several networks into one conversation.
   - icon: 🦀
     title: Native, in Rust
-    details: "Built with [egui](https://www.egui.rs) and [fastframe](https://fastframe.dev), the framework behind a family of native desktop apps. No browser engine inside."
+    details: "Built with [egui](https://www.egui.rs) and [fastframe](https://fastframe.dev). No browser engine inside."
   - icon: 🎤
     title: Voice messages
-    details: Play, seek, and record voice messages in the chat. OGG/Opus support is built in.
+    details: Play, seek, and record voice messages in the chat.
   - icon: 🖼️
     title: Attachments
-    details: Photos, GIFs, stickers, documents, polls, locations, and link previews appear in the chat. Add captions before sending files.
+    details: Photos, videos, GIFs, stickers and documents appear in the chat. Add captions before sending files.
   - icon: 🔔
     title: Background mode
-    details: Closing the window keeps Solmu linked in the tray. Notifications show the chat picture, and muted chats stay quiet.
-  - icon: 👥
-    title: Several numbers
-    details: Link more than one WhatsApp number and switch between them from your picture at the foot of the rail beside the chat list.
+    details: Closing the window keeps Solmu running in the tray. Muted chats stay quiet.
   - icon: 🎨
     title: Themes
     details: Light, dark, or the system's appearance, custom colour themes, and on Omarchy your desktop theme.
@@ -50,12 +50,14 @@ features:
     link_text: Make a theme
   - icon: ⌨️
     title: Keyboard shortcuts
-    details: Search, switch chats, reply, and record with shortcuts. Select and copy text, including across messages.
+    details: Search, switch chats, reply, and react from the keyboard.
+    link: /using-solmu/
+    link_text: Read the guide
   - icon: 🔓
     title: Open source
-    details: MIT-licensed Rust that links through whatsapp-rust. The linking process is documented.
+    details: MIT-licensed Rust, building on ZapFast by Carmine Paolino.
     link: https://github.com/crmne/zapfast
-    link_text: Read the source
+    link_text: See ZapFast
 ---
 
 <p class="sibling"><strong>Want Spotify just as fast and native?</strong> <a href="https://spotifast.rocks">Spotifast</a> is Solmu's sibling: the same native interface, for Spotify. Both are built on <a href="https://fastframe.dev">fastframe</a>, the shared foundation for native Rust apps built with <a href="https://www.egui.rs">egui</a>.</p>

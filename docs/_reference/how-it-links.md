@@ -1,45 +1,39 @@
 ---
-title: How it links
-description: How Solmu links, when it needs the phone, and what it stores locally.
+title: How it connects
+description: How Solmu reaches your Beeper account and what it stores on this computer.
 nav_order: 1
 ---
 
-## A companion device
+## Through a Beeper endpoint
 
-Solmu registers as a linked device through
-[whatsapp-rust](https://github.com/oxidezap/whatsapp-rust). Messages are
-end-to-end encrypted for each device. Pair with a QR code or phone-number
-code. New links list Solmu under **Linked devices**; an existing link may
-retain the earlier name FastsApp until you link again. There you can unlink
-it at any time.
+Solmu uses the API of a Beeper Server or Beeper Desktop. Beeper keeps the
+connections to the networks and the message history; Solmu reads chats and
+messages from it and hands it what you send.
 
-Each linked device can have one connection. Two clients using the same device
-keys will disconnect each other. A second Solmu launch reopens the existing
-window instead of starting another instance.
+The Mac app reaches the Server through an SSH tunnel that it opens and closes
+itself. It reads the API token from the Server host over SSH each time and hands
+it to the client over a pipe. The token is not saved and is not in the client's
+environment.
 
-**Development builds:** when WhatsApp identifies a contact previously known
-by a private id, Solmu merges that chat into the contact's phone-number
-chat. Messages keep their stars, pins, and motion-photo clips. Newer star and pin
-changes take precedence, including removing a star or pin.
+Solmu can also connect directly to an endpoint given by its address: HTTP on
+this computer, or HTTPS elsewhere. It does not follow redirects with the token.
 
-## What the phone is for
+A second launch brings the running window forward instead of starting another
+copy.
 
-- **History.** WhatsApp replays only recent history to a fresh device.
-  Solmu archives new messages and asks the phone for older messages when
-  you scroll past the archive, or in the background when **Fetch older
-  history** is on in Settings > Chats. The phone must be online for these
-  requests and to re-upload expired attachments.
-- **Other features.** Sending, receiving, receipts, and presence go through
-  WhatsApp's servers directly; the phone can be offline for all of it.
+## What stays on this computer
 
-## What stays local
+Settings, encrypted drafts and favorites, a short saved view of your last chats,
+and a cache of media and pictures. [Settings & Files](/settings-and-files/) lists
+the paths. Messages are not archived here.
 
-The message archive, media, and session keys stay on your computer.
-[Settings & Files](/settings-and-files/) lists their paths. Solmu connects
-to WhatsApp's servers, GIPHY for the GIF picker and search, and Signal's sticker
-CDN when you import a Signal sticker pack. It has no telemetry. It also asks
-`api.github.com` once a day whether a newer release exists; you can turn this
-off in Settings. Downloading an update fetches release files from GitHub.
+## What else it contacts
 
-Unlinking from Settings tells the phone to forget the device and deletes
-the local archive and caches.
+- GIPHY, when you search for GIFs.
+- `api.github.com`, once a day, to see if there is a newer release. You can turn
+  this off in Settings. Downloading an update fetches it from GitHub.
+- The websites of links in messages, if you turn on **Fetch link previews** or
+  fetch one yourself.
+- An address you give for local translation or transcription.
+
+Solmu has no telemetry.

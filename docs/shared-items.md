@@ -25,7 +25,7 @@ labels the text Voice transcript, and deduplicates by chat/message ID.
 Results jump to the original voice message. Day filters use a known message
 date; an unloaded message whose date is unknown is excluded when filtering
 by day, rather than using the transcript file's modification time. Hidden
-locked chats and another account's transcripts are excluded.
+another account's transcripts are excluded.
 
 Saved panel and in-chat snapshots keep at most four account/chat/query entries,
 500 matches and 2 MiB of retained text per entry, with 64 KiB per transcript.

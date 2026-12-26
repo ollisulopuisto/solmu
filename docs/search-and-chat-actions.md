@@ -10,8 +10,7 @@ including never-opened chats, followed by message text. Message candidates reuse
 the normal backend search and currently loaded conversations, not a second stored
 index. Matching loaded text accepts word subsequences of at least three characters;
 exact matches rank first. The remote Beeper index does literal-word search, so
-fuzzy/typo matches outside loaded history are not guaranteed. Locked chats remain
-excluded. Selecting a message uses the same exact chat/message jump as search.
+fuzzy/typo matches outside loaded history are not guaranteed. Selecting a message uses the same exact chat/message jump as search.
 
 Global and in-chat Beeper search initially request one page. Each Load more click
 fetches one next cursor page, preserving the exact query/chat/day parameters and

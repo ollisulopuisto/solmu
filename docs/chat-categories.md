@@ -38,7 +38,7 @@ the floor on both built-in themes and on a custom palette.
 
 A one-to-one chat's menu has **Move to…** with the four categories and
 **Sort automatically**. A move is stored in settings (`beeper.category_overrides`,
-keyed like the Reply later marks), is this chat's alone, and the rules never
+keyed like the Needs me marks), is this chat's alone, and the rules never
 override it. Groups cannot be moved.
 
 ## Not in this slice
