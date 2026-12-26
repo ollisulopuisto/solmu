@@ -15532,6 +15532,16 @@ fn auto_download_allowed(media: &Media, sticker: bool, auto_download: bool) -> b
     media.is_within_download_limit() && (sticker || auto_download)
 }
 
+/// `response`, with the reason under the pointer when `media` did not download.
+fn says_why_failed(response: egui::Response, view: &View<'_>, media: &Media) -> egui::Response {
+    match &media.state {
+        MediaState::Failed(error) if media.path.is_none() => response.on_hover_text(
+            crate::i18n::gettext(view.locale, "{error} · Click to retry").replace("{error}", error),
+        ),
+        _ => response,
+    }
+}
+
 /// Draws a video. GIFs play in place; other videos play in the bubble once
 /// clicked, downloading first when needed, with controls along the bottom.
 #[allow(clippy::too_many_arguments)]
@@ -15754,7 +15764,8 @@ fn video(
             message: message.id.clone(),
         });
     }
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let response =
+        says_why_failed(response, view, media).on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.clicked() {
         video_clicked(view, message, media, gif, auto, actions);
     }
@@ -16228,7 +16239,7 @@ fn video_note(
             message: message.id.clone(),
         });
     }
-    if response
+    if says_why_failed(response, view, media)
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
     {
