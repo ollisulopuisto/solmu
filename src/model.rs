@@ -332,6 +332,9 @@ pub struct Chat {
     pub favorite_position: u32,
     /// Canonical group-member ids, empty until loaded.
     pub participants: Vec<String>,
+    /// How many members the group has, when `participants` came without all
+    /// of them.
+    pub member_count: Option<usize>,
     /// Bridge-provided display names for participants, keyed by the same
     /// ids: members who never sent a loaded message would otherwise have
     /// no name source at all.
@@ -523,6 +526,7 @@ impl Chat {
             favorite: false,
             favorite_position: 0,
             participants: Vec::new(),
+            member_count: None,
             group_description: None,
             read_only: false,
             left: false,
@@ -658,6 +662,11 @@ impl Chat {
         self.participants
             .iter()
             .any(|id| ours.contains(&id.as_str()))
+    }
+
+    /// How many members the group has.
+    pub fn members(&self) -> usize {
+        self.member_count.unwrap_or(self.participants.len())
     }
 
     pub fn muted(&self, now: i64) -> bool {

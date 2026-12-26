@@ -1632,6 +1632,17 @@ fn accounts_table(ui: &mut egui::Ui, app: &mut App) {
                             .selectable(false),
                         );
                     }
+                    if crate::backend::account_is_down(status) {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(gettext(locale, "Not connected"))
+                                    .font(theme::regular(12.5))
+                                    .color(palette.warning),
+                            )
+                            .wrap()
+                            .selectable(false),
+                        );
+                    }
                 });
             let response = frame
                 .response

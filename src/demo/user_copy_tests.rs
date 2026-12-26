@@ -580,3 +580,160 @@ fn the_beeper_offline_banner_offers_details_but_no_retry() {
     // Beeper reconnects by itself; Retry is the WhatsApp banner's.
     assert!(!drawn.iter().any(|text| text == "Retry"), "{drawn:?}");
 }
+
+/// The demo on connected networks, with the sample group open.
+fn network_group() -> (App, egui::Context, String) {
+    let mut app = tests::app();
+    let group = SAMPLES
+        .iter()
+        .find(|sample| sample.id.ends_with("@g.us"))
+        .expect("a sample group")
+        .id;
+    apply_flags(&mut app, Some(&format!("networks,{group}")));
+    app.open_chat = Some(group.to_owned());
+    let ctx = egui::Context::default();
+    app.attach(&ctx);
+    render(&mut app, &ctx);
+    (app, ctx, group.to_owned())
+}
+
+/// The connected account `chat` is on.
+fn account_of<'a>(app: &'a mut App, chat: &str) -> &'a mut crate::backend::BeeperAccountInfo {
+    let id = app.chat(chat).unwrap().backend_account.clone().unwrap();
+    app.beeper_accounts
+        .values_mut()
+        .flatten()
+        .find(|account| account.id == id)
+        .expect("the chat's account")
+}
+
+/// The quote of our own message is ours on every account, whatever name the
+/// network gives us there.
+#[test]
+fn a_reply_to_us_quotes_you_on_every_account() {
+    const OURS: &str = "@alan-turing:local";
+    let (mut app, ctx, group) = network_group();
+    app.me = Some("@me-first:local".into());
+    account_of(&mut app, &group).own_user_id = Some(OURS.into());
+    let messages = &mut app.conversations.get_mut(&group).unwrap().messages;
+    let reply = messages
+        .iter_mut()
+        .rfind(|message| matches!(message.content, crate::model::Content::Text { .. }))
+        .expect("a text message");
+    reply.quoted = Some(crate::model::Quoted {
+        chat: None,
+        id: "earlier".into(),
+        sender: OURS.into(),
+        sender_name: Some("Alan Turing".into()),
+        summary: "Lunch at noon?".into(),
+        labelled: Some(false),
+        mentions: Vec::new(),
+    });
+    ctx.enable_accesskit();
+    render(&mut app, &ctx);
+    let read: Vec<String> = tests::accessible_nodes(&mut app, &ctx, Vec::new())
+        .into_iter()
+        .map(|(label, _, _)| label)
+        .filter(|label| label.contains("Lunch at noon?"))
+        .collect();
+    assert!(!read.is_empty(), "the reply is read out with its quote");
+    for label in read {
+        assert!(label.contains("replying to You: Lunch at noon?"), "{label}");
+    }
+}
+
+/// Beeper says that a chat takes no messages, not why: neither that we left
+/// nor that only admins may write.
+#[test]
+fn a_chat_that_takes_no_messages_says_just_that() {
+    let (mut app, ctx, group) = network_group();
+    app.me = Some("@me-first:local".into());
+    let chat = app.chat_mut(&group).unwrap();
+    chat.read_only = true;
+    chat.participants = vec!["@grace:local".into(), "@alan:local".into()];
+    let drawn = drawn(&mut app, &ctx);
+    assert!(
+        !drawn
+            .iter()
+            .any(|text| text == "You left this group" || text == "admins"),
+        "{drawn:?}"
+    );
+    assert!(
+        drawn
+            .iter()
+            .any(|text| text == "You can’t send messages in this chat"),
+        "{drawn:?}"
+    );
+}
+
+/// On macOS the banner goes under the open chat's header, and the header of
+/// linked chats is one of its own.
+#[test]
+fn linked_chats_show_the_offline_banner_under_a_macos_header() {
+    let mut app = tests::app();
+    apply_flags(&mut app, Some("linked"));
+    app.link = LinkStatus::Disconnected {
+        reason: "stream ended".into(),
+    };
+    let ctx = egui::Context::default();
+    crate::theme::preview_macos(&ctx);
+    app.attach(&ctx);
+    render(&mut app, &ctx);
+    let drawn = drawn(&mut app, &ctx);
+    assert!(
+        drawn.iter().any(|text| text.ends_with("linked chats")),
+        "linked chats are open: {drawn:?}"
+    );
+    let banners = drawn
+        .iter()
+        .filter(|text| text.starts_with("Offline. Messages can’t be sent"))
+        .count();
+    assert_eq!(banners, 1, "{drawn:?}");
+}
+
+/// An account that lost its network brings nothing new, though Beeper itself
+/// is connected.
+#[test]
+fn an_open_chat_says_that_its_network_is_not_connected() {
+    let (mut app, ctx, group) = network_group();
+    let mut says = |status: &str| {
+        account_of(&mut app, &group).status = status.into();
+        render(&mut app, &ctx);
+        drawn(&mut app, &ctx)
+            .iter()
+            .any(|text| text.contains("is not connected"))
+    };
+    for fine in ["connected", "connecting", "backfilling", "Not supplied"] {
+        assert!(!says(fine), "{fine} is no fault");
+    }
+    for down in [
+        "disconnected",
+        "connection_required",
+        "reconnect_required",
+        "attention_required",
+        "disabled",
+    ] {
+        assert!(says(down), "{down} goes unsaid");
+    }
+}
+
+#[test]
+fn the_account_list_says_which_network_is_not_connected() {
+    let mut app = tests::app();
+    apply_flags(&mut app, Some("networks,settings-pane=accounts"));
+    let ctx = egui::Context::default();
+    app.attach(&ctx);
+    render(&mut app, &ctx);
+    let said = |app: &mut App| {
+        render(app, &ctx);
+        let drawn = drawn(app, &ctx);
+        assert!(drawn.iter().any(|text| text == "Telegram"), "{drawn:?}");
+        drawn.iter().filter(|text| *text == "Not connected").count()
+    };
+    assert_eq!(said(&mut app), 0);
+    let accounts = app.beeper_accounts.values_mut().flatten();
+    for account in accounts.filter(|account| account.id == "telegram") {
+        account.status = "reconnect_required".into();
+    }
+    assert_eq!(said(&mut app), 1);
+}

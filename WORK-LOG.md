@@ -1,3 +1,26 @@
+## 2026-12-26: Accounts and connection, eight fixes
+
+Branch `claude/accounts-and-connection`, on top of `claude/silent-stays-silent`.
+The tests came first, one commit each, then one commit per fix.
+
+- **You:** `App::own_id_in` gives our id on a chat's own account. The member
+  list, the mention picker, names and quotes compared with the first account's.
+- **Read-only:** for a Beeper chat the composer's place says only that no
+  messages can be sent. Beeper tells `isReadOnly`, not why.
+- **Large groups:** a list of chats names at most 20 members of each.
+  `Chat::member_count` has the real number when some were left out.
+  `Command::LoadMembers` asks for all when the info panel or "Message info"
+  opens, and `App::large_groups` keeps them over the next list. The mention
+  picker does not ask by itself.
+- **Unknown for a moment:** a 404 stopped the timed reads of a chat for good.
+  `revive_listed` in `polls.rs` starts them again when the chat list has it.
+- **Voice note too many:** `Refusal::Busy`, in place of `Refusal::Offline`.
+- **Linked chats on macOS:** their own header now draws the banner under it.
+- **Deleted messages:** the half-minute read of an open chat dropped the
+  tombstones without a word. It now tells of them.
+- **Network not connected:** `backend::account_is_down` decides from the
+  account's status. A status that Beeper does not tell counts as fine.
+
 ## 2026-12-26: Unread marks and notifications say what is so
 
 Branch `claude/unread-and-notifications`, on top of `claude/silent-stays-silent`.

@@ -110,6 +110,49 @@ pub(crate) fn header_icon(
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// Under the header, each network of the open chats that is not connected:
+/// nothing new comes from it, and nothing else here would say so.
+pub(crate) fn network_notice(app: &App, ui: &mut egui::Ui, chats: &[&Chat]) {
+    let mut down: Vec<&str> = chats
+        .iter()
+        .filter(|chat| app.network_down(chat))
+        .map(|chat| super::merged::network_label(chat))
+        .collect();
+    down.dedup();
+    if down.is_empty() {
+        return;
+    }
+    let palette = app.conversation_palette();
+    egui::Panel::top("network-notice")
+        .show_separator_line(false)
+        .frame(
+            Frame::new()
+                .fill(palette.panel)
+                .inner_margin(Margin::symmetric(14, 6)),
+        )
+        .show(ui, |ui| {
+            for network in down {
+                let text = crate::i18n::gettext(
+                    app.locale,
+                    "{network} is not connected. Open Beeper to connect it again.",
+                )
+                .replace("{network}", network);
+                ui.horizontal(|ui| {
+                    theme::icon(ui, Icon::WifiOff, 15.0, palette.warning);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(text)
+                                .font(theme::medium(13.0))
+                                .color(palette.text),
+                        )
+                        .wrap()
+                        .selectable(false),
+                    );
+                });
+            }
+        });
+}
+
 /// Background update failures remain visible without taking transcript space.
 /// Full diagnostics are available on click, not painted across messages.
 pub(crate) fn connection_status(app: &App, ui: &mut egui::Ui, chats: &[&str]) {
@@ -292,6 +335,7 @@ fn show_inner(app: &mut App, ui: &mut egui::Ui) {
                 if theme::chrome_in_headers(ui.ctx()) {
                     super::banner(app, ui);
                 }
+                network_notice(app, ui, &[&chat]);
                 let bar = ui.min_rect();
                 let palette = app.conversation_palette();
                 if palette.solid {
@@ -341,6 +385,7 @@ fn show_inner(app: &mut App, ui: &mut egui::Ui) {
     if theme::chrome_in_headers(ui.ctx()) {
         super::banner(app, ui);
     }
+    network_notice(app, ui, &[&chat]);
     if message_pins_supported() {
         pin_banner(app, ui, &chat);
     }
@@ -1895,6 +1940,23 @@ pub(crate) fn composer_with_capabilities(
                             theme::regular(13.5),
                             palette.secondary,
                         );
+                    });
+                    return;
+                }
+                // Beeper says that a chat takes no messages, not why.
+                if chat.backend_origin.is_some() && !chat.left {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(8.0);
+                        theme::text(
+                            ui,
+                            crate::i18n::gettext(
+                                app.locale,
+                                "You can’t send messages in this chat",
+                            ),
+                            theme::regular(13.5),
+                            palette.secondary,
+                        );
+                        ui.add_space(8.0);
                     });
                     return;
                 }
@@ -3910,6 +3972,8 @@ struct View<'a> {
     /// Every chat, to find the one with a phone number in a message.
     chats: &'a [Chat],
     me: Option<&'a str>,
+    /// Our own id on this chat's account.
+    me_here: Option<&'a str>,
     auto_download: bool,
     connected: bool,
     poll_voting: &'a HashSet<(ChatId, String)>,
@@ -4394,6 +4458,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         chat,
         chats: &app.chats,
         me: app.me.as_deref(),
+        me_here: app.own_id_in(chat),
         preview_worker: app.link_previews.as_ref(),
         local_previews: !app.window_hidden,
         auto_previews: app.settings.auto_link_previews && app.window_focused,
@@ -9494,7 +9559,7 @@ fn natural_body_width(
 
 /// Whether a quote is of one of our own messages.
 fn quotes_me(view: &View<'_>, quoted: &crate::model::Quoted) -> bool {
-    view.me == Some(quoted.sender.as_str())
+    [view.me, view.me_here].contains(&Some(quoted.sender.as_str()))
 }
 
 /// The name a quote's block draws for its sender, and the message label
@@ -10922,6 +10987,7 @@ pub(crate) fn list_menu(
         chat,
         chats: &app.chats,
         me: app.me.as_deref(),
+        me_here: app.own_id_in(chat),
         preview_worker: app.link_previews.as_ref(),
         local_previews: false,
         auto_previews: false,
@@ -11031,6 +11097,7 @@ pub(crate) fn linked_bubble(
         chat,
         chats: &app.chats,
         me: app.me.as_deref(),
+        me_here: app.own_id_in(chat),
         preview_worker: app.link_previews.as_ref(),
         local_previews: !app.window_hidden,
         auto_previews: app.settings.auto_link_previews && app.window_focused,
@@ -21896,6 +21963,7 @@ mod tests {
             chat: &chat,
             chats: &[],
             me: None,
+            me_here: None,
             auto_download: app.settings.auto_download,
             connected: false,
             poll_voting: &app.poll_voting,

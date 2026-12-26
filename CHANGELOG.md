@@ -32,6 +32,14 @@ Older releases (`v0.24.21` and before) keep their numbers.
 - With **Show unread counts** off, the narrow column of avatars shows a dot
   without the number.
 - Solmu no longer looks for a deleted message again each time a new one comes.
+- You are "You" in groups and in replies on every network, and the list of people to mention no longer offers you. It used to work on your first account only.
+- A chat you cannot write in says just that. It used to claim that you had left the group, or that only admins can write.
+- A group with more than 20 members shows its real size, and everyone is in its member list and in "Message info". It used to stop at 20.
+- A chat that Beeper did not know for a moment, for example while it was starting, gets its new messages again. It used to stay without them until Solmu was restarted.
+- A voice note that does not fit among the files being sent says so, not that the connection is lost.
+- A chat with linked people shows the notice about a lost connection on macOS too.
+- A message that somebody deletes leaves the open chat within half a minute at the latest.
+- An open chat says when its network is not connected, and so does the account list in Settings.
 - A chat set to **No sound** stays silent while Solmu is locked and when notifications hide the message.
 - While the chat list is filtered, a row above it names the filters and has a **Show all chats** button. Before, chats were just missing.
 - Muting or archiving a linked person holds for all their chats. It used to

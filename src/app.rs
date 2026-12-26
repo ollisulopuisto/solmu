@@ -659,6 +659,9 @@ pub struct App {
     /// The shown group's members in display order, sorted once per change
     /// rather than every frame.
     pub(crate) info_members: Option<(ChatId, Vec<(String, String)>)>,
+    /// Everyone in the large groups that were asked for: a list of chats
+    /// names only some of them.
+    large_groups: HashMap<ChatId, Vec<String>>,
     /// The shown group's invite link, asked for when its row is drawn and
     /// dropped with the panel: it is a secret, never kept longer.
     pub info_invite: Option<(ChatId, crate::group_admin::LinkState)>,
@@ -1790,6 +1793,7 @@ impl App {
             info_media_request: 0,
             info_media_failed: false,
             info_members: None,
+            large_groups: HashMap::new(),
             info_invite: None,
             info_focus: None,
             chat_search: String::new(),
@@ -2966,6 +2970,29 @@ impl App {
             .collect()
     }
 
+    /// Our own id on the account of `chat`. One that nobody told is empty.
+    pub(crate) fn own_id_in(&self, chat: &Chat) -> Option<&str> {
+        self.own_id_on(chat.backend_account.as_deref()?)
+            .filter(|id| !id.is_empty())
+    }
+
+    /// Every id that is ours in `chat`: each account has one of its own.
+    fn our_ids_in(&self, chat: &Chat) -> Vec<&str> {
+        self.our_ids()
+            .into_iter()
+            .filter(|id| !id.is_empty())
+            .chain(self.own_id_in(chat))
+            .collect()
+    }
+
+    /// Whether `id` is ours on any account.
+    pub(crate) fn is_us(&self, id: &str) -> bool {
+        let mut accounts = self.beeper_accounts.values().flatten();
+        !id.is_empty()
+            && (self.me.as_deref() == Some(id)
+                || accounts.any(|account| account.own_user_id.as_deref() == Some(id)))
+    }
+
     /// Whether a message mentions us or replies to one of our messages. A
     /// mention may name us by phone number or by privacy id; the worker files
     /// both under the phone number once it knows the pair, and the raw token
@@ -2988,15 +3015,10 @@ impl App {
 
     /// Every id the members of `chat` may name us by.
     fn ids_in(&self, chat: &str) -> Vec<&str> {
-        // Every account has an id of its own; one that nobody told is empty.
-        let here = self
-            .chat(chat)
-            .and_then(|chat| self.own_id_on(chat.backend_account.as_deref()?));
-        self.our_ids()
-            .into_iter()
-            .chain(here)
-            .filter(|id| !id.is_empty())
-            .collect()
+        match self.chat(chat) {
+            Some(chat) => self.our_ids_in(chat),
+            None => self.our_ids(),
+        }
     }
 
     /// The first of the `unread` newest loaded messages that mentions us.
@@ -3520,7 +3542,7 @@ impl App {
     /// contact the phone has not sent since first names were kept) the first
     /// word of the name; a phone number and our own "You" stay whole.
     pub fn short_name<'a>(&'a self, id: &str, name: &'a str) -> &'a str {
-        if self.me.as_deref() == Some(id) || name.starts_with('+') {
+        if self.is_us(id) || name.starts_with('+') {
             return name;
         }
         if let Some(first) = self.contacts.get(id).and_then(Contact::first_name) {
@@ -3530,7 +3552,7 @@ impl App {
     }
 
     pub fn display_name_or(&self, id: &str, hint: Option<&str>) -> String {
-        if self.me.as_deref() == Some(id) {
+        if self.is_us(id) {
             return "You".to_owned();
         }
         self.person_name(id, hint)
@@ -3541,7 +3563,7 @@ impl App {
         if id == crate::mentions::ALL_ID {
             return crate::mentions::ALL_USER.to_owned();
         }
-        if self.me.as_deref() == Some(id) {
+        if self.is_us(id) {
             return self
                 .me_name
                 .clone()
@@ -3762,6 +3784,21 @@ impl App {
             .and_then(|known| known.own_user_id.as_deref())
     }
 
+    /// Whether the chat's own network is not connected, though Solmu is.
+    pub(crate) fn network_down(&self, chat: &Chat) -> bool {
+        self.link.is_connected()
+            && chat
+                .backend_origin
+                .as_ref()
+                .and_then(|origin| self.beeper_accounts.get(origin))
+                .into_iter()
+                .flatten()
+                .any(|account| {
+                    Some(&account.id) == chat.backend_account.as_ref()
+                        && crate::backend::account_is_down(&account.status)
+                })
+    }
+
     /// Whether the chats come through Beeper: always in the app, and in the
     /// demo when it shows connected accounts.
     pub fn on_beeper(&self) -> bool {
@@ -3772,11 +3809,7 @@ impl App {
     /// on screen. `None` for ourselves, and when more than one chat fits.
     pub fn direct_chat_with(&self, person: &str) -> Option<&Chat> {
         let account = self.chat(self.open_chat.as_deref()?)?;
-        let ours = self
-            .beeper_accounts
-            .values()
-            .flatten()
-            .any(|account| account.own_user_id.as_deref() == Some(person));
+        let ours = self.is_us(person);
         let mut found = self.chats.iter().filter(|chat| {
             chat.kind == crate::model::ChatKind::Direct
                 && chat.backend_account == account.backend_account
@@ -3953,15 +3986,15 @@ impl App {
 
     /// Group members sorted by name, then phone number, with our id last.
     pub fn participant_list(&self, chat: &Chat) -> Vec<(String, String)> {
-        let me = self.me.as_deref();
+        let ours = self.our_ids_in(chat);
         let mut named = Vec::new();
         let mut numbers = Vec::new();
         for id in chat
             .participants
             .iter()
-            .filter(|id| Some(id.as_str()) != me)
+            .filter(|id| !ours.contains(&id.as_str()))
         {
-            let name = self.display_name(id);
+            let name = self.person_name(id, None);
             if name.starts_with('+') || name == "Unknown" {
                 numbers.push((id.clone(), name));
             } else {
@@ -3982,10 +4015,12 @@ impl App {
             .collect();
         numbers.sort_by(|a, b| a.1.cmp(&b.1));
         named.extend(numbers);
-        if let Some(me) = me
-            && chat.participants.iter().any(|id| id == me)
-        {
-            named.push((me.to_owned(), "You".to_owned()));
+        let us = chat
+            .participants
+            .iter()
+            .find(|id| ours.contains(&id.as_str()));
+        if let Some(us) = us {
+            named.push((us.clone(), "You".to_owned()));
         }
         named
     }
@@ -4000,11 +4035,12 @@ impl App {
         }
         let needle = crate::util::search_needle(query);
         let digits: String = query.chars().filter(char::is_ascii_digit).collect();
+        let ours = self.our_ids_in(chat);
         let mut found: Vec<(String, String)> = self
             .participant_list(chat)
             .into_iter()
             .filter(|(id, name)| {
-                if self.me.as_deref() == Some(id) {
+                if ours.contains(&id.as_str()) {
                     return false;
                 }
                 if needle.is_empty() {
@@ -4032,16 +4068,16 @@ impl App {
     }
 
     pub fn participant_names(&self, chat: &Chat) -> String {
-        let me = self.me.as_deref();
+        let ours = self.our_ids_in(chat);
         let mut names = Vec::new();
         let mut numbers = Vec::new();
         let mut seen = HashSet::new();
         for id in chat
             .participants
             .iter()
-            .filter(|id| Some(id.as_str()) != me && seen.insert(id.as_str()))
+            .filter(|id| !ours.contains(&id.as_str()) && seen.insert(id.as_str()))
         {
-            let name = self.display_name(id);
+            let name = self.person_name(id, None);
             if name.starts_with('+') || name == "Unknown" {
                 numbers.push(name);
             } else {
@@ -4074,7 +4110,7 @@ impl App {
         }
         numbers.sort();
         counted.extend(numbers);
-        if chat.participants.iter().any(|id| Some(id.as_str()) == me) {
+        if chat.lists_any(&ours) {
             counted.push("You".to_owned());
         }
         counted.join(", ")
@@ -6013,6 +6049,7 @@ impl App {
                     self.apply_silence(chat);
                     self.apply_choice(chat);
                     self.leave_out_read_here(chat);
+                    self.apply_members(chat);
                 }
                 for chat in &chats {
                     if chat.unread == 0 {
@@ -7030,6 +7067,18 @@ impl App {
                 conversation.complete = false;
             }
             Event::PinLimit(limit) => self.pin_limit = limit,
+            Event::GroupMembers {
+                chat,
+                members,
+                names,
+            } => {
+                self.roster_names.extend(names);
+                if let Some(known) = self.chat_mut(&chat) {
+                    known.participants.clone_from(&members);
+                }
+                self.large_groups.insert(chat, members);
+                self.info_members = None;
+            }
             Event::Receipts(receipts) => {
                 // A late answer for a dialog that has since closed is stale.
                 if live
@@ -8043,6 +8092,7 @@ impl App {
         let mut chat = chat;
         self.apply_silence(&mut chat);
         self.apply_choice(&mut chat);
+        self.apply_members(&mut chat);
         if chat.unread == 0 {
             self.clear_chat_notifications(&chat.id);
             // Read on another device: the chat's next message may notify at once.
@@ -8291,6 +8341,7 @@ impl App {
             self.reset_info_media();
             self.info_members = None;
             self.info_invite = None;
+            self.ask_for_members(&chat);
             self.info = Some(InfoPanel {
                 chat,
                 view: InfoView::Overview,
@@ -8299,6 +8350,26 @@ impl App {
         } else if let Some(info) = self.info.as_mut() {
             info.view = InfoView::Overview;
             self.request_info_media_if_unloaded();
+        }
+    }
+
+    /// Asks who is in a group that the list of chats names only some of. The
+    /// answer replaces what an earlier one said.
+    fn ask_for_members(&mut self, chat: &str) {
+        if self
+            .chat(chat)
+            .is_some_and(|chat| chat.is_group() && chat.member_count.is_some())
+        {
+            self.backend.send(Command::LoadMembers(chat.to_owned()));
+        }
+    }
+
+    /// Fills in the members a list of chats left out.
+    fn apply_members(&self, chat: &mut Chat) {
+        if chat.member_count.is_some()
+            && let Some(everyone) = self.large_groups.get(&chat.id)
+        {
+            chat.participants.clone_from(everyone);
         }
     }
 
@@ -8884,6 +8955,10 @@ impl App {
             Refusal::Offline => {
                 crate::i18n::gettext(self.locale, "Not sent: Solmu is not connected to WhatsApp.")
             }
+            Refusal::Busy => crate::i18n::gettext(
+                self.locale,
+                "Not sent: other files are still being sent. Try again when they are done.",
+            ),
             Refusal::QuoteUnavailable => crate::i18n::gettext(
                 self.locale,
                 "Not sent: the message you’re replying to isn’t available on this computer. Cancel the reply to send without a quote.",
@@ -16095,6 +16170,10 @@ impl App {
         }
         self.message_receipts = None;
         self.receipts_watch = wanted.clone();
+        // Whoever read the message is named by the group's members.
+        if let Some((chat, _)) = &wanted {
+            self.ask_for_members(chat);
+        }
         self.backend.send(Command::WatchReceipts(wanted));
     }
 
@@ -17463,6 +17542,9 @@ fn transcripts_to_keep<'a>(
 
 #[cfg(test)]
 mod chat_names_tests;
+
+#[cfg(test)]
+mod large_group_tests;
 
 #[cfg(test)]
 mod reading_tests;
@@ -28644,6 +28726,30 @@ mod tests {
         assert!(app.unsent_voice.is_none());
         app.apply(Action::SendRecording, &ctx);
         assert!(commands.try_recv().is_err());
+    }
+
+    /// Too many files at once is not a lost connection, and says so.
+    #[test]
+    fn a_voice_note_too_many_waits_and_says_why() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
+        let chat = "fixture@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Fixture".into()));
+        app.open_chat = Some(chat.into());
+        events
+            .send(refused(
+                chat,
+                None,
+                Unsent::Voice(vec![0.1; 160]),
+                Refusal::Busy,
+            ))
+            .unwrap();
+        app.handle_events();
+        assert!(app.unsent_voice.is_some());
+        assert_eq!(
+            error_toasts(&app),
+            ["Not sent: other files are still being sent. Try again when they are done."]
+        );
     }
 
     #[test]
