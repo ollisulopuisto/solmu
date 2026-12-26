@@ -916,3 +916,33 @@ fn the_linked_person_header_lines_stay_put_with_the_chip() {
         lines[1]
     );
 }
+
+/// "Incognito" in Settings keeps chats unread and hides typing as well, and
+/// nothing outside Settings told that it was on.
+#[test]
+fn clicking_the_chip_turns_the_incognito_setting_off() {
+    const OFF: &str = "Turn Incognito off.";
+    let mut bench = Bench::new(1180.0, true, true);
+    bench.app.settings.beeper.incognito = true;
+    let frame = bench.settled();
+    let chip = frame
+        .nodes
+        .iter()
+        .find(|node| node.label == OFF)
+        .expect("the chat header says so")
+        .rect;
+    assert!(frame.painted_in(LABEL, chip.expand(1.0)).is_some());
+    assert!(bench.header().expand(1.0).contains_rect(chip));
+    let actions = bench.click(chip.center());
+    assert!(!bench.app.settings.beeper.incognito, "it is off");
+    assert!(
+        actions
+            .iter()
+            .any(|action| matches!(action, crate::model::Action::SettingsChanged)),
+        "and is saved: {actions:?}"
+    );
+    let settings = &bench.app.account().settings;
+    assert!(settings.send_read_receipts && settings.send_typing);
+    let frame = bench.settled();
+    assert!(frame.painted(LABEL).is_none(), "nothing to say any more");
+}

@@ -192,6 +192,7 @@ pub fn respond(app: &mut App) {
                     app.chat_search_hits = hits;
                     app.chat_search_truncated = false;
                     app.chat_search_pending = false;
+                    app.chat_search_unanswered = false;
                     app.chat_search_selected = None;
                 }
             }
@@ -243,13 +244,25 @@ pub fn respond(app: &mut App) {
                     .and_then(|chat| chat.message_mut(&message))
                 {
                     row.reactions.retain(|reaction| !reaction.from_me);
-                    if !emoji.is_empty() {
-                        row.reactions.push(Reaction {
-                            sender: super::super::ME.into(),
-                            from_me: true,
-                            emoji,
-                        });
-                    }
+                    row.reactions.push(Reaction {
+                        sender: super::super::ME.into(),
+                        from_me: true,
+                        emoji,
+                    });
+                }
+            }
+            Command::Unreact {
+                chat,
+                message,
+                emoji,
+            } => {
+                if let Some(row) = app
+                    .conversations
+                    .get_mut(&chat)
+                    .and_then(|chat| chat.message_mut(&message))
+                {
+                    row.reactions
+                        .retain(|reaction| !(reaction.from_me && reaction.emoji == emoji));
                 }
             }
             _ => {}

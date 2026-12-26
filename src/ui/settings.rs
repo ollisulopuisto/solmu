@@ -875,7 +875,14 @@ fn general(app: &App) -> Vec<Group> {
     updates.check(
         Text::default(),
         translated(locale, "Download updates automatically"),
-        translated(locale, "Restarting stays your choice."),
+        if app.settings.check_for_updates {
+            translated(locale, "Restarting stays your choice.")
+        } else {
+            translated(
+                locale,
+                "Nothing downloads while “Check for updates” is off.",
+            )
+        },
         Bind::Setting(|settings| &mut settings.download_updates_automatically),
     );
 
@@ -1233,6 +1240,14 @@ fn chats(app: &App) -> Vec<Group> {
     vec![queues, writing, media, reactions]
 }
 
+/// What a choice about notifications says while there are none.
+fn notifications_off(locale: crate::i18n::Locale) -> Text {
+    translated(
+        locale,
+        "Nothing notifies while “Desktop notifications” is off.",
+    )
+}
+
 /// Everything that decides when and how Solmu alerts.
 fn notifications(app: &App, beeper: bool) -> Vec<Group> {
     let locale = app.locale;
@@ -1295,7 +1310,11 @@ fn notifications(app: &App, beeper: bool) -> Vec<Group> {
         groups.check(
             groups_label.clone(),
             translated(locale, "Notify for group messages"),
-            translated(locale, "Mentions and replies to you still notify."),
+            if on {
+                translated(locale, "Mentions and replies to you still notify.")
+            } else {
+                notifications_off(locale)
+            },
             Bind::Setting(|settings| &mut settings.beeper.notify_group_messages),
         );
     }
@@ -1319,7 +1338,11 @@ fn notifications(app: &App, beeper: bool) -> Vec<Group> {
         open.check(
             translated(locale, "Open chat"),
             translated(locale, "Notify while the chat is open"),
-            Text::default(),
+            if on {
+                Text::default()
+            } else {
+                notifications_off(locale)
+            },
             Bind::Setting(|settings| &mut settings.beeper.notify_focused_chat),
         );
     }
@@ -1330,17 +1353,29 @@ fn notifications(app: &App, beeper: bool) -> Vec<Group> {
 fn privacy(app: &App, beeper: bool) -> Vec<Group> {
     let locale = app.locale;
     let palette = app.palette;
+    let held = app.settings.beeper.incognito;
     let mut others = Group::default();
     others.check(
         translated(locale, "Others see"),
         translated(locale, "Send read receipts"),
-        Text::default(),
+        if held {
+            translated(
+                locale,
+                "While Incognito is on, only when you mark a chat read yourself.",
+            )
+        } else {
+            Text::default()
+        },
         Bind::Account(|settings| &mut settings.send_read_receipts),
     );
     others.check(
         Text::default(),
         translated(locale, "Show when you are typing"),
-        Text::default(),
+        if held {
+            translated(locale, "Not shown while Incognito is on.")
+        } else {
+            Text::default()
+        },
         Bind::Account(|settings| &mut settings.send_typing),
     );
     let mut incognito = Group::default();
@@ -1833,7 +1868,10 @@ fn account_choices(ui: &mut egui::Ui, app: &mut App, id: &str) {
             });
             ui.end_row();
             detail_label(ui, &palette, &gettext(locale, "Background"));
-            let pick = if palette.dark {
+            // Light and dark chats have a background each: this is the one
+            // the account's chats are drawn with.
+            let dark = palette.themed(settings.theme).dark;
+            let pick = if dark {
                 &mut settings.dark_background
             } else {
                 &mut settings.background
@@ -1847,7 +1885,7 @@ fn account_choices(ui: &mut egui::Ui, app: &mut App, id: &str) {
                 )
                 .show_ui(ui, |ui| {
                     ui.selectable_value(pick, None, gettext(locale, "Follow global setting"));
-                    for color in WallpaperColor::choices(palette.dark).iter().copied() {
+                    for color in WallpaperColor::choices(dark).iter().copied() {
                         ui.selectable_value(pick, Some(color), wallpaper_label(locale, color));
                     }
                 });
@@ -3354,6 +3392,26 @@ mod tests {
                 .any(|action| matches!(action, Action::SettingsChanged)),
             "picking a theme marks the settings changed"
         );
+        // The chats are dark now though the window is light, so the
+        // background picked is the one for dark chats.
+        app.palette = Palette::light();
+        frame(&mut app, vec![]);
+        let find = |text: &str| painted.borrow().iter().find(|t| t.0 == text).map(|t| t.1);
+        let row = find("Background").expect("the row's label").center().y;
+        let value = painted
+            .borrow()
+            .iter()
+            .find(|t| t.0 == "Global" && (t.1.center().y - row).abs() < 8.0)
+            .expect("its menu")
+            .1;
+        frame(&mut app, click(value.center()));
+        frame(&mut app, vec![]);
+        let pick = WallpaperColor::choices(true)[1];
+        let item = find(&wallpaper_label(app.locale, pick)).expect("a colour in the menu");
+        frame(&mut app, click(item.center()));
+        frame(&mut app, vec![]);
+        let kept = &app.settings.beeper.accounts[&account];
+        assert_eq!((kept.background, kept.dark_background), (None, Some(pick)));
     }
 
     #[test]

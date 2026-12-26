@@ -577,6 +577,9 @@ pub struct App {
     pub beeper_search_state: Option<(String, Option<crate::backend::SearchStop>, bool)>,
     /// The search in every chat that has not been answered yet.
     search_awaited: Option<String>,
+    /// `search_hits` are what other words found: the ones typed now have no
+    /// answer yet, or will not get one.
+    search_unanswered: bool,
     composer_mentions: Vec<ComposerMention>,
     /// Byte offset of the `:` starting the active emoji query.
     pub emoji_start: Option<usize>,
@@ -614,6 +617,9 @@ pub struct App {
     chat_search_memo: std::cell::RefCell<Option<ChatSearchMemo>>,
     /// Whether the archive held more matches than the pane lists.
     pub chat_search_truncated: bool,
+    /// `chat_search_hits` are what other words or another day found: these
+    /// have no answer yet, or will not get one.
+    pub chat_search_unanswered: bool,
     /// Whether an answer for the current query and day is still due.
     pub chat_search_pending: bool,
     pub linked_search_request: u64,
@@ -1763,6 +1769,7 @@ impl App {
             quote_fetches: std::collections::HashSet::new(),
             beeper_search_state: None,
             search_awaited: None,
+            search_unanswered: false,
             composer_mentions: Vec::new(),
             emoji_start: None,
             text_replacements: None,
@@ -1801,6 +1808,7 @@ impl App {
             chat_search_revision: 0,
             chat_search_memo: Default::default(),
             chat_search_truncated: false,
+            chat_search_unanswered: false,
             chat_search_pending: false,
             linked_search_request: 0,
             linked_search_members: vec![],
@@ -2432,29 +2440,14 @@ impl App {
     /// Nothing here mutates the global palette, so the override can never
     /// bleed into the chrome, the chat list or other accounts' chats.
     pub fn conversation_palette(&self) -> crate::theme::Palette {
-        let choice = self
-            .current_chat()
-            .and_then(|chat| chat.backend_account.as_deref())
-            .and_then(|account| self.settings.beeper.accounts.get(account))
-            .and_then(|prefs| prefs.theme);
-        let palette = match choice {
-            None | Some(crate::settings::ThemeChoice::System) => self.palette,
-            Some(crate::settings::ThemeChoice::Light) => crate::theme::Palette::light(),
-            Some(crate::settings::ThemeChoice::Dark) => crate::theme::Palette::dark(),
-            // Messages follows the override's own light/dark; without one it
-            // keeps the window's dark sense so the greys never clash.
-            Some(crate::settings::ThemeChoice::Messages) => {
-                if self.palette.dark {
-                    crate::theme::Palette::messages()
-                } else {
-                    crate::theme::Palette::messages_light()
-                }
-            }
-        };
-        crate::theme::Palette {
-            solid: self.palette.solid,
-            ..palette
-        }
+        self.account_look()
+            .map_or(self.palette, |prefs| self.palette.themed(prefs.theme))
+    }
+
+    /// What Settings has for the open chat's account, if anything.
+    fn account_look(&self) -> Option<&crate::settings::BeeperAccountPreferences> {
+        let key = self.current_chat()?.backend_settings_key()?;
+        self.settings.beeper.accounts.get(&key)
     }
 
     pub fn wallpaper(&self) -> crate::wallpaper::Look {
@@ -2471,17 +2464,13 @@ impl App {
     fn wallpaper_for(&self, palette: &crate::theme::Palette) -> crate::wallpaper::Look {
         // An open chat on a Beeper account may override the background for
         // that account; everything else follows the global pick.
-        let account_pick = self
-            .current_chat()
-            .and_then(|chat| chat.backend_account.as_deref())
-            .and_then(|account| self.settings.beeper.accounts.get(account))
-            .and_then(|prefs| {
-                if palette.dark {
-                    prefs.dark_background
-                } else {
-                    prefs.background
-                }
-            });
+        let account_pick = self.account_look().and_then(|prefs| {
+            if palette.dark {
+                prefs.dark_background
+            } else {
+                prefs.background
+            }
+        });
         let mut color = account_pick
             .map(|pick| pick.color32(palette))
             .unwrap_or_else(|| self.settings.wallpaper_background(palette));
@@ -2681,6 +2670,14 @@ impl App {
         }
     }
 
+    /// Opens a group invite that came from outside Solmu: at its start, from
+    /// another launch, or kept by the app lock. It goes to WhatsApp Web, since
+    /// the invite's own page would hand the link back to Solmu.
+    pub fn open_group_invite(&mut self, code: &str) {
+        self.actions
+            .push(Action::OpenUrl(format!("whatsapp://chat/?code={code}")));
+    }
+
     fn handle_control_commands(&mut self) {
         let Some(queue) = &self.control_commands else {
             return;
@@ -2695,8 +2692,7 @@ impl App {
                 ControlCommand::Ping => {}
                 ControlCommand::OpenInvite(code) => {
                     self.actions.push(Action::ShowWindow);
-                    self.actions
-                        .push(Action::OpenUrl(format!("whatsapp://chat/?code={code}")));
+                    self.open_group_invite(&code);
                 }
                 ControlCommand::OpenChat(request) => {
                     // The chat is only visible in a window, so a run
@@ -2772,6 +2768,21 @@ impl App {
             chat.unread = 1;
         }
         self.maybe_notify(&chat_id, &message);
+        if news && !message.from_me && self.is_being_read(&chat_id) {
+            self.speak_message(&chat_id, &message);
+        }
+    }
+
+    /// Reads a message out to a screen reader: the open chat shows it without
+    /// a notification, and nothing else tells that it came.
+    fn speak_message(&mut self, chat_id: &str, message: &Message) {
+        let who = match self.chat(chat_id) {
+            Some(chat) if !chat.is_group() => self.chat_title(chat),
+            _ => self.display_name_or(&message.sender, message.sender_name.as_deref()),
+        };
+        let said = format!("{who}: {}", self.message_text(message));
+        self.announcer
+            .say(crate::announcer::Category::Message, said);
     }
 
     fn note_arrival(&mut self, chat: &str) {
@@ -3099,6 +3110,11 @@ impl App {
     /// Whether an answer to what is in the chat list's search is on its way.
     pub fn search_running(&self) -> bool {
         self.search_awaited.as_deref() == Some(self.search.trim())
+    }
+
+    /// Whether what is in the chat list's search was never answered.
+    pub fn search_unanswered(&self) -> bool {
+        self.search_unanswered && !self.search.trim().is_empty()
     }
 
     pub fn is_connected(&self) -> bool {
@@ -4875,11 +4891,11 @@ impl App {
 
     pub fn scoped_search_hits(&self) -> Vec<Message> {
         // What the last search found, until this one is answered.
-        let (running, query) = (self.search_running(), self.search.trim());
+        let (unanswered, query) = (self.search_unanswered(), self.search.trim());
         let mut hits: Vec<Message> = self
             .search_hits
             .iter()
-            .filter(|message| !running || message.text_matching(query).is_some())
+            .filter(|message| !unanswered || message.text_matching(query).is_some())
             .filter(|message| {
                 self.chat(&message.chat)
                     .is_some_and(|chat| !chat.locked && self.chat_scope_matches(chat))
@@ -6602,17 +6618,22 @@ impl App {
                     self.chat_search_hits = messages;
                     self.chat_search_truncated = truncated;
                     self.chat_search_pending = false;
+                    self.chat_search_unanswered = false;
                     self.chat_search_selected = None;
                 }
             }
             Event::SearchHits { query, messages } => {
                 if self.dialog == Some(Dialog::JumpToChat) && query == self.jump_query.trim() {
                     self.jump_hits = messages
-                        .into_iter()
+                        .iter()
                         .filter(|message| self.chat(&message.chat).is_some_and(|chat| !chat.locked))
+                        .cloned()
                         .collect();
-                } else if query == self.search.trim() {
+                }
+                // The list can have the same words typed.
+                if query == self.search.trim() {
                     self.search_awaited = None;
+                    self.search_unanswered = false;
                     // Locked chats' messages stay out of plain search.
                     self.search_hits = messages
                         .into_iter()
@@ -7570,6 +7591,12 @@ impl App {
                     && (from, until) == self.chat_search_range()
                 {
                     self.chat_search_pending = false;
+                    if self.chat_search_unanswered {
+                        self.chat_search_revision = self.chat_search_revision.wrapping_add(1);
+                        self.chat_search_hits.clear();
+                        self.chat_search_truncated = false;
+                        self.chat_search_selected = None;
+                    }
                     // Keep each catalog key a literal call: extraction reads
                     // gettext's argument, not a conditional expression.
                     let message = match error {
@@ -8562,6 +8589,7 @@ impl App {
         self.chat_search_hits.clear();
         self.chat_search_truncated = false;
         self.chat_search_pending = false;
+        self.chat_search_unanswered = false;
         self.chat_search_selected = None;
         self.chat_search_day = None;
         self.chat_search_calendar = false;
@@ -8755,6 +8783,7 @@ impl App {
             self.chat_search_hits.clear();
             self.chat_search_truncated = false;
             self.chat_search_pending = false;
+            self.chat_search_unanswered = false;
             return;
         };
         self.backend.send(Command::StopLinkedSearch);
@@ -8763,6 +8792,7 @@ impl App {
         self.linked_search_progress = None;
         if !self.linked_search_members.is_empty() {
             self.chat_search_pending = true;
+            self.chat_search_unanswered = false;
             self.chat_search_hits.clear();
             self.chat_search_revision = self.chat_search_revision.wrapping_add(1);
             self.chat_search_truncated = false;
@@ -8779,6 +8809,7 @@ impl App {
         // The earlier matches stay listed until the answer replaces them, so
         // the list does not blink empty on every keystroke.
         self.chat_search_pending = true;
+        self.chat_search_unanswered = true;
         self.beeper_chat_search_error = None;
         self.backend.send(Command::SearchChatMessages {
             chat,
@@ -11728,6 +11759,9 @@ impl App {
             }
             | Action::React {
                 chat, message: id, ..
+            }
+            | Action::Unreact {
+                chat, message: id, ..
             } => local_media(chat, id),
             Action::ShowDialog(Dialog::Forward { chat, messages }) => {
                 messages.iter().any(|id| local_media(chat, id))
@@ -13890,7 +13924,7 @@ impl App {
                 message,
                 emoji,
             } => {
-                if !emoji.is_empty() {
+                if !crate::model::is_reaction_name(&emoji) {
                     let count = self
                         .settings
                         .reaction_emoji
@@ -13909,17 +13943,20 @@ impl App {
                     self.settings.reaction_emoji.truncate(36);
                     self.remember_emoji(&emoji);
                 }
-                egui::Popup::close_id(
-                    ctx,
-                    crate::ui::conversation::bubble_id(&chat, &message).with("popup"),
-                );
-                egui::Popup::close_id(
-                    ctx,
-                    crate::ui::conversation::thread_bubble_id(&chat, &message).with("popup"),
-                );
-                self.reaction_target = None;
-                self.reaction_anchor = None;
+                self.close_reaction_menus(ctx, &chat, &message);
                 self.backend.send(Command::React {
+                    chat,
+                    message,
+                    emoji,
+                });
+            }
+            Action::Unreact {
+                chat,
+                message,
+                emoji,
+            } => {
+                self.close_reaction_menus(ctx, &chat, &message);
+                self.backend.send(Command::Unreact {
                     chat,
                     message,
                     emoji,
@@ -14724,6 +14761,7 @@ impl App {
                 if let Some(chat) = self.open_chat.clone() {
                     let (from, until) = self.chat_search_range();
                     self.chat_search_pending = true;
+                    self.beeper_chat_search_error = None;
                     self.backend.send(Command::SearchChatMessagesMore {
                         chat,
                         query: self.chat_search.trim().into(),
@@ -14744,8 +14782,10 @@ impl App {
                 }
                 if query.is_empty() || self.locked_folder_open() || self.secret_code_matched() {
                     self.search_awaited = None;
+                    self.search_unanswered = false;
                     self.search_hits.clear();
                 } else {
+                    self.search_unanswered = true;
                     self.search_awaited = self.is_connected().then(|| query.clone());
                     self.backend.send(Command::SearchMessages { query });
                 }
@@ -16008,10 +16048,7 @@ impl App {
                     });
                 }
             }
-            Deferred::Invite(code) => {
-                self.actions
-                    .push(Action::OpenUrl(format!("whatsapp://chat/?code={code}")));
-            }
+            Deferred::Invite(code) => self.open_group_invite(&code),
         }
     }
 
@@ -16809,6 +16846,20 @@ impl App {
                 egui::text::CCursor::new(at),
             )));
         egui::TextEdit::store_state(ctx, id, state);
+    }
+
+    /// Closes the menus a reaction to this message can come from.
+    fn close_reaction_menus(&mut self, ctx: &egui::Context, chat: &str, message: &str) {
+        egui::Popup::close_id(
+            ctx,
+            crate::ui::conversation::bubble_id(chat, message).with("popup"),
+        );
+        egui::Popup::close_id(
+            ctx,
+            crate::ui::conversation::thread_bubble_id(chat, message).with("popup"),
+        );
+        self.reaction_target = None;
+        self.reaction_anchor = None;
     }
 
     fn remember_emoji(&mut self, emoji: &str) {
@@ -32729,7 +32780,7 @@ mod tests {
     fn quick_reaction_preferences_count_use_without_counting_removal_or_insertions() {
         let mut app = app();
         let ctx = egui::Context::default();
-        for emoji in ["🦀", "🎉", "🦀", ""] {
+        for emoji in ["🦀", "🎉", "🦀", ":party_parrot:"] {
             app.apply(
                 Action::React {
                     chat: "fixture".into(),
@@ -32739,6 +32790,14 @@ mod tests {
                 &ctx,
             );
         }
+        app.apply(
+            Action::Unreact {
+                chat: "fixture".into(),
+                message: "message".into(),
+                emoji: "🎉".into(),
+            },
+            &ctx,
+        );
         app.remember_emoji("🔥");
         assert_eq!(
             app.settings.reaction_emoji,
@@ -34032,6 +34091,53 @@ mod app_lock_tests {
         finish(app, ctx);
     }
 
+    /// The open chat shows no notification, so without this a screen reader
+    /// is told nothing about a message that comes there.
+    #[test]
+    fn a_message_in_the_open_chat_is_spoken() {
+        let hear = |setup: fn(&mut App, &mut Message)| {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut app = unlocked_app();
+            let mut message = incoming(&mut app);
+            app.window_hidden = false;
+            app.window_focused = true;
+            app.page = Page::Chats;
+            app.open_chat = Some(CHAT.into());
+            setup(&mut app, &mut message);
+            app.apply_backend_event(
+                Event::Incoming {
+                    chat: CHAT.into(),
+                    message: Box::new(message),
+                },
+                true,
+            );
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                app.announcer.show(ui.ctx(), true);
+            });
+            output.textures_delta.clear();
+            app.announcer.spoken().concat()
+        };
+        assert_eq!(
+            hear(|_, _| {}),
+            "Ada Lovelace: the engine is ready",
+            "who wrote and what"
+        );
+        for (why, setup) in [
+            (
+                "another chat is open",
+                (|app, _| app.open_chat = None) as fn(&mut App, &mut Message),
+            ),
+            ("the window is behind others", |app, _| {
+                app.window_focused = false
+            }),
+            ("it is our own", |_, message| message.from_me = true),
+            ("it is old", |_, message| message.timestamp = 1),
+        ] {
+            assert_eq!(hear(setup), "", "{why}");
+        }
+    }
+
     /// A link names a chat the lock hides, and the reader asked for it from
     /// outside, so it waits for the unlock rather than being dropped.
     #[test]
@@ -34168,6 +34274,25 @@ mod app_lock_tests {
 
         assert_eq!(opened(&ctx), [INVITE_PAGE], "the unlock opens the invite");
         assert!(app.app_lock.deferred.is_empty(), "and forgets it");
+    }
+
+    /// The program starts with a link: locked or not, it ends on the page
+    /// that does not hand the link back to Solmu.
+    #[test]
+    fn an_invite_at_the_start_opens_on_whatsapp_web() {
+        let ctx = egui::Context::default();
+        let mut app = app_with(settings(None));
+        app.open_group_invite("AbCdEf1234567890XyZ");
+        app.apply_actions(&ctx);
+        assert_eq!(opened(&ctx), [INVITE_PAGE]);
+
+        let ctx = egui::Context::default();
+        let mut app = app_with(settings(Some(PASSWORD)));
+        app.open_group_invite("AbCdEf1234567890XyZ");
+        app.apply_actions(&ctx);
+        assert_eq!(opened(&ctx), Vec::<String>::new(), "the lock holds it");
+        try_password(&mut app, &ctx, PASSWORD);
+        assert_eq!(opened(&ctx), [INVITE_PAGE]);
     }
 
     /// An invite and a chat asked for while locked open in the order they
@@ -36568,13 +36693,14 @@ mod network_tint_tests {
     fn an_account_background_override_wins_over_the_network_tint() {
         let mut app = app();
         let chat = whatsapp_chat();
+        let account = chat.backend_settings_key().unwrap();
         app.open_chat = Some(chat.id.clone());
         app.chats = vec![chat];
         app.palette.dark = false;
         app.settings
             .beeper
             .accounts
-            .entry("wa".into())
+            .entry(account)
             .or_default()
             .background = Some(WallpaperColor::Tangaroa);
         assert_eq!(
@@ -36683,6 +36809,31 @@ mod conversation_palette_tests {
             Palette::dark(),
             "System means the global palette, here dark"
         );
+    }
+
+    /// Settings keeps the choices under the account and the server it is on,
+    /// because two servers can have accounts of the same name.
+    #[test]
+    fn the_look_chosen_in_settings_reaches_the_accounts_chats() {
+        use crate::settings::WallpaperColor;
+        let mut app = app();
+        app.palette = Palette::light();
+        open_account_chat(&mut app, "wa");
+        app.chats[0].backend_origin = Some("http://127.0.0.1:23374".into());
+        let key = app.chats[0].backend_settings_key().unwrap();
+        let prefs = app.settings.beeper.accounts.entry(key).or_default();
+        prefs.background = Some(WallpaperColor::Tangaroa);
+        assert_eq!(
+            app.conversation_wallpaper().color,
+            WallpaperColor::Tangaroa.color32(&app.palette),
+            "Background"
+        );
+        let key = app.chats[0].backend_settings_key().unwrap();
+        app.settings.beeper.accounts.get_mut(&key).unwrap().theme = Some(ThemeChoice::Dark);
+        assert_eq!(app.conversation_palette(), Palette::dark(), "Chat theme");
+        // The same name on another server is another account.
+        app.chats[0].backend_origin = Some("http://127.0.0.1:23375".into());
+        assert_eq!(app.conversation_palette(), Palette::light());
     }
 
     #[test]

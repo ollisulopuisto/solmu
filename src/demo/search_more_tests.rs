@@ -565,3 +565,44 @@ fn a_lost_connection_ends_the_wait() {
         assert!(!bench.app.search_running());
     }
 }
+
+/// A search that got no answer has found nothing yet: neither what the last
+/// one found nor "No results" may stand for it.
+#[test]
+fn messages_of_the_last_search_do_not_come_back_when_the_new_one_fails() {
+    use crate::backend::{Event, LinkStatus, SearchStop};
+    const QUERY: &str = "zebra crossing";
+    let failed = Event::BeeperSearchState {
+        query: QUERY.into(),
+        error: Some(SearchStop::Failed),
+        truncated: false,
+    };
+    for end in [failed, Event::Link(LinkStatus::Connecting)] {
+        let mut bench = Bench::new("", "do", false);
+        assert!(!bench.app.scoped_search_hits().is_empty(), "with \"do\"");
+        search(&mut bench, QUERY);
+        bench.app.apply_backend_event(end, true);
+        assert!(!bench.app.search_running());
+        assert_eq!(bench.app.scoped_search_hits().len(), 0);
+        let shown = bench.settled();
+        assert!(shown.find("No results").is_none());
+        assert!(shown.find("Message search failed").is_some());
+    }
+}
+
+/// The list's search and "Jump to chat" can have the same words typed.
+#[test]
+fn an_answer_reaches_the_list_while_jump_to_chat_is_open() {
+    use crate::backend::Event;
+    const QUERY: &str = "zebra crossing";
+    let mut bench = Bench::page("search");
+    search(&mut bench, QUERY);
+    bench.app.dialog = Some(crate::model::Dialog::JumpToChat);
+    bench.app.jump_query = QUERY.into();
+    let hits = Event::SearchHits {
+        query: QUERY.into(),
+        messages: Vec::new(),
+    };
+    bench.app.apply_backend_event(hits, true);
+    assert!(!bench.app.search_running(), "the list has its answer");
+}
