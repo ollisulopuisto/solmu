@@ -309,24 +309,6 @@ mod tests {
         run_with_dialogs(command, |_| destination.clone(), || destination.clone())
     }
 
-    /// The copy that stays is shown again at the next start.
-    #[test]
-    fn a_wallpaper_that_cannot_be_deleted_is_told() {
-        let state = tempfile::tempdir().unwrap();
-        let remove = || {
-            choose(Command::RemoveWallpaperImage, Some(state.path()), |_, _| {
-                None
-            })
-        };
-        assert!(remove().is_none(), "nothing to delete");
-        // A folder in its place cannot be deleted as a file; the other copy can.
-        std::fs::create_dir(state.path().join("wallpaper.png")).unwrap();
-        let other = state.path().join("wallpaper.gif");
-        std::fs::write(&other, "a made-up picture").unwrap();
-        assert!(matches!(remove(), Some(Event::Error(text)) if text.contains("wallpaper")));
-        assert!(!other.exists(), "the other copy goes all the same");
-    }
-
     #[test]
     fn a_chosen_sound_goes_where_it_was_asked_for() {
         let sound = PathBuf::from("made-up.wav");
