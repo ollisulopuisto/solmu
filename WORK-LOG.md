@@ -7,6 +7,15 @@ the list while there are any, with "Show all chats" beside them. Without a filte
 there is no row, so the list looks as before. A chosen network is not named: its
 icon in the sidebar is lit, and the button keeps it.
 
+## 2026-12-26: a chat without sound stays silent behind the lock
+
+- "No sound" was forgotten when a notification hides the message: behind the
+  app lock, with notification content off, or without previews. It now holds
+  there too. A chat's own sound still does not play in those notifications,
+  because it would tell who wrote.
+- This pull request also carries the ones about muting a linked person and
+  naming the chat list's filters.
+
 ## 2026-12-26: Muting a linked person mutes all their chats
 
 Branch `claude/mute-a-person`, on top of `claude/cull-undrawn`. The chat list

@@ -2861,8 +2861,8 @@ impl App {
     /// content turned off: "New message" from Solmu, without the chat, the
     /// sender, the text or a picture, so the desktop shows nothing the lock
     /// screen hides. A chat's own sound and the mention sound would tell who
-    /// wrote, so only the message sound plays, still silent for groups when
-    /// group sounds are off. The click target stays inside Solmu: it opens
+    /// wrote, so only the message sound plays, still silent for a chat set to
+    /// "No sound" and for groups when group sounds are off. The click target stays inside Solmu: it opens
     /// the message, once unlocked behind the lock.
     fn notify_without_content(
         &mut self,
@@ -2873,13 +2873,18 @@ impl App {
     ) {
         self.wants_attention = true;
         let (title, body) = crate::notify::locked_lines(self.locale);
-        let account_sound = self.chat(chat_id).and_then(|chat| {
+        let quiet_or_account_sound = self.chat(chat_id).and_then(|chat| {
+            // Silence tells nobody who wrote.
+            let silent = Some(crate::settings::NotificationSound::None);
+            if chat.notification_sound == silent {
+                return silent;
+            }
             self.settings
                 .beeper
                 .account(chat.backend_settings_key().as_deref())
                 .sound
         });
-        let sound = notification_sound(&self.settings, account_sound, is_group, false);
+        let sound = notification_sound(&self.settings, quiet_or_account_sound, is_group, false);
         let waker = self.waker.clone();
         self.notifications.show(
             title,
