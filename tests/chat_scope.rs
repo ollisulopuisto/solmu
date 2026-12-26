@@ -97,32 +97,29 @@ fn visible_names(app: &App) -> Vec<String> {
     names
 }
 
+fn category_of(app: &App, id: &str) -> Option<solmu::categories::AutoCategory> {
+    app.chat_category(app.chat(id).expect("a chat of the fixture"))
+}
+
 #[test]
-fn automatic_category_filter_lists_only_that_category() {
+fn every_chat_type_is_listed_and_has_its_automatic_category() {
     use solmu::categories::AutoCategory;
     let ctx = egui::Context::default();
-    let mut app = category_app(&ctx);
+    let app = category_app(&ctx);
     // Recent includes all chat types, including followed channels.
     assert_eq!(
         visible_names(&app),
         vec!["Group", "Long", "News", "Quiet", "Recent"]
     );
-    for (category, expected) in [
-        (AutoCategory::People, vec!["Recent"]),
-        (AutoCategory::Quiet, vec!["Quiet"]),
-        (AutoCategory::LongQuiet, vec!["Long"]),
-        (AutoCategory::Notifications, vec!["News"]),
+    for (id, expected) in [
+        ("recent@s.whatsapp.net", Some(AutoCategory::People)),
+        ("quiet@s.whatsapp.net", Some(AutoCategory::Quiet)),
+        ("long@s.whatsapp.net", Some(AutoCategory::LongQuiet)),
+        ("news@newsletter", Some(AutoCategory::Notifications)),
+        ("group@g.us", None),
     ] {
-        app.actions.push(Action::SelectAutoCategory(Some(category)));
-        frame(&mut app, &ctx);
-        assert_eq!(visible_names(&app), expected, "{category:?}");
+        assert_eq!(category_of(&app, id), expected, "{id}");
     }
-    app.actions.push(Action::SelectAutoCategory(None));
-    frame(&mut app, &ctx);
-    assert_eq!(
-        visible_names(&app),
-        vec!["Group", "Long", "News", "Quiet", "Recent"]
-    );
 }
 
 #[test]
@@ -135,10 +132,15 @@ fn a_chat_moved_by_hand_stays_put_and_automatic_restores_the_rules() {
         Some(AutoCategory::People),
     ));
     frame(&mut app, &ctx);
-    app.actions
-        .push(Action::SelectAutoCategory(Some(AutoCategory::People)));
-    frame(&mut app, &ctx);
-    assert_eq!(visible_names(&app), vec!["Quiet", "Recent"]);
+    assert_eq!(
+        category_of(&app, "quiet@s.whatsapp.net"),
+        Some(AutoCategory::People)
+    );
+    assert_eq!(
+        category_of(&app, "long@s.whatsapp.net"),
+        Some(AutoCategory::LongQuiet),
+        "the move is that chat's alone"
+    );
     // The override is saved, so a restart keeps it.
     let saved = serde_json::to_string(&app.settings.beeper).unwrap();
     let loaded: solmu::settings::BeeperPreferences = serde_json::from_str(&saved).unwrap();
@@ -146,12 +148,15 @@ fn a_chat_moved_by_hand_stays_put_and_automatic_restores_the_rules() {
     app.actions
         .push(Action::SetChatCategory("quiet@s.whatsapp.net".into(), None));
     frame(&mut app, &ctx);
-    assert_eq!(visible_names(&app), vec!["Recent"]);
+    assert_eq!(
+        category_of(&app, "quiet@s.whatsapp.net"),
+        Some(AutoCategory::Quiet)
+    );
     assert!(app.settings.beeper.category_overrides.is_empty());
 }
 
 #[test]
-fn groups_cannot_be_moved_into_a_category_and_reset_clears_the_category() {
+fn groups_cannot_be_moved_into_a_category() {
     use solmu::categories::AutoCategory;
     let ctx = egui::Context::default();
     let mut app = category_app(&ctx);
@@ -161,18 +166,11 @@ fn groups_cannot_be_moved_into_a_category_and_reset_clears_the_category() {
     ));
     frame(&mut app, &ctx);
     assert!(app.settings.beeper.category_overrides.is_empty());
-    app.actions
-        .push(Action::SelectAutoCategory(Some(AutoCategory::Quiet)));
-    frame(&mut app, &ctx);
-    assert!(app.search_scope_active());
-    app.clear_chat_scope();
-    assert_eq!(app.auto_category_filter, None);
-    assert!(!app.search_scope_active());
+    assert_eq!(category_of(&app, "group@g.us"), None);
 }
 
 #[test]
-fn unread_queue_with_a_category_keeps_unread_channels() {
-    use solmu::categories::AutoCategory;
+fn unread_queue_with_the_channels_filter_keeps_unread_channels() {
     let ctx = egui::Context::default();
     let mut app = category_app(&ctx);
     for chat in &mut app.chats {
@@ -181,13 +179,11 @@ fn unread_queue_with_a_category_keeps_unread_channels() {
         }
     }
     app.actions.push(Action::SetChatFilter(ChatFilter::Unread));
-    app.actions.push(Action::SelectAutoCategory(Some(
-        AutoCategory::Notifications,
-    )));
+    app.actions
+        .push(Action::SetChatFilter(ChatFilter::Channels));
     frame(&mut app, &ctx);
     assert_eq!(visible_names(&app), vec!["News"]);
-    app.actions
-        .push(Action::SelectAutoCategory(Some(AutoCategory::People)));
+    app.actions.push(Action::SetChatFilter(ChatFilter::Private));
     frame(&mut app, &ctx);
     assert_eq!(visible_names(&app), vec!["Recent"]);
 }

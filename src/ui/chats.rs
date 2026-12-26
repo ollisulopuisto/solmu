@@ -4,7 +4,7 @@ use egui::{Align, Frame, Key, Layout, Margin, Rect, Sense, Stroke, Vec2, pos2, v
 
 use crate::app::App;
 use crate::backend::SearchStop;
-use crate::model::{Action, Chat, ChatFilter, ChatId, Contact, Dialog, Message, Page};
+use crate::model::{Action, Chat, ChatFilter, ChatId, Contact, Dialog, Message};
 use crate::theme::{self, Icon, Palette};
 
 use super::conversation;
@@ -519,7 +519,7 @@ fn legacy_header(app: &mut App, ui: &mut egui::Ui) {
                             palette.text,
                             buttons_width,
                         );
-                    } else if app.show_archived || app.locked_folder {
+                    } else {
                         if theme::icon_button(
                             ui,
                             Icon::ArrowLeft,
@@ -547,16 +547,6 @@ fn legacy_header(app: &mut App, ui: &mut egui::Ui) {
                             palette.text,
                             buttons_width,
                         );
-                    } else {
-                        // Our avatar and the account switcher are in the
-                        // rail beside the list.
-                        header_title(
-                            ui,
-                            &crate::i18n::gettext(app.locale, tab_title(&app.page)),
-                            theme::bold(20.0),
-                            palette.text,
-                            buttons_width,
-                        );
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(room.right);
@@ -570,11 +560,6 @@ fn legacy_header(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(6.0);
             search_and_filters(app, ui);
         });
-}
-
-/// The header's title beside our avatar: the tab the list shows.
-fn tab_title(_page: &Page) -> &'static str {
-    "Chats"
 }
 
 /// The search field under the header's first row, and the filter chips
@@ -897,7 +882,7 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                         palette.text,
                         header_buttons_width(ui, &buttons),
                     );
-                } else if app.show_archived || app.locked_folder {
+                } else {
                     if theme::icon_button(
                         ui,
                         Icon::ArrowLeft,
@@ -922,16 +907,6 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                             "Archived"
                         },
                         theme::bold(16.0),
-                        palette.text,
-                        header_buttons_width(ui, &buttons),
-                    );
-                } else {
-                    // Our avatar and the account switcher are in the rail,
-                    // under the traffic lights.
-                    header_title(
-                        ui,
-                        &crate::i18n::gettext(app.locale, tab_title(&app.page)),
-                        theme::bold(20.0),
                         palette.text,
                         header_buttons_width(ui, &buttons),
                     );
@@ -1033,195 +1008,6 @@ pub fn chat_row_id(chat: &str) -> egui::Id {
 /// Stable filter-chip id used by interaction tests.
 pub fn filter_chip_id(filter: ChatFilter) -> egui::Id {
     egui::Id::new(("chat-filter", filter as u8))
-}
-
-/// One filter as a compact icon button with its unread count in a corner
-/// badge. The filter's name and Option-digit shortcut sit on the tooltip
-/// and the accessibility label, so the whole filter row stays one line
-/// high. Selected keeps the accent wash and tint of the old full rows.
-fn filter_icon(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    icon: Icon,
-    count: usize,
-    selected: bool,
-    tooltip: &str,
-) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::splat(16.0 + theme::ICON_BUTTON_PAD), Sense::click());
-    theme::reveal_focus(&response);
-    theme::focus_outline(ui, response.id, rect, 6.0);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tooltip)
-    });
-    if ui.is_rect_visible(rect) {
-        if selected {
-            ui.painter()
-                .rect_filled(rect.shrink(1.0), 6.0, palette.accent.gamma_multiply(0.18));
-        } else if response.hovered() {
-            let hover = if palette.vibrant() {
-                palette.tint(theme::TINT_HOVER)
-            } else {
-                palette.surface
-            };
-            ui.painter().rect_filled(rect.shrink(1.0), 6.0, hover);
-        }
-        let tint = if selected {
-            palette.accent
-        } else if response.hovered() || response.has_focus() {
-            palette.text
-        } else {
-            palette.secondary
-        };
-        let scale = if response.is_pointer_button_down_on() {
-            0.92
-        } else {
-            1.0
-        };
-        theme::paint_icon(ui, icon, rect, 16.0 * scale, tint);
-        if count > 0 {
-            // Mini unread badge on the icon's top-right corner, a scaled
-            // down widgets::badge.
-            let label = if count > 99 {
-                "99+".to_owned()
-            } else {
-                count.to_string()
-            };
-            let galley =
-                ui.painter()
-                    .layout_no_wrap(label, theme::semibold(8.5), palette.on_accent);
-            let width = (galley.size().x + 8.0).max(14.0);
-            let badge = Rect::from_center_size(
-                pos2(rect.right() - 3.0, rect.top() + 3.0),
-                vec2(width, 14.0),
-            );
-            ui.painter().rect_filled(badge, 7.0, palette.accent);
-            ui.painter().galley(
-                badge.center() - galley.size() / 2.0,
-                galley,
-                palette.on_accent,
-            );
-        }
-    }
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    response.on_hover_text(tooltip)
-}
-
-/// The rail's quick filters: All, Unread and the later facets are the
-/// labeled row above the chat list, so the rail keeps the rest. Search
-/// lists every match, so the chips hide there.
-pub(super) fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
-    if app.show_starred || app.show_saved {
-        // The starred and saved panels replace the chat list, so its
-        // filters go with it.
-        return;
-    }
-    if !app.locked_folder_open() && !app.search.trim().is_empty() {
-        return;
-    }
-    let palette = app.palette;
-    ui.add_space(8.0);
-    widgets::chip_scroll_row(ui, "chat-filters", |ui| {
-        // One icon per row down the rail's single column: the icon carries
-        // the filter's unread badge, its name and shortcut the tooltip and
-        // accessibility label.
-        ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
-        ui.vertical_centered(|ui| {
-            // All, Unread and the later facets moved to the labeled row
-            // above the chat list; the rail keeps the rest.
-            for filter in [
-                ChatFilter::Private,
-                ChatFilter::Favorites,
-                ChatFilter::Groups,
-                ChatFilter::Channels,
-            ] {
-                let count = match filter {
-                    ChatFilter::All => 0,
-                    _ => app.unread_chats(filter),
-                };
-                let selected = !app.locked_folder_open()
-                    && !app.show_archived
-                    && match filter {
-                        ChatFilter::Favorites => app.favorites_only,
-                        _ => app.category_filter == Some(filter),
-                    };
-                let icon = match filter {
-                    ChatFilter::All => Icon::MessageCircle,
-                    ChatFilter::Unread => Icon::Bell,
-                    ChatFilter::ReplyLater => Icon::Clock,
-                    ChatFilter::ReadLater => Icon::ListChecks,
-                    ChatFilter::Private => Icon::User,
-                    ChatFilter::Favorites => Icon::Star,
-                    ChatFilter::Groups => Icon::Users,
-                    ChatFilter::Channels => Icon::Volume2,
-                };
-                let name = filter.label(app.locale);
-                let tooltip = match ChatFilter::EVERY.iter().position(|f| f == &filter) {
-                    Some(position) => format!(
-                        "{name} ({})",
-                        super::keys::label(&format!("Ctrl+Alt+{}", position + 1))
-                    ),
-                    None => name.to_string(),
-                };
-                let row = filter_icon(ui, &palette, icon, count, selected, &tooltip).tab_stop(
-                    match filter {
-                        ChatFilter::All => Stop::All,
-                        ChatFilter::Unread => Stop::Unread,
-                        ChatFilter::ReplyLater => Stop::ReplyLater,
-                        ChatFilter::ReadLater => Stop::ReadLater,
-                        ChatFilter::Private => Stop::Private,
-                        ChatFilter::Favorites => Stop::Favorites,
-                        ChatFilter::Groups => Stop::Groups,
-                        ChatFilter::Channels => Stop::Channels,
-                    },
-                );
-                // Store the button rect for interaction tests.
-                ui.ctx()
-                    .data_mut(|data| data.insert_temp(filter_chip_id(filter), row.rect));
-                if filter == ChatFilter::Channels {
-                    let now = crate::util::now();
-                    let all_muted = app
-                        .chats
-                        .iter()
-                        .filter(|chat| chat.is_channel())
-                        .all(|chat| chat.muted(now));
-                    row.context_menu(|ui| {
-                        let (icon, label) = if all_muted {
-                            (Icon::Bell, "Unmute all channels")
-                        } else {
-                            (Icon::BellOff, "Mute all channels")
-                        };
-                        if widgets::menu_item(ui, &palette, Some(icon), label) {
-                            app.actions.push(Action::MuteAllChannels(!all_muted));
-                            ui.close();
-                        }
-                    });
-                }
-                if row.clicked() {
-                    // A second click on the active filter returns to every chat.
-                    app.actions.push(Action::SetChatFilter(filter));
-                }
-            }
-        });
-        // Networks live beside the rail's bottom destinations; the
-        // follow-up queues are icons in the same column.
-        if !app.beeper_browse_networks().is_empty() {
-            ui.add_space(6.0);
-            let unreplied = filter_icon(
-                ui,
-                &palette,
-                Icon::Reply,
-                0,
-                app.beeper_unreplied,
-                "Unreplied\nLatest known message is from someone else. Unknown/system previews excluded. Cmd+Option+9",
-            );
-            if unreplied.clicked() {
-                app.beeper_unreplied = !app.beeper_unreplied;
-                app.actions.push(Action::SetChatFilter(ChatFilter::All));
-            }
-        }
-        ui.add_space(4.0);
-    });
 }
 
 /// Stable id for a starred row, so its menu can be addressed by the demo,
@@ -4766,7 +4552,7 @@ mod tests {
         for chat in &mut app.chats {
             chat.locked = true;
         }
-        app.page = Page::Chats;
+        app.page = crate::model::Page::Chats;
         app.settings.set_chat_lock_code(Some("fixture-code"));
         app.actions
             .push(Action::UnlockLockedFolder("fixture-code".into()));
@@ -4879,90 +4665,6 @@ mod tests {
             "clicking an avatar opens that chat: {:?}",
             app.actions
         );
-    }
-
-    /// No horizontal scrollbars in a narrow rail. The rail's four category
-    /// filters (Private, Favorites, Groups, Channels) stack one icon per row
-    /// down the rail's column, keeping every filter reachable instead of the
-    /// old scrolling UI. The labeled All/Unread/Reply later/Read later facets
-    /// live in the row above the chat list; the demo's geometry test covers
-    /// that row.
-    #[test]
-    fn narrow_chip_rows_stack_within_the_viewport_without_horizontal_scrolling() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, _events) =
-            App::headless(AppDirs::under(directory.path()), Settings::default());
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        let mut frame = |events| {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(220.0, 600.0))),
-                    events,
-                    ..Default::default()
-                },
-                |ui| filter_chips(&mut app, ui),
-            );
-            output.textures_delta.clear();
-            output.shapes
-        };
-        // The rail's filters after the primary facets moved above the list.
-        const RAIL: [ChatFilter; 4] = [
-            ChatFilter::Private,
-            ChatFilter::Favorites,
-            ChatFilter::Groups,
-            ChatFilter::Channels,
-        ];
-        let rects = || {
-            ctx.data(|data| {
-                RAIL.into_iter()
-                    .map(|filter| data.get_temp::<Rect>(filter_chip_id(filter)).unwrap())
-                    .collect::<Vec<_>>()
-            })
-        };
-        frame(vec![]);
-        let before = rects();
-        assert_eq!(before.len(), RAIL.len());
-        for rect in &before {
-            assert!(
-                rect.is_positive() && rect.left() >= 0.0 && rect.right() <= 220.0,
-                "chip outside viewport: {rect:?}"
-            );
-        }
-        // One icon per row: every filter starts below the one before, and the
-        // whole column shares one center line.
-        let column_x = before[0].center().x;
-        for pair in before.windows(2) {
-            assert!(
-                pair[1].top() >= pair[0].bottom() - 1.0,
-                "filters stack one per row: {pair:?}"
-            );
-        }
-        for rect in &before {
-            assert!(
-                (rect.center().x - column_x).abs() < 1.0,
-                "one centered column: {rect:?}"
-            );
-        }
-        for pointer in [before[0].center(), before[RAIL.len() - 1].center()] {
-            for _ in 0..5 {
-                frame(vec![egui::Event::PointerMoved(pointer)]);
-            }
-            frame(vec![
-                egui::Event::PointerMoved(pointer),
-                egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: vec2(0.0, -60.0),
-                    modifiers: egui::Modifiers::NONE,
-                    phase: egui::TouchPhase::Move,
-                },
-            ]);
-            assert_eq!(
-                before,
-                rects(),
-                "hover/wheel must not hide chips horizontally"
-            );
-        }
     }
 
     /// An app with `count` chats, newest first, and a context to draw it in.

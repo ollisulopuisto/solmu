@@ -1,3 +1,33 @@
+## 2026-12-26: Window code that nobody could reach is gone
+
+Branch `claude/cull-undrawn`, on top of `claude/cull-labels`. Nothing in the app
+changes. What went, and why no user could reach it:
+
+- The filter icons of the sidebar (Private, Favorites, Groups, Channels,
+  Unreplied, and the menu "Mute all channels"): they were drawn under
+  `if hidden` inside `if !hidden`. With them went `Action::MuteAllChannels`,
+  `App::unread_chats`, four `Stop`s, and the list title "Chats", which its
+  caller never let draw.
+- The filter by automatic category: nothing sent `Action::SelectAutoCategory`.
+- The search bar inside a linked chat, with its filter by source and "Reply to
+  latest match": nothing opened it, because the Search button opens the search
+  pane. `merged::search_matches` and the `memchr` dependency served only it.
+- The hint about the code for locked chats (`Action::DismissChatLockHint`, the
+  setting `chat_lock_hint_dismissed`), `Action::PasteImage`, the spoken
+  categories `Typing` and `Sent`, `src/privacy.rs` and
+  `Command::SetAccountPrivacy`. An old settings file with the removed key still
+  loads.
+
+What stays, because it is used: the filters themselves (Ctrl+Alt+1..9 and the
+command palette), "Move to…" and the automatic categories, which fade names in
+search, the row of queues over Archived and Locked chats, and the shortcut that
+replies to the latest message of a linked chat. `Action::MenuCommand`,
+`FocusMessages` and `ActivateWindow` look unused on Linux, but macOS code
+sends them. `announcer::Category::Message` stays although nothing says it:
+screen readers should hear new messages, and its privacy tests are written.
+Group administration, New group, polls, the starred list, contacts and stickers
+are later changes.
+
 ## 2026-12-26: Chat labels are gone
 
 Branch `claude/cull-labels`, on top of `claude/saved-view-accounts`. Labels were

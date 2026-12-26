@@ -233,9 +233,9 @@ impl ListMode {
 }
 
 impl ChatFilter {
-    /// Every chip in the sidebar's order, which is also the
-    /// Command+Option+digit order: 1 is All, 8 is Channels, and 9 is the
-    /// layered Unreplied toggle, which is not a filter of its own.
+    /// Every filter in the Command+Option+digit order: 1 is All, 8 is
+    /// Channels, and 9 is the layered Unreplied toggle, which is not a filter
+    /// of its own.
     pub const EVERY: [Self; 8] = [
         Self::All,
         Self::Unread,
@@ -3050,12 +3050,6 @@ pub enum Action {
     },
     /// Opens or closes the composer tools menu.
     SetComposerTools(bool),
-    /// Clipboard image as straight-alpha RGBA.
-    PasteImage {
-        width: usize,
-        height: usize,
-        rgba: Vec<u8>,
-    },
     /// Toggles a picker tab.
     TogglePicker(PickerTab),
     ClosePicker,
@@ -3221,8 +3215,6 @@ pub enum Action {
     /// Widens an in-chat find to every chat: the query moves to the chat
     /// list's search field, which then searches all chats.
     FindEverywhere,
-    /// Shows one automatic category in the chat list; `None` shows every chat.
-    SelectAutoCategory(Option<crate::categories::AutoCategory>),
     /// Moves a chat to a category for good, or back to the automatic rules
     /// with `None`. Local only.
     SetChatCategory(ChatId, Option<crate::categories::AutoCategory>),
@@ -3232,8 +3224,6 @@ pub enum Action {
     ToggleStarred,
     /// Opens or closes the locally saved messages list.
     ToggleSaved,
-    /// Mutes (`true`) or unmutes every followed channel.
-    MuteAllChannels(bool),
     /// Gives the New chat dialog's contacts check boxes, to make a group.
     StartNewGroup,
     /// Picks someone for the new group, or lets them go.
@@ -3277,7 +3267,6 @@ pub enum Action {
     SearchSettings(String),
     FocusComposer,
     SetShortcutHints(bool),
-    DismissChatLockHint,
     OpenLockedFolder,
     UnlockLockedFolder(String),
     CreateChatLockCode(String),

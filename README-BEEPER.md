@@ -15,11 +15,11 @@ See BACKEND.md for the complete backend/deployment status and remaining gates.
 - Exact-source replies. Explicit crossover sends plain text without a quote.
 - Explicit per-person primary chat for fresh composition; no silent fallback.
 - Independent member history paging, partial-history warning and retry.
-- Loaded-history search and exact-source filter. This is not remote full-history search.
+- Search in a linked chat covers all of its chats.
 - Near-viewport row layout and borrowed timeline sorting.
-- Mouse reply menu/double-click and Cmd+Option+Shift+R on Mac (Ctrl+Alt+Shift+R elsewhere) to reply to the latest matching
-  non-deleted loaded message. Narrow search/source first. This does not provide
-  full keyboard transcript navigation or verified screen-reader support.
+- Mouse reply menu/double-click and Cmd+Option+Shift+R on Mac (Ctrl+Alt+Shift+R elsewhere) to reply to the latest
+  non-deleted loaded message. This does not provide full keyboard transcript
+  navigation or verified screen-reader support.
 
 Linked outgoing attachments and typing remain disabled. ID-only edit, select
 and translation actions are refused rather than routed by guess. No remote merge

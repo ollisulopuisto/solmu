@@ -292,7 +292,7 @@ back to the chat it was meant for.
 Pinned chats stay first. Other chats with unsent text or attachments appear
 below the pins once you leave their conversation. Opening a draft, typing,
 or clearing it keeps its draft priority until you leave again. Within each
-group, chats keep their usual latest-message order. The Favorites chip keeps
+group, chats keep their usual latest-message order. The Favorites filter keeps
 the phone's favorites order below pins.
 
 Click a picture above the composer to look at it closely before you send it.
@@ -695,7 +695,7 @@ newest-message button or `End` to return to the latest message when you are
 ready. After you send, the chat moves to the top of the chat list, and the list
 follows it there when it was already at or near the top. Scrolled further down,
 working through older chats, the list keeps your place.
-Under the **Favorites** chip, the list keeps the phone's order and stays in place.
+With the **Favorites** filter, the list keeps the phone's order and stays in place.
 
 While you scroll through a conversation, the day of the first message on screen
 stays at the top of the transcript, and fades away a moment after you stop.
@@ -711,27 +711,25 @@ it has been turned off. Change the timer on your phone; messages you send from
 Solmu follow it. Messages you receive stay in Solmu's archive after they
 disappear on your other devices.
 
-The chips under the search bar narrow the list to **Unread**, **Private**
-(one-to-one chats), **Favorites** (in your phone's order), or **Groups**.
-Followed channels have their own **Channels** chip. **Archived**, in the rail
-on the left above **Settings**, opens the archived chats in the list, and
-shows how many of them are unread. A chip with unread chats shows how many it
-has. Click the active chip again, or **All**, to see every chat. The
-filter applies only to this list: search and the archive still show everything.
-Filters also has an **Automatic category**: People, Quiet people and
-Notifications, sorted by plain rules on this computer (see
-[chat categories](../chat-categories.md)). A chat's menu has **Move to…** to
-override the rules for good.
-Solmu remembers the chip each account last showed and comes back to it at the
+The tabs under the search bar show every chat (**Recent**), the unread ones
+(**Unread**), or the ones that are unread or marked by you and not muted
+(**Needs me**). The command palette (`Ctrl+P`, or Command+P on macOS) and the
+[numbered shortcuts](#numbered-sidebar-shortcuts) narrow the list further, to
+**Private** (one-to-one chats), **Favorites** (in your phone's order),
+**Groups** or **Channels**. Choose the same filter again to drop it, or click a
+tab to drop every filter. **Archived**, in the rail on the left above
+**Settings**, opens the archived chats in the list, and shows how many of them
+are unread.
+While you search, the names of people you have not talked to for a week or a
+month are fainter (see [chat categories](../chat-categories.md)). A one-to-one
+chat's menu has **Move to…** to choose its category yourself.
+Solmu remembers the tab each account last showed and comes back to it at the
 next start.
 As on the phone, the list leaves out people you have never exchanged a
 message or call with, though your phone sends their chats along with the
 others. One stays listed while it is pinned, a favorite, unread,
 locked, open, or holds an unsent draft. Search still finds them, and the
 first message or call brings one into the list.
-When the chips do not fit the chat list's width, the row fades at its edge:
-scroll it with the mouse wheel or a touchpad, or drag the scroll bar that
-appears while the pointer is over the row.
 
 Right-click a chat to pin, favorite, archive, mark as unread, or mute it for
 eight hours, one week, or indefinitely. These changes also apply on your

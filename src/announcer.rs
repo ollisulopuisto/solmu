@@ -16,10 +16,6 @@ const FRESH: Duration = crate::app::INFO_TOAST_LIFETIME;
 pub enum Category {
     /// A new message in the open chat.
     Message,
-    /// Someone started typing or recording in the open chat.
-    Typing,
-    /// One of our messages was sent or could not be.
-    Sent,
     /// Connection and history state.
     Status,
     /// A confirmation shown as a toast.
@@ -34,14 +30,11 @@ fn fresh(category: Category, at: Instant, now: Instant) -> bool {
 }
 
 impl Category {
-    /// Categories hidden while locked: messages and typing reveal who wrote
-    /// or what, and toasts, errors included, are not drawn on the lock
-    /// screen and can name a contact or an account.
+    /// Categories hidden while locked: messages reveal who wrote or what,
+    /// and toasts, errors included, are not drawn on the lock screen and can
+    /// name a contact or an account.
     fn private(self) -> bool {
-        matches!(
-            self,
-            Self::Message | Self::Typing | Self::Toast | Self::Error
-        )
+        matches!(self, Self::Message | Self::Toast | Self::Error)
     }
 }
 
@@ -231,7 +224,6 @@ mod tests {
     fn locked_app_drops_private_announcements() {
         let mut announcer = Announcer::default();
         announcer.say(Category::Message, "Ada: secret");
-        announcer.say(Category::Typing, "Ada is typing");
         announcer.say(Category::Toast, "Studio: Contact saved");
         announcer.say(Category::Error, "Could not send to Ada");
         announcer.say(Category::Status, "Connection lost");

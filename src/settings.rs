@@ -659,8 +659,6 @@ pub struct Settings {
     pub chat_lock_code: Option<String>,
     /// Salted PBKDF2 verifier for the local locked-chats code, `salt$hash`.
     pub chat_lock_code_hash: Option<String>,
-    /// The one-time locked-chat code hint has been opened.
-    pub chat_lock_hint_dismissed: bool,
     /// Salted, slow verifier of the app lock password
     /// ([`crate::app_lock::verifier`]); `None` leaves the app lock off.
     pub app_lock_hash: Option<String>,
@@ -820,7 +818,6 @@ impl Default for Settings {
             pause_media_while_playing: None,
             chat_lock_code: None,
             chat_lock_code_hash: None,
-            chat_lock_hint_dismissed: false,
             app_lock_hash: None,
             app_lock_after: AutoLock::default(),
             app_lock_touch_id: false,

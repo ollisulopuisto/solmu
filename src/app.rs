@@ -875,8 +875,6 @@ pub struct App {
     pub open_list_menu: Option<(ChatId, String)>,
     pub flat_group_ui: crate::ui::flat_groups::State,
     pub ghost_ui: crate::ui::ghost_groups::State,
-    /// Automatic category the chat list shows; `None` shows every chat.
-    pub auto_category_filter: Option<crate::categories::AutoCategory>,
     /// Chats opened from the Unread list, kept there until the filter changes.
     unread_kept: HashSet<ChatId>,
     /// Whether the pointer is over the chat list. While it is, a refresh or
@@ -1900,7 +1898,6 @@ impl App {
             open_list_menu: None,
             flat_group_ui: Default::default(),
             ghost_ui: Default::default(),
-            auto_category_filter: None,
             unread_kept: HashSet::new(),
             list_hovered: std::sync::atomic::AtomicBool::new(false),
             list_order: std::sync::Mutex::new((String::new(), Vec::new())),
@@ -3961,12 +3958,6 @@ impl App {
         self.chats.iter().filter(|chat| chat.locked).count()
     }
 
-    pub fn should_show_chat_lock_hint(&self) -> bool {
-        self.locked_count() > 0
-            && self.settings.chat_lock_code_hash.is_none()
-            && !self.settings.chat_lock_hint_dismissed
-    }
-
     /// A person never written to, left out of the list as on the phone. One
     /// the reader kept (pinned, a favorite, unread, locked, or with an unsent
     /// draft) stays listed.
@@ -4577,12 +4568,9 @@ impl App {
     fn chat_scope_matches_queue(&self, chat: &Chat, queue: ChatFilter) -> bool {
         self.beeper_scope_matches(chat)
             && (self.show_archived
-                || (queue == ChatFilter::All
-                    && (self.category_filter == Some(ChatFilter::Channels)
-                        || self.auto_category_filter.is_some()))
+                || (queue == ChatFilter::All && self.category_filter == Some(ChatFilter::Channels))
                 || (queue == ChatFilter::Unread
-                    && (self.category_filter == Some(ChatFilter::Channels)
-                        || (self.auto_category_filter.is_some() && chat.is_channel()))
+                    && self.category_filter == Some(ChatFilter::Channels)
                     && chat.looks_unread())
                 || self.filter_matches(queue, chat)
                 || (queue == ChatFilter::Unread && self.unread_kept.contains(&chat.id))
@@ -4592,9 +4580,6 @@ impl App {
                 .category_filter
                 .is_none_or(|filter| filter.matches(chat))
             && (!self.favorites_only || chat.favorite)
-            && self
-                .auto_category_filter
-                .is_none_or(|category| self.chat_category(chat) == Some(category))
             && (!self.beeper_unreplied
                 || chat.last.as_ref().is_some_and(|last| {
                     !last.from_me
@@ -4612,7 +4597,6 @@ impl App {
             || self.chat_filter != ChatFilter::All
             || self.category_filter.is_some()
             || self.favorites_only
-            || self.auto_category_filter.is_some()
             || self.beeper_unreplied
     }
 
@@ -4671,7 +4655,6 @@ impl App {
         self.chat_filter = ChatFilter::All;
         self.category_filter = None;
         self.favorites_only = false;
-        self.auto_category_filter = None;
         self.beeper_unreplied = false;
         self.select_beeper_scope(None, None);
         self.remember_list_filter();
@@ -5104,37 +5087,6 @@ impl App {
         self.chats
             .iter()
             .filter(|chat| chat.archived && !chat.locked && !self.unlisted_stranger(chat))
-            .count()
-    }
-
-    /// Unarchived chats with unread messages that a filter would list.
-    /// Mirrors the list's inbox-visibility rule: a chat hidden from the
-    /// inbox counts only under the Reply later and Read later chips, the
-    /// two views that still list it.
-    pub fn unread_chats(&self, filter: ChatFilter) -> usize {
-        self.chats
-            .iter()
-            .filter(|chat| {
-                !chat.archived
-                    && !chat.locked
-                    && chat.looks_unread()
-                    && self.filter_matches(filter, chat)
-                    && (matches!(filter, ChatFilter::ReplyLater | ChatFilter::ReadLater)
-                        || self
-                            .settings
-                            .beeper
-                            .account(chat.backend_settings_key().as_deref())
-                            .inbox
-                            != crate::settings::BeeperInbox::None)
-                    && self
-                        .beeper_network_filter
-                        .as_ref()
-                        .is_none_or(|n| chat.backend_network.as_ref() == Some(n))
-                    && self
-                        .beeper_account_filter
-                        .as_ref()
-                        .is_none_or(|key| chat.backend_settings_key().as_ref() == Some(key))
-            })
             .count()
     }
 
@@ -11286,7 +11238,6 @@ impl App {
         if matches!(
             &action,
             Action::Attach { .. }
-                | Action::PasteImage { .. }
                 | Action::StartRecording
                 | Action::SendRecording
                 | Action::SendGif(_)
@@ -13481,25 +13432,6 @@ impl App {
                     self.refocus_composer(ctx);
                 }
             }
-            Action::PasteImage {
-                width,
-                height,
-                rgba,
-            } => {
-                // Stage the files so the user can add a caption.
-                if self.open_chat.is_some() {
-                    self.stage(Pending::Picture {
-                        width,
-                        height,
-                        rgba: std::sync::Arc::new(rgba),
-                        texture: None,
-                    });
-                    self.focus_composer = true;
-                    ctx.memory_mut(|memory| {
-                        memory.request_focus(egui::Id::new("composer-text"));
-                    });
-                }
-            }
             Action::React {
                 chat,
                 message,
@@ -13740,17 +13672,6 @@ impl App {
                     }
                 }
                 self.backend.send(Command::MoveFavorite { chat, position });
-            }
-            Action::SelectAutoCategory(category) => {
-                if self.locked_folder {
-                    self.close_locked_folder();
-                    self.search.clear();
-                    self.search_hits.clear();
-                }
-                self.auto_category_filter = category;
-                self.show_archived = false;
-                self.unread_kept.clear();
-                self.later_kept.clear();
             }
             Action::SetChatCategory(id, category) => {
                 self.set_chat_category(&id, category);
@@ -14105,17 +14026,6 @@ impl App {
             }
             Action::ToggleFoldAllGroups => {
                 self.flat_group_ui.fold = Some(crate::ui::flat_groups::Fold::Toggle);
-            }
-            Action::MuteAllChannels(mute) => {
-                let channels: Vec<ChatId> = self
-                    .chats
-                    .iter()
-                    .filter(|chat| chat.is_channel())
-                    .map(|chat| chat.id.clone())
-                    .collect();
-                for chat in channels {
-                    self.actions.push(Action::SetMuted(chat, mute.then_some(0)));
-                }
             }
             Action::ShowArchived(show) => {
                 if self.locked_folder {
@@ -14565,10 +14475,6 @@ impl App {
             }
             Action::SetShortcutHints(show) => {
                 self.settings.show_shortcut_hints = show;
-                self.mark_settings_dirty();
-            }
-            Action::DismissChatLockHint => {
-                self.settings.chat_lock_hint_dismissed = true;
                 self.mark_settings_dirty();
             }
             Action::OpenLockedFolder => {
@@ -31258,28 +31164,6 @@ mod tests {
     }
 
     #[test]
-    fn muting_all_channels_leaves_other_chats_alone() {
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        let ctx = egui::Context::default();
-        app.chats = vec![
-            Chat::new("1@newsletter".into(), "News".into()),
-            Chat::new("2@newsletter".into(), "More news".into()),
-            Chat::new("3@s.whatsapp.net".into(), "Ada".into()),
-        ];
-        app.apply(Action::MuteAllChannels(true), &ctx);
-        app.apply_actions(&ctx);
-        let muted: Vec<String> = std::iter::from_fn(|| commands.try_recv().ok())
-            .filter_map(|command| match command {
-                Command::SetMuted(chat, Some(0)) => Some(chat),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(muted, ["1@newsletter", "2@newsletter"]);
-    }
-
-    #[test]
     fn the_unread_chip_finds_a_chat_marked_unread_by_hand() {
         let mut app = app();
         let ctx = egui::Context::default();
@@ -31287,7 +31171,6 @@ mod tests {
         marked.marked_unread = true;
         let read = Chat::new("2@s.whatsapp.net".into(), "Grace".into());
         app.chats = vec![marked, read];
-        assert_eq!(app.unread_chats(ChatFilter::Unread), 1);
         app.apply(Action::SetChatFilter(ChatFilter::Unread), &ctx);
         let shown: Vec<&str> = app
             .visible_chats()
@@ -31330,8 +31213,7 @@ mod tests {
     /// The Dock badge showed 1 while the Unread filter listed "No unread
     /// chats": the badge counted chats the filter can never list - a
     /// channel (kept to its own chip) and a chat from a Beeper account
-    /// hidden from the inbox. Both now share the filter's definition, and
-    /// the chip count matches the rows it labels.
+    /// hidden from the inbox. Both now share the filter's definition.
     #[test]
     fn the_badge_and_the_unread_filter_count_the_same_chats() {
         let mut app = app();
@@ -31364,11 +31246,6 @@ mod tests {
             listed,
             ["Ada", "Loud"],
             "channels and inbox-hidden chats stay out of the filter"
-        );
-        assert_eq!(
-            app.unread_chats(ChatFilter::Unread),
-            2,
-            "the chip count agrees with the list"
         );
         assert_eq!(
             app.unread_chat_count(),
@@ -31419,8 +31296,6 @@ mod tests {
             ["Ada", "News"],
             "Recent includes followed channels"
         );
-        assert_eq!(app.unread_chats(ChatFilter::Unread), 1);
-        assert_eq!(app.unread_chats(ChatFilter::Channels), 1);
         app.apply(Action::SetChatFilter(ChatFilter::Channels), &ctx);
         assert_eq!(names(&app), ["News"]);
         app.apply(Action::ShowArchived(true), &ctx);
@@ -31453,11 +31328,9 @@ mod tests {
                 ..Chat::new("plain".into(), "Plain".into())
             },
         ];
-        // The Unread filter must list every unread chat, pins included, so
-        // the chip count and the rows agree.
+        // The Unread filter must list every unread chat, pins included.
         app.chat_filter = ChatFilter::Unread;
         assert_eq!(app.visible_chats().len(), 2);
-        assert_eq!(app.unread_chats(ChatFilter::Unread), 2);
     }
 
     #[test]
@@ -31774,10 +31647,6 @@ mod tests {
         assert_eq!(names(&app), ["Ada", "Bob"], "no groups or broadcasts");
         app.chat_filter = ChatFilter::Groups;
         assert_eq!(names(&app), ["Club"], "archived groups stay in the archive");
-        // Unread chats per chip, archived ones left out.
-        assert_eq!(app.unread_chats(ChatFilter::Unread), 2);
-        assert_eq!(app.unread_chats(ChatFilter::Private), 1);
-        assert_eq!(app.unread_chats(ChatFilter::Groups), 1);
         // Search respects the selected group scope; archive remains independent.
         app.search = "bob".into();
         assert!(names(&app).is_empty());
@@ -32367,7 +32236,6 @@ mod tests {
         app.search = "bob".into();
         assert!(app.visible_chats().is_empty());
         assert_eq!(app.unread_chat_count(), 1);
-        assert_eq!(app.unread_chats(ChatFilter::All), 1);
 
         // Typing the code reveals the entry; opening the folder shows only
         // the locked chats; editing the search away hides them again.
@@ -32399,18 +32267,6 @@ mod tests {
             .map(|chat| chat.name.as_str())
             .collect();
         assert_eq!(names, vec!["Ada"]);
-    }
-
-    #[test]
-    fn locked_chat_code_hint_is_shown_once() {
-        let mut app = app();
-        let mut chat = Chat::new("1@s.whatsapp.net".into(), "Ada".into());
-        chat.locked = true;
-        app.chats.push(chat);
-
-        assert!(app.should_show_chat_lock_hint());
-        app.apply(Action::DismissChatLockHint, &egui::Context::default());
-        assert!(!app.should_show_chat_lock_hint());
     }
 
     #[test]
@@ -37248,13 +37104,13 @@ mod linked_attachment_tests {
     #[test]
     fn linked_attachment_route_changes_refuse_without_losing_the_draft() {
         let (_root, mut app, ctx, mut commands) = fixture();
-        app.apply(
-            Action::PasteImage {
+        app.stage_clipboard(
+            &ctx,
+            ClipboardPaste::Image {
                 width: 1,
                 height: 1,
                 rgba: vec![1, 2, 3, 255],
             },
-            &ctx,
         );
         assert_eq!(app.pending.len(), 1);
         app.settings.beeper.people[0].primary =

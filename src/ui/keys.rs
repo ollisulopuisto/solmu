@@ -630,7 +630,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         }
     }
     match filter_number {
-        // The ninth slot is the layered Unreplied toggle, as on the rail.
+        // The ninth slot is the layered Unreplied toggle.
         Some(8) => {
             app.beeper_unreplied = !app.beeper_unreplied;
         }
@@ -4057,7 +4057,7 @@ mod tests {
             vec![Action::SetChatFilter(ChatFilter::Favorites)]
         );
         app.actions.clear();
-        // 9 is the layered Unreplied toggle, as the rail's icon does it.
+        // 9 is the layered Unreplied toggle.
         assert!(!press(&mut app, &ctx, Key::Num9, modifiers));
         assert!(app.beeper_unreplied);
         assert!(app.actions.is_empty(), "Unreplied layers over the queue");

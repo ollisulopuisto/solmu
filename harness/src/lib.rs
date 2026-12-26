@@ -19,7 +19,6 @@ pub mod new_group;
 pub mod paths;
 pub mod perf;
 pub mod pending_media;
-pub mod privacy;
 pub mod private_files;
 pub mod recurrence;
 pub mod read_sync;

@@ -7,7 +7,6 @@ edition = "2024"
 # and stub only unrelated UI/platform leaves. Full native tests run in CI.
 
 [dependencies]
-memchr = "2"
 sha2 = "0.11"
 tempfile = "3"
 scraper = "0.29"
