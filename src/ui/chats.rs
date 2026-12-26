@@ -3436,8 +3436,12 @@ fn compact_row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response 
                 ui,
                 &palette,
                 compact_badge_center(avatar_rect),
-                chat.unread,
-                chat.marked_unread,
+                if app.settings.beeper.show_unread_counts {
+                    chat.unread
+                } else {
+                    0
+                },
+                chat.marked_unread || !app.settings.beeper.show_unread_counts,
                 chat.muted(crate::util::now()),
             );
         }
