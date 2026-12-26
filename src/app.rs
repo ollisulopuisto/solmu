@@ -33732,6 +33732,53 @@ mod app_lock_tests {
         finish(app, ctx);
     }
 
+    /// The open chat shows no notification, so without this a screen reader
+    /// is told nothing about a message that comes there.
+    #[test]
+    fn a_message_in_the_open_chat_is_spoken() {
+        let hear = |setup: fn(&mut App, &mut Message)| {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut app = unlocked_app();
+            let mut message = incoming(&mut app);
+            app.window_hidden = false;
+            app.window_focused = true;
+            app.page = Page::Chats;
+            app.open_chat = Some(CHAT.into());
+            setup(&mut app, &mut message);
+            app.apply_backend_event(
+                Event::Incoming {
+                    chat: CHAT.into(),
+                    message: Box::new(message),
+                },
+                true,
+            );
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                app.announcer.show(ui.ctx(), true);
+            });
+            output.textures_delta.clear();
+            app.announcer.spoken().concat()
+        };
+        assert_eq!(
+            hear(|_, _| {}),
+            "Ada Lovelace: the engine is ready",
+            "who wrote and what"
+        );
+        for (why, setup) in [
+            (
+                "another chat is open",
+                (|app, _| app.open_chat = None) as fn(&mut App, &mut Message),
+            ),
+            ("the window is behind others", |app, _| {
+                app.window_focused = false
+            }),
+            ("it is our own", |_, message| message.from_me = true),
+            ("it is old", |_, message| message.timestamp = 1),
+        ] {
+            assert_eq!(hear(setup), "", "{why}");
+        }
+    }
+
     /// A link names a chat the lock hides, and the reader asked for it from
     /// outside, so it waits for the unlock rather than being dropped.
     #[test]
