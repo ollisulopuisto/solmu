@@ -1,3 +1,14 @@
+## 2026-12-26: A saved chat acts like a live one
+
+Branch `claude/saved-view-accounts`, on top of `claude/shared-list-current`. At
+start, and for as long as Solmu is offline, the window shows the chats it saved
+last. They were saved without their account, so the window took them for chats of
+the old WhatsApp backend: their menu offered "Lock chat", "Labels", "Clear chat"
+and "Delete chat", which do nothing, and not "Remind me". A lock chosen there was
+forgotten when the live list came. The account, its server and network are now
+saved too, in the same encrypted file. A copy saved by an older version is
+dropped once, so the first start after the update shows no saved chats.
+
 ## 2026-12-26: The info panel lists new pictures while it is open
 
 Branch `claude/shared-list-current`, on top of `claude/prepared-text-cache`. The

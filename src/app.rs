@@ -3001,6 +3001,12 @@ impl App {
                 id: chat.id.clone(),
                 name: chat.name.clone(),
                 group: chat.kind == crate::model::ChatKind::Group,
+                source: crate::snapshot::Source {
+                    account: chat.backend_account.clone(),
+                    origin: chat.backend_origin.clone(),
+                    network: chat.network.clone(),
+                    network_name: chat.backend_network.clone(),
+                },
                 last_activity: chat.last_activity,
                 locked: chat.locked,
                 disappearing: chat.ephemeral_expiration.is_some(),
@@ -3107,6 +3113,10 @@ impl App {
             if saved.group {
                 chat.kind = crate::model::ChatKind::Group;
             }
+            chat.backend_account = saved.source.account;
+            chat.backend_origin = saved.source.origin;
+            chat.network = saved.source.network;
+            chat.backend_network = saved.source.network_name;
             chat.last_activity = saved.last_activity;
             let mut messages = saved.messages;
             for message in &mut messages {
@@ -38866,6 +38876,7 @@ mod snapshot_view_tests {
                 id: "chat-a".into(),
                 name: "Ada".into(),
                 group: false,
+                source: snapshot::Source::default(),
                 last_activity: 10,
                 locked: false,
                 disappearing: false,
