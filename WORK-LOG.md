@@ -1,3 +1,17 @@
+## 2026-12-25: Favorite stickers are kept
+
+Branch `claude/favorite-stickers`, on top of `claude/choose-files-again`. "Add to
+favorites" said "Added to favorites" at once, but only the old WhatsApp backend
+kept the sticker. `src/backend/sticker_store.rs` now copies it into the
+account's folder and removes it again, from `local_files.rs`, so no connection
+is needed. `Event::FavoriteStickers` answers, and the app says it only then. A
+sticker that is not WebP is kept as one; the copy has the hash of the original
+as its name, which is how a favorite is recognised in a chat. An animated
+sticker in another format keeps its first frame. The favorites are read at start,
+before the connection, so a sticker opened from a chat says at once whether it is
+one. The newest are listed first. Favorites no longer sync with a phone, and the
+picker and the guide no longer say they do.
+
 ## 2026-12-26: "No results" waits for the answer
 
 Branch `claude/search-still-running`. The chat list's search said "No results"

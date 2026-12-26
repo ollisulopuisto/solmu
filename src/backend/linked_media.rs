@@ -201,11 +201,8 @@ pub(super) fn run(command: Command) -> Option<Event> {
         _ => None,
     }
 }
-fn make_sticker(
-    source: &std::path::Path,
-    crop: crate::model::StickerCrop,
-    transparent: bool,
-) -> Result<PathBuf, String> {
+/// The bytes of a sticker or of a picture for one, up to a size limit.
+pub(super) fn read(source: &std::path::Path) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     std::fs::File::open(source)
         .map_err(|_| "Could not open sticker picture")?
@@ -215,6 +212,11 @@ fn make_sticker(
     if bytes.len() as u64 > LIMIT {
         return Err("Sticker picture exceeds the size limit".into());
     }
+    Ok(bytes)
+}
+
+/// Decodes the first frame, within limits for its size.
+pub(super) fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|_| "Unknown sticker picture format")?;
@@ -223,10 +225,18 @@ fn make_sticker(
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
-    let picture = reader
+    Ok(reader
         .decode()
         .map_err(|_| "Could not decode sticker picture")?
-        .to_rgba8();
+        .to_rgba8())
+}
+
+fn make_sticker(
+    source: &std::path::Path,
+    crop: crate::model::StickerCrop,
+    transparent: bool,
+) -> Result<PathBuf, String> {
+    let picture = decode(&read(source)?)?;
     let crop = crop.clamped(picture.width(), picture.height());
     let cropped =
         image::imageops::crop_imm(&picture, crop.x, crop.y, crop.side, crop.side).to_image();
