@@ -377,12 +377,6 @@ pub enum Command {
         chat: ChatId,
         message: String,
     },
-    /// Whether the background may fetch older history, and the chat the reader
-    /// has open, so it is asked for its older messages first.
-    SetHistoryPrefetch {
-        on: bool,
-        focused: Option<ChatId>,
-    },
     /// A page of the chat's photos and playable videos, answered by
     /// `Event::BeeperViewerMedia`. `None` asks for the newest page; `around`
     /// centres it on one message, so a viewer opened on a photo older than the
@@ -620,11 +614,6 @@ pub enum Command {
         member: ChatId,
         change: crate::group_admin::MemberChange,
     },
-    /// Where new downloads go; `None` is the cache.
-    SetDownloadFolder(Option<std::path::PathBuf>),
-    /// Whether archived chats stay archived when a new message arrives or is
-    /// sent; when not, a new message unarchives the chat here.
-    SetKeepChatsArchived(bool),
     /// The machine woke up from sleep: a link open across it can still look
     /// established while nothing arrives, so reconnect it now.
     Resumed,
@@ -829,11 +818,6 @@ pub enum Command {
     /// Asks the backend to let this account go; `AccountRemoved` answers.
     RemoveAccount,
     Reconnect,
-    /// Use this proxy setting and reconnect. Empty follows the environment.
-    SetProxy(String),
-    /// Whether the person is looking at Solmu. While they are not, the
-    /// linked phone keeps receiving push notifications.
-    SetOnline(bool),
     Shutdown,
     /// Measures this account's media cache for Settings, answered by
     /// `Event::StorageStats` with the same `token`.

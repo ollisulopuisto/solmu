@@ -74,9 +74,6 @@ pub struct Account {
     pub(crate) opened: HashMap<ChatId, u64>,
     /// How many times a chat has been opened in this session.
     pub(crate) opens: u64,
-    /// The background-history state last sent to this account's worker: the
-    /// switch and the chat on screen.
-    pub(crate) prefetch_sent: Option<(bool, Option<ChatId>)>,
     pub scroll_chat_into_view: Option<ChatId>,
     /// The chat row to light up for a moment, after the pinned open-chat row
     /// brought it into view. `started` is the UI clock at its first paint.
@@ -199,7 +196,6 @@ pub struct Account {
     /// points at is loaded, because the composer drops a quote whose message
     /// has not arrived yet.
     pub reply_when_loaded: Option<(ChatId, String)>,
-    pub(crate) reported_online: Option<bool>,
     /// Chats this account may pin; WhatsApp Plus raises it once known.
     pub pin_limit: usize,
 }
@@ -266,7 +262,6 @@ impl Account {
             open_tabs,
             opened: HashMap::new(),
             opens: 0,
-            prefetch_sent: None,
             scroll_chat_into_view: None,
             chat_flash: None,
             drafts: HashMap::new(),
@@ -342,7 +337,6 @@ impl Account {
             pins: HashMap::new(),
             chat_pins: HashMap::new(),
             reply_when_loaded: None,
-            reported_online: None,
             pin_limit: crate::backend::PINNED_CHATS,
         }
     }

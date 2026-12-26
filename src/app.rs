@@ -1587,15 +1587,6 @@ impl App {
                 crate::util::twelve_hour_clock();
             })
             .ok();
-        let folder = app.settings.download_folder.clone();
-        for account in &app.accounts {
-            account
-                .backend
-                .send(Command::SetDownloadFolder(folder.clone()));
-            account.backend.send(Command::SetKeepChatsArchived(
-                app.settings.keep_chats_archived,
-            ));
-        }
         let login_waker = waker.clone();
         app.login_item.read(move || login_waker.wake());
         // Voice-note transcription only with a configured local service.
@@ -2199,7 +2190,6 @@ impl App {
         self.page = Page::Chats;
         self.save_roster();
         self.wallpaper_image.reload();
-        self.report_presence();
         // Chats belong to the account that owns them; another account's chat
         // cannot be restored into this one.
         self.nav_history.clear();
@@ -2328,12 +2318,6 @@ impl App {
                 }
             }
         };
-        account.backend.send(Command::SetDownloadFolder(
-            self.settings.download_folder.clone(),
-        ));
-        account.backend.send(Command::SetKeepChatsArchived(
-            self.settings.keep_chats_archived,
-        ));
         self.park_composer();
         self.clear_account_ui();
         self.accounts.push(account);
@@ -2342,7 +2326,6 @@ impl App {
         self.page = Page::Chats;
         self.restore_composer();
         self.save_roster();
-        self.report_presence();
         self.nav_history.clear();
     }
 
@@ -2407,7 +2390,6 @@ impl App {
         // Prune only after the removed account's parked drafts are gone.
         self.forget_unstaged_pictures();
         self.save_roster();
-        self.report_presence();
         if let Some(error) = state_error.or(cache_error) {
             let message =
                 crate::i18n::gettext(self.locale, "Could not delete the removed account's files");
@@ -11439,30 +11421,6 @@ impl App {
         }
     }
 
-    /// Tells each account's worker whether it may fetch older history in the
-    /// background, and which chat is on screen so it goes first. Only the
-    /// account on screen has one: a hidden account's remembered chat is not
-    /// being read. Sent only when it changes, so it can run every frame and
-    /// follow every way a chat opens, closes or disappears.
-    fn sync_prefetch(&mut self) {
-        let active = self.active;
-        for (index, account) in self.accounts.iter_mut().enumerate() {
-            let wanted = (
-                account.settings.history_prefetch,
-                (index == active)
-                    .then(|| account.open_chat.clone())
-                    .flatten(),
-            );
-            if account.prefetch_sent.as_ref() != Some(&wanted) {
-                account.backend.send(Command::SetHistoryPrefetch {
-                    on: wanted.0,
-                    focused: wanted.1.clone(),
-                });
-                account.prefetch_sent = Some(wanted);
-            }
-        }
-    }
-
     fn save_settings(&mut self) {
         self.settings_dirty = false;
         self.last_settings_save = Instant::now();
@@ -15215,12 +15173,9 @@ impl App {
                     self.toast_error(error);
                     return;
                 }
-                self.settings.proxy = value.clone();
-                self.mark_settings_dirty();
                 crate::proxy::configure(&value);
-                for account in &self.accounts {
-                    account.backend.send(Command::SetProxy(value.clone()));
-                }
+                self.settings.proxy = value;
+                self.mark_settings_dirty();
             }
             Action::SetStartWithSystem(enabled) => {
                 let waker = self.waker.clone();
@@ -15654,21 +15609,6 @@ impl App {
             .count()
     }
 
-    /// Tells the backend whether the person is looking at the app, so the
-    /// phone keeps its notifications while they are not.
-    fn report_presence(&mut self) {
-        let looking =
-            self.window_focused && !self.window_hidden && !self.power.conditions().display_off;
-        let active = self.active;
-        for (index, account) in self.accounts.iter_mut().enumerate() {
-            let online = looking && index == active;
-            if account.reported_online != Some(online) {
-                account.reported_online = Some(online);
-                account.backend.send(Command::SetOnline(online));
-            }
-        }
-    }
-
     pub fn link_action_url(&self, url: &str) -> String {
         if self.settings.remove_link_tracking {
             crate::link_policy::without_tracking(url)
@@ -15750,7 +15690,6 @@ impl App {
         if self.app_lock.is_locked() {
             self.window_focused = false;
         }
-        self.report_presence();
         // A shown window keeps Solmu awake; hidden or minimized, macOS may nap it.
         crate::energy::set_window_visible(self.window_shown(ctx));
         self.handle_power();
@@ -15788,7 +15727,6 @@ impl App {
         self.tick_video(ctx);
         self.apply_actions(ctx);
         self.sync_link_previews();
-        self.sync_prefetch();
         self.hold_media();
         self.follow_receipts();
         self.sync_badge();
@@ -16740,7 +16678,6 @@ impl App {
             self.scheduled_stale = true;
         }
         self.window_focused = focused;
-        self.report_presence();
         if locked || self.drops_go_nowhere() {
             // Files dropped or pasted on the lock screen, avatar editor, picture
             // preview or crop editor go nowhere.
@@ -21074,43 +21011,6 @@ mod tests {
         (app, commands)
     }
 
-    /// Background history is each account's own switch. Only the account on
-    /// screen names a chat to ask first, and the worker hears only changes.
-    #[test]
-    fn background_history_follows_each_accounts_switch_and_the_screen() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, mut commands) = two_accounts(directory.path());
-        let mut sent = || -> Vec<(bool, Option<ChatId>)> {
-            std::iter::from_fn(|| commands.try_recv().ok())
-                .filter_map(|command| match command {
-                    Command::SetHistoryPrefetch { on, focused } => Some((on, focused)),
-                    _ => None,
-                })
-                .collect()
-        };
-        app.accounts[1].open_chat = Some("hidden@s.whatsapp.net".into());
-        app.sync_prefetch();
-        assert_eq!(sent(), [(false, None)], "off by default, and hidden");
-        app.sync_prefetch();
-        assert!(sent().is_empty(), "nothing changed, nothing sent");
-
-        app.accounts[1].settings.history_prefetch = true;
-        app.sync_prefetch();
-        assert_eq!(sent(), [(true, None)]);
-
-        app.active = 1;
-        app.sync_prefetch();
-        assert_eq!(
-            sent(),
-            [(true, Some("hidden@s.whatsapp.net".into()))],
-            "on screen, its open chat goes first"
-        );
-        assert!(
-            !app.accounts[0].settings.history_prefetch,
-            "the other account keeps its own switch"
-        );
-    }
-
     /// A pending request for the message list's focus ends with its account.
     #[test]
     fn switching_accounts_drops_a_message_list_focus_request() {
@@ -22213,7 +22113,7 @@ mod tests {
         let (mut app, _events) = App::headless(AppDirs::under(root.path()), Settings::default());
         app.settings.check_for_updates = false;
         app.mark_settings_dirty();
-        app.account_mut().settings.history_prefetch = true;
+        app.account_mut().settings.send_typing = false;
         app.account_mut().mark_settings_dirty();
         app.power.send(fastframe_power::Event::Suspending(
             fastframe_power::Ack::default(),
@@ -22221,7 +22121,7 @@ mod tests {
         app.handle_power();
         assert!(!Settings::load(&app.dirs.settings_file()).check_for_updates);
         let account_file = app.account().dirs.settings_file();
-        assert!(crate::settings::AccountSettings::load(&account_file).history_prefetch);
+        assert!(!crate::settings::AccountSettings::load(&account_file).send_typing);
 
         app.settings.check_for_updates = true;
         app.mark_settings_dirty();
@@ -25962,54 +25862,6 @@ mod tests {
                 sender: String::new(),
             },
         }
-    }
-
-    #[test]
-    fn presence_follows_focus_and_the_hidden_window() {
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        let mut reported = || {
-            std::iter::from_fn(|| commands.try_recv().ok())
-                .filter_map(|command| match command {
-                    Command::SetOnline(online) => Some(online),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        };
-        app.window_focused = true;
-        app.report_presence();
-        app.report_presence();
-        assert_eq!(reported(), [true]);
-        app.window_gone();
-        app.report_presence();
-        assert_eq!(reported(), [false]);
-        // Focus left over from a window callback does not count while hidden.
-        app.window_focused = true;
-        app.report_presence();
-        assert!(reported().is_empty());
-    }
-
-    #[test]
-    fn presence_goes_offline_while_the_display_is_off() {
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        app.window_focused = true;
-        app.report_presence();
-        assert!(matches!(commands.try_recv(), Ok(Command::SetOnline(true))));
-
-        app.power.set_conditions(fastframe_power::Conditions {
-            display_off: true,
-            ..Default::default()
-        });
-        app.report_presence();
-        assert!(matches!(commands.try_recv(), Ok(Command::SetOnline(false))));
-
-        app.power.set_conditions(Default::default());
-        app.report_presence();
-        assert!(matches!(commands.try_recv(), Ok(Command::SetOnline(true))));
-        assert!(commands.try_recv().is_err());
     }
 
     #[test]

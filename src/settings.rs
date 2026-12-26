@@ -621,13 +621,6 @@ pub struct Settings {
     /// Play the message sound for ordinary group messages. Mentions and
     /// replies to us sound either way.
     pub group_sounds: bool,
-    /// Folder for new downloads. `None` keeps them in the cache. Files
-    /// already downloaded stay where they are when this changes.
-    pub download_folder: Option<std::path::PathBuf>,
-    /// Archived chats stay archived when a message arrives or is sent, as
-    /// with the phone's "Keep chats archived". Off, a new message brings the
-    /// chat back to the list.
-    pub keep_chats_archived: bool,
     /// The Settings pane shown last, so Settings reopens on it.
     pub settings_pane: SettingsPane,
     /// Proxy for media and update downloads, such as
@@ -804,8 +797,6 @@ impl Default for Settings {
             message_sound: NotificationSound::Receive,
             mention_sound: NotificationSound::Alert,
             group_sounds: true,
-            download_folder: None,
-            keep_chats_archived: true,
             settings_pane: SettingsPane::General,
             proxy: String::new(),
             whatsapp_links_before: None,
@@ -1156,10 +1147,6 @@ pub struct AccountSettings {
     pub save_contacts_to_phone: bool,
     /// This account's copy of the chosen chat wallpaper image.
     pub wallpaper_image: Option<std::path::PathBuf>,
-    /// Whether this account's phone is asked for older history in the
-    /// background. Off by default: it asks the phone for history nobody
-    /// scrolled to, so an account that has never turned it on does not.
-    pub history_prefetch: bool,
     /// The chip the chat list last showed, as
     /// [`crate::model::ChatFilter::key`] writes it; `None` shows every chat.
     /// Older versions also wrote `label:` and an id here, which reads as `None`.
@@ -1210,7 +1197,6 @@ impl Default for AccountSettings {
             limit_notifications: NotificationLimit::Off,
             save_contacts_to_phone: true,
             wallpaper_image: None,
-            history_prefetch: false,
             list_filter: None,
             chat_category: None,
             favorites_only: false,
@@ -1236,7 +1222,6 @@ impl AccountSettings {
             limit_notifications: NotificationLimit::Off,
             save_contacts_to_phone: settings.save_contacts_to_phone,
             wallpaper_image: settings.wallpaper_image.clone(),
-            history_prefetch: false,
             list_filter: None,
             chat_category: None,
             favorites_only: false,
@@ -1832,7 +1817,7 @@ mod tests {
         let settings_path = dir.path().join("settings.json");
         settings.save_to(&files, &settings_path).unwrap();
         let account = AccountSettings {
-            history_prefetch: true,
+            send_typing: false,
             ..AccountSettings::default()
         };
         let account_path = dir.path().join("accounts").join("2").join("settings.json");
