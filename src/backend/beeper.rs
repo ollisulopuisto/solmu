@@ -3869,6 +3869,34 @@ fn read_time(value: &serde_json::Value, own: &str) -> Option<i64> {
     }
 }
 
+/// Everyone a message of ours names as having read or received it. A time
+/// nobody told is zero, as `known_time` in the Message info window reads it.
+fn recipients_of(m: &BeeperMessage) -> Vec<crate::model::Recipient> {
+    let own = m.sender_id.as_str();
+    let mut people: Vec<_> = match m.seen.as_ref() {
+        Some(serde_json::Value::Object(by)) => by
+            .iter()
+            .filter(|(who, seen)| who.as_str() != own && read_state(seen, own).is_some())
+            .map(|(who, seen)| crate::model::Recipient {
+                id: who.clone(),
+                delivered_at: None,
+                read_at: Some(read_time(seen, own).unwrap_or(0)),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    for who in m.send_status.iter().flat_map(|s| &s.delivered_to_users) {
+        if who != own && !people.iter().any(|person| person.id == *who) {
+            people.push(crate::model::Recipient {
+                id: who.clone(),
+                delivered_at: Some(0),
+                read_at: None,
+            });
+        }
+    }
+    people
+}
+
 fn delivery_of(m: &BeeperMessage) -> Delivery {
     if !m.is_sender.unwrap_or(false) {
         return Delivery::None;
@@ -5100,6 +5128,16 @@ pub fn run_timed(
                     // Only what this computer keeps goes: no connection needed.
                     Ok(Command::RemoveAccount) => emit(Event::AccountRemoved),
                     Ok(Command::RecentStickers) => emit(sticker_shelves(&dirs)),
+                    // Nobody can be named yet. The app asks again once the
+                    // chats are in.
+                    Ok(Command::WatchReceipts(Some((chat, message)))) => {
+                        emit(Event::Receipts(crate::model::MessageReceipts {
+                            chat,
+                            message,
+                            recipients: Vec::new(),
+                        }));
+                    },
+                    Ok(Command::WatchReceipts(None)) => {},
                     // Updates come from GitHub, not Beeper.
                     Ok(command @ (Command::CheckForUpdates | Command::InspectUpdate | Command::DownloadUpdate { .. } | Command::InstallUpdate { .. })) => {
                         super::update_commands::spawn(command, &events, &waker);
@@ -5930,6 +5968,28 @@ pub fn run_timed(
                     paths,
                     documents,
                 }),
+                Command::WatchReceipts(Some((chat, message))) => {
+                    // From a side thread, so a slow answer never stalls the
+                    // worker. A failure answers too: then nobody is named.
+                    let api = api.clone();
+                    let events = events.clone();
+                    let waker = waker.clone();
+                    std::thread::spawn(move || {
+                        let recipients = match api.get_message(&chat, &message) {
+                            Ok(wire) => recipients_of(&wire),
+                            Err(error) => {
+                                log::info!("could not ask who read a message: {error}");
+                                Vec::new()
+                            }
+                        };
+                        let _ = events.send(Event::Receipts(crate::model::MessageReceipts {
+                            chat,
+                            message,
+                            recipients,
+                        }));
+                        waker.wake();
+                    });
+                }
                 Command::PickFiles { chat, documents } => {
                     // The picker is a desktop dialog, shown from a side
                     // thread so a slow answer never stalls the worker.

@@ -3204,7 +3204,10 @@ impl App {
     /// The live chat list arrived: the saved view is over. Saved messages of
     /// chats that are no longer listed go with it.
     fn end_saved_view(&mut self, live: &[Chat]) {
-        self.live_list_seen = true;
+        if !std::mem::replace(&mut self.live_list_seen, true) {
+            // Who has read a message could not be known until now.
+            self.receipts_watch = None;
+        }
         if !self.saved_view {
             return;
         }
@@ -25294,6 +25297,15 @@ mod tests {
         events.send(Event::Receipts(receipts("m"))).unwrap();
         app.handle_events();
         assert_eq!(app.message_receipts, Some(receipts("m")));
+        // The first live chat list means that a backend can name people now;
+        // a later one changes nothing.
+        for asked in [1, 0] {
+            let list = vec![Chat::new(group.into(), "Trip".into())];
+            events.send(Event::Chats(list)).unwrap();
+            app.handle_events();
+            app.follow_receipts();
+            assert_eq!(watches(&mut commands).len(), asked);
+        }
         app.apply(Action::CloseDialog, &ctx);
         app.follow_receipts();
         assert_eq!(watches(&mut commands), [None]);

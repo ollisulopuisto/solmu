@@ -2158,15 +2158,13 @@ fn poll_sample(app: &mut App, voted: bool, results: bool) {
     }
 }
 
-/// A bigger group's audience for one of our messages: some members read it,
-/// some only have it, and the rest have not received it yet.
+/// Who has one of our messages in a bigger group: some members read it and
+/// some only have it.
 fn sample_recipients(now: i64) -> Vec<crate::model::Recipient> {
     let recipient = |id: &str, delivered: Option<i64>, read: Option<i64>| crate::model::Recipient {
         id: id.into(),
-        expected: true,
         delivered_at: delivered.map(|minutes| now - minutes * 60),
         read_at: read.map(|minutes| now - minutes * 60),
-        played_at: None,
     };
     vec![
         recipient("491701111111@s.whatsapp.net", Some(24), Some(3)),
@@ -2175,15 +2173,11 @@ fn sample_recipients(now: i64) -> Vec<crate::model::Recipient> {
         recipient("491703333333@s.whatsapp.net", Some(22), None),
         recipient(SAMPLES[4].id, Some(9), None),
         recipient("12025550137@s.whatsapp.net", Some(20), None),
-        recipient("491704444444@s.whatsapp.net", None, None),
-        recipient("491705555555@s.whatsapp.net", None, None),
-        recipient("491706666666@s.whatsapp.net", None, None),
     ]
 }
 
-/// "Message info" for our message in a bigger group: some members read it,
-/// some only have it, and the rest have not received it yet. Without a saved
-/// audience, the dialog explains that earlier receipts are unknown.
+/// "Message info" for our message in a bigger group: some members read it and
+/// some only have it. Without `recorded` the network names nobody.
 fn message_info_source_sample(app: &mut App, incoming: bool, group: bool) {
     let chat = if group { SAMPLES[1].id } else { SAMPLES[0].id };
     let source = app.chats.iter_mut().find(|c| c.id == chat).unwrap();
@@ -4601,10 +4595,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "message-info-unknown" => message_info_sample(app, false),
             "message-info-partial" => {
                 message_info_sample(app, true);
-                // One reader, from receipts kept before the audience was.
+                // One reader, on a network that does not say who has it.
                 if let Some(receipts) = &mut app.message_receipts {
                     receipts.recipients.truncate(1);
-                    receipts.recipients[0].expected = false;
                 }
             }
             "message-info-direct" => {
@@ -9491,6 +9484,68 @@ mod tests {
                 "{name:?} stays in the window: {rect:?}"
             );
         }
+    }
+
+    /// Not every network says who read a group message. The window then shows
+    /// what is known of the message itself, and does not excuse itself.
+    #[test]
+    fn group_message_info_without_names_shows_what_is_known() {
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        let drawn_with = |page: &str, only_received: bool| {
+            let mut app = app();
+            apply_flags(&mut app, Some(page));
+            if only_received {
+                let mut receipts = app.message_receipts.take().unwrap();
+                let conversation = app.conversations.get_mut(&receipts.chat).unwrap();
+                let message = conversation.message_mut(&receipts.message).unwrap();
+                message.status = crate::model::Delivery::Read;
+                for recipient in &mut receipts.recipients {
+                    recipient.read_at = None;
+                    recipient.delivered_at = Some(0);
+                }
+                app.message_receipts = Some(receipts);
+            }
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let mut shapes = Vec::new();
+            for _ in 0..3 {
+                shapes = frame_sized(&mut app, &ctx, 1200.0, Vec::new());
+            }
+            let mut drawn = Vec::new();
+            for clipped in &shapes {
+                texts(&clipped.shape, &mut drawn);
+            }
+            drawn
+        };
+        let drawn = |page: &str| drawn_with(page, false);
+        let says = |drawn: &[String], text: &str| drawn.iter().any(|line| line == text);
+        let unnamed = drawn("message-info-unknown");
+        assert!(says(&unnamed, "Read"), "{unnamed:?}");
+        assert!(says(&unnamed, "Delivered"), "{unnamed:?}");
+        assert!(
+            !unnamed
+                .iter()
+                .any(|line| line.contains("recorded for this")),
+            "{unnamed:?}"
+        );
+        // One reader is known: that is the whole list, with no empty ones.
+        let one = drawn("message-info-partial");
+        assert!(says(&one, "Read by"), "{one:?}");
+        assert!(!says(&one, "No one yet"), "{one:?}");
+        assert!(
+            !one.iter().any(|line| line.contains("were not recorded")),
+            "{one:?}"
+        );
+        // It was read, but the network names only who has received it.
+        let received = drawn_with("message-info-partial", true);
+        assert!(says(&received, "Read"), "{received:?}");
+        assert!(says(&received, "Delivered to"), "{received:?}");
     }
 
     #[test]
