@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Search finds messages in chats you have marked as Low Priority. It used to say there were none.
+- Trying a scheduled message again first looks for it in a Low Priority chat too, so it is not sent twice. This needs the updated Send Later service.
 - A chat you open again after many new messages shows all of them. The ones between the old messages and the newest page could be missing without any sign of it.
 - "Choose a file…" for a notification sound and "Choose image…" for the wallpaper work again. A wallpaper image you remove no longer comes back at the next start.
 - A new message notifies in every chat. Only the chat that was open used to notify, and not for the first message after you had read it.

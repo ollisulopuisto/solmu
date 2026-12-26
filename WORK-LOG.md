@@ -1,3 +1,12 @@
+## 2026-12-26: Searches reach Low Priority chats
+
+Branch `claude/low-priority-chats`. Beeper's message search leaves out messages
+in Low Priority chats unless `excludeLowPriority=false` is sent. Only the search
+inside a chat sent it. Now the search in every chat, the reader (`read_api.rs`)
+and the check before a scheduled message is sent again (`scheduler_api.rs`) do
+too. The last one runs in the Send Later service, so it needs that updated.
+`tests/low_priority_search.rs` asks a made-up Beeper that has the same default.
+
 ## 2026-12-25: Choosing a sound or a wallpaper works again
 
 Branch `claude/choose-files-again`, on top of `claude/open-the-log`. "Choose a
