@@ -6116,6 +6116,7 @@ impl App {
                 }
                 self.place_early_messages();
             }
+            Event::HistoryFrom { chat, first } => self.restart_history(&chat, &first),
             Event::BeeperViewerMedia {
                 chat,
                 around,
@@ -7159,15 +7160,14 @@ impl App {
                 self.toast_error(format!("{message}: {error}"));
             }
             Event::NotificationSoundPicked { mention, path } => {
+                let sound = crate::settings::NotificationSound::Custom(path);
                 if live {
-                    crate::notify::play_sound(crate::settings::NotificationSound::Custom(
-                        path.clone(),
-                    ));
-                    self.actions.push(Action::SetNotificationSound {
-                        mention,
-                        sound: crate::settings::NotificationSound::Custom(path),
-                    });
+                    crate::notify::play_sound(sound.clone());
                 }
+                // One choice for all accounts: it holds even if another one
+                // was opened while the dialog was up.
+                self.actions
+                    .push(Action::SetNotificationSound { mention, sound });
             }
             Event::InvitePreview { code, result } => {
                 use crate::model::InviteState;
@@ -9644,6 +9644,49 @@ impl App {
                     .read_sent();
                 self.mark_source_read(id);
             }
+        }
+    }
+
+    /// The chat's newest page starts at `first`. Unless the messages here reach
+    /// it, others came between them, so the ones before the page are let go.
+    /// Scrolling up reads them again, with what came between.
+    fn restart_history(&mut self, chat: &str, first: &(i64, String)) {
+        let Some(history) = self.accounts[self.active].conversations.get_mut(chat) else {
+            return;
+        };
+        if history.message(&first.1).is_some() {
+            return;
+        }
+        let ours = |message: &Message| {
+            use crate::model::Delivery;
+            matches!(message.status, Delivery::Pending | Delivery::Failed)
+        };
+        let gone: Vec<String> = history
+            .messages
+            .iter()
+            .filter(|message| message.timestamp < first.0 && !ours(message))
+            .map(|message| message.id.clone())
+            .collect();
+        let Some(newest) = gone.last().cloned() else {
+            return;
+        };
+        history
+            .messages
+            .retain(|message| message.timestamp >= first.0 || ours(message));
+        for id in &gone {
+            history.width_book.invalidate(id);
+        }
+        history.rows.clear();
+        history.complete = false;
+        history.phone_exhausted = false;
+        // Whoever is further up reads one of them: the page's arrival loads
+        // everything down from there.
+        if self.open_chat.as_deref() == Some(chat) && !self.at_bottom {
+            let jumped = self.jump_highlight.as_ref();
+            let jumped = jumped.filter(|jump| jump.chat == chat);
+            let jumped = jumped.map(|jump| jump.message.clone());
+            let anchor = self.scroll_anchor.take().or(jumped).unwrap_or(newest);
+            self.scroll_anchor = Some(anchor);
         }
     }
 
@@ -17658,6 +17701,9 @@ fn transcripts_to_keep<'a>(
 
 #[cfg(test)]
 mod chat_names_tests;
+
+#[cfg(test)]
+mod reopen_tests;
 
 #[cfg(test)]
 mod update_check_tests;
