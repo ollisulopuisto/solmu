@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- A chat's info panel lists new pictures, voice messages, documents and links
+  while it is open, and drops deleted ones.
 - An attachment whose file is gone from this computer offers its download again.
 - A WhatsApp group invite link opens in the browser. It used to open a window that never finished loading.
 - "Message info" on a group message shows who has read it and who has received it, where the network tells. It used to stay at "Loading…".

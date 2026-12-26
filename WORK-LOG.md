@@ -1,3 +1,13 @@
+## 2026-12-26: The info panel lists new pictures while it is open
+
+Branch `claude/shared-list-current`, on top of `claude/prepared-text-cache`. The
+panel waited for an event that only the old WhatsApp backend sent, so a new
+picture, voice message, document or link showed up only after the panel was
+closed and opened, and a deleted one stayed. Something new to list now asks for
+the list again, one request at a time; a page that brings nothing new does not
+ask, because the answer reads the chat's history. A deleted message leaves the
+list at once. `Event::ChatSharedChanged` is gone.
+
 ## 2026-12-25: The text cache makes room for the chat on screen
 
 Branch `claude/prepared-text-cache`, on top of `claude/cull-events`. A message
