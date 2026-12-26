@@ -50,6 +50,9 @@ real conversations, names, tokens or unredacted logs.
 ## Prior art
 
 Solmu builds on [ZapFast](https://github.com/crmne/zapfast), a native WhatsApp
-client by Carmine Paolino, and keeps its licence and credits. It is an
+client by Carmine Paolino, and keeps its licence and credits. ZapFast connects
+through [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), which grew out
+of the [whatsmeow](https://github.com/tulir/whatsmeow) lineage, and is a sibling of
+[Spotifast](https://spotifast.rocks). Solmu is an
 independent project, not affiliated with or endorsed by Beeper or the networks
 it shows.
