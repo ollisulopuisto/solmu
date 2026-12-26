@@ -875,7 +875,14 @@ fn general(app: &App) -> Vec<Group> {
     updates.check(
         Text::default(),
         translated(locale, "Download updates automatically"),
-        translated(locale, "Restarting stays your choice."),
+        if app.settings.check_for_updates {
+            translated(locale, "Restarting stays your choice.")
+        } else {
+            translated(
+                locale,
+                "Nothing downloads while “Check for updates” is off.",
+            )
+        },
         Bind::Setting(|settings| &mut settings.download_updates_automatically),
     );
 
@@ -1233,6 +1240,14 @@ fn chats(app: &App) -> Vec<Group> {
     vec![queues, writing, media, reactions]
 }
 
+/// What a choice about notifications says while there are none.
+fn notifications_off(locale: crate::i18n::Locale) -> Text {
+    translated(
+        locale,
+        "Nothing notifies while “Desktop notifications” is off.",
+    )
+}
+
 /// Everything that decides when and how Solmu alerts.
 fn notifications(app: &App, beeper: bool) -> Vec<Group> {
     let locale = app.locale;
@@ -1295,7 +1310,11 @@ fn notifications(app: &App, beeper: bool) -> Vec<Group> {
         groups.check(
             groups_label.clone(),
             translated(locale, "Notify for group messages"),
-            translated(locale, "Mentions and replies to you still notify."),
+            if on {
+                translated(locale, "Mentions and replies to you still notify.")
+            } else {
+                notifications_off(locale)
+            },
             Bind::Setting(|settings| &mut settings.beeper.notify_group_messages),
         );
     }
@@ -1319,7 +1338,11 @@ fn notifications(app: &App, beeper: bool) -> Vec<Group> {
         open.check(
             translated(locale, "Open chat"),
             translated(locale, "Notify while the chat is open"),
-            Text::default(),
+            if on {
+                Text::default()
+            } else {
+                notifications_off(locale)
+            },
             Bind::Setting(|settings| &mut settings.beeper.notify_focused_chat),
         );
     }
@@ -1330,17 +1353,29 @@ fn notifications(app: &App, beeper: bool) -> Vec<Group> {
 fn privacy(app: &App, beeper: bool) -> Vec<Group> {
     let locale = app.locale;
     let palette = app.palette;
+    let held = app.settings.beeper.incognito;
     let mut others = Group::default();
     others.check(
         translated(locale, "Others see"),
         translated(locale, "Send read receipts"),
-        Text::default(),
+        if held {
+            translated(
+                locale,
+                "While Incognito is on, only when you mark a chat read yourself.",
+            )
+        } else {
+            Text::default()
+        },
         Bind::Account(|settings| &mut settings.send_read_receipts),
     );
     others.check(
         Text::default(),
         translated(locale, "Show when you are typing"),
-        Text::default(),
+        if held {
+            translated(locale, "Not shown while Incognito is on.")
+        } else {
+            Text::default()
+        },
         Bind::Account(|settings| &mut settings.send_typing),
     );
     let mut incognito = Group::default();
