@@ -21,7 +21,10 @@ the old WhatsApp backend: their menu offered "Lock chat", "Labels", "Clear chat"
 and "Delete chat", which do nothing, and not "Remind me". A lock chosen there was
 forgotten when the live list came. The account, its server and network are now
 saved too, in the same encrypted file. A copy saved by an older version is
-dropped once, so the first start after the update shows no saved chats.
+dropped once, so the first start after the update shows no saved chats. Knowing
+the account, the list also follows its inbox setting: a hidden account's saved
+chats stay out, and an account that lists unread chats only shows all its saved
+ones, because a saved copy does not say what is unread.
 
 ## 2026-12-26: The info panel lists new pictures while it is open
 
@@ -31,7 +34,10 @@ picture, voice message, document or link showed up only after the panel was
 closed and opened, and a deleted one stayed. Something new to list now asks for
 the list again, one request at a time; a page that brings nothing new does not
 ask, because the answer reads the chat's history. A deleted message leaves the
-list at once. `Event::ChatSharedChanged` is gone.
+list at once, and an answer that was on its way when it was deleted. Before a
+connection the panel says that it could not list the media, rather than waiting
+for ever, and the first live chat list asks again. `Event::ChatSharedChanged` is
+gone.
 
 ## 2026-12-25: The text cache makes room for the chat on screen
 
@@ -85,7 +91,19 @@ Branch `claude/download-again`, on top of `claude/who-has-read`. When the file
 of an attachment was gone, Solmu said "Download it again" and sent
 `Command::AttachmentMissing`, which only the old WhatsApp backend answered. The
 message kept the path of the lost file, so there was no download button. The app
-now forgets the path itself, and the command is gone.
+now forgets the path itself, in every loaded chat and in the info panel's list,
+and the command is gone.
+
+## 2026-12-25: Message info says who has read a group message
+
+Branch `claude/who-has-read`, on top of `claude/invite-links`. The window sent
+`Command::WatchReceipts`, which only the old WhatsApp backend answered, so it
+said "Loading…" for ever. The Beeper backend now asks for the message once and
+answers with the people its `seen` and `deliveredToUsers` name. A network that
+names nobody, or a failed request, falls back to the message's own state. Before
+a connection the answer names nobody, and the app asks again with the first live
+chat list. The saved audience, "remaining" and "Played by" are gone: nothing
+supplies them.
 
 ## 2026-12-25: Group invite links open in the browser
 
@@ -113,7 +131,10 @@ account's folder and removes it again, from `local_files.rs`, so no connection
 is needed. `Event::FavoriteStickers` answers, and the app says it only then. A
 sticker that is not WebP is kept as one; the copy has the hash of the original
 as its name, which is how a favorite is recognised in a chat. An animated
-sticker in another format keeps its first frame.
+sticker in another format keeps its first frame. The favorites are read at start,
+before the connection, so a sticker opened from a chat says at once whether it is
+one. The newest are listed first. Favorites no longer sync with a phone, and the
+picker and the guide no longer say they do.
 
 ## 2026-12-25: Choosing a sound or a wallpaper works again
 
@@ -123,7 +144,8 @@ image…" for the wallpaper sent commands only the old WhatsApp backend answered
 So did "Remove image": the copy stayed on disk and `account.rs` found it at the
 next start. `src/backend/local_files.rs` now answers all four, with the dialogs
 the old backend had. `choose` takes the dialog as an argument, so the tests open
-none.
+none. A copy that cannot be deleted is told, since the next start would show it
+again, and a sound picked while the account was changed is kept.
 
 ## 2026-12-25: "Open" beside the log works again
 
@@ -131,7 +153,8 @@ Branch `claude/open-the-log`, on top of `claude/keep-chat-choices`. The button i
 Settings, Advanced sent `Command::OpenLog`, which only the old WhatsApp backend
 answered. `src/backend/local_files.rs` now answers it, as it does saving and
 copying, so it works without a connection. `tests/open_log.rs` asks for a log
-that does not exist and waits for the message, so no program opens in a test.
+that does not exist and waits for the message. `open_or_reveal` starts no program
+when neither the file nor its folder is there, so none opens in the test either.
 
 ## 2026-12-25: A chat keeps its own sound and voice speed
 
@@ -139,7 +162,10 @@ Branch `claude/keep-chat-choices`, on top of `claude/no-dead-controls`. A chat's
 own notification sound and voice message speed were sent to the old archive,
 which nothing answers any more, so the next reading of the chat list (15 s at
 most) took them away. They are now in `Settings::chat_choices` and put back on
-each chat that arrives, as `Settings::silenced` is. "Default" removes them.
+each chat that arrives, as `Settings::silenced` is. "Default" removes them. The
+chat menu offered the two only for chats of the old backend, which no live chat
+is; it now offers them for every chat. A linked person's choice goes to all their
+unlocked chats (`App::chats_of_row`). Found in the review of the queue.
 
 ## 2026-12-25: No controls that do nothing
 

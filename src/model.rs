@@ -875,6 +875,23 @@ pub struct ChatMedia {
 }
 
 impl ChatMedia {
+    /// Takes the message `id` off every list, with all its parts; whether it
+    /// was on any.
+    pub fn forget(&mut self, id: &str) -> bool {
+        let items = |media: &Self| {
+            media.media.len() + media.docs.len() + media.voice.len() + media.links.len()
+        };
+        let before = items(self);
+        for list in [&mut self.media, &mut self.docs, &mut self.voice] {
+            list.retain(|message| !is_message_or_part(&message.id, id));
+        }
+        self.links
+            .retain(|link| !is_message_or_part(&link.message, id));
+        items(self) != before
+    }
+}
+
+impl ChatMedia {
     /// Files `rows` under their tabs, newest first, each list cut at
     /// `limit`. Stickers, deleted and phone-only messages, and text
     /// without a web link are left out.
