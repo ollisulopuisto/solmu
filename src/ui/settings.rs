@@ -1179,7 +1179,7 @@ fn chats(app: &App) -> Vec<Group> {
         translated(locale, "Show queue counts"),
         translated(
             locale,
-            "Count chats in All, Unread, Reply later and Read later, within the current search and filters. Linked people count once.",
+            "Count chats in All and Unread, within the current search and filters. Linked people count once.",
         ),
         Bind::Setting(|settings| &mut settings.beeper.show_queue_counts),
     );

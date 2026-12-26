@@ -635,8 +635,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             app.beeper_unreplied = !app.beeper_unreplied;
         }
         Some(index) => {
-            if let Some(filter) = crate::model::ChatFilter::EVERY.get(index) {
-                actions.push(Action::SetChatFilter(*filter));
+            if let Some(filter) = crate::model::ChatFilter::EVERY
+                .into_iter()
+                .find(|filter| filter.digit() == index + 1)
+            {
+                actions.push(Action::SetChatFilter(filter));
             }
         }
         None => {}
@@ -1902,7 +1905,7 @@ pub static REGISTRY: &[Row] = &[
     ),
     Row::Help(
         "Ctrl+Alt+1..9",
-        "All, Unread, Reply later, Read later, Favorites, Private, Groups, Channels; 9 toggles Unreplied",
+        "1 All, 2 Unread, 5 Favorites, 6 Private, 7 Groups, 8 Channels; 9 toggles Unreplied",
     ),
     Row::Help(
         "Ctrl+Alt+Shift+R",
@@ -2471,7 +2474,7 @@ mod tests {
             ),
             (
                 "Ctrl+Alt+1..9",
-                "All, Unread, Reply later, Read later, Favorites, Private, Groups, Channels; 9 toggles Unreplied",
+                "1 All, 2 Unread, 5 Favorites, 6 Private, 7 Groups, 8 Channels; 9 toggles Unreplied",
             ),
             (
                 "Ctrl+Alt+Shift+R",
@@ -3995,8 +3998,7 @@ mod tests {
         }
     }
 
-    /// Command+Option+1..8 picks the sidebar's nth filter in the chips'
-    /// order, 9 toggles Unreplied over the list, and 0 stays free.
+    /// Command+Option and a digit picks a filter, 9 toggles Unreplied over the list, and 0 stays free.
     #[test]
     fn filter_digits_follow_the_visible_queue_before_facets() {
         assert_eq!(
@@ -4004,8 +4006,6 @@ mod tests {
             [
                 crate::model::ChatFilter::All,
                 crate::model::ChatFilter::Unread,
-                crate::model::ChatFilter::ReplyLater,
-                crate::model::ChatFilter::ReadLater,
                 crate::model::ChatFilter::Favorites,
                 crate::model::ChatFilter::Private,
                 crate::model::ChatFilter::Groups,
@@ -4046,10 +4046,7 @@ mod tests {
         );
         app.actions.clear();
         assert!(!press(&mut app, &ctx, Key::Num3, modifiers));
-        assert!(
-            app.actions
-                .contains(&Action::SetChatFilter(ChatFilter::ReplyLater))
-        );
+        assert!(app.actions.is_empty(), "3 and 4 pick nothing");
         app.actions.clear();
         assert!(!press(&mut app, &ctx, Key::Num5, modifiers));
         assert_eq!(
@@ -4167,7 +4164,7 @@ mod tests {
         );
         assert_eq!(
             app.actions,
-            [Action::SetChatFilter(crate::model::ChatFilter::EVERY[6])]
+            [Action::SetChatFilter(crate::model::ChatFilter::Groups)]
         );
     }
 

@@ -162,10 +162,6 @@ pub enum ChatFilter {
     #[default]
     All,
     Unread,
-    /// Flagged to reply to later; per-chat local marks.
-    ReplyLater,
-    /// Flagged to read later; per-chat local marks.
-    ReadLater,
     /// One-to-one chats: neither groups nor broadcasts.
     Private,
     /// Chats marked as a favorite, here or on the phone.
@@ -238,27 +234,35 @@ impl ListMode {
 }
 
 impl ChatFilter {
-    /// Every filter in the Command+Option+digit order: 1 is All, 8 is
-    /// Channels, and 9 is the layered Unreplied toggle, which is not a filter
-    /// of its own.
-    pub const EVERY: [Self; 8] = [
+    /// Every filter, in the order of their digits.
+    pub const EVERY: [Self; 6] = [
         Self::All,
         Self::Unread,
-        Self::ReplyLater,
-        Self::ReadLater,
         Self::Favorites,
         Self::Private,
         Self::Groups,
         Self::Channels,
     ];
 
+    /// The digit that picks this filter with Command+Option. 3 and 4 were
+    /// lists that Needs me replaced, and 9 is the layered Unreplied toggle,
+    /// which is not a filter of its own.
+    pub fn digit(self) -> usize {
+        match self {
+            Self::All => 1,
+            Self::Unread => 2,
+            Self::Favorites => 5,
+            Self::Private => 6,
+            Self::Groups => 7,
+            Self::Channels => 8,
+        }
+    }
+
     /// The text settings store for this filter; `None` for showing every chat.
     pub fn key(self) -> Option<&'static str> {
         Some(match self {
             Self::All => return None,
             Self::Unread => "unread",
-            Self::ReplyLater => "reply-later",
-            Self::ReadLater => "read-later",
             Self::Private => "private",
             Self::Favorites => "favorites",
             Self::Groups => "groups",
@@ -279,8 +283,6 @@ impl ChatFilter {
         match self {
             Self::All => gettext(locale, "All"),
             Self::Unread => gettext(locale, "Unread"),
-            Self::ReplyLater => gettext(locale, "Reply later"),
-            Self::ReadLater => gettext(locale, "Read later"),
             Self::Private => gettext(locale, "Private"),
             Self::Favorites => gettext(locale, "Favorites"),
             Self::Groups => gettext(locale, "Groups"),
@@ -292,9 +294,6 @@ impl ChatFilter {
         match self {
             Self::All => !chat.is_channel(),
             Self::Unread => chat.counts_unread(),
-            // Per-chat marks live in settings; App::filter_matches tests
-            // them against the saved lists, never this chat-only check.
-            Self::ReplyLater | Self::ReadLater => false,
             Self::Private => chat.kind == ChatKind::Direct,
             Self::Favorites => chat.favorite && !chat.is_channel(),
             Self::Groups => chat.kind == ChatKind::Group,

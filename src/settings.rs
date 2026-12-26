@@ -1035,7 +1035,7 @@ impl Settings {
             // each saved member expands to its person's chats once. A
             // member in no person stays its own mark. Nothing is lost.
             let people = std::mem::take(&mut self.beeper.people);
-            for list in [&mut self.beeper.reply_later, &mut self.beeper.read_later] {
+            for list in [&mut self.beeper.needs_me_chats, &mut self.beeper.read_later] {
                 let mut expanded: Vec<crate::merged::Member> = Vec::new();
                 for member in list.drain(..) {
                     let members = people
@@ -1052,6 +1052,11 @@ impl Settings {
                 *list = expanded;
             }
             self.beeper.people = people;
+        }
+        for member in std::mem::take(&mut self.beeper.read_later) {
+            if !self.beeper.needs_me_chats.contains(&member) {
+                self.beeper.needs_me_chats.push(member);
+            }
         }
         if self.version < 1 {
             // Old files store every field, so a default colour cannot be told
@@ -2038,24 +2043,22 @@ mod giphy_tests {
                     primary: None,
                     other_names: Vec::new(),
                 }],
-                reply_later: vec![member("chat-1")],
-                read_later: vec![member("chat-3")],
+                needs_me_chats: vec![member("chat-1")],
                 ..BeeperPreferences::default()
             },
             ..Settings::default()
         };
-        settings.save(&path).unwrap();
+        let mut file = settings.to_file().unwrap();
+        file["beeper"]["read_later"] =
+            serde_json::to_value([member("chat-3"), member("chat-2")]).unwrap();
+        std::fs::write(&path, file.to_string()).unwrap();
         let loaded = Settings::load(&path);
         assert_eq!(loaded.version, SETTINGS_VERSION);
         assert_eq!(
-            loaded.beeper.reply_later,
-            vec![member("chat-1"), member("chat-2")],
-            "the person's chats each keep the mark they showed"
-        );
-        assert_eq!(
-            loaded.beeper.read_later,
-            vec![member("chat-3")],
-            "a member in no person stays its own mark"
+            loaded.beeper.needs_me_chats,
+            [member("chat-1"), member("chat-2"), member("chat-3")],
+            "the person's chats each keep the mark they showed, and a member \
+             in no person stays its own mark"
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2105,8 +2108,13 @@ pub struct BeeperPreferences {
     /// order they were added. Search only: never shown as the title, never
     /// sent anywhere.
     pub chat_other_names: std::collections::HashMap<String, Vec<String>>,
-    pub reply_later: Vec<crate::merged::Member>,
-    /// Flagged to read later, same local per-chat shape as reply_later.
+    /// Chats marked Needs me as a whole, not by a message. The file keeps the
+    /// name of the older Reply later list.
+    #[serde(rename = "reply_later")]
+    pub needs_me_chats: Vec<crate::merged::Member>,
+    /// The older Read later list, read once and folded into `needs_me_chats`
+    /// by [`Settings::load`].
+    #[serde(skip_serializing)]
     pub read_later: Vec<crate::merged::Member>,
     /// Chats the user moved out of their automatic category; the rules never
     /// re-sort them. Local only, same per-chat key as the later marks.
@@ -2145,7 +2153,7 @@ impl Default for BeeperPreferences {
             dismissed_links: Vec::new(),
             chat_names: std::collections::HashMap::new(),
             chat_other_names: std::collections::HashMap::new(),
-            reply_later: Vec::new(),
+            needs_me_chats: Vec::new(),
             read_later: Vec::new(),
             category_overrides: Vec::new(),
             saved: Vec::new(),

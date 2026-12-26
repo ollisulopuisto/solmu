@@ -1163,8 +1163,6 @@ fastframe_icons::icons! {
         ListChecks => "list-checks",
         QueueAll => "queue-all",
         QueueUnread => "queue-unread",
-        QueueReply => "queue-reply",
-        QueueRead => "queue-read",
         CircleAlert => lucide "circle-alert",
         CircleCheck => lucide "circle-check",
         Clock => lucide "clock",

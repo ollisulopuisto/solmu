@@ -1337,7 +1337,7 @@ fn header_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
 pub(crate) fn chat_actions_toolbar(app: &mut App, ui: &mut egui::Ui, chat: &Chat, with_star: bool) {
     let palette = app.conversation_palette();
     // Needs me is a mark on a message, so the header carries no chat-level
-    // read-later or reply-later button.
+    // Needs me button.
     if with_star
         && !chat.is_channel()
         && header_icon(
@@ -18019,8 +18019,8 @@ mod tests {
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             ui.horizontal(|ui| {
                 for icon in [
-                    Icon::QueueRead,
-                    Icon::QueueReply,
+                    Icon::Info,
+                    Icon::Bookmark,
                     Icon::Star,
                     Icon::Archive,
                     Icon::Search,

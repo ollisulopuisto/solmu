@@ -219,9 +219,7 @@ impl Account {
         let favorites_only = false;
         let chat_filter = settings.chat_queue.unwrap_or(chat_filter);
         let list_mode = settings.list_mode.unwrap_or(match chat_filter {
-            ChatFilter::Unread | ChatFilter::ReplyLater | ChatFilter::ReadLater => {
-                crate::model::ListMode::NeedsMe
-            }
+            ChatFilter::Unread => crate::model::ListMode::NeedsMe,
             _ => crate::model::ListMode::Recent,
         });
         let retired_scope =

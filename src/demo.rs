@@ -3943,8 +3943,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "short-chat" => short_chat_sample(app),
             "chat-menu" => app.open_chat_menu = Some(app.chats[0].id.clone()),
-            // Reply later / Read later: flagged rows carry the clock and
-            // list marks, and the chip row shows both filters.
             "send-later-menu" | "send-later-calendar" | "send-later-recurring" => {
                 app.composer = "Laitan luonnoksen tulemaan.".into();
                 app.send_later_chat = app.open_chat.clone();
@@ -3975,18 +3973,19 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     app.dialog = Some(Dialog::SendLater);
                 }
             }
+            // Chats marked Needs me as a whole carry a bookmark.
             "later" => {
-                let reply = app.later_key(&app.chats[0]);
-                app.settings.beeper.reply_later.push(reply);
-                let read = app.later_key(&app.chats[1]);
-                app.settings.beeper.read_later.push(read);
+                for index in [0, 1] {
+                    let key = app.later_key(&app.chats[index]);
+                    app.settings.beeper.needs_me_chats.push(key);
+                }
             }
-            // After `linked`: the older read-later mark sits on the Signal
+            // After `linked`: the chat-level mark sits on the Signal
             // chat while the row carries the WhatsApp one; its menu is open.
             "linked-later-menu" => {
                 if let Some(signal) = app.chats.iter().find(|chat| chat.id.ends_with("@signal")) {
                     let key = app.later_key(signal);
-                    app.settings.beeper.read_later.push(key);
+                    app.settings.beeper.needs_me_chats.push(key);
                 }
                 // Not a favorite, so the rail has no chip opening a second
                 // copy of the menu.
@@ -5747,8 +5746,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "nosidebar" | "rail" => app.sidebar_visible = false,
             "queue-counts" => {
                 app.chats.clear();
-                app.settings.beeper.reply_later.clear();
-                app.settings.beeper.read_later.clear();
+                app.settings.beeper.needs_me_chats.clear();
                 for i in 0..12 {
                     let mut chat = Chat::new(
                         format!("count-{i}@s.whatsapp.net"),
@@ -5758,18 +5756,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     chat.backend_account = Some("demo".into());
                     chat.last_activity = i + 1;
                     chat.unread = if i < 3 { 2 } else { 0 };
-                    if i < 5 {
-                        app.settings
-                            .beeper
-                            .reply_later
-                            .push(crate::merged::Member::of(&chat).unwrap());
-                    }
-                    if i >= 10 {
-                        app.settings
-                            .beeper
-                            .read_later
-                            .push(crate::merged::Member::of(&chat).unwrap());
-                    }
                     app.chats.push(chat);
                 }
                 app.open_chat = None;
@@ -28462,7 +28448,7 @@ mod tests {
             count(&clipped.shape, &mut buttons);
         }
         // Search and Info; More is not a framed button. Needs me belongs to
-        // messages, so the header has no read-later or reply-later button.
+        // messages, so the header has no Needs me button.
         assert_eq!(buttons, 2, "the header's framed buttons: search and info");
     }
 

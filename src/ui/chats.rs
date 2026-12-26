@@ -621,14 +621,14 @@ fn search_field(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Four permanent queue cells, independent of the additional scope.
+/// Two permanent queue cells, independent of the additional scope.
 fn facet_row(app: &mut App, ui: &mut egui::Ui) {
     if app.show_starred || app.show_saved {
         return;
     }
     let palette = app.palette;
     let width = queue_width(ui.available_width());
-    let cell = width / 4.0;
+    let cell = width / 2.0;
     ui.spacing_mut().item_spacing.x = 0.0;
     // Off avoids even the count passes; no sorting/history work for badges.
     let counts = app
@@ -640,18 +640,15 @@ fn facet_row(app: &mut App, ui: &mut egui::Ui) {
         for (index, (filter, icon, stop)) in [
             (ChatFilter::All, Icon::QueueAll, Stop::All),
             (ChatFilter::Unread, Icon::QueueUnread, Stop::Unread),
-            (ChatFilter::ReplyLater, Icon::QueueReply, Stop::ReplyLater),
-            (ChatFilter::ReadLater, Icon::QueueRead, Stop::ReadLater),
         ]
         .into_iter()
         .enumerate()
         {
             let selected = app.chat_filter == filter;
-            let shortcut = ChatFilter::EVERY.iter().position(|f| *f == filter).unwrap() + 1;
             let mut tooltip = format!(
                 "{} · {}",
                 filter.label(app.locale),
-                super::keys::label(&format!("Ctrl+Alt+{shortcut}"))
+                super::keys::label(&format!("Ctrl+Alt+{}", filter.digit()))
             );
             if let Some(counts) = counts {
                 tooltip.push_str(&format!(
@@ -2093,8 +2090,6 @@ fn list_for_layout(app: &mut App, ui: &mut egui::Ui) {
         } else if app.chat_filter != ChatFilter::All {
             let title = match app.chat_filter {
                 ChatFilter::Unread => "No unread chats",
-                ChatFilter::ReplyLater => "Nothing marked to reply to later",
-                ChatFilter::ReadLater => "Nothing marked to read later",
                 ChatFilter::Private => "No private chats",
                 ChatFilter::Channels => "No channels",
                 ChatFilter::Favorites => {
@@ -2973,16 +2968,10 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
                 .paint_at(ui, icon_rect);
             badge_right -= 20.0;
         }
-        if app.reply_later_contains(chat) {
+        if app.needs_me_chat(chat) {
             let icon_rect =
                 Rect::from_center_size(pos2(badge_right - 8.0, line_y + 8.0), Vec2::splat(14.0));
-            Icon::Clock.image(palette.dim, 14.0).paint_at(ui, icon_rect);
-            badge_right -= 20.0;
-        }
-        if app.read_later_contains(chat) {
-            let icon_rect =
-                Rect::from_center_size(pos2(badge_right - 8.0, line_y + 8.0), Vec2::splat(14.0));
-            Icon::ListChecks
+            Icon::Bookmark
                 .image(palette.dim, 14.0)
                 .paint_at(ui, icon_rect);
             badge_right -= 20.0;
@@ -4800,17 +4789,12 @@ mod tests {
     }
 
     #[test]
-    fn all_is_icon_only_while_the_other_three_keep_positive_counts() {
+    fn all_is_icon_only_while_unread_keeps_positive_counts() {
         assert_eq!(queue_badge_count(ChatFilter::All, Some(123)), None);
-        for filter in [
-            ChatFilter::Unread,
-            ChatFilter::ReplyLater,
-            ChatFilter::ReadLater,
-        ] {
-            assert_eq!(queue_badge_count(filter, Some(123)), Some(123));
-            assert_eq!(queue_badge_count(filter, Some(0)), None);
-            assert_eq!(queue_badge_count(filter, None), None);
-        }
+        let filter = ChatFilter::Unread;
+        assert_eq!(queue_badge_count(filter, Some(123)), Some(123));
+        assert_eq!(queue_badge_count(filter, Some(0)), None);
+        assert_eq!(queue_badge_count(filter, None), None);
     }
 
     #[test]
@@ -6031,10 +6015,10 @@ mod context_menu_key_tests {
 
         // An older chat-level mark goes with the messages' marks.
         let member = crate::merged::Member::of(&chat).unwrap();
-        app.settings.beeper.reply_later.push(member);
+        app.settings.beeper.needs_me_chats.push(member);
         assert!(click_in_menu(&mut app, &ctx, &chat, "Clear Needs me"));
         assert!(marked(&app).is_empty());
-        assert!(!app.deal_later_marked(&chat));
+        assert!(!app.needs_me_row(&chat));
     }
 
     /// A chat not opened yet, or one with something newer than what is
@@ -6194,28 +6178,18 @@ mod context_menu_key_tests {
             timestamp: 100,
             from_me: false,
         };
-        for (reply, read) in [(true, false), (false, true)] {
-            let b = crate::merged::Member::of(&app.chats[1]).unwrap();
-            app.settings.beeper.saved = vec![saved.clone()];
-            app.settings.beeper.reply_later.clear();
-            app.settings.beeper.read_later.clear();
-            if reply {
-                app.settings.beeper.reply_later.push(b.clone());
-            }
-            if read {
-                app.settings.beeper.read_later.push(b);
-            }
-            let row = linked_row(&app).expect("the person is in Needs me");
-            assert_eq!(row.id, "a", "the row carries the unmarked chat");
-            // Only the older mark is left to clear.
-            app.settings.beeper.saved.clear();
-            let texts = row_menu_texts(&mut app, &ctx, &row);
-            assert!(
-                texts.iter().any(|text| text == "Clear Needs me"),
-                "reply later {reply}, read later {read}: the linked row offers to clear \
-                 its other chat's mark: {texts:?}"
-            );
-        }
+        let b = crate::merged::Member::of(&app.chats[1]).unwrap();
+        app.settings.beeper.saved = vec![saved];
+        app.settings.beeper.needs_me_chats = vec![b];
+        let row = linked_row(&app).expect("the person is in Needs me");
+        assert_eq!(row.id, "a", "the row carries the unmarked chat");
+        // Only the older mark is left to clear.
+        app.settings.beeper.saved.clear();
+        let texts = row_menu_texts(&mut app, &ctx, &row);
+        assert!(
+            texts.iter().any(|text| text == "Clear Needs me"),
+            "the linked row offers to clear its other chat's mark: {texts:?}"
+        );
     }
 
     /// Clearing from the linked row clears every linked chat's old marks,
@@ -6225,19 +6199,14 @@ mod context_menu_key_tests {
         let (_root, mut app, ctx) = linked_pair();
         let a = crate::merged::Member::of(&app.chats[0]).unwrap();
         let b = crate::merged::Member::of(&app.chats[1]).unwrap();
-        app.settings.beeper.reply_later.push(a);
-        app.settings.beeper.read_later.push(b);
+        app.settings.beeper.needs_me_chats = vec![a, b];
         let row = linked_row(&app).expect("the person is in Needs me");
         assert!(
             click_in_menu(&mut app, &ctx, &row, "Clear Needs me"),
             "the linked row offers to clear the marks"
         );
         for chat in app.chats.clone() {
-            assert!(
-                !app.reply_later_contains(&chat) && !app.read_later_contains(&chat),
-                "{} keeps an old mark",
-                chat.id
-            );
+            assert!(!app.needs_me_chat(&chat), "{} keeps an old mark", chat.id);
         }
         app.apply(Action::SetListMode(crate::model::ListMode::Recent), &ctx);
         app.apply(Action::SetListMode(crate::model::ListMode::NeedsMe), &ctx);

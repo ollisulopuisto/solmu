@@ -898,7 +898,7 @@ pub struct App {
     pub(crate) list_hovered: std::sync::atomic::AtomicBool,
     /// The last order `visible_chats` showed, with the view it belongs to.
     list_order: std::sync::Mutex<(String, Vec<ChatId>)>,
-    /// Chats a send just took out of Deal with later: they stay listed in the
+    /// Chats a send just took out of Needs me: they stay listed in the
     /// view they were in until it changes, without joining the Unread list.
     later_kept: HashSet<ChatId>,
     pub toasts: Vec<Toast>,
@@ -4199,10 +4199,6 @@ impl App {
         self.mark_settings_dirty();
     }
 
-    pub fn reply_later_contains(&self, chat: &Chat) -> bool {
-        self.later_contains(&self.settings.beeper.reply_later, chat)
-    }
-
     /// Chats a filtered list keeps visible until the view changes; see
     /// `Action::KeepUnread`. Recent's grouped sections use this to hold an
     /// opened chat - dimmed - in their unread-filtered rows.
@@ -4352,12 +4348,13 @@ impl App {
         Ok(items)
     }
 
-    pub fn read_later_contains(&self, chat: &Chat) -> bool {
-        self.later_contains(&self.settings.beeper.read_later, chat)
-    }
-
-    fn later_contains(&self, list: &[crate::merged::Member], chat: &Chat) -> bool {
-        list.iter().any(|member| self.is_later_key(member, chat))
+    /// Whether the chat itself, not one of its messages, is marked Needs me.
+    pub fn needs_me_chat(&self, chat: &Chat) -> bool {
+        self.settings
+            .beeper
+            .needs_me_chats
+            .iter()
+            .any(|member| self.is_later_key(member, chat))
     }
 
     /// Whether `member` is the `later_key` of `chat`, without making the key:
@@ -4373,7 +4370,7 @@ impl App {
     /// chat's own and, for a linked person's row, every unlocked linked
     /// chat's. The list shows the person as one row carrying whichever
     /// member sorts first, so the mark may be on another member.
-    fn deal_later_keys(&self, chat: &Chat) -> Vec<crate::merged::Member> {
+    fn needs_me_keys(&self, chat: &Chat) -> Vec<crate::merged::Member> {
         let mut keys = vec![self.later_key(chat)];
         if chat.locked {
             return keys;
@@ -4400,32 +4397,30 @@ impl App {
         keys
     }
 
-    /// Whether this row carries an older chat-level reply-later or
-    /// read-later mark, on its own chat or on any chat linked to it.
-    pub fn deal_later_marked(&self, chat: &Chat) -> bool {
-        let beeper = &self.settings.beeper;
-        self.deal_later_keys(chat)
+    /// Whether this row carries a chat-level mark, on its own chat or on any
+    /// chat linked to it.
+    pub fn needs_me_row(&self, chat: &Chat) -> bool {
+        self.needs_me_keys(chat)
             .iter()
-            .any(|key| beeper.reply_later.contains(key) || beeper.read_later.contains(key))
+            .any(|key| self.settings.beeper.needs_me_chats.contains(key))
     }
 
     /// Whether the chat menu offers to clear Needs me: a message of the row's
     /// chats carries the mark, or the row an older chat-level one.
     pub fn needs_me_marked(&self, chat: &Chat) -> bool {
-        let keys = self.deal_later_keys(chat);
+        let keys = self.needs_me_keys(chat);
         let saved = &self.settings.beeper.saved;
-        self.deal_later_marked(chat) || saved.iter().any(|entry| keys.contains(&entry.member))
+        self.needs_me_row(chat) || saved.iter().any(|entry| keys.contains(&entry.member))
     }
 
     fn clear_needs_me(&mut self, id: &str) {
         let Some(chat) = self.chat(id) else {
             return;
         };
-        let keys = self.deal_later_keys(chat);
+        let keys = self.needs_me_keys(chat);
         let beeper = &mut self.settings.beeper;
         beeper.saved.retain(|entry| !keys.contains(&entry.member));
-        beeper.reply_later.retain(|key| !keys.contains(key));
-        beeper.read_later.retain(|key| !keys.contains(key));
+        beeper.needs_me_chats.retain(|key| !keys.contains(key));
         self.needs_me_waiting = None;
         self.mark_settings_dirty();
     }
@@ -4436,7 +4431,7 @@ impl App {
         let Some(row) = self.chat(id) else {
             return;
         };
-        let keys = self.deal_later_keys(row);
+        let keys = self.needs_me_keys(row);
         let Some((chat, last_activity)) = self
             .chats
             .iter()
@@ -4543,25 +4538,16 @@ impl App {
         }
     }
 
-    /// The active chip's test. The later filters are per-chat marks in
-    /// settings, which ChatFilter::matches cannot see.
+    /// The active chip's test. All shows channels too.
     fn filter_matches(&self, filter: ChatFilter, chat: &Chat) -> bool {
-        match filter {
-            ChatFilter::ReplyLater => self.reply_later_contains(chat),
-            ChatFilter::ReadLater => self.read_later_contains(chat),
-            ChatFilter::All => true,
-            other => other.matches(chat),
-        }
+        filter == ChatFilter::All || filter.matches(chat)
     }
 
     /// One merged later mark. The mark belongs to a message (the saved
     /// list); old chat-level read/reply marks remain readable.
     pub fn needs_me_at(&self, chat: &Chat, now: i64) -> bool {
         !chat.muted(now)
-            && (chat.looks_unread()
-                || self.reply_later_contains(chat)
-                || self.read_later_contains(chat)
-                || self.has_saved_message(chat))
+            && (chat.looks_unread() || self.needs_me_chat(chat) || self.has_saved_message(chat))
     }
 
     /// Whether any message of this chat carries the Needs me mark.
@@ -4740,9 +4726,7 @@ impl App {
                     && self.category_filter == Some(ChatFilter::Channels)
                     && chat.looks_unread())
                 || self.filter_matches(queue, chat)
-                || (queue == ChatFilter::Unread && self.unread_kept.contains(&chat.id))
-                || (matches!(queue, ChatFilter::ReplyLater | ChatFilter::ReadLater)
-                    && self.later_kept.contains(&chat.id)))
+                || (queue == ChatFilter::Unread && self.unread_kept.contains(&chat.id)))
             && self
                 .category_filter
                 .is_none_or(|filter| filter.matches(chat))
@@ -5012,7 +4996,7 @@ impl App {
                         .is_none_or(|key| chat.backend_settings_key().as_ref() == Some(key))
             })
             .filter(|chat| {
-                matches!(queue, ChatFilter::ReplyLater | ChatFilter::ReadLater)
+                (self.list_mode == crate::model::ListMode::NeedsMe && self.needs_me_chat(chat))
                     || !needle.is_empty()
                     || self.show_archived
                     || match *inboxes
@@ -5053,8 +5037,7 @@ impl App {
             .filter(|chat| {
                 !needle.is_empty()
                     || self.open_chat.as_deref() == Some(chat.id.as_str())
-                    || self.reply_later_contains(chat)
-                    || self.read_later_contains(chat)
+                    || self.needs_me_chat(chat)
                     || !self.unlisted_stranger(chat)
             })
             .filter(|chat| {
@@ -5192,14 +5175,8 @@ impl App {
 
     /// Queue badges count the exact locally available list items, not messages.
     /// Reuses filtering without sorting or cloning linked-person previews.
-    pub fn queue_chat_counts(&self) -> [usize; 4] {
-        [
-            ChatFilter::All,
-            ChatFilter::Unread,
-            ChatFilter::ReplyLater,
-            ChatFilter::ReadLater,
-        ]
-        .map(|queue| {
+    pub fn queue_chat_counts(&self) -> [usize; 2] {
+        [ChatFilter::All, ChatFilter::Unread].map(|queue| {
             let mut people_seen = HashSet::new();
             self.matching_queue_chats(queue)
                 .into_iter()
@@ -7594,7 +7571,7 @@ impl App {
                     self.settings.composer_hint_done = true;
                     self.mark_settings_dirty();
                 }
-                // A successful send clears both Deal with later marks. Like
+                // A successful send clears the chat-level mark. Like
                 // reading from the Unread list, the row stays listed until
                 // the view changes (`later_kept`), only its mark goes.
                 let member = crate::merged::Member {
@@ -7602,19 +7579,17 @@ impl App {
                     account,
                     chat,
                 };
-                let beeper = &self.settings.beeper;
-                let marked =
-                    beeper.reply_later.contains(&member) || beeper.read_later.contains(&member);
-                if marked {
+                if self.settings.beeper.needs_me_chats.contains(&member) {
                     // Only a row already listed stays; a send must not pull
                     // a chat into a view it was never part of.
                     let listed = self
                         .visible_chats()
                         .iter()
                         .any(|chat| chat.id == member.chat);
-                    let beeper = &mut self.settings.beeper;
-                    beeper.reply_later.retain(|saved| saved != &member);
-                    beeper.read_later.retain(|saved| saved != &member);
+                    self.settings
+                        .beeper
+                        .needs_me_chats
+                        .retain(|saved| saved != &member);
                     if listed {
                         self.later_kept.insert(member.chat);
                     }
@@ -35760,37 +35735,30 @@ mod conversation_palette_tests {
     }
 
     /// A saved mark on one chat, as `Needs me` finds it in the settings.
-    fn mark_reply_later(app: &mut App, id: &str) {
+    fn mark_needs_me(app: &mut App, id: &str) {
         let member = app.later_key(app.chat(id).unwrap());
-        app.settings.beeper.reply_later.push(member);
-    }
-
-    fn mark_read_later(app: &mut App, id: &str) {
-        let member = app.later_key(app.chat(id).unwrap());
-        app.settings.beeper.read_later.push(member);
+        app.settings.beeper.needs_me_chats.push(member);
     }
 
     #[test]
-    fn later_chips_filter_by_the_saved_marks() {
+    fn needs_me_lists_the_marked_chats() {
         let mut app = app();
         app.chats = vec![
             later_chat("chat-1", 10),
             later_chat("chat-2", 9),
             later_chat("chat-3", 8),
         ];
-        mark_reply_later(&mut app, "chat-1");
-        mark_read_later(&mut app, "chat-2");
+        mark_needs_me(&mut app, "chat-1");
+        mark_needs_me(&mut app, "chat-3");
         let ids = |app: &App| -> Vec<String> {
             app.visible_chats()
                 .iter()
                 .map(|chat| chat.id.clone())
                 .collect()
         };
-        app.chat_filter = ChatFilter::ReplyLater;
-        assert_eq!(ids(&app), ["chat-1"]);
-        app.chat_filter = ChatFilter::ReadLater;
-        assert_eq!(ids(&app), ["chat-2"]);
-        app.chat_filter = ChatFilter::All;
+        app.list_mode = crate::model::ListMode::NeedsMe;
+        assert_eq!(ids(&app), ["chat-1", "chat-3"]);
+        app.list_mode = crate::model::ListMode::Recent;
         assert_eq!(ids(&app), ["chat-1", "chat-2", "chat-3"]);
     }
 
@@ -35830,11 +35798,11 @@ mod conversation_palette_tests {
         chat.unread = 0;
         app.chats = vec![chat];
         let ctx = egui::Context::default();
-        mark_read_later(&mut app, "chat-1");
+        mark_needs_me(&mut app, "chat-1");
         assert!(app.mode_matches_at(&app.chats[0], ListMode::NeedsMe, 101));
         app.apply(Action::SetNeedsMe("chat-1".into(), false), &ctx);
         assert!(!app.mode_matches_at(&app.chats[0], ListMode::NeedsMe, 101));
-        mark_read_later(&mut app, "chat-1");
+        mark_needs_me(&mut app, "chat-1");
         assert!(app.mode_matches_at(&app.chats[0], ListMode::NeedsMe, 101));
     }
 
@@ -36236,11 +36204,11 @@ mod conversation_palette_tests {
     }
 
     #[test]
-    fn send_confirmation_clears_deal_later_but_keeps_the_row_listed_until_the_view_changes() {
+    fn send_confirmation_clears_needs_me_but_keeps_the_row_listed_until_the_view_changes() {
         use crate::model::ListMode;
         let mut app = app();
         app.chats = vec![later_chat("chat-1", 10)];
-        mark_read_later(&mut app, "chat-1");
+        mark_needs_me(&mut app, "chat-1");
         assert!(app.needs_me_at(&app.chats[0], crate::util::now()));
         let member = crate::merged::Member::of(&app.chats[0]).unwrap();
         app.apply_backend_event(
@@ -36252,13 +36220,10 @@ mod conversation_palette_tests {
             true,
         );
         let now = crate::util::now();
-        assert!(!app.read_later_contains(&app.chats[0]), "the mark is gone");
+        assert!(!app.needs_me_chat(&app.chats[0]), "the mark is gone");
         assert!(!app.needs_me_at(&app.chats[0], now));
         assert!(app.mode_matches_at(&app.chats[0], ListMode::NeedsMe, now));
-        app.chat_filter = ChatFilter::ReadLater;
-        assert!(app.chat_scope_matches(&app.chats[0]));
         app.later_kept.clear();
-        assert!(!app.chat_scope_matches(&app.chats[0]));
         assert!(!app.mode_matches_at(&app.chats[0], ListMode::NeedsMe, now));
     }
 
@@ -36284,7 +36249,7 @@ mod conversation_palette_tests {
         use crate::model::ListMode;
         let mut app = app();
         app.chats = vec![later_chat("chat-1", 10)];
-        mark_read_later(&mut app, "chat-1");
+        mark_needs_me(&mut app, "chat-1");
         app.list_mode = ListMode::Unread;
         let member = crate::merged::Member::of(&app.chats[0]).unwrap();
         app.apply_backend_event(
@@ -36296,15 +36261,6 @@ mod conversation_palette_tests {
             true,
         );
         assert!(!app.mode_matches_at(&app.chats[0], ListMode::Unread, crate::util::now()));
-    }
-
-    #[test]
-    fn reading_from_the_unread_list_does_not_count_the_chat_in_the_later_queues() {
-        let mut app = app();
-        app.chats = vec![later_chat("chat-1", 10)];
-        app.unread_kept.insert("chat-1".into());
-        let counts = app.queue_chat_counts();
-        assert_eq!((counts[2], counts[3]), (0, 0));
     }
 
     #[test]
@@ -36384,10 +36340,10 @@ mod conversation_palette_tests {
         let mut app = app();
         app.chats = vec![later_chat("chat-1", 10), later_chat("chat-2", 9)];
         app.settings.beeper.people = vec![later_person("Ada", ["chat-1", "chat-2"])];
-        mark_reply_later(&mut app, "chat-1");
-        assert!(app.reply_later_contains(&app.chats[0]));
+        mark_needs_me(&mut app, "chat-1");
+        assert!(app.needs_me_chat(&app.chats[0]));
         assert!(
-            !app.reply_later_contains(&app.chats[1]),
+            !app.needs_me_chat(&app.chats[1]),
             "a linked person's other chat keeps its own state"
         );
     }
@@ -36399,18 +36355,13 @@ mod conversation_palette_tests {
         let path = root.join("settings.json");
         let mut app = app();
         app.chats = vec![later_chat("chat-1", 10)];
-        mark_reply_later(&mut app, "chat-1");
-        mark_read_later(&mut app, "chat-1");
+        mark_needs_me(&mut app, "chat-1");
         app.settings.save(&path).unwrap();
         let loaded = Settings::load(&path);
-        assert_eq!(loaded.beeper.reply_later.len(), 1);
-        assert_eq!(loaded.beeper.read_later.len(), 1);
         let chat = later_chat("chat-1", 10);
-        assert!(
-            loaded
-                .beeper
-                .reply_later
-                .contains(&crate::merged::Member::of(&chat).unwrap())
+        assert_eq!(
+            loaded.beeper.needs_me_chats,
+            [crate::merged::Member::of(&chat).unwrap()]
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -36423,38 +36374,19 @@ mod conversation_palette_tests {
         let mut read = later_chat("chat-2", 9);
         read.unread = 0;
         app.chats = vec![unread, read];
-        mark_reply_later(&mut app, "chat-1");
-        mark_reply_later(&mut app, "chat-2");
+        mark_needs_me(&mut app, "chat-1");
+        mark_needs_me(&mut app, "chat-2");
         // Flagging never touches the unread state.
         assert_eq!(app.chats[0].unread, 2);
-        // Unread chip: only the unread chat; Reply later: both flags,
+        // Unread chip: only the unread chat; Needs me: both flags,
         // including the fully read one.
         app.chat_filter = ChatFilter::Unread;
         let unread_ids: Vec<_> = app.visible_chats().iter().map(|c| c.id.clone()).collect();
         assert_eq!(unread_ids, ["chat-1"]);
-        app.chat_filter = ChatFilter::ReplyLater;
+        app.chat_filter = ChatFilter::All;
+        app.list_mode = crate::model::ListMode::NeedsMe;
         let later_ids: Vec<_> = app.visible_chats().iter().map(|c| c.id.clone()).collect();
         assert_eq!(later_ids, ["chat-1", "chat-2"]);
-    }
-
-    #[test]
-    fn sending_clears_both_later_marks() {
-        let mut app = app();
-        app.chats = vec![later_chat("chat-1", 10)];
-        mark_reply_later(&mut app, "chat-1");
-        mark_read_later(&mut app, "chat-1");
-        let member = crate::merged::Member::of(&app.chats[0]).unwrap();
-        app.apply_backend_event(
-            Event::BeeperSendConfirmed {
-                origin: member.origin.clone(),
-                account: member.account.clone(),
-                chat: member.chat.clone(),
-            },
-            true,
-        );
-        // A successful send clears both Deal with later marks.
-        assert!(!app.reply_later_contains(&app.chats[0]));
-        assert!(!app.read_later_contains(&app.chats[0]));
     }
 
     #[test]
@@ -36464,17 +36396,17 @@ mod conversation_palette_tests {
         let mut chat = Chat::new("42@s.whatsapp.net".into(), "Ada".into());
         chat.last_activity = 10;
         app.chats = vec![chat];
-        mark_read_later(&mut app, "42@s.whatsapp.net");
-        assert!(app.read_later_contains(&app.chats[0]));
+        mark_needs_me(&mut app, "42@s.whatsapp.net");
+        assert!(app.needs_me_chat(&app.chats[0]));
         // The same chat id under another app account is unmarked: the key
         // is (app account, chat id), so accounts never share marks.
         app.account_mut().id = AccountId("other-account".into());
-        assert!(!app.read_later_contains(&app.chats[0]));
+        assert!(!app.needs_me_chat(&app.chats[0]));
         // And a Beeper chat reusing the same chat id is distinct again:
         // its origin is a real backend URL, never empty.
         let beeper = later_chat("42@s.whatsapp.net", 9);
         app.account_mut().id = AccountId("account".into());
-        assert!(!app.read_later_contains(&beeper));
+        assert!(!app.needs_me_chat(&beeper));
     }
 
     #[test]
@@ -36677,16 +36609,10 @@ mod queue_count_tests {
             } else {
                 ChatKind::Direct
             };
-            if i < 5 {
+            if !(5..10).contains(&i) {
                 app.settings
                     .beeper
-                    .reply_later
-                    .push(crate::merged::Member::of(&chat).unwrap());
-            }
-            if i >= 10 {
-                app.settings
-                    .beeper
-                    .read_later
+                    .needs_me_chats
                     .push(crate::merged::Member::of(&chat).unwrap());
             }
             app.chats.push(chat);
@@ -36700,14 +36626,9 @@ mod queue_count_tests {
             app.chat_filter, selected,
             "counting does not change selection"
         );
-        for (index, queue) in [
-            ChatFilter::All,
-            ChatFilter::Unread,
-            ChatFilter::ReplyLater,
-            ChatFilter::ReadLater,
-        ]
-        .into_iter()
-        .enumerate()
+        for (index, queue) in [ChatFilter::All, ChatFilter::Unread]
+            .into_iter()
+            .enumerate()
         {
             app.chat_filter = queue;
             assert_eq!(counts[index], app.visible_chats().len(), "queue {queue:?}");
@@ -36717,12 +36638,10 @@ mod queue_count_tests {
     #[test]
     fn queue_counts_are_items_not_unread_message_totals() {
         let mut app = fixture();
-        assert_eq!(app.queue_chat_counts(), [12, 3, 5, 2]);
+        assert_eq!(app.queue_chat_counts(), [12, 3]);
         agrees_with_each_queue(&mut app);
         app.chats[0].unread = 400;
-        assert_eq!(app.queue_chat_counts(), [12, 3, 5, 2]);
-        app.settings.beeper.reply_later.pop();
-        assert_eq!(app.queue_chat_counts()[2], 4);
+        assert_eq!(app.queue_chat_counts(), [12, 3]);
     }
     #[test]
     fn queue_counts_match_search_scope_facets_and_hidden_boundaries() {
@@ -36737,7 +36656,7 @@ mod queue_count_tests {
         agrees_with_each_queue(&mut app);
         app.search = "Queue 2".into();
         agrees_with_each_queue(&mut app);
-        assert_eq!(app.queue_chat_counts(), [1, 1, 1, 0]);
+        assert_eq!(app.queue_chat_counts(), [1, 1]);
         app.search.clear();
         app.show_archived = true;
         agrees_with_each_queue(&mut app);
@@ -36754,13 +36673,15 @@ mod queue_count_tests {
                 .collect(),
             other_names: Vec::new(),
         });
-        assert_eq!(app.queue_chat_counts(), [11, 2, 4, 2]);
+        assert_eq!(app.queue_chat_counts(), [11, 2]);
         agrees_with_each_queue(&mut app);
         let key = app.chats[0].backend_settings_key().unwrap();
         app.settings.beeper.accounts.entry(key).or_default().inbox =
             crate::settings::BeeperInbox::None;
-        assert_eq!(app.queue_chat_counts(), [0, 0, 4, 2]);
+        assert_eq!(app.queue_chat_counts(), [0, 0]);
         agrees_with_each_queue(&mut app);
+        app.list_mode = crate::model::ListMode::NeedsMe;
+        assert_eq!(app.visible_chats().len(), 6, "marked chats stay reachable");
     }
 }
 

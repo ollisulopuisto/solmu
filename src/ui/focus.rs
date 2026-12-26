@@ -68,8 +68,6 @@ pub enum Stop {
     /// The first chip, All, on the chat list.
     All,
     Unread,
-    ReplyLater,
-    ReadLater,
     NewChat,
 }
 
@@ -270,7 +268,7 @@ mod tests {
             (Some(Stop::Composer), -1, 2),
             (Some(Stop::Attach), 1, 2),
             (Some(Stop::Attach), -1, 1),
-            (Some(Stop::ReadLater), 1, 0),
+            (Some(Stop::NewChat), 1, 0),
             (None, 1, 0),
             (None, -1, 2),
             (Some(Stop::Composer), 5, 2),
