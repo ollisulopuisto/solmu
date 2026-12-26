@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::{Command, Event, LinkStatus, Waker};
+use super::{Command, DownloadError, DownloadLimit, Event, LinkStatus, Waker};
 use crate::model::{Chat, ChatId, ChatKind, Content, Delivery, LastMessage, Message};
 use crate::paths::AccountDirs;
 
@@ -819,6 +819,20 @@ pub fn set_cache_budget(dirs: &AccountDirs, mib: u64) -> std::io::Result<()> {
         dirs.state.join("beeper-cache-limit-mib"),
         mib.clamp(16, 4096).to_string(),
     )
+}
+
+/// The limit an attachment meets first: Solmu's own, or the cache's.
+fn download_limit(manual: bool, budget: u64) -> DownloadLimit {
+    let own = if manual {
+        DownloadLimit::Click(500 * 1024 * 1024)
+    } else {
+        DownloadLimit::Automatic(crate::model::ATTACHMENT_DOWNLOAD_LIMIT)
+    };
+    if budget < own.bytes() {
+        DownloadLimit::Cache(budget)
+    } else {
+        own
+    }
 }
 
 fn trim_cache(dirs: &AccountDirs, budget: u64) -> std::io::Result<()> {
@@ -2096,6 +2110,7 @@ impl Api {
         manual: bool,
     ) -> Result<std::path::PathBuf, String> {
         self.download_media_at(chat, message, 0, dirs, manual)
+            .map_err(|error| error.text(crate::i18n::Locale::English))
     }
 
     fn download_media_at(
@@ -2105,7 +2120,7 @@ impl Api {
         index: usize,
         dirs: &AccountDirs,
         manual: bool,
-    ) -> Result<std::path::PathBuf, String> {
+    ) -> Result<std::path::PathBuf, DownloadError> {
         let _guard = self.cache_lock.lock().map_err(|_| "Cache is busy")?;
         let budget = cache_budget(dirs);
         let m: BeeperMessage = self.get_message(chat, message)?;
@@ -2141,16 +2156,18 @@ impl Api {
             .send()
             .map_err(|_| "Media request failed")?;
         if !response.status().is_success() {
-            return Err(format!("Media server returned {}", response.status()));
+            return Err(format!("Media server returned {}", response.status()).into());
         }
-        let limit = (if manual {
-            500 * 1024 * 1024
-        } else {
-            64 * 1024 * 1024
-        })
-        .min(budget);
-        if attachment.file_size > limit || response.content_length().is_some_and(|n| n > limit) {
-            return Err("Attachment exceeds download size limit".into());
+        let over = download_limit(manual, budget);
+        let limit = over.bytes();
+        let size = attachment
+            .file_size
+            .max(response.content_length().unwrap_or_default());
+        if size > limit {
+            return Err(DownloadError::TooLarge {
+                size: Some(size),
+                limit: over,
+            });
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (chat, message, source).hash(&mut hasher);
@@ -2226,9 +2243,12 @@ impl Api {
                 }
                 copied = copied
                     .checked_add(pending.len() as u64)
-                    .ok_or("Attachment exceeds download size limit")?;
+                    .ok_or("Media transfer failed")?;
                 if copied > limit {
-                    return Err("Attachment exceeds download size limit");
+                    return Err(DownloadError::TooLarge {
+                        size: None,
+                        limit: over,
+                    });
                 }
                 reserve_media_chunk(dirs, budget, pending.len() as u64, &temporary)
                     .map_err(|_| "Could not enforce cache budget")?;
@@ -2245,7 +2265,7 @@ impl Api {
         if result.is_err() {
             let _ = std::fs::remove_file(temporary);
         }
-        result.map_err(str::to_string)
+        result
     }
 
     fn plan_forwards(
@@ -2369,13 +2389,9 @@ impl Api {
             }
             let mut payload = serde_json::json!({"text": item.text});
             if let Some(index) = item.attachment {
-                let path = self.download_media_at(
-                    &item.source_chat,
-                    &item.source_message,
-                    index,
-                    dirs,
-                    true,
-                )?;
+                let path = self
+                    .download_media_at(&item.source_chat, &item.source_message, index, dirs, true)
+                    .map_err(|error| error.text(crate::i18n::Locale::English))?;
                 let bytes = read_attachment_bounded(&path, 32 * 1024 * 1024)?;
                 let filename = message
                     .attachments
@@ -13773,7 +13789,7 @@ mod tests {
         assert!(
             api.download_media("chat", "media", &dirs, false)
                 .unwrap_err()
-                .contains("size limit")
+                .contains("“Cache limit”")
         );
         assert_eq!(measure_cache(&dirs).unwrap().bytes_total(), 0);
         assert!(

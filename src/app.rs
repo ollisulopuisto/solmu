@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::account::Account;
 use crate::audio::{Player, Recorder};
-use crate::backend::{Backend, Command, Event, LinkStatus, Refusal, Unsent, Waker};
+use crate::backend::{Backend, Command, DownloadError, Event, LinkStatus, Refusal, Unsent, Waker};
 use crate::i18n::Locale;
 use crate::image_preview::PreviewState;
 use crate::model::{
@@ -25,11 +25,13 @@ use crate::theme::{self, Palette};
 
 /// The notice a failed attachment download shows, in the chat bubble and in
 /// the viewer alike: an expired file has a name of its own.
-fn download_notice(error: String) -> String {
-    if error.contains("403") || error.contains("404") {
-        "No longer available on WhatsApp's servers".to_owned()
-    } else {
-        error
+fn download_notice(locale: Locale, error: &DownloadError) -> String {
+    match error {
+        DownloadError::Other(error) if error.contains("403") || error.contains("404") => {
+            "No longer available on WhatsApp's servers".to_owned()
+        }
+        // The numbers in it are sizes.
+        error => error.text(locale),
     }
 }
 
@@ -6974,9 +6976,10 @@ impl App {
                 message,
                 result,
             } => {
-                let queue_busy = result
-                    .as_ref()
-                    .is_err_and(|e| e.starts_with("Media queue is busy"));
+                let queue_busy = matches!(
+                    &result,
+                    Err(DownloadError::Other(error)) if error.starts_with("Media queue is busy")
+                );
                 self.handle_media(&chat, &message, card, result);
                 // A real completion frees capacity. Do not immediately resubmit
                 // a queue rejection into the same full queue.
@@ -9219,8 +9222,9 @@ impl App {
         chat: &str,
         id: &str,
         card: Option<usize>,
-        result: Result<PathBuf, String>,
+        result: Result<PathBuf, DownloadError>,
     ) {
+        let result = result.map_err(|error| download_notice(self.locale, &error));
         // The info panel's listing keeps its own copy of the message, so a
         // picture without a preview stops being blank once its file is there.
         if let Some(listing) = self
@@ -9271,10 +9275,8 @@ impl App {
                     self.viewer_media_state.remove(id);
                 }
                 Err(error) => {
-                    self.viewer_media_state.insert(
-                        id.to_owned(),
-                        MediaState::Failed(download_notice(error.clone())),
-                    );
+                    self.viewer_media_state
+                        .insert(id.to_owned(), MediaState::Failed(error.clone()));
                 }
             }
         }
@@ -9318,7 +9320,7 @@ impl App {
                 }
                 Err(error) => {
                     log::warn!("attachment download failed; details are shown in the bubble");
-                    media.state = MediaState::Failed(download_notice(error));
+                    media.state = MediaState::Failed(error);
                     Err(())
                 }
             }

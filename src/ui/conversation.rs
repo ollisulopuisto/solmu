@@ -15203,6 +15203,13 @@ fn picture(
             }
         }
     }
+    let response = if let MediaState::Failed(error) = &media.state {
+        response.on_hover_text(
+            crate::i18n::gettext(view.locale, "{error} · Click to retry").replace("{error}", error),
+        )
+    } else {
+        response
+    };
     let wants = response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
