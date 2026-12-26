@@ -24,13 +24,13 @@ use crate::single_instance::{ControlCommand, Guard};
 use crate::theme::{self, Palette};
 
 /// The notice a failed attachment download shows, in the chat bubble and in
-/// the viewer alike: an expired file has a name of its own.
+/// the viewer alike.
 fn download_notice(locale: Locale, error: &DownloadError) -> String {
     match error {
+        // Whether the file or its message was refused, it is not to be had.
         DownloadError::Other(error) if error.contains("403") || error.contains("404") => {
-            "No longer available on WhatsApp's servers".to_owned()
+            DownloadError::Gone.text(locale)
         }
-        // The numbers in it are sizes.
         error => error.text(locale),
     }
 }
@@ -22324,7 +22324,7 @@ mod tests {
         assert_eq!(
             app.viewer_media_state.get("m2"),
             Some(&MediaState::Failed(
-                "No longer available on WhatsApp's servers".into()
+                "This file is no longer available".into()
             )),
             "and why it failed"
         );

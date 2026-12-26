@@ -2139,7 +2139,10 @@ impl Api {
         manual: bool,
     ) -> Result<std::path::PathBuf, String> {
         self.download_media_at(chat, message, 0, dirs, manual, u64::MAX)
-            .map_err(|error| error.text(crate::i18n::Locale::English))
+            .map_err(|error| match error {
+                DownloadError::Other(error) => error,
+                error => error.text(crate::i18n::Locale::English),
+            })
     }
 
     /// Fetches one attachment into the media cache, or finds it there. Refuses
@@ -2156,16 +2159,13 @@ impl Api {
         let budget = cache_budget(dirs);
         let over = download_limit(manual, budget);
         let m: BeeperMessage = self.get_message(chat, message)?;
-        let attachment = m
-            .attachments
-            .get(index)
-            .ok_or("Message attachment is no longer available")?;
+        let attachment = m.attachments.get(index).ok_or(DownloadError::Gone)?;
         if attachment
             .size
             .as_ref()
             .is_some_and(|size| u64::from(size.width) * u64::from(size.height) > 16_000_000)
         {
-            return Err("Image dimensions exceed the 16 megapixel decode budget".into());
+            return Err(DownloadError::TooManyPixels);
         }
         let source = attachment
             .id
@@ -2221,12 +2221,15 @@ impl Api {
                 _ => Ok(response),
             }
         };
-        let no_room = |_| "Could not enforce cache budget";
+        let not_saved = |error: std::io::Error| {
+            log::warn!("a download was not saved: {error}");
+            DownloadError::NotSaved
+        };
         let mut response = fetch()?;
         // Room for the whole file, when its size is told. An answer that was
         // left waiting for room may have timed out.
         while let Some(size) = response.content_length()
-            && claim.reserve(dirs, budget, size).map_err(no_room)?
+            && claim.reserve(dirs, budget, size).map_err(not_saved)?
         {
             response = fetch()?;
         }
@@ -2251,7 +2254,7 @@ impl Api {
                 &head,
             );
         }
-        std::fs::create_dir_all(&directory).map_err(|_| "Could not create media cache")?;
+        std::fs::create_dir_all(&directory).map_err(not_saved)?;
         let path = stem.with_extension(extension);
         if std::fs::symlink_metadata(&temporary).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err("Temporary cache entry must not be a symlink".into());
@@ -2261,7 +2264,7 @@ impl Api {
             // A stale partial is disposable; remove it rather than following
             // an attacker-controlled existing file or symlink.
             if temporary.exists() {
-                std::fs::remove_file(&temporary).map_err(|_| "Could not replace stale partial")?;
+                std::fs::remove_file(&temporary).map_err(not_saved)?;
             }
             options.write(true).create_new(true);
             #[cfg(unix)]
@@ -2269,9 +2272,7 @@ impl Api {
                 use std::os::unix::fs::OpenOptionsExt;
                 options.mode(0o600);
             }
-            let mut output = options
-                .open(&temporary)
-                .map_err(|_| "Could not create media file")?;
+            let mut output = options.open(&temporary).map_err(not_saved)?;
             let mut copied = 0u64;
             let mut chunk = [0u8; 64 * 1024];
             let mut pending = head;
@@ -2291,17 +2292,13 @@ impl Api {
                 }
                 // Already there, unless nobody told the size: then only the
                 // next bytes are reserved, not the most the file may have.
-                claim.reserve(dirs, budget, copied).map_err(no_room)?;
-                output
-                    .write_all(&pending)
-                    .map_err(|_| "Media write failed")?;
+                claim.reserve(dirs, budget, copied).map_err(not_saved)?;
+                output.write_all(&pending).map_err(not_saved)?;
                 pending.clear();
             }
-            output.flush().map_err(|_| "Media write failed")?;
+            output.flush().map_err(not_saved)?;
             crate::safety::mark_written(&temporary);
-            claim
-                .finish(&path)
-                .map_err(|_| "Could not finish media file")?;
+            claim.finish(&path).map_err(not_saved)?;
             Ok(path)
         })();
         if result.is_err() {

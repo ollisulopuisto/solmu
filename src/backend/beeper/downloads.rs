@@ -161,10 +161,13 @@ fn serve(
             api.download_media_at(&job.chat, wire, index, dirs, job.manual, most)
         };
         // Too large for this worker, or for the limits: another one tells.
-        if short && !matches!(result, Ok(_) | Err(DownloadError::Other(_))) {
+        if short && matches!(result, Err(DownloadError::TooLarge { .. })) {
             shared.lock().waiting.push_front(Job { long: true, ..job });
             shared.ready.notify_all();
             continue;
+        }
+        if let Err(DownloadError::Other(error)) = &result {
+            log::warn!("an attachment did not download: {error}");
         }
         let event = Event::Media {
             card: job.card,
