@@ -336,9 +336,15 @@ impl Engine for Wyoming {
                 return Err("wyoming timed out waiting for the transcript".into());
             }
             let mut line = String::new();
-            let n = reader.read_line(&mut line).map_err(read_err("header"))?;
+            let n = (&mut reader)
+                .take(MAX_WYOMING_EVENT_BYTES + 1)
+                .read_line(&mut line)
+                .map_err(read_err("header"))?;
             if n == 0 {
                 return Err("wyoming closed without a transcript".into());
+            }
+            if n as u64 > MAX_WYOMING_EVENT_BYTES {
+                return Err("wyoming event header too large".into());
             }
             let mut event: serde_json::Value =
                 serde_json::from_str(line.trim()).map_err(|e| format!("wyoming bad event: {e}"))?;
