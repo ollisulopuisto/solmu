@@ -2763,6 +2763,21 @@ impl App {
             chat.unread = 1;
         }
         self.maybe_notify(&chat_id, &message);
+        if news && !message.from_me && self.is_being_read(&chat_id) {
+            self.speak_message(&chat_id, &message);
+        }
+    }
+
+    /// Reads a message out to a screen reader: the open chat shows it without
+    /// a notification, and nothing else tells that it came.
+    fn speak_message(&mut self, chat_id: &str, message: &Message) {
+        let who = match self.chat(chat_id) {
+            Some(chat) if !chat.is_group() => self.chat_title(chat),
+            _ => self.display_name_or(&message.sender, message.sender_name.as_deref()),
+        };
+        let said = format!("{who}: {}", self.message_text(message));
+        self.announcer
+            .say(crate::announcer::Category::Message, said);
     }
 
     /// Tells of the messages whose chat the list has now.
