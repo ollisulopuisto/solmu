@@ -132,8 +132,10 @@ fn choose(
             ))
         }
         Command::RemoveWallpaperImage => {
-            crate::wallpaper::remove(state?);
-            None
+            let error = crate::wallpaper::remove(state?).err()?;
+            Some(Event::Error(format!(
+                "Could not delete the wallpaper image: {error}"
+            )))
         }
         _ => None,
     }
