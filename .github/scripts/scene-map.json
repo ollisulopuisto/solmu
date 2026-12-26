@@ -1022,7 +1022,7 @@
     "src/backend/beeper/polls.rs": "83d3bfd81cb0eca1d7f984f8ea724b380a881726291ea76d0de053944b624a82",
     "src/backend/beeper/send_later.rs": "e29779fc3dd6559a4864a87e23d76e4e40b4c07c8d334fe8559a5bcf27680067",
     "src/backend/beeper/shared.rs": "9326aec5bfe886e3261a31f871c61373db3411e232794b5f84ae1a96b957ba34",
-    "src/backend/beeper/ws.rs": "1920c78ce4411f319d7f6fcfc975326d8ee5596ed533615e7b57a05b28cf826f",
+    "src/backend/beeper/ws.rs": "dc57e8dcba37a5dc28930caaedf17c5a337e27fd27d9a939a0561363f3dac4fa",
     "src/backend/beeper.rs": "2af6dfc4b9349fed6c9b3e34a17824c36613fbd9419be48174ecc43ce608a685",
     "src/backend/linked_media.rs": "f959d19d7f38220fc778e0d2077d2eaf10bdea6ae587c1cb3bea0a7d3dfdf144",
     "src/backend/local_ai.rs": "613afcc6926c639022c01eb2b674426cc7cbd4d6c42b08cc45f2dd1bfaf010df",

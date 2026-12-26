@@ -88,6 +88,28 @@ pub fn spawn(base_url: &str, token: &str, events: mpsc::Sender<FeedEvent>) -> Op
     Some(Feed(stop))
 }
 
+/// The most bytes the answer to the handshake may have.
+const MAX_HANDSHAKE: u64 = 16 * 1024;
+
+/// Reads the answer to the handshake, up to the blank line the frames start
+/// after. False when it is not a WebSocket or has no end.
+fn upgraded(reader: &mut impl BufRead) -> bool {
+    let mut answer = reader.take(MAX_HANDSHAKE);
+    let mut status = String::new();
+    if answer.read_line(&mut status).is_err() || !status.contains(" 101") {
+        return false;
+    }
+    for _ in 0..64 {
+        let mut line = String::new();
+        match answer.read_line(&mut line) {
+            Ok(n) if n > 0 && line != "\r\n" => {}
+            Ok(n) if n > 0 => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// One connection. Returns whether the handshake succeeded.
 fn run_once(
     address: &str,
@@ -126,18 +148,8 @@ fn run_once(
     if writer.write_all(request.as_bytes()).is_err() {
         return false;
     }
-    let mut status = String::new();
-    if reader.read_line(&mut status).is_err() || !status.contains(" 101") {
+    if !upgraded(&mut reader) {
         return false;
-    }
-    // Skip the response headers; frames start after the blank line.
-    for _ in 0..64 {
-        let mut line = String::new();
-        match reader.read_line(&mut line) {
-            Ok(n) if n > 0 && line != "\r\n" => {}
-            Ok(n) if n > 0 => break,
-            _ => return false,
-        }
     }
     let subscribe = br#"{"type":"subscriptions.set","requestID":"solmu","chatIDs":["*"]}"#;
     if writer
@@ -327,6 +339,22 @@ fn parse_event(text: &[u8]) -> Option<FeedEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_handshake_answer_is_read_up_to_its_end_and_no_further() {
+        let answer = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\nframes";
+        let mut reader = answer.as_slice();
+        assert!(upgraded(&mut reader));
+        assert_eq!(reader, b"frames");
+        assert!(!upgraded(
+            &mut b"HTTP/1.1 401 Unauthorized\r\n\r\n".as_slice()
+        ));
+
+        // An answer without an end is given up on.
+        let mut endless = BufReader::new(io::repeat(b'x').take(64 * MAX_HANDSHAKE));
+        assert!(!upgraded(&mut endless));
+        assert!(endless.into_inner().limit() > 60 * MAX_HANDSHAKE);
+    }
 
     #[test]
     fn a_client_frame_is_masked_and_reads_back_to_its_payload() {
