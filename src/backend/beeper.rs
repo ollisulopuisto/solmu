@@ -6440,7 +6440,11 @@ fn run_message_search_cached(
     emit: &dyn Fn(Event),
     cache: &mut CachedSearch,
 ) {
-    let result = cache.next(api, vec![("query", query.clone())]);
+    let params = vec![
+        ("query", query.clone()),
+        ("excludeLowPriority", "false".into()),
+    ];
+    let result = cache.next(api, params);
     emit_message_search(api, query, emit, result, cache.pages);
 }
 
