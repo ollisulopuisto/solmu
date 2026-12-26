@@ -1028,12 +1028,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 .show(ui, |ui| {
                     ui.set_max_width(timeline.width());
                     super::reply_threads::reserve_lines(ui);
-                    let run_widths = super::conversation::linked_run_widths(
-                        app,
-                        ui,
-                        &messages,
-                        &mut cache.widths,
-                    );
+                    let mut book = std::mem::take(&mut cache.widths);
+                    let mut run_widths =
+                        super::conversation::linked_run_widths(app, ui, &messages, &mut book);
+                    // Where the last visible row is among all the messages.
+                    let mut place = 0;
                     ui.spacing_mut().item_spacing.y = 4.0;
                     let viewport = ui.clip_rect();
                     if visible.is_empty() {
@@ -1091,6 +1090,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                             previous = Some(original_message);
                             continue;
                         }
+                        place += messages[place..]
+                            .iter()
+                            .position(|message| std::ptr::eq(*message, original_message))
+                            .expect("the visible rows are some of the messages, in order");
+                        let run_width = run_widths.at(ui, place);
                         let day = day_stamp(original_message.timestamp);
                         let previous_fields = previous.map(|message| {
                             (
@@ -1248,9 +1252,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                                             // this edge. Do not restore the full timeline width:
                                             // that would reclaim the network chip's reserved lane.
                                             area.right(),
-                                            run_widths
-                                                .get(&super::conversation::width_key(message))
-                                                .copied(),
+                                            Some(run_width),
                                             &mut actions,
                                         )
                                     },
@@ -1349,6 +1351,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                         }
                         cache.note_height(&message.chat, &message.id, measured);
                     }
+                    drop(run_widths);
+                    cache.widths = book;
                     // Keep the last bubble/hover actions above the fixed composer.
                     ui.add_space(20.0);
                 })

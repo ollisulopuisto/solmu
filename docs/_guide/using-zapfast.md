@@ -324,8 +324,9 @@ download that fails marks only its own item; click it to retry.
 Incoming attachments up to 64 MiB download when they enter view if automatic
 downloads are on, or on click. Visible stickers download automatically even
 when that setting is off. Larger attachments never download on their own:
-click one, or choose **Download** in its right-click menu, and it downloads
-whatever its size. A download may take longer the larger the file is, at
+click one, or choose **Download** in its right-click menu. A click downloads
+files up to 500 MiB that fit in **Cache limit** in Settings; for a larger one,
+Solmu names the limit it is over and both sizes. A download may take longer the larger the file is, at
 least two minutes plus one second for every 128 KiB, before it gives up and
 offers a retry. If an attachment has expired, Solmu asks your phone to upload
 it again. A live-location share shows the position this linked device received;
