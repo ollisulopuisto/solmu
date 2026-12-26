@@ -17,7 +17,8 @@ use solmu::paths::AppDirs;
 /// Words of the server's or of the code's that say nothing to a reader.
 const INTERNAL: [&str; 7] = ["API", "50", "42", "HTTP", "/v1", "source", "identif"];
 
-/// A made-up Beeper with one message, that refuses every reaction and search.
+/// A made-up Beeper with one message, that refuses every reaction, search and
+/// edit.
 fn made_up_beeper() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -34,6 +35,7 @@ fn made_up_beeper() -> String {
                 let target = head.split(' ').nth(1).unwrap_or_default();
                 let path = target.split_once('?').map_or(target, |(path, _)| path);
                 let (status, body) = match path {
+                    _ if head.starts_with("PUT ") => ("422 Unprocessable", json!({})),
                     "/v1/ws" => ("404 Not Found", json!({})),
                     "/v1/messages/search" => ("429 Too Many Requests", json!({})),
                     path if path.contains("/reactions") => ("422 Unprocessable", json!({})),
@@ -198,5 +200,27 @@ fn a_search_in_linked_chats_that_failed_is_told_of_in_plain_words() {
         tell(&mut app, &events, event);
         let told = app.beeper_chat_search_error.expect("the pane says so");
         assert_plain(&told);
+    }
+}
+
+#[test]
+fn an_edit_that_failed_is_told_of_in_plain_words() {
+    let event = answer(
+        |_| Command::EditText {
+            chat: "team".into(),
+            id: "m1".into(),
+            text: "Shipped today".into(),
+            mentions: Vec::new(),
+        },
+        |event| matches!(event, Event::BeeperEditUncertain { .. }),
+    );
+    // Beside another draft the message says what the edit was.
+    let (_root, mut app, events) = window();
+    app.composer = "Another draft".into();
+    tell(&mut app, &events, event);
+    let told = &app.toasts.last().expect("the window says so").message;
+    assert!(told.contains("Shipped today"), "{told}");
+    for word in ["m1", "Beeper", "refused"].iter().chain(&INTERNAL) {
+        assert!(!told.contains(word), "“{word}” in “{told}”");
     }
 }
