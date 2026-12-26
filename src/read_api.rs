@@ -464,6 +464,10 @@ pub fn route(method: &str, target: &str) -> Result<(Route, String), u16> {
         let given = pairs.iter().find(|(k, _)| k == "limit");
         *limit = given.and_then(|(_, v)| v.parse().ok()).unwrap_or(MAX_LIMIT);
     }
+    if parsed == Route::Search {
+        // Beeper leaves Low Priority chats out unless told not to.
+        pairs.push(("excludeLowPriority".into(), "false".into()));
+    }
     let mut full = upstream;
     for (i, (key, value)) in pairs.iter().enumerate() {
         full.push(if i == 0 { '?' } else { '&' });
