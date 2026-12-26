@@ -1,3 +1,8 @@
+## 2026-12-26: Version 26.12.11
+
+Branch `claude/release-26.12.11`. The version and the CHANGELOG heading only, by
+`bump-version.py`. It carries the nine bundles merged today, #848 to #856.
+
 ## 2026-12-26: Small repairs: menus, failure texts and limits
 
 Branch `claude/small-repairs`, on top of `claude/say-what-failed`.
