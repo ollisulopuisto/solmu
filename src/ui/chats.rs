@@ -1717,7 +1717,7 @@ fn favorite_chip(
         egui::Popup::default_response_id(&response),
         response.secondary_clicked() || held_open(app, chat),
     ) {
-        popup.width(row_menu_width(app, ui, chat))
+        popup.width(row_menu_width(app, ui))
     } else {
         popup
     };
@@ -1734,44 +1734,46 @@ fn favorite_chip(
 }
 
 /// The width of a chat row's menu.
-fn row_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
-    // The favorite item is translated, so its width counts in the reader's
-    // language.
-    let favorite_label = if chat.favorite {
-        crate::i18n::gettext(app.locale, "Remove from favorites")
-    } else {
-        crate::i18n::gettext(app.locale, "Add to favorites")
+fn row_menu_width(app: &App, ui: &egui::Ui) -> f32 {
+    // The items' own calls carry these texts into the catalogs.
+    let text = |text| crate::i18n::gettext(app.locale, text);
+    let with_key = |label: &str, binding| match super::keys::hint(binding) {
+        Some(hint) => format!("{label}    {hint}"),
+        None => label.to_owned(),
     };
-    widgets::menu_width(
-        ui,
-        &[
-            "Mark as read",
-            "Mark as unread",
-            "Pin to top",
-            favorite_label.as_ref(),
-            "Unarchive",
-            &crate::i18n::gettext(app.locale, "Leave group"),
-            &crate::i18n::gettext(app.locale, "Leave channel"),
-            "Unlock chat",
-            "Copy number",
-            &crate::i18n::gettext(app.locale, "Clear chat"),
-            &crate::i18n::gettext(app.locale, "Delete chat"),
-        ],
-        true,
-    )
+    // Every item the menu can have, so that it is as wide for each chat.
+    let labels = [
+        text("Mark as read"),
+        text("Mark as unread"),
+        text("Needs me"),
+        text("Clear Needs me"),
+        text("Add to favorites"),
+        text("Remove from favorites"),
+        with_key(&text("Archive"), "archive").into(),
+        with_key(&text("Unarchive"), "archive").into(),
+        text("Unmute"),
+        text("Hide and mute indefinitely"),
+        text("Lock chat"),
+        text("Unlock chat"),
+        text("Copy number"),
+        with_key(&text("Info"), "info-sidebar").into(),
+        text("Leave group"),
+        text("Leave channel"),
+        text("Clear chat"),
+        text("Delete chat"),
+    ];
+    let submenus = [
+        text("Mute"),
+        text("Remind me"),
+        text("Notification sound"),
+        text("Voice message speed"),
+    ];
+    let width = |labels: &[std::borrow::Cow<'_, str>]| {
+        let labels: Vec<&str> = labels.iter().map(|label| label.as_ref()).collect();
+        widgets::menu_width(ui, &labels, true)
+    };
     // Submenu rows also carry a chevron.
-    .max(
-        widgets::menu_width(
-            ui,
-            &[
-                &crate::i18n::gettext(app.locale, "Mute"),
-                &crate::i18n::gettext(app.locale, "Notification sound"),
-                &crate::i18n::gettext(app.locale, "Voice message speed"),
-            ],
-            true,
-        ) + 24.0,
-    )
-    .max(190.0)
+    width(&labels).max(width(&submenus) + 24.0).max(190.0)
 }
 
 /// Demo and tests hold a row's menu open for a screenshot.
@@ -3125,7 +3127,7 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
         egui::Popup::default_response_id(&response),
         response.secondary_clicked() || held_open(app, chat),
     ) {
-        popup.width(row_menu_width(app, ui, chat))
+        popup.width(row_menu_width(app, ui))
     } else {
         popup
     };
