@@ -20802,17 +20802,10 @@ mod tests {
         assert!(app.reaction_target.is_some());
 
         let chat = sample_ids()[0].to_owned();
-        let current = app
-            .conversations
-            .get(&chat)
-            .and_then(|conversation| conversation.message("ada-link"))
-            .and_then(crate::ui::conversation::own_reaction);
-        let emoji = crate::ui::conversation::reaction_choice(current, "🦀");
-        assert_eq!(emoji, "🦀");
         app.actions.push(crate::model::Action::React {
             chat,
             message: "ada-link".into(),
-            emoji,
+            emoji: "🦀".into(),
         });
         render(&mut app, &ctx);
         assert!(app.reaction_target.is_none());
@@ -21440,17 +21433,16 @@ mod tests {
         let mut app = app();
         apply_flags(&mut app, Some("react-custom"));
         let chat = sample_ids()[0].to_owned();
-        let current = app
-            .conversations
-            .get(&chat)
-            .and_then(|conversation| conversation.message("ada-link"))
-            .and_then(crate::ui::conversation::own_reaction);
-        assert_eq!(current, Some("🦀"));
-        assert_eq!(crate::ui::conversation::reaction_choice(current, "🦀"), "");
-        assert_eq!(
-            crate::ui::conversation::reaction_choice(current, "🎉"),
-            "🎉"
-        );
+        let message = app.conversations[&chat].message("ada-link").unwrap();
+        let own: Vec<_> = crate::ui::conversation::own_reactions(message).collect();
+        assert_eq!(own, ["🦀"]);
+        let choose = |emoji: &str| {
+            let ours = own.contains(&emoji);
+            crate::ui::conversation::reaction_action(&chat, "ada-link", emoji, ours)
+        };
+        use crate::model::Action;
+        assert!(matches!(choose("🦀"), Action::Unreact { emoji, .. } if emoji == "🦀"));
+        assert!(matches!(choose("🎉"), Action::React { emoji, .. } if emoji == "🎉"));
     }
 
     #[test]

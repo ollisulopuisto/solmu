@@ -6008,7 +6008,7 @@ struct HoverSnapshot {
     palette: Palette,
     locale: crate::i18n::Locale,
     quick: Vec<String>,
-    mine: Option<String>,
+    mine: Vec<String>,
     label: String,
     from_thread: bool,
     frame: u64,
@@ -6432,10 +6432,13 @@ fn hover_action(snapshot: &HoverSnapshot, cell: usize) -> Option<Action> {
             from_thread: snapshot.from_thread,
         });
     }
-    snapshot.quick.get(cell).map(|emoji| Action::React {
-        chat: snapshot.chat.id.clone(),
-        message: snapshot.message.id.clone(),
-        emoji: reaction_choice(snapshot.mine.as_deref(), emoji),
+    snapshot.quick.get(cell).map(|emoji| {
+        reaction_action(
+            &snapshot.chat.id,
+            &snapshot.message.id,
+            emoji,
+            snapshot.mine.contains(emoji),
+        )
     })
 }
 /// The bar's own keys, before the composer and the global shortcuts see them:
@@ -6671,7 +6674,7 @@ fn paint_reaction_bar(ctx: &egui::Context, snapshot: &HoverSnapshot, actions: &m
             for (index, emoji) in snapshot.quick.iter().enumerate() {
                 let label = format!("{} {emoji}", snapshot.label);
                 let r = cell(bar, index, area_id.with(("emoji", index)), &label);
-                if !r.hovered() && snapshot.mine.as_deref() == Some(emoji.as_str()) {
+                if !r.hovered() && snapshot.mine.contains(emoji) {
                     bar.painter().circle_filled(
                         r.rect.center(),
                         r.rect.width() * 0.45,
@@ -6890,7 +6893,7 @@ fn grouped_hover_actions(
         palette: view.palette,
         locale: view.locale,
         quick: quick.into_iter().map(str::to_owned).collect(),
-        mine: own_reaction(message).map(str::to_owned),
+        mine: own_reactions(message).map(str::to_owned).collect(),
         label: reaction_button_label(
             message.from_me,
             &(view.names_or)(&message.sender, message.sender_name.as_deref()),
@@ -10764,32 +10767,37 @@ fn reactions(
         );
         if response.clicked() {
             // Clicking our reaction removes it; clicking another adds it.
-            actions.push(Action::React {
-                chat: view.chat.id.clone(),
-                message: message.id.clone(),
-                emoji: if mine { String::new() } else { emoji },
-            });
+            actions.push(reaction_action(&view.chat.id, &message.id, &emoji, mine));
         }
     }
 }
 
 const QUICK_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
-/// Our existing reaction to a message.
-pub(crate) fn own_reaction(message: &Message) -> Option<&str> {
+/// Our reactions to a message. Some networks allow several.
+pub(crate) fn own_reactions(message: &Message) -> impl Iterator<Item = &str> {
     message
         .reactions
         .iter()
-        .find(|reaction| reaction.from_me)
+        .filter(|reaction| reaction.from_me)
         .map(|reaction| reaction.emoji.as_str())
 }
 
-/// Emoji to send for a reaction choice: empty string removes our current one.
-pub(crate) fn reaction_choice(current: Option<&str>, emoji: &str) -> String {
-    if current == Some(emoji) {
-        String::new()
+/// What a click on `emoji` does: takes it back when it is ours already.
+pub(crate) fn reaction_action(chat: &str, message: &str, emoji: &str, ours: bool) -> Action {
+    let (chat, message, emoji) = (chat.to_owned(), message.to_owned(), emoji.to_owned());
+    if ours {
+        Action::Unreact {
+            chat,
+            message,
+            emoji,
+        }
     } else {
-        emoji.to_owned()
+        Action::React {
+            chat,
+            message,
+            emoji,
+        }
     }
 }
 
@@ -11151,7 +11159,7 @@ pub(crate) fn quick_reactions<'a>(
     pinned: &'a [String],
 ) -> Vec<&'a str> {
     let mut list = quick_slots(preferred, pinned);
-    if let Some(mine) = own_reaction(message)
+    if let Some(mine) = own_reactions(message).next()
         && !list.contains(&mine)
     {
         list.push(mine);
@@ -19088,7 +19096,7 @@ mod tests {
                         palette: Palette::dark(),
                         locale: app.locale,
                         quick: vec![],
-                        mine: None,
+                        mine: Vec::new(),
                         label: String::new(),
                         from_thread: false,
                         open: true,
@@ -19176,7 +19184,7 @@ mod tests {
                 palette: Palette::dark(),
                 locale: app.locale,
                 quick: vec![],
-                mine: None,
+                mine: Vec::new(),
                 label: String::new(),
                 from_thread: false,
                 open: true,
@@ -22474,15 +22482,13 @@ mod reaction_tests {
     #[test]
     fn only_our_own_reaction_counts_as_chosen() {
         let message = with_reactions(vec![reaction(false, "😂"), reaction(true, "❤️")]);
-        assert_eq!(own_reaction(&message), Some("❤️"));
+        assert!(own_reactions(&message).eq(["❤️"]));
         assert_eq!(
             quick_reactions(&message, &[], &[]),
             QUICK_REACTIONS.to_vec()
         );
-        assert_eq!(
-            own_reaction(&with_reactions(vec![reaction(false, "😂")])),
-            None
-        );
+        let theirs = with_reactions(vec![reaction(false, "😂")]);
+        assert_eq!(own_reactions(&theirs).count(), 0);
     }
 
     #[test]
@@ -22590,17 +22596,21 @@ mod reaction_tests {
     }
 
     #[test]
-    fn reaction_choice_toggles_or_replaces_our_emoji() {
-        assert_eq!(reaction_choice(None, "🦀"), "🦀");
-        assert_eq!(reaction_choice(Some("🦀"), "🦀"), "");
-        assert_eq!(reaction_choice(Some("👍"), "🦀"), "🦀");
-        assert_eq!(reaction_choice(Some("❤️"), "❤️"), "");
+    fn a_choice_adds_an_emoji_or_takes_ours_back() {
+        assert!(matches!(
+            reaction_action("chat", "m1", "🦀", false),
+            Action::React { emoji, .. } if emoji == "🦀"
+        ));
+        assert!(matches!(
+            reaction_action("chat", "m1", "🦀", true),
+            Action::Unreact { emoji, .. } if emoji == "🦀"
+        ));
     }
 
     #[test]
     fn another_senders_custom_reaction_is_kept_on_the_message() {
         let message = with_reactions(vec![reaction(false, "🏆")]);
-        assert_eq!(own_reaction(&message), None);
+        assert_eq!(own_reactions(&message).count(), 0);
         assert_eq!(message.reactions[0].emoji, "🏆");
         assert!(!message.reactions[0].from_me);
         assert_eq!(

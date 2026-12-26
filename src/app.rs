@@ -11511,6 +11511,9 @@ impl App {
             }
             | Action::React {
                 chat, message: id, ..
+            }
+            | Action::Unreact {
+                chat, message: id, ..
             } => local_media(chat, id),
             Action::ShowDialog(Dialog::Forward { chat, messages }) => {
                 messages.iter().any(|id| local_media(chat, id))
@@ -13662,36 +13665,37 @@ impl App {
                 message,
                 emoji,
             } => {
-                if !emoji.is_empty() {
-                    let count = self
-                        .settings
-                        .reaction_emoji
-                        .iter()
-                        .find(|(known, _)| known == &emoji)
-                        .map_or(1, |(_, count)| count.saturating_add(1));
-                    self.settings
-                        .reaction_emoji
-                        .retain(|(known, _)| known != &emoji);
-                    self.settings
-                        .reaction_emoji
-                        .insert(0, (emoji.clone(), count));
-                    self.settings
-                        .reaction_emoji
-                        .sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-                    self.settings.reaction_emoji.truncate(36);
-                    self.remember_emoji(&emoji);
-                }
-                egui::Popup::close_id(
-                    ctx,
-                    crate::ui::conversation::bubble_id(&chat, &message).with("popup"),
-                );
-                egui::Popup::close_id(
-                    ctx,
-                    crate::ui::conversation::thread_bubble_id(&chat, &message).with("popup"),
-                );
-                self.reaction_target = None;
-                self.reaction_anchor = None;
+                let count = self
+                    .settings
+                    .reaction_emoji
+                    .iter()
+                    .find(|(known, _)| known == &emoji)
+                    .map_or(1, |(_, count)| count.saturating_add(1));
+                self.settings
+                    .reaction_emoji
+                    .retain(|(known, _)| known != &emoji);
+                self.settings
+                    .reaction_emoji
+                    .insert(0, (emoji.clone(), count));
+                self.settings
+                    .reaction_emoji
+                    .sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+                self.settings.reaction_emoji.truncate(36);
+                self.remember_emoji(&emoji);
+                self.close_reaction_menus(ctx, &chat, &message);
                 self.backend.send(Command::React {
+                    chat,
+                    message,
+                    emoji,
+                });
+            }
+            Action::Unreact {
+                chat,
+                message,
+                emoji,
+            } => {
+                self.close_reaction_menus(ctx, &chat, &message);
+                self.backend.send(Command::Unreact {
                     chat,
                     message,
                     emoji,
@@ -16577,6 +16581,20 @@ impl App {
                 egui::text::CCursor::new(at),
             )));
         egui::TextEdit::store_state(ctx, id, state);
+    }
+
+    /// Closes the menus a reaction to this message can come from.
+    fn close_reaction_menus(&mut self, ctx: &egui::Context, chat: &str, message: &str) {
+        egui::Popup::close_id(
+            ctx,
+            crate::ui::conversation::bubble_id(chat, message).with("popup"),
+        );
+        egui::Popup::close_id(
+            ctx,
+            crate::ui::conversation::thread_bubble_id(chat, message).with("popup"),
+        );
+        self.reaction_target = None;
+        self.reaction_anchor = None;
     }
 
     fn remember_emoji(&mut self, emoji: &str) {
@@ -32460,7 +32478,7 @@ mod tests {
     fn quick_reaction_preferences_count_use_without_counting_removal_or_insertions() {
         let mut app = app();
         let ctx = egui::Context::default();
-        for emoji in ["🦀", "🎉", "🦀", ""] {
+        for emoji in ["🦀", "🎉", "🦀"] {
             app.apply(
                 Action::React {
                     chat: "fixture".into(),
@@ -32470,6 +32488,14 @@ mod tests {
                 &ctx,
             );
         }
+        app.apply(
+            Action::Unreact {
+                chat: "fixture".into(),
+                message: "message".into(),
+                emoji: "🎉".into(),
+            },
+            &ctx,
+        );
         app.remember_emoji("🔥");
         assert_eq!(
             app.settings.reaction_emoji,

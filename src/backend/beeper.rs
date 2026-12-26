@@ -538,10 +538,12 @@ fn reaction_source_matches(wire: &BeeperMessage, chat: &BeeperChat, expected: &s
         && (wire.account_id.is_empty() || wire.account_id == chat.account_id)
 }
 
+/// Our reaction `emoji`, if the message still has it.
 fn current_own_reaction_key(
     wire: &BeeperMessage,
     chat: &BeeperChat,
     account_own: Option<&str>,
+    emoji: &str,
 ) -> Option<String> {
     let self_ids: Vec<_> = chat
         .participants
@@ -562,10 +564,11 @@ fn current_own_reaction_key(
     );
     wire.reactions
         .iter()
-        .find(|r| {
+        .filter(|r| {
             account_own == Some(r.participant_id.as_str())
                 || self_ids.contains(&r.participant_id.as_str())
         })
+        .find(|r| r.reaction_key == emoji)
         .map(|r| r.reaction_key.clone())
 }
 
@@ -5811,47 +5814,6 @@ pub fn run_timed(
                     // A reaction to any part of a split message reacts to the
                     // one bridge message behind them.
                     let message = crate::model::attachment_part(&message).0.to_owned();
-                    if emoji.is_empty() {
-                        let wire = api.get_message(&chat, &message);
-                        let chat_wire = api.get_chat(&chat);
-                        let key = wire.ok().zip(chat_wire.ok()).and_then(|(wire, chat_wire)| {
-                            if !reaction_source_matches(&wire, &chat_wire, &chat) {
-                                log::warn!(
-                                    "reaction removal: source identity mismatch; no removal sent"
-                                );
-                                return None;
-                            }
-                            let accounts = polls.accounts();
-                            let account_own = accounts
-                                .iter()
-                                .find(|a| a.account_id == chat_wire.account_id)
-                                .and_then(|a| a.user.as_ref())
-                                .map(|u| u.id.as_str());
-                            current_own_reaction_key(&wire, &chat_wire, account_own)
-                        });
-                        if let Some(key) = key {
-                            match api.mutate(
-                                reqwest::Method::DELETE,
-                                &format!(
-                                    "/v1/chats/{}/messages/{}/reactions/{}",
-                                    encode_segment(&chat),
-                                    encode_segment(&message),
-                                    encode_segment(&key)
-                                ),
-                                None,
-                            ) {
-                                Ok(()) => api.refresh_message(&chat, &message, &emit),
-                                Err(e) => {
-                                    emit(Event::Info(format!("Reaction removal failed: {e}")))
-                                }
-                            }
-                        } else {
-                            emit(Event::Info(
-                                "Could not identify your current reaction; no removal sent".into(),
-                            ));
-                        }
-                        continue;
-                    }
                     match api.post(
                         &format!(
                             "/v1/chats/{}/messages/{}/reactions",
@@ -5862,6 +5824,49 @@ pub fn run_timed(
                     ) {
                         Ok(()) => api.refresh_message(&chat, &message, &emit),
                         Err(e) => emit(Event::Info(format!("Reaction failed: {e}"))),
+                    }
+                }
+                Command::Unreact {
+                    chat,
+                    message,
+                    emoji,
+                } => {
+                    let message = crate::model::attachment_part(&message).0.to_owned();
+                    let wire = api.get_message(&chat, &message);
+                    let chat_wire = api.get_chat(&chat);
+                    let key = wire.ok().zip(chat_wire.ok()).and_then(|(wire, chat_wire)| {
+                        if !reaction_source_matches(&wire, &chat_wire, &chat) {
+                            log::warn!(
+                                "reaction removal: source identity mismatch; no removal sent"
+                            );
+                            return None;
+                        }
+                        let accounts = polls.accounts();
+                        let account_own = accounts
+                            .iter()
+                            .find(|a| a.account_id == chat_wire.account_id)
+                            .and_then(|a| a.user.as_ref())
+                            .map(|u| u.id.as_str());
+                        current_own_reaction_key(&wire, &chat_wire, account_own, &emoji)
+                    });
+                    if let Some(key) = key {
+                        match api.mutate(
+                            reqwest::Method::DELETE,
+                            &format!(
+                                "/v1/chats/{}/messages/{}/reactions/{}",
+                                encode_segment(&chat),
+                                encode_segment(&message),
+                                encode_segment(&key)
+                            ),
+                            None,
+                        ) {
+                            Ok(()) => api.refresh_message(&chat, &message, &emit),
+                            Err(e) => emit(Event::Info(format!("Reaction removal failed: {e}"))),
+                        }
+                    } else {
+                        emit(Event::Info(
+                            "Could not identify your current reaction; no removal sent".into(),
+                        ));
                     }
                 }
                 Command::MarkRead { chat, receipts } => {
@@ -13884,10 +13889,10 @@ mod tests {
         collect_until(&event_rx, Duration::from_secs(5), &|e| {
             matches!(e, Event::Chats(_))
         });
-        tx.send(Command::React {
+        tx.send(Command::Unreact {
             chat: "work/chat".into(),
             message: "m/4".into(),
-            emoji: String::new(),
+            emoji: "👍".into(),
         })
         .unwrap();
         let events = collect_until(&event_rx, Duration::from_secs(5), &|e| {
@@ -14064,14 +14069,19 @@ mod tests {
         assert!(mapped.reactions[0].from_me);
         assert!(!mapped.reactions[1].from_me);
         assert_eq!(
-            current_own_reaction_key(&wire, &chat, Some("account-self")).as_deref(),
+            current_own_reaction_key(&wire, &chat, Some("account-self"), "❤️").as_deref(),
             Some("❤️")
+        );
+        assert_eq!(
+            current_own_reaction_key(&wire, &chat, Some("account-self"), "👍"),
+            None,
+            "someone else's"
         );
         assert!(!api.is_us("other-account", "chat", "bridge-self"));
         assert!(!api.is_us("work", "other-chat", "bridge-self"));
         let no_self: BeeperChat = serde_json::from_value(serde_json::json!({"id":"chat", "accountID":"work", "participants":{"items":[{"id":"other","isSelf":false}]}})).unwrap();
         assert_eq!(
-            current_own_reaction_key(&wire, &no_self, Some("unknown-self")),
+            current_own_reaction_key(&wire, &no_self, Some("unknown-self"), "❤️"),
             None
         );
         stop.store(true, Ordering::Relaxed);

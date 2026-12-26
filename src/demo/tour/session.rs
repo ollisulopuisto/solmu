@@ -244,13 +244,25 @@ pub fn respond(app: &mut App) {
                     .and_then(|chat| chat.message_mut(&message))
                 {
                     row.reactions.retain(|reaction| !reaction.from_me);
-                    if !emoji.is_empty() {
-                        row.reactions.push(Reaction {
-                            sender: super::super::ME.into(),
-                            from_me: true,
-                            emoji,
-                        });
-                    }
+                    row.reactions.push(Reaction {
+                        sender: super::super::ME.into(),
+                        from_me: true,
+                        emoji,
+                    });
+                }
+            }
+            Command::Unreact {
+                chat,
+                message,
+                emoji,
+            } => {
+                if let Some(row) = app
+                    .conversations
+                    .get_mut(&chat)
+                    .and_then(|chat| chat.message_mut(&message))
+                {
+                    row.reactions
+                        .retain(|reaction| !(reaction.from_me && reaction.emoji == emoji));
                 }
             }
             _ => {}

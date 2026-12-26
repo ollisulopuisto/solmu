@@ -3161,6 +3161,12 @@ pub enum Action {
         message: String,
         emoji: String,
     },
+    /// Takes back our reaction `emoji`: some networks allow several.
+    Unreact {
+        chat: ChatId,
+        message: String,
+        emoji: String,
+    },
     SetArchived(ChatId, bool),
     SetBeeperReminder {
         chat: ChatId,
