@@ -2,8 +2,8 @@
 //!
 //! Domain events reach the backend with their payload: a `message.upserted`
 //! event carries hydrated entries (usually full message payloads), so the
-//! chat list row, an open or watched thread and notifications update at
-//! once, without waiting for an HTTP poll. An event without a usable
+//! chat list row, an open or watched thread and notifications in any chat
+//! update at once, without waiting for an HTTP poll. An event without a usable
 //! payload still wakes the polling loop exactly as before, and the 3 s and
 //! 15 s polls in `beeper.rs` keep running as the fallback for anything the
 //! feed misses or drops. Only plain `http://` servers are handled (the
