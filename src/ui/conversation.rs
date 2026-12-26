@@ -1898,6 +1898,23 @@ pub(crate) fn composer_with_capabilities(
                     });
                     return;
                 }
+                // Beeper says that a chat takes no messages, not why.
+                if chat.backend_origin.is_some() && !chat.left {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(8.0);
+                        theme::text(
+                            ui,
+                            crate::i18n::gettext(
+                                app.locale,
+                                "You can’t send messages in this chat",
+                            ),
+                            theme::regular(13.5),
+                            palette.secondary,
+                        );
+                        ui.add_space(8.0);
+                    });
+                    return;
+                }
                 ui.vertical_centered(|ui| {
                     ui.add_space(8.0);
                     // A group we left says so instead of blaming the admins:
