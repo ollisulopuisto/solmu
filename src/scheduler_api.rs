@@ -57,7 +57,7 @@ impl ServerSender {
         auth.set_sensitive(true);
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert(AUTHORIZATION, auth);
-        let http = Client::builder()
+        let http = crate::safety::service_client(&base_url)
             .default_headers(headers)
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())

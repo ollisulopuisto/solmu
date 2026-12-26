@@ -47,6 +47,23 @@ fn has_encoded_control(value: &str) -> bool {
     true
 }
 
+/// A client for the service at `base`. A service on this computer is asked
+/// directly: a proxy for the internet must not see the request or its token.
+pub fn service_client(base: &str) -> reqwest::blocking::ClientBuilder {
+    let builder = reqwest::blocking::Client::builder();
+    let host = reqwest::Url::parse(base)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned));
+    let here = host.is_some_and(|host| {
+        host.eq_ignore_ascii_case("localhost")
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback())
+    });
+    if here { builder.no_proxy() } else { builder }
+}
+
 /// Preview metadata may supply a bare host, but never a desktop URI scheme.
 pub fn preview_url(value: &str) -> Option<String> {
     if value.chars().any(char::is_control) || value.contains('\\') || has_encoded_control(value) {
