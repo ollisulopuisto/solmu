@@ -1013,7 +1013,7 @@
     "src/backend/beeper.rs": "ce202680ad32cf98b42461c262e68fc79841564ec246bc8707bba29e6ef80144",
     "src/backend/linked_media.rs": "1c0c4b91f748e4721d21a8069a0a0d987ba2a7cd37b6c6ce4de4b6c67cdbe690",
     "src/backend/local_ai.rs": "613afcc6926c639022c01eb2b674426cc7cbd4d6c42b08cc45f2dd1bfaf010df",
-    "src/backend/local_files.rs": "8515928ada44326bf575e26a1eebc671884b27ba1bc8e89eeaef6282a562c5f3",
+    "src/backend/local_files.rs": "db9eb812ee0983b6077d511b1757dc4460a402c1a1482b4099a04b875a734f9e",
     "src/backend/picture_edit.rs": "3d20da410e69ac7de9a9b14060470dcc11cf9de2a3186731b06a70b2e8c8242e",
     "src/backend/sticker_store.rs": "546396e8a936a81b7003da182fe8221d650d252cfd8090f308dde405eb26207a",
     "src/backend/update_commands.rs": "b08fa3d60febfa59a98b818b9d6b63ad57565f390aac5ba1f5b4c51be943ce04",
