@@ -235,7 +235,11 @@ impl Send for ServerSender {
         let response = self
             .http
             .get(url)
-            .query(&[("query", item.text.as_str())])
+            // Beeper leaves Low Priority chats out unless told not to.
+            .query(&[
+                ("query", item.text.as_str()),
+                ("excludeLowPriority", "false"),
+            ])
             .send();
         let Ok(response) = response else {
             return Reconcile::Unknown;
