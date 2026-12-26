@@ -73,8 +73,8 @@ impl Timers {
 struct State {
     open: Option<ChatId>,
     watched: Vec<ChatId>,
-    /// Chats the Server answered 404 for: permanent per id, so polling and
-    /// history stop instead of retrying forever.
+    /// Chats the Server answered 404 for: they are not polled again before
+    /// the chat list has them.
     dead: HashSet<ChatId>,
     accounts: Vec<BeeperAccount>,
     timers: Timers,
@@ -351,19 +351,36 @@ fn serve(inner: &Inner, api: &Api, lanes: &Lanes, emit: &dyn Fn(Event)) {
             Due::Chats => {
                 let _span = crate::perf::timer("poll:inventory");
                 let mut accounts = locked(&inner.state).accounts.clone();
-                let (connected, newest) = read_inventory(api, &mut accounts, emit);
+                let (connected, chats) = read_inventory(api, &mut accounts, emit);
                 {
                     let mut state = locked(&inner.state);
                     state.accounts = accounts;
                     state.connected = Some(connected);
                 }
-                announce_listed(inner, api, lanes, &mut listed, newest, emit);
+                revive_listed(inner, &chats, emit);
+                announce_listed(inner, api, lanes, &mut listed, chats, emit);
             }
             Due::Receipts => {
                 let _span = crate::perf::timer("poll:receipts");
                 refresh_receipts(inner, api, lanes, emit);
             }
         }
+    }
+}
+
+/// A chat on the list is not gone, whatever Beeper answered for it before:
+/// while it starts, it does not know every chat yet. The app hears so too, and
+/// asks for the page that failed.
+fn revive_listed(inner: &Inner, chats: &[ListedChat], emit: &dyn Fn(Event)) {
+    let back: Vec<ChatId> = {
+        let dead = &mut locked(&inner.state).dead;
+        chats
+            .iter()
+            .filter_map(|listed| dead.take(&listed.chat))
+            .collect()
+    };
+    for chat in back {
+        emit(Event::BeeperHistoryState { chat, error: None });
     }
 }
 
@@ -375,24 +392,23 @@ fn announce_listed(
     api: &Api,
     lanes: &Lanes,
     listed: &mut Option<HashMap<ChatId, String>>,
-    newest: Vec<ListedMessage>,
+    chats: Vec<ListedChat>,
     emit: &dyn Fn(Event),
 ) {
+    let newest: Vec<_> = chats
+        .into_iter()
+        .filter_map(|listed| Some((listed.chat, listed.unread, listed.newest?)))
+        .collect();
     if newest.is_empty() {
         return;
     }
     let ids = newest
         .iter()
-        .map(|new| (new.chat.clone(), new.message.id.clone()));
+        .map(|(chat, _, message)| (chat.clone(), message.id.clone()));
     let Some(before) = listed.replace(ids.collect()) else {
         return;
     };
-    for ListedMessage {
-        chat,
-        unread,
-        message,
-    } in newest
-    {
+    for (chat, unread, message) in newest {
         // The open chats are read on their own timer.
         if unread && before.get(&chat) != Some(&message.id) && !inner.is_live(&chat) {
             lanes.hold(&chat, |_| {
@@ -483,6 +499,8 @@ fn refresh_receipts(inner: &Inner, api: &Api, lanes: &Lanes, emit: &dyn Fn(Event
             let Ok(page) = page else {
                 return;
             };
+            // The forward-only poll never tells that a loaded message went.
+            emit_deleted(chat, &page.items, emit);
             let mut messages: Vec<Message> = page
                 .items
                 .iter()

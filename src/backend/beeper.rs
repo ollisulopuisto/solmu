@@ -274,6 +274,9 @@ struct BeeperCapabilities {
 struct BeeperParticipants {
     #[serde(default)]
     items: Vec<BeeperUser>,
+    /// How many there are: `items` holds at most 20 unless all are asked for.
+    #[serde(default)]
+    total: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -593,8 +596,8 @@ fn not_found(error: &str) -> bool {
 }
 
 /// Live-poll copy and whether the failure is terminal for this chat. A
-/// chat the Server does not list 404s forever, so the poll stops instead
-/// of "retrying automatically".
+/// chat the Server does not list 404s forever, so the poll stops until the
+/// chat list has the chat, instead of "retrying automatically".
 fn live_error_copy(error: &str) -> (String, bool) {
     if not_found(error) {
         (
@@ -1644,6 +1647,15 @@ impl Api {
     /// pagination and filters make it unknowable.
     fn get_chat(&self, chat: &str) -> Result<BeeperChat, String> {
         self.get(&format!("/v1/chats/{}", encode_segment(chat)), &[])
+    }
+
+    /// Everyone in a group, remembering their pictures too.
+    fn group_members(&self, chat: &str) -> Result<Chat, String> {
+        let path = format!("/v1/chats/{}", encode_segment(chat));
+        let mut wire: BeeperChat = self.get(&path, &[("maxParticipantCount", "-1".into())])?;
+        // Only the members are wanted, not another look at the last message.
+        wire.preview = None;
+        Ok(self.map_chat(&wire, &|_| String::new()))
     }
 
     /// One honest report when the server's own chat state contradicts the
@@ -4205,6 +4217,8 @@ fn map_chat_for(
         .unwrap_or_default();
     if let Some(participants) = &c.participants {
         chat.participants = participants.items.iter().map(|u| u.id.clone()).collect();
+        chat.member_count =
+            (participants.total > participants.items.len()).then_some(participants.total);
         // Members who never sent a loaded message have no other name
         // source; without these the mention picker lists them as "Unknown".
         chat.participant_names = participants
@@ -5142,7 +5156,8 @@ pub fn run_timed(
                             recipients: Vec::new(),
                         }));
                     },
-                    Ok(Command::WatchReceipts(None)) => {},
+                    // The app asks again when the panel opens the next time.
+                    Ok(Command::WatchReceipts(None) | Command::LoadMembers(_)) => {},
                     // The panel says so, and asks again once the chats are in.
                     Ok(Command::ListChatShared { request, .. }) => emit(Event::ChatShared {
                         request, result: Err("Beeper is not connected yet".into()),
@@ -5998,6 +6013,23 @@ pub fn run_timed(
                         waker.wake();
                     });
                 }
+                Command::LoadMembers(chat) => {
+                    // From a side thread, like the receipts above.
+                    let api = api.clone();
+                    let events = events.clone();
+                    let waker = waker.clone();
+                    std::thread::spawn(move || match api.group_members(&chat) {
+                        Ok(group) => {
+                            let _ = events.send(Event::GroupMembers {
+                                chat,
+                                members: group.participants,
+                                names: group.participant_names,
+                            });
+                            waker.wake();
+                        }
+                        Err(error) => log::info!("could not ask who is in a group: {error}"),
+                    });
+                }
                 Command::PickFiles { chat, documents } => {
                     // The picker is a desktop dialog, shown from a side
                     // thread so a slow answer never stalls the worker.
@@ -6223,7 +6255,7 @@ pub fn run_timed(
                                     chat,
                                     quoting,
                                     unsent: crate::backend::Unsent::Voice(samples),
-                                    reason: crate::backend::Refusal::Offline,
+                                    reason: crate::backend::Refusal::Busy,
                                 });
                             }
                         }
@@ -6767,12 +6799,12 @@ fn refresh_inventory(api: &Api, accounts: &mut Vec<BeeperAccount>, emit: &dyn Fn
 }
 
 /// Reads the accounts and the chat list. Returns whether both answered, and
-/// each listed chat's newest message.
+/// the listed chats.
 fn read_inventory(
     api: &Api,
     accounts: &mut Vec<BeeperAccount>,
     emit: &dyn Fn(Event),
-) -> (bool, Vec<ListedMessage>) {
+) -> (bool, Vec<ListedChat>) {
     let account_error = match api.accounts() {
         Ok(updated) => {
             *accounts = updated;
@@ -6791,17 +6823,15 @@ fn read_inventory(
         let label = network_labeller(&page.items, accounts);
         let chats: Vec<Chat> = page.items.iter().map(|c| api.map_chat(c, &label)).collect();
         drop(label);
-        let newest = page.items.into_iter().filter_map(|chat| {
-            Some(ListedMessage {
-                chat: chat.id,
-                unread: chat.unread_count > 0,
-                message: chat.preview?,
-            })
+        let listed = page.items.into_iter().map(|chat| ListedChat {
+            chat: chat.id,
+            unread: chat.unread_count > 0,
+            newest: chat.preview,
         });
-        Ok::<_, String>((chats, newest.collect()))
+        Ok::<_, String>((chats, listed.collect()))
     };
     match api.settled(polls::RETRIES, read) {
-        Ok((chats, newest)) => {
+        Ok((chats, listed)) => {
             let connected = account_error.is_none();
             if let Some(error) = account_error {
                 emit(Event::Link(LinkStatus::Disconnected {
@@ -6813,7 +6843,7 @@ fn read_inventory(
                 emit(Event::Link(LinkStatus::Connected));
             }
             emit(Event::Chats(chats));
-            (connected, newest)
+            (connected, listed)
         }
         Err(error) => {
             emit(Event::Link(LinkStatus::Disconnected {
@@ -6824,12 +6854,12 @@ fn read_inventory(
     }
 }
 
-/// The newest message of a chat, as the chat list gives it.
-struct ListedMessage {
+/// What the chat list tells of a chat, besides its row.
+struct ListedChat {
     chat: ChatId,
     /// Whether the chat has anything unread.
     unread: bool,
-    message: BeeperMessage,
+    newest: Option<BeeperMessage>,
 }
 
 fn poll_media_send(

@@ -347,6 +347,8 @@ pub enum Command {
     /// Follows one of our group messages' receipts while "Message info" is
     /// open, or stops following with `None`.
     WatchReceipts(Option<(ChatId, String)>),
+    /// Asks for everyone in a group whose list of members came cut short.
+    LoadMembers(ChatId),
     /// Loads archived chat messages before an optional boundary.
     LoadChat {
         chat: ChatId,
@@ -872,6 +874,19 @@ pub struct BeeperAccountInfo {
     pub own_user_id: Option<String>,
 }
 
+/// Whether an account with this status gets no messages until the user does
+/// something about it. A status that nobody told is no news.
+pub fn account_is_down(status: &str) -> bool {
+    matches!(
+        status,
+        "disconnected"
+            | "connection_required"
+            | "reconnect_required"
+            | "attention_required"
+            | "disabled"
+    )
+}
+
 #[derive(Debug)]
 pub enum Event {
     /// A chat is read again from its newest page, and this is that page's first
@@ -1173,6 +1188,12 @@ pub enum Event {
     /// The followed message's receipts, sent when following starts and
     /// whenever one arrives.
     Receipts(crate::model::MessageReceipts),
+    /// Everyone in a group, with the names the network gives them.
+    GroupMembers {
+        chat: ChatId,
+        members: Vec<String>,
+        names: std::collections::HashMap<String, String>,
+    },
     /// An audio file chosen for one chat's notifications.
     ChatSoundPicked {
         chat: ChatId,
@@ -1345,6 +1366,8 @@ pub enum Refusal {
     UnsupportedBackend,
     /// There is no WhatsApp connection.
     Offline,
+    /// As many files as fit are already on their way.
+    Busy,
     /// The message being replied to cannot be quoted, because its row or its
     /// original protobuf is missing, unreadable, or deleted. Sending anyway
     /// would deliver the reply without its quote.
