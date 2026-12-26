@@ -696,13 +696,7 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
     let (icon, text, color, retry, download) = match &app.link {
         LinkStatus::Connected if app.syncing => (
             Icon::Refresh,
-            match app.sync_percent {
-                Some(percent) => {
-                    crate::i18n::gettext(app.locale, "Loading chat history… {percent}%")
-                        .replace("{percent}", &percent.to_string())
-                }
-                None => crate::i18n::gettext(app.locale, "Loading chat history…").into_owned(),
-            },
+            crate::i18n::gettext(app.locale, "Loading chat history…").into_owned(),
             palette.accent,
             false,
             None,
@@ -1320,7 +1314,6 @@ mod idle_tests {
         .0;
         app.link = LinkStatus::Connected;
         app.syncing = true;
-        app.sync_percent = Some(42);
         app.open_chat = None;
         let ctx = egui::Context::default();
         theme::install(&ctx);

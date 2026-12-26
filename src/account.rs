@@ -53,7 +53,6 @@ pub struct Account {
     pub backend: Backend,
     pub link: LinkStatus,
     pub syncing: bool,
-    pub sync_percent: Option<u32>,
     pub me: Option<String>,
     pub me_lid: Option<String>,
     pub me_name: Option<String>,
@@ -105,7 +104,6 @@ pub struct Account {
     pub search_hits: Vec<Message>,
     pub typing: HashMap<ChatId, Vec<(String, Instant)>>,
     pub presence: HashMap<String, crate::app::Presence>,
-    pub account_receipts_off: bool,
     pub(crate) avatars: HashMap<String, Option<PathBuf>>,
     pub(crate) avatar_requests: HashSet<String>,
     avatar_checks: HashMap<String, std::time::Instant>,
@@ -204,9 +202,6 @@ pub struct Account {
     /// points at is loaded, because the composer drops a quote whose message
     /// has not arrived yet.
     pub reply_when_loaded: Option<(ChatId, String)>,
-    pub account_privacy: crate::privacy::Snapshot,
-    pub interactive_sending: HashSet<(ChatId, String)>,
-    pub group_saving: HashSet<ChatId>,
     pub(crate) reported_online: Option<bool>,
     /// Chats this account may pin; WhatsApp Plus raises it once known.
     pub pin_limit: usize,
@@ -264,7 +259,6 @@ impl Account {
             backend,
             link: LinkStatus::Starting,
             syncing: false,
-            sync_percent: None,
             me: None,
             me_lid: None,
             me_name: None,
@@ -295,7 +289,6 @@ impl Account {
             search_hits: Vec::new(),
             typing: HashMap::new(),
             presence: HashMap::new(),
-            account_receipts_off: false,
             avatars: HashMap::new(),
             avatar_requests: HashSet::new(),
             avatar_checks: HashMap::new(),
@@ -356,9 +349,6 @@ impl Account {
             pins: HashMap::new(),
             chat_pins: HashMap::new(),
             reply_when_loaded: None,
-            account_privacy: crate::privacy::Snapshot::default(),
-            interactive_sending: HashSet::new(),
-            group_saving: HashSet::new(),
             reported_online: None,
             pin_limit: crate::backend::PINNED_CHATS,
         }

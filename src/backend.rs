@@ -301,7 +301,7 @@ pub enum Command {
     },
     /// Forwards archived messages to each chat in `to_chats`, oldest first.
     /// The whole batch is refused when it names more chats than
-    /// [`forward_limit`](crate::model::forward_limit) allows for these messages.
+    /// [`FORWARD_LIMIT`](crate::model::FORWARD_LIMIT) allows.
     /// Resume identity-only confirmation reads; never submits messages.
     BeeperResumeForwards(Vec<crate::composed_forward::ForwardedMessage>),
     BeeperForward {
@@ -315,8 +315,8 @@ pub enum Command {
         messages: Vec<String>,
         to_chats: Vec<ChatId>,
     },
-    /// Asks how many chats these messages may be forwarded to at once,
-    /// answered with [`Event::ForwardLimit`].
+    /// Asks how many chats these messages may be forwarded to at once. No
+    /// backend answers, so [`FORWARD_LIMIT`](crate::model::FORWARD_LIMIT) holds.
     ForwardLimit {
         from_chat: ChatId,
         messages: Vec<String>,
@@ -382,9 +382,9 @@ pub enum Command {
         focused: Option<ChatId>,
     },
     /// A page of the chat's photos and playable videos, answered by
-    /// `Event::ChatMedia`. `None` asks for the newest page; `around` centres it
-    /// on one message, so a viewer opened on a photo older than the newest
-    /// page still has an album to step through. Any view that lists a chat's
+    /// `Event::BeeperViewerMedia`. `None` asks for the newest page; `around`
+    /// centres it on one message, so a viewer opened on a photo older than the
+    /// newest page still has an album to step through. Any view that lists a chat's
     /// photos and clips (the viewer's album, a chat's media panel) asks this
     /// way and tells its answer apart by `chat` and `around`.
     LoadChatMedia {
@@ -618,8 +618,7 @@ pub enum Command {
         chat: ChatId,
         reset: bool,
     },
-    /// Adds people to a group, answered by `Event::GroupMembersAdded`.
-    /// `members` are canonical chat ids.
+    /// Adds people to a group. `members` are canonical chat ids.
     AddGroupMembers {
         chat: ChatId,
         members: Vec<ChatId>,
@@ -961,27 +960,6 @@ pub enum Event {
         origin: String,
         accounts: Vec<BeeperAccountInfo>,
     },
-    InteractiveReplyState {
-        chat: ChatId,
-        message: String,
-        pending: bool,
-    },
-    PollCreated {
-        chat: ChatId,
-        error: Option<String>,
-    },
-    /// How many chats these messages may be forwarded to at once: one when
-    /// any of them was forwarded many times, as on WhatsApp.
-    ForwardLimit {
-        from_chat: ChatId,
-        messages: Vec<String>,
-        limit: usize,
-    },
-    PollVoted {
-        chat: ChatId,
-        message: String,
-        error: Option<String>,
-    },
     Link(LinkStatus),
     /// Linked account identity.
     Me {
@@ -1057,13 +1035,6 @@ pub enum Event {
     /// picture, a video, a document or a linked text was filed, imported,
     /// edited, revoked or deleted, or the chat was cleared.
     ChatSharedChanged(ChatId),
-    /// A page of a chat's photos and playable videos, oldest first, answering
-    /// `Command::LoadChatMedia` with the `around` it was asked with.
-    ChatMedia {
-        chat: ChatId,
-        around: Option<String>,
-        items: Vec<crate::model::MediaItem>,
-    },
     /// Beeper album page, cumulative within its exact source chat.
     BeeperViewerMedia {
         chat: ChatId,
@@ -1216,16 +1187,8 @@ pub enum Event {
         message: String,
         result: Result<PathBuf, String>,
     },
-    /// A motion photo's clip finished downloading, or failed.
-    Motion {
-        chat: ChatId,
-        message: String,
-        result: Result<PathBuf, String>,
-    },
     /// Link-time history sync state.
     Syncing(bool),
-    /// Reported history-sync percentage.
-    SyncProgress(u32),
     /// Phone-history result. `more` indicates whether another request may help.
     /// `silent` marks a background page the reader did not ask for, which must
     /// not count against the phone's answers.
@@ -1233,23 +1196,6 @@ pub enum Event {
         chat: ChatId,
         more: bool,
         silent: bool,
-    },
-    /// Whether account privacy disables direct-chat read receipts.
-    ReceiptsPrivacy {
-        disabled: bool,
-    },
-    /// Account privacy snapshot from the phone, or a failed fetch.
-    AccountPrivacy {
-        values: Vec<(crate::privacy::PrivacyKind, crate::privacy::PrivacyChoice)>,
-        failed: bool,
-    },
-    /// A confirmed SET for one category.
-    AccountPrivacySaved {
-        kind: crate::privacy::PrivacyKind,
-    },
-    /// A failed SET.
-    AccountPrivacyFailed {
-        kind: crate::privacy::PrivacyKind,
     },
     /// How many chats this account may pin: more with WhatsApp Plus.
     PinLimit(usize),
@@ -1261,8 +1207,6 @@ pub enum Event {
         chat: ChatId,
         path: std::path::PathBuf,
     },
-    /// A folder chosen for new downloads.
-    DownloadFolderPicked(std::path::PathBuf),
     /// The copy of a chosen wallpaper image, or why it could not be used.
     WallpaperImagePicked(Result<std::path::PathBuf, String>),
     /// An audio file chosen as a notification sound.
@@ -1277,25 +1221,6 @@ pub enum Event {
         chat: ChatId,
         reset: bool,
         result: Result<crate::group_admin::InviteLink, crate::group_admin::Failure>,
-    },
-    /// `Command::AddGroupMembers` finished.
-    GroupMembersAdded {
-        chat: ChatId,
-        result: Result<crate::group_admin::Added, crate::group_admin::Failure>,
-    },
-    /// `Command::SetGroupPermission` finished; on success the chat is
-    /// already updated.
-    GroupPermissionSaved {
-        chat: ChatId,
-        permission: crate::group_admin::Permission,
-        result: Result<(), crate::group_admin::Failure>,
-    },
-    /// `Command::ChangeGroupMember` finished.
-    GroupMemberChanged {
-        chat: ChatId,
-        member: ChatId,
-        change: crate::group_admin::MemberChange,
-        result: Result<(), crate::group_admin::Failure>,
     },
     /// `Command::CreateGroup` finished: the group is filed and can open.
     GroupCreated {
@@ -1430,12 +1355,6 @@ pub enum Event {
         message: String,
     },
     Error(String),
-    /// A change to a group's name or photo went to WhatsApp (`saving`), or
-    /// WhatsApp answered it.
-    GroupSaving {
-        chat: ChatId,
-        saving: bool,
-    },
 }
 
 /// Why message search stopped before the oldest match. The app words it.
@@ -1525,7 +1444,6 @@ impl Event {
                 .iter()
                 .map(|chat| 1 + chat.messages.len())
                 .sum(),
-            Event::ChatMedia { items, .. } => items.len(),
             Event::StarredList(starred) => starred.len(),
             _ => 1,
         };

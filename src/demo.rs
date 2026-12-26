@@ -1259,9 +1259,6 @@ pub fn populate(app: &mut App) {
     if let Some(chat) = app.chats.iter_mut().find(|chat| chat.id == ada) {
         chat.unread = 0;
     }
-    // The privacy rows read like a linked account, so the sample shows them
-    // filled instead of disabled.
-    app.account_privacy = crate::privacy::Snapshot::demo();
     // The storage rows read like a cache in use, not an empty one.
     app.storage_stats = Some(crate::model::StorageStats {
         images: 12,
@@ -4565,9 +4562,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 unlink(app);
                 app.link = LinkStatus::Failed("The archive is encrypted but its OS keyring key is missing. Restore the original keyring; the archive has not been changed".into());
             }
-            "receipts-off" => {
-                app.account_receipts_off = true;
-            }
             "receipts-played" => {
                 let conversation = app.conversations.get_mut(SAMPLES[0].id).unwrap();
                 let message = conversation
@@ -5042,9 +5036,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     _ => {}
                 }
             }
-            "group-info" | "group-info-rename" | "group-info-locked" | "group-info-saving" => {
+            "group-info" | "group-info-rename" | "group-info-locked" => {
                 // A group whose name and photo we may change, the same with its
-                // name being typed or its change on the way, and one locked for us.
+                // name being typed, and one locked for us.
                 let group = if part == "group-info-locked" {
                     "120363011122233344@g.us"
                 } else {
@@ -5054,9 +5048,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 info_sample(app, group, InfoView::Overview);
                 if part == "group-info-rename" {
                     app.group_name_edit = Some("Rust Berlin 🦀".to_owned());
-                }
-                if part == "group-info-saving" {
-                    app.group_saving.insert(group.to_owned());
                 }
             }
             "pending-media" | "pending-media-failed" | "pending-media-unknown" => {
@@ -5183,12 +5174,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     app.forward_view_closed = true;
                 }
             }
-            "forward" | "forward-selected" | "forward-review" | "forward-full" | "forward-once" => {
+            "forward" | "forward-selected" | "forward-review" | "forward-full" => {
                 app.dialog = app.open_chat.clone().map(|chat| Dialog::Forward {
                     chat,
                     messages: vec!["ada-format".to_owned()],
                 });
-                app.forward_limit = crate::model::FORWARD_LIMIT;
                 match part {
                     "forward-selected" | "forward-review" => {
                         app.forward_recipients =
@@ -5208,11 +5198,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                             .into_iter()
                             .take(crate::model::FORWARD_LIMIT)
                             .collect();
-                    }
-                    // A message forwarded many times, which goes to one chat.
-                    "forward-once" => {
-                        app.forward_limit = 1;
-                        app.forward_recipients = vec![SAMPLES[0].id.to_owned()];
                     }
                     _ => {}
                 }
@@ -9238,8 +9223,8 @@ mod tests {
     }
 
     #[test]
-    fn interactive_replies_disable_only_while_unavailable_or_sending() {
-        for state in ["offline", "readonly", "own", "pending", "available"] {
+    fn interactive_replies_disable_only_while_unavailable() {
+        for state in ["offline", "readonly", "own", "available"] {
             let mut app = app();
             apply_flags(&mut app, Some("interactive"));
             app.backend.record_demo_commands();
@@ -9254,10 +9239,6 @@ mod tests {
                 }
                 "own" => {
                     app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0].from_me = true
-                }
-                "pending" => {
-                    app.interactive_sending
-                        .insert((SAMPLES[0].id.into(), "interactive-card".into()));
                 }
                 _ => {}
             }
@@ -9364,10 +9345,9 @@ mod tests {
     }
 
     #[test]
-    fn receipt_privacy_demo_keeps_played_voice_visible() {
+    fn receipts_demo_shows_a_played_voice_message() {
         let mut app = app();
-        apply_flags(&mut app, Some("chat,receipts-off,receipts-played"));
-        assert!(app.account_receipts_off);
+        apply_flags(&mut app, Some("chat,receipts-played"));
         let conversation = &app.conversations[SAMPLES[0].id];
         assert!(conversation.messages.iter().any(|message| {
             message.from_me
@@ -9584,7 +9564,7 @@ mod tests {
 
     #[test]
     fn list_dialog_dismissal_and_connection_changes_do_not_send_replies() {
-        for state in ["escape", "disconnected", "pending", "edited", "removed"] {
+        for state in ["escape", "disconnected", "edited", "removed"] {
             let mut app = app();
             interactive_list_sample(&mut app);
             app.backend.record_demo_commands();
@@ -9605,10 +9585,6 @@ mod tests {
                     app.link = LinkStatus::Disconnected {
                         reason: "Offline".into(),
                     }
-                }
-                "pending" => {
-                    app.interactive_sending
-                        .insert((SAMPLES[0].id.into(), "interactive-card".into()));
                 }
                 "edited" => {
                     app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0].edited = true
@@ -10700,11 +10676,9 @@ mod tests {
             .collect()
     }
 
-    /// With our read receipts off, WhatsApp shows no read ticks in a
-    /// one-to-one chat (#458): the label reads the ticks the bubble shows,
-    /// delivered, not read.
+    /// The label of an own message says what its ticks show.
     #[test]
-    fn an_own_read_message_reads_delivered_while_receipts_are_off() {
+    fn an_own_read_message_says_it_was_read() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let mut app = app();
@@ -10721,19 +10695,12 @@ mod tests {
         last.status = crate::model::Delivery::Read;
         last.content = crate::model::Content::text("Receipts fixture");
         render(&mut app, &ctx);
-        let label = |app: &mut App| {
-            accessible_nodes(app, &ctx, Vec::new())
-                .into_iter()
-                .map(|(text, _, _)| text)
-                .find(|text| text.starts_with("You, Receipts fixture"))
-                .expect("the message's label")
-        };
-        let read = label(&mut app);
+        let read = accessible_nodes(&mut app, &ctx, Vec::new())
+            .into_iter()
+            .map(|(text, _, _)| text)
+            .find(|text| text.starts_with("You, Receipts fixture"))
+            .expect("the message's label");
         assert!(read.contains(", read"), "{read}");
-        app.account_receipts_off = true;
-        let delivered = label(&mut app);
-        assert!(delivered.contains(", delivered"), "{delivered}");
-        assert!(!delivered.contains(", read"), "{delivered}");
     }
 
     #[test]
@@ -12365,7 +12332,6 @@ mod tests {
             "group-info",
             "group-info-rename",
             "group-info-locked",
-            "group-info-saving",
             "group-admin",
             "group-admin-menu",
             "group-permissions",
@@ -12376,7 +12342,6 @@ mod tests {
             "forward-selected",
             "forward-review",
             "forward-full",
-            "forward-once",
             "leave-group",
             "left-group",
             "leave-channel",
@@ -13305,7 +13270,6 @@ mod tests {
             for page in [
                 "forward",
                 "forward-selected",
-                "forward-once",
                 "forward-full",
                 "forward-review",
             ] {
@@ -13316,7 +13280,6 @@ mod tests {
                 app.locale = crate::i18n::Locale::PortugueseBrazil;
                 apply_flags(&mut app, Some(page));
                 let selected = app.forward_recipients.clone();
-                let limit = app.forward_limit;
                 for i in 0..12 {
                     app.chats.push(Chat::new(
                         format!("{}@s.whatsapp.net", 100 + i),
@@ -13355,7 +13318,6 @@ mod tests {
                     "recipient list collapsed: {page} {size:?}"
                 );
                 assert_eq!(app.forward_recipients, selected);
-                assert_eq!(app.forward_limit, limit);
                 assert!(
                     !app.backend
                         .take_demo_commands()
@@ -14576,15 +14538,11 @@ mod tests {
     }
 
     /// The group dialog offers the pencil and the photo menu only when we may
-    /// change the group's info, and not while a change is on its way.
+    /// change the group's info.
     #[test]
     fn group_info_offers_editing_only_when_allowed() {
         use crate::ui::info::{group_name_button_id, group_photo_id};
-        for (page, offered) in [
-            ("group-info", true),
-            ("group-info-locked", false),
-            ("group-info-saving", false),
-        ] {
+        for (page, offered) in [("group-info", true), ("group-info-locked", false)] {
             let mut app = app();
             let ctx = egui::Context::default();
             app.attach(&ctx);
@@ -21539,25 +21497,6 @@ mod tests {
         let muted = app.accounts[1].display_label(app.locale);
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].starts_with(&muted), "{said:?}");
-    }
-
-    #[test]
-    fn account_privacy_fetch_fills_the_rows() {
-        let mut app = app();
-        app.account_privacy = crate::privacy::Snapshot::default();
-        app.account_privacy.apply_fetch(
-            vec![(
-                crate::privacy::PrivacyKind::LastSeen,
-                crate::privacy::PrivacyChoice::Nobody,
-            )],
-            false,
-        );
-        assert_eq!(
-            app.account_privacy
-                .get(crate::privacy::PrivacyKind::LastSeen),
-            Some(crate::privacy::PrivacyChoice::Nobody)
-        );
-        assert!(app.account_privacy.loaded);
     }
 
     #[test]

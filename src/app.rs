@@ -869,8 +869,6 @@ pub struct App {
     /// Whether the forwarding dialog shows its recipients for confirmation.
     pub forward_reviewing: bool,
     pub forward_include_group: bool,
-    /// How many recipients the forwarding dialog's messages may have.
-    pub forward_limit: usize,
     /// The group name being typed in the group info dialog.
     pub group_name_edit: Option<String>,
     /// The new-contact dialog's "Save to phone" box.
@@ -1909,7 +1907,6 @@ impl App {
             forward_recipients: Vec::new(),
             forward_reviewing: false,
             forward_include_group: false,
-            forward_limit: crate::model::FORWARD_LIMIT,
             group_name_edit: None,
             new_contact_to_phone: true,
             sidebar_visible: true,
@@ -6217,15 +6214,6 @@ impl App {
                     }
                 }
             }
-            Event::ChatMedia { chat, items, .. } => {
-                // An album for a chat the viewer has already left, or from an
-                // account that is not on screen, arrives too late to matter.
-                if live && self.viewer_media_chat.as_deref() == Some(chat.as_str()) {
-                    self.viewer_media = items;
-                    self.viewer_media_loading = false;
-                    self.viewer_media_more = false;
-                }
-            }
             Event::ChatUpdated(chat) => {
                 self.handle_chat_updated(*chat, live);
                 if live {
@@ -6620,57 +6608,6 @@ impl App {
                     }
                 }
             }
-            Event::InteractiveReplyState {
-                chat,
-                message,
-                pending,
-            } => {
-                if pending {
-                    self.interactive_sending.insert((chat, message));
-                } else {
-                    self.interactive_sending.remove(&(chat, message));
-                }
-            }
-            Event::ForwardLimit {
-                from_chat,
-                messages,
-                limit,
-            } => {
-                // The answer for the dialog on screen, not one asked earlier
-                // or by an account that is not on screen.
-                if live
-                    && self.dialog
-                        == Some(Dialog::Forward {
-                            chat: from_chat,
-                            messages,
-                        })
-                {
-                    self.forward_limit = limit;
-                    self.forward_recipients.truncate(limit);
-                    if self.forward_recipients.len() < 2 {
-                        self.forward_reviewing = false;
-                    }
-                }
-            }
-            Event::PollCreated { chat, error } => {
-                self.poll_creating = false;
-                if let Some(error) = error {
-                    self.toast_error(error);
-                } else if live && self.dialog == Some(Dialog::CreatePoll(chat)) {
-                    self.dialog = None;
-                    self.poll_draft = Default::default();
-                }
-            }
-            Event::PollVoted {
-                chat,
-                message,
-                error,
-            } => {
-                self.poll_voting.remove(&(chat, message));
-                if let Some(error) = error {
-                    self.toast_error(error);
-                }
-            }
             Event::MessageUpdated(message) => {
                 let mut message = *message;
                 let download_chat = message.chat.clone();
@@ -7042,39 +6979,6 @@ impl App {
                     }
                 }
             }
-            Event::Motion {
-                chat,
-                message,
-                result,
-            } => {
-                // The viewer, on this photo, asked for the clip to play it.
-                let previewed = !self.events_hidden
-                    && self.open_chat.as_deref() == Some(chat.as_str())
-                    && self.image_preview.as_ref().is_some_and(|preview| {
-                        preview.chat() == chat && preview.message() == message
-                    });
-                if let Some(motion) = self.motion_mut(&chat, &message) {
-                    match result {
-                        Ok(path) => {
-                            motion.path = Some(path.clone());
-                            motion.state = MediaState::Idle;
-                            if previewed {
-                                self.actions.push(Action::ExpandVideo { message, path });
-                            }
-                        }
-                        Err(error) => {
-                            motion.state = MediaState::Failed(error);
-                            if self
-                                .motion_playing
-                                .as_ref()
-                                .is_some_and(|(c, m)| *c == chat && *m == message)
-                            {
-                                self.motion_playing = None;
-                            }
-                        }
-                    }
-                }
-            }
             Event::Syncing(syncing) => {
                 if self.syncing && !syncing {
                     self.toast("History loaded");
@@ -7086,11 +6990,7 @@ impl App {
                     );
                 }
                 self.syncing = syncing;
-                if !syncing {
-                    self.sync_percent = None;
-                }
             }
-            Event::SyncProgress(percent) => self.sync_percent = Some(percent),
             Event::OlderFetched { chat, more, silent } => {
                 let conversation = self.conversations.entry(chat).or_default();
                 if silent {
@@ -7121,29 +7021,6 @@ impl App {
                 // Page the archive again after phone history arrives.
                 conversation.complete = false;
             }
-            Event::ReceiptsPrivacy { disabled } => self.account_receipts_off = disabled,
-            Event::AccountPrivacy { values, failed } => {
-                self.account_privacy.apply_fetch(values, failed);
-                // The account value wins over the local switch: it is what
-                // the phone and the other linked devices enforce.
-                if let Some(choice) = self
-                    .account_privacy
-                    .get(crate::privacy::PrivacyKind::ReadReceipts)
-                {
-                    self.account_receipts_off = choice != crate::privacy::PrivacyChoice::Everyone;
-                }
-            }
-            Event::AccountPrivacySaved { kind } => {
-                // A confirmation nothing waits for belongs to an account
-                // that has since been unlinked.
-                if self.account_privacy.finish_set(kind)
-                    && kind == crate::privacy::PrivacyKind::ReadReceipts
-                {
-                    self.account_receipts_off = self.account_privacy.get(kind)
-                        != Some(crate::privacy::PrivacyChoice::Everyone);
-                }
-            }
-            Event::AccountPrivacyFailed { kind } => self.account_privacy.fail_set(kind),
             Event::PinLimit(limit) => self.pin_limit = limit,
             Event::Receipts(receipts) => {
                 // A late answer for a dialog that has since closed is stale.
@@ -7162,7 +7039,6 @@ impl App {
                     sound: Some(crate::settings::NotificationSound::Custom(path)),
                 });
             }
-            Event::DownloadFolderPicked(_) => {}
             Event::WallpaperImagePicked(Ok(path)) => {
                 // The copy may keep the earlier one's name: decode it anew.
                 self.account_mut().settings.wallpaper_image = Some(path);
@@ -7203,38 +7079,6 @@ impl App {
                 reset,
                 result,
             } => self.group_invite_link(chat, reset, result, live),
-            Event::GroupMembersAdded { chat, result } => {
-                self.group_members_added(chat, result, live)
-            }
-            Event::GroupPermissionSaved { result, .. } => {
-                if let Err(failure) = result
-                    && live
-                {
-                    let said = failure.message(self.locale);
-                    self.toast_error(said);
-                }
-            }
-            Event::GroupMemberChanged {
-                member,
-                change,
-                result,
-                ..
-            } => {
-                if live {
-                    match result {
-                        Ok(()) => {
-                            let name = self.display_name(&member);
-                            let said =
-                                crate::group_admin::changed_message(self.locale, change, &name);
-                            self.toast(said);
-                        }
-                        Err(failure) => {
-                            let said = failure.message(self.locale);
-                            self.toast_error(said);
-                        }
-                    }
-                }
-            }
             Event::ContactFailed { request, error } => {
                 if self.new_contact_request == Some(request) {
                     self.new_contact_request = None;
@@ -7515,13 +7359,6 @@ impl App {
                 unsent,
                 reason,
             } => self.send_refused(chat, quoting, unsent, reason),
-            Event::GroupSaving { chat, saving } => {
-                if saving {
-                    self.group_saving.insert(chat);
-                } else {
-                    self.group_saving.remove(&chat);
-                }
-            }
             Event::PreparedMedia {
                 owner,
                 kind,
@@ -7945,7 +7782,6 @@ impl App {
                 self.snapshot_stored = None;
                 self.snapshot_resolved = false;
                 self.poll_voting.clear();
-                self.interactive_sending.clear();
                 self.poll_creating = false;
                 self.poll_draft = Default::default();
                 self.notifications.clear_account(&account);
@@ -7977,8 +7813,6 @@ impl App {
                 self.stars.clear();
                 self.pins.clear();
                 self.chat_pins.clear();
-                self.account_privacy = crate::privacy::Snapshot::default();
-                self.account_receipts_off = false;
                 self.open_chat = None;
                 // Every recorded place named a chat of the account that just
                 // went away, but only when that account is the one on screen.
@@ -12777,11 +12611,7 @@ impl App {
                 }
                 if self.forward_recipients.contains(&id) {
                     self.forward_recipients.retain(|recipient| recipient != &id);
-                } else if self.forward_limit == 1 {
-                    // A message that may go to one chat only: the new choice
-                    // replaces the old one, as a radio button would.
-                    self.forward_recipients = vec![id];
-                } else if self.forward_recipients.len() < self.forward_limit {
+                } else if self.forward_recipients.len() < crate::model::FORWARD_LIMIT {
                     self.forward_recipients.push(id);
                 }
             }
@@ -12854,7 +12684,7 @@ impl App {
                 };
                 if !confirmed
                     || messages.is_empty()
-                    || self.forward_recipients.len() > self.forward_limit
+                    || self.forward_recipients.len() > crate::model::FORWARD_LIMIT
                 {
                     return;
                 }
@@ -14238,9 +14068,6 @@ impl App {
                     self.forward_items.clear();
                     self.forward_results_seen = false;
                     self.forward_generation = self.forward_generation.wrapping_add(1);
-                    // Until the worker has read the messages' forwarding
-                    // scores; it refuses a batch over the real limit anyway.
-                    self.forward_limit = crate::model::FORWARD_LIMIT;
                     self.backend.send(Command::ForwardLimit {
                         from_chat: chat.clone(),
                         messages: messages.clone(),
@@ -15529,61 +15356,6 @@ impl App {
             Err(failure) => {
                 self.info_invite = Some((chat, LinkState::Failed(failure)));
                 if reset {
-                    let said = failure.message(self.locale);
-                    self.toast_error(said);
-                }
-            }
-        }
-    }
-
-    /// WhatsApp answered Add members: the dialog closes, and the toasts say
-    /// who joined and who could not be added, by name.
-    fn group_members_added(
-        &mut self,
-        chat: ChatId,
-        result: Result<crate::group_admin::Added, crate::group_admin::Failure>,
-        live: bool,
-    ) {
-        let waiting = self
-            .new_group
-            .as_ref()
-            .is_some_and(|draft| draft.adding.as_deref() == Some(chat.as_str()));
-        match result {
-            Ok(added) => {
-                if waiting {
-                    self.new_group = None;
-                    if self.dialog == Some(Dialog::AddGroupMembers(chat.clone())) {
-                        self.dialog = None;
-                    }
-                }
-                if !live {
-                    return;
-                }
-                if !added.added.is_empty() {
-                    let count = added.added.len();
-                    let said = crate::i18n::ngettext(
-                        self.locale,
-                        "{count} person added to the group",
-                        "{count} people added to the group",
-                        count as u32,
-                    )
-                    .replace("{count}", &count.to_string());
-                    self.toast(said);
-                }
-                let refused: Vec<(String, crate::group_admin::Refusal)> = added
-                    .refused
-                    .iter()
-                    .map(|(id, why)| (self.display_name(id), *why))
-                    .collect();
-                for said in crate::group_admin::refused_messages(self.locale, &refused) {
-                    self.toast(said);
-                }
-            }
-            Err(failure) => {
-                if waiting && let Some(draft) = self.new_group.as_mut() {
-                    draft.creating = false;
-                }
-                if live {
                     let said = failure.message(self.locale);
                     self.toast_error(said);
                 }
@@ -20544,51 +20316,6 @@ mod tests {
     }
 
     #[test]
-    fn a_message_forwarded_many_times_goes_to_one_chat() {
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        let ctx = egui::Context::default();
-        for id in ["first", "second", "third"] {
-            app.chats.push(Chat::new(id.into(), id.into()));
-        }
-        app.apply(Action::ShowDialog(forward_dialog(&["m"])), &ctx);
-        // Picked before the worker answered.
-        app.apply(Action::ToggleForwardRecipient("first".into()), &ctx);
-        app.apply(Action::ToggleForwardRecipient("second".into()), &ctx);
-        app.forward_reviewing = true;
-        assert!(app.forward_reviewing);
-        // An answer for other messages changes nothing.
-        app.apply_backend_event(
-            Event::ForwardLimit {
-                from_chat: "source".into(),
-                messages: vec!["other".into()],
-                limit: 1,
-            },
-            true,
-        );
-        assert_eq!(app.forward_limit, crate::model::FORWARD_LIMIT);
-        app.apply_backend_event(
-            Event::ForwardLimit {
-                from_chat: "source".into(),
-                messages: vec!["m".into()],
-                limit: 1,
-            },
-            true,
-        );
-        assert_eq!(app.forward_limit, 1);
-        assert_eq!(app.forward_recipients, ["first"], "the first pick stays");
-        assert!(!app.forward_reviewing);
-        // Another pick replaces it.
-        app.apply(Action::ToggleForwardRecipient("third".into()), &ctx);
-        assert_eq!(app.forward_recipients, ["third"]);
-        app.apply(Action::ConfirmForward, &ctx);
-        let sent = sent_forwards(&mut commands);
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].2, ["third"]);
-    }
-
-    #[test]
     /// Checks confirmation rejects destinations that became locked or left after selection.
     fn forwarding_rechecks_destinations_before_sending() {
         for left in [false, true] {
@@ -23338,44 +23065,6 @@ mod tests {
     }
 
     #[test]
-    fn interactive_send_events_release_only_the_matching_message() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, events) =
-            App::headless(AppDirs::under(directory.path()), Settings::default());
-        let ctx = egui::Context::default();
-        for id in ["first", "second"] {
-            events
-                .send(Event::InteractiveReplyState {
-                    chat: "chat".into(),
-                    message: id.into(),
-                    pending: true,
-                })
-                .unwrap();
-        }
-        app.background_frame(&ctx);
-        assert_eq!(app.interactive_sending.len(), 2);
-        events
-            .send(Event::InteractiveReplyState {
-                chat: "chat".into(),
-                message: "first".into(),
-                pending: false,
-            })
-            .unwrap();
-        app.background_frame(&ctx);
-        assert!(
-            !app.interactive_sending
-                .contains(&("chat".into(), "first".into()))
-        );
-        assert!(
-            app.interactive_sending
-                .contains(&("chat".into(), "second".into()))
-        );
-        events.send(Event::Link(LinkStatus::LoggedOut)).unwrap();
-        app.background_frame(&ctx);
-        assert!(app.interactive_sending.is_empty());
-    }
-
-    #[test]
     fn archived_chats_do_not_qualify_for_notifications_until_unarchived() {
         let now = crate::util::now();
         for (id, kind) in [
@@ -23743,20 +23432,20 @@ mod tests {
         app.viewer_media_chat = Some("1@s.whatsapp.net".into());
         // An album for a chat the viewer has already left arrives too late.
         events
-            .send(Event::ChatMedia {
+            .send(Event::BeeperViewerMedia {
                 chat: "2@s.whatsapp.net".into(),
                 around: None,
-                items: Vec::new(),
+                result: Ok((Vec::new(), false)),
             })
             .unwrap();
         app.handle_events();
         assert!(app.viewer_media_chat.as_deref() == Some("1@s.whatsapp.net"));
         // Its own album lands.
         events
-            .send(Event::ChatMedia {
+            .send(Event::BeeperViewerMedia {
                 chat: "1@s.whatsapp.net".into(),
                 around: None,
-                items: Vec::new(),
+                result: Ok((Vec::new(), false)),
             })
             .unwrap();
         app.handle_events();
@@ -23804,10 +23493,10 @@ mod tests {
             "m0".into(),
         ));
         for event in [
-            Event::ChatMedia {
+            Event::BeeperViewerMedia {
                 chat: chat.into(),
                 around: None,
-                items: vec![item("other")],
+                result: Ok((vec![item("other")], false)),
             },
             Event::Media {
                 card: None,
@@ -24741,57 +24430,6 @@ mod tests {
         app.apply_actions(&ctx);
         assert!(app.chat(&id).expect("chat").archived);
         assert!(app.open_chat.is_none(), "the confirmed archive closes it");
-    }
-
-    #[test]
-    fn failed_poll_requests_keep_the_draft_and_clear_pending_controls() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, events) =
-            App::headless(AppDirs::under(directory.path()), Settings::default());
-        let ctx = egui::Context::default();
-        let draft = crate::model::PollDraft {
-            question: "Lunch?".into(),
-            options: vec!["Pizza".into(), "Pasta".into()],
-            multiple: false,
-        };
-        app.dialog = Some(Dialog::CreatePoll("chat".into()));
-        app.poll_draft = draft.clone();
-        app.apply(
-            Action::CreatePoll {
-                chat: "chat".into(),
-                draft: draft.clone(),
-            },
-            &ctx,
-        );
-        assert!(app.poll_creating);
-        events
-            .send(Event::PollCreated {
-                chat: "chat".into(),
-                error: Some("Could not send".into()),
-            })
-            .unwrap();
-        app.background_frame(&ctx);
-        assert!(!app.poll_creating);
-        assert_eq!(app.poll_draft, draft);
-        assert!(app.dialog.is_some());
-        app.apply(
-            Action::VotePoll {
-                chat: "chat".into(),
-                message: "poll".into(),
-                choices: vec![0],
-            },
-            &ctx,
-        );
-        assert_eq!(app.poll_voting.len(), 1);
-        events
-            .send(Event::PollVoted {
-                chat: "chat".into(),
-                message: "poll".into(),
-                error: Some("Could not vote".into()),
-            })
-            .unwrap();
-        app.background_frame(&ctx);
-        assert!(app.poll_voting.is_empty());
     }
 
     fn label(id: &str, name: &str) -> crate::model::Label {

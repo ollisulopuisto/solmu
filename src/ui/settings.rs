@@ -1331,15 +1331,10 @@ fn privacy(app: &App, beeper: bool) -> Vec<Group> {
     let locale = app.locale;
     let palette = app.palette;
     let mut others = Group::default();
-    let receipts_note = if app.account_receipts_off {
-        translated(locale, "Off for your account, so only groups get them.")
-    } else {
-        Text::default()
-    };
     others.check(
         translated(locale, "Others see"),
         translated(locale, "Send read receipts"),
-        receipts_note,
+        Text::default(),
         Bind::Account(|settings| &mut settings.send_read_receipts),
     );
     others.check(

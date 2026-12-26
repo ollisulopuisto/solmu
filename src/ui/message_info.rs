@@ -187,13 +187,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &str, id: &str) {
 /// The message, then who received, read, or played it.
 fn receipts(app: &mut App, ui: &mut egui::Ui, chat: &str, id: &str, message: &Message) {
     let palette = app.palette;
-    let delivery = super::conversation::display_delivery(
-        message.status,
-        message.from_me,
-        crate::model::ChatKind::from_id(chat),
-        app.account_receipts_off,
-    );
-    preview(ui, &palette, app.locale, message, delivery);
+    preview(ui, &palette, app.locale, message);
     // The bubble's stamp is short; here the full moment, with seconds and
     // the zone, pins the receipt times beside it to an exact instant.
     identity(app, ui, message);
@@ -254,13 +248,7 @@ fn receipts(app: &mut App, ui: &mut egui::Ui, chat: &str, id: &str, message: &Me
 }
 
 /// The message as its bubble shows it, shortened to a few lines.
-fn preview(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    locale: crate::i18n::Locale,
-    message: &Message,
-    delivery: Delivery,
-) {
+fn preview(ui: &mut egui::Ui, palette: &Palette, locale: crate::i18n::Locale, message: &Message) {
     let text = widgets::line(
         ui,
         &message.content.summary_in(locale),
@@ -282,7 +270,15 @@ fn preview(
             // Room for the tail, which reaches out past the bubble's side.
             ui.add_space(widgets::TAIL_WIDTH);
             let stamp = crate::util::bubble_stamp(locale, message.timestamp);
-            bubble(ui, palette, text, width, &stamp, delivery, message.from_me);
+            bubble(
+                ui,
+                palette,
+                text,
+                width,
+                &stamp,
+                message.status,
+                message.from_me,
+            );
         },
     );
 }
@@ -351,12 +347,7 @@ fn bubble(
 fn direct(app: &App, ui: &mut egui::Ui, message: &Message) {
     let palette = app.palette;
     let locale = app.locale;
-    let delivery = super::conversation::display_delivery(
-        message.status,
-        message.from_me,
-        crate::model::ChatKind::from_id(&message.chat),
-        app.account_receipts_off,
-    );
+    let delivery = message.status;
     let read = matches!(
         delivery,
         Delivery::Read | Delivery::ReadBySome | Delivery::Played
