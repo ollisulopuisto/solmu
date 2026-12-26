@@ -157,6 +157,24 @@ fn a_chat_unknown_for_a_moment_is_followed_again() {
     assert!(followed.is_some(), "new messages never come");
 }
 
+#[test]
+fn a_message_deleted_by_someone_leaves_the_open_chat() {
+    let solmu = Solmu::new(Club::default());
+    solmu.send(Command::LoadChat {
+        chat: "club".into(),
+        before: None,
+    });
+    assert!(solmu.hears(30, has_messages).is_some(), "the first page");
+    solmu.club.lock().unwrap().deleted = true;
+    // As the timer does every half a minute.
+    solmu.send(Command::Resumed);
+    let gone = solmu.hears(10, |event| match event {
+        Event::MessageDeleted { chat, id } => Some((chat, id)),
+        _ => None,
+    });
+    assert_eq!(gone, Some(("club".into(), "m1".into())));
+}
+
 /// Only so many files wait to be sent. One too many is given back, and the
 /// reason is not the connection.
 #[test]
