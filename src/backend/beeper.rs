@@ -22,10 +22,11 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::{Command, Event, LinkStatus, Waker};
+use super::{Command, DownloadError, DownloadLimit, Event, LinkStatus, Waker};
 use crate::model::{Chat, ChatId, ChatKind, Content, Delivery, LastMessage, Message};
 use crate::paths::AccountDirs;
 
+mod downloads;
 mod gallery;
 #[cfg(test)]
 pub(crate) use gallery::album_of_page;
@@ -513,7 +514,8 @@ struct Api {
     http: std::sync::Arc<std::sync::RwLock<reqwest::blocking::Client>>,
     loopback: bool,
     read_only: bool,
-    cache_lock: std::sync::Arc<std::sync::Mutex<()>>,
+    /// What the transfers on their way need of the media cache.
+    cache: std::sync::Arc<downloads::Cache>,
     own_ids: std::sync::Arc<std::sync::Mutex<HashMap<String, String>>>,
     chat_self_ids: ChatSelfIds,
     /// Real last message for chats whose Beeper preview carries no content
@@ -849,51 +851,48 @@ pub fn set_cache_budget(dirs: &AccountDirs, mib: u64) -> std::io::Result<()> {
     )
 }
 
-fn trim_cache(dirs: &AccountDirs, budget: u64) -> std::io::Result<()> {
-    let files = cache_files(dirs)?;
-    let mut size: u64 = files.iter().map(|(_, _, bytes)| bytes).sum();
-    for (_, path, bytes) in files {
-        if size <= budget {
-            break;
-        }
-        // A registered temp upload is still referenced by a staged draft or
-        // an in-flight send; deleting it would lose an unsent crop or paste
-        // that retrying cannot recover.
-        if keeps_temp_upload(&path) {
-            continue;
-        }
-        std::fs::remove_file(path)?;
-        size = size.saturating_sub(bytes);
+/// The limit an attachment meets first: Solmu's own, or the cache's.
+fn download_limit(manual: bool, budget: u64) -> DownloadLimit {
+    let own = if manual {
+        DownloadLimit::Click(500 * 1024 * 1024)
+    } else {
+        DownloadLimit::Automatic(crate::model::ATTACHMENT_DOWNLOAD_LIMIT)
+    };
+    if budget < own.bytes() {
+        DownloadLimit::Cache(budget)
+    } else {
+        own
     }
-    Ok(())
 }
 
-/// Make room for the next bytes without deleting the active partial or uploads.
-fn reserve_media_chunk(
-    dirs: &AccountDirs,
-    budget: u64,
-    incoming: u64,
-    partial: &std::path::Path,
-) -> std::io::Result<()> {
-    let target = budget
-        .checked_sub(incoming)
-        .ok_or_else(|| std::io::Error::other("Cache budget exhausted"))?;
-    let files = cache_files(dirs)?;
-    let mut size: u64 = files.iter().map(|(_, _, bytes)| bytes).sum();
-    for (_, path, bytes) in files {
-        if size <= target {
-            break;
-        }
-        if path == partial || keeps_temp_upload(&path) {
+/// The file a transfer left in the cache, if it is within the limit. `stem` is
+/// its path up to the extension. Without a usable type in the message the
+/// extension came with the download, so any will do.
+fn cached_media(
+    stem: &std::path::Path,
+    extension: &str,
+    limit: u64,
+) -> Result<Option<std::path::PathBuf>, DownloadError> {
+    let mut paths = vec![stem.with_extension(extension)];
+    if extension == "bin"
+        && let Some(entries) = stem.parent().and_then(|dir| std::fs::read_dir(dir).ok())
+    {
+        paths.extend(entries.flatten().map(|entry| entry.path()).filter(|path| {
+            path.file_stem() == stem.file_name() && path.extension().is_none_or(|e| e != "part")
+        }));
+    }
+    for path in paths {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
+        };
+        if meta.file_type().is_symlink() {
+            return Err("Cache entry must not be a symlink".into());
         }
-        std::fs::remove_file(path)?;
-        size = size.saturating_sub(bytes);
+        if meta.is_file() && meta.len() <= limit {
+            return Ok(Some(path));
+        }
     }
-    if size > target {
-        return Err(std::io::Error::other("Cache budget exhausted"));
-    }
-    Ok(())
+    Ok(None)
 }
 
 fn measure_cache(dirs: &AccountDirs) -> std::io::Result<crate::model::StorageStats> {
@@ -1460,7 +1459,7 @@ impl Api {
             loopback,
             base_url: endpoint.as_str().trim_end_matches('/').to_string(),
             http: std::sync::Arc::new(std::sync::RwLock::new(http)),
-            cache_lock: Default::default(),
+            cache: Default::default(),
             own_ids: Default::default(),
             chat_self_ids: Default::default(),
             preview_fallbacks: Default::default(),
@@ -2042,7 +2041,6 @@ impl Api {
             .cloned()
             .ok_or("No avatar supplied")?;
         let source = avatar_source(&source)?;
-        let _guard = self.cache_lock.lock().map_err(|_| "Cache busy")?;
         let budget = cache_budget(dirs);
         let limit = (2 * 1024 * 1024u64).min(budget);
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -2105,7 +2103,8 @@ impl Api {
         if bytes.len() as u64 > limit {
             return Err("Converted avatar exceeds cache limit".into());
         }
-        trim_cache(dirs, budget.saturating_sub(bytes.len() as u64))
+        self.cache
+            .trim(dirs, budget.saturating_sub(bytes.len() as u64))
             .map_err(|_| "Avatar cache budget unavailable")?;
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -2132,9 +2131,12 @@ impl Api {
         dirs: &AccountDirs,
         manual: bool,
     ) -> Result<std::path::PathBuf, String> {
-        self.download_media_at(chat, message, 0, dirs, manual)
+        self.download_media_at(chat, message, 0, dirs, manual, u64::MAX)
+            .map_err(|error| error.text(crate::i18n::Locale::English))
     }
 
+    /// Fetches one attachment into the media cache, or finds it there. Refuses
+    /// a file larger than `most` as it does one over the user's limits.
     fn download_media_at(
         &self,
         chat: &str,
@@ -2142,9 +2144,10 @@ impl Api {
         index: usize,
         dirs: &AccountDirs,
         manual: bool,
-    ) -> Result<std::path::PathBuf, String> {
-        let _guard = self.cache_lock.lock().map_err(|_| "Cache is busy")?;
+        most: u64,
+    ) -> Result<std::path::PathBuf, DownloadError> {
         let budget = cache_budget(dirs);
+        let over = download_limit(manual, budget);
         let m: BeeperMessage = self.get_message(chat, message)?;
         let attachment = m
             .attachments
@@ -2170,35 +2173,59 @@ impl Api {
                 "Unsupported media source scheme; only Beeper media URLs are served".into(),
             );
         }
-        // Always fetch through the authenticated API. Never send its token to an attachment host.
-        let mut response = self
-            .http()
-            .get(format!("{}/v1/assets/serve", self.base_url))
-            .query(&[("url", source)])
-            .send()
-            .map_err(|_| "Media request failed")?;
-        if !response.status().is_success() {
-            return Err(format!("Media server returned {}", response.status()));
-        }
-        let limit = (if manual {
-            500 * 1024 * 1024
-        } else {
-            64 * 1024 * 1024
-        })
-        .min(budget);
-        if attachment.file_size > limit || response.content_length().is_some_and(|n| n > limit) {
-            return Err("Attachment exceeds download size limit".into());
-        }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (chat, message, source).hash(&mut hasher);
-        let mut head = Vec::with_capacity(64);
-        let mut ext = media_extension(
+        let directory = dirs.media_cache_dir();
+        let stem = directory.join(format!("beeper-{:016x}", hasher.finish()));
+        let extension = media_extension(
             attachment.mime_type.as_deref(),
             attachment.file_name.as_deref(),
             None,
             &[],
         );
-        if ext == "bin" {
+        let cached = || cached_media(&stem, extension, over.bytes());
+        if let Some(path) = cached()? {
+            return Ok(path);
+        }
+        let limit = over.bytes().min(most);
+        let too_large = |size| DownloadError::TooLarge { size, limit: over };
+        if attachment.file_size > limit {
+            return Err(too_large(Some(attachment.file_size)));
+        }
+        let temporary = stem.with_extension("part");
+        let claim = self.cache.claim(&temporary);
+        // The same file may have been on its way until now.
+        if let Some(path) = cached()? {
+            return Ok(path);
+        }
+        // Always fetch through the authenticated API. Never send its token to an attachment host.
+        let fetch = || {
+            let response = self
+                .http()
+                .get(format!("{}/v1/assets/serve", self.base_url))
+                .query(&[("url", source)])
+                .send()
+                .map_err(|_| "Media request failed")?;
+            if !response.status().is_success() {
+                return Err(format!("Media server returned {}", response.status()).into());
+            }
+            match response.content_length() {
+                Some(size) if size > limit => Err(too_large(Some(size))),
+                _ => Ok(response),
+            }
+        };
+        let no_room = |_| "Could not enforce cache budget";
+        let mut response = fetch()?;
+        // Room for the whole file, when its size is told. An answer that was
+        // left waiting for room may have timed out.
+        while let Some(size) = response.content_length()
+            && claim.reserve(dirs, budget, size).map_err(no_room)?
+        {
+            response = fetch()?;
+        }
+        let mut head = Vec::with_capacity(64);
+        let mut extension = extension;
+        if extension == "bin" {
             // Telegram often sends no usable type. Read the content type and the
             // first bytes before choosing the name so the file opens normally.
             let header = response
@@ -2210,23 +2237,15 @@ impl Api {
                 .take(64)
                 .read_to_end(&mut head)
                 .map_err(|_| "Media transfer failed")?;
-            ext = media_extension(
+            extension = media_extension(
                 attachment.mime_type.as_deref(),
                 attachment.file_name.as_deref(),
                 header.as_deref(),
                 &head,
             );
         }
-        let directory = dirs.media_cache_dir();
         std::fs::create_dir_all(&directory).map_err(|_| "Could not create media cache")?;
-        let path = directory.join(format!("beeper-{:016x}.{ext}", hasher.finish()));
-        if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-            return Err("Cache entry must not be a symlink".into());
-        }
-        if path.is_file() {
-            return Ok(path);
-        }
-        let temporary = path.with_extension("part");
+        let path = stem.with_extension(extension);
         if std::fs::symlink_metadata(&temporary).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err("Temporary cache entry must not be a symlink".into());
         }
@@ -2246,8 +2265,6 @@ impl Api {
             let mut output = options
                 .open(&temporary)
                 .map_err(|_| "Could not create media file")?;
-            // The partial already counts toward the cache. Reserve only the next
-            // chunk, not the maximum allowed transfer, and never evict ourselves.
             let mut copied = 0u64;
             let mut chunk = [0u8; 64 * 1024];
             let mut pending = head;
@@ -2261,14 +2278,13 @@ impl Api {
                     }
                     pending.extend_from_slice(&chunk[..count]);
                 }
-                copied = copied
-                    .checked_add(pending.len() as u64)
-                    .ok_or("Attachment exceeds download size limit")?;
+                copied += pending.len() as u64;
                 if copied > limit {
-                    return Err("Attachment exceeds download size limit");
+                    return Err(too_large(None));
                 }
-                reserve_media_chunk(dirs, budget, pending.len() as u64, &temporary)
-                    .map_err(|_| "Could not enforce cache budget")?;
+                // Already there, unless nobody told the size: then only the
+                // next bytes are reserved, not the most the file may have.
+                claim.reserve(dirs, budget, copied).map_err(no_room)?;
                 output
                     .write_all(&pending)
                     .map_err(|_| "Media write failed")?;
@@ -2276,13 +2292,15 @@ impl Api {
             }
             output.flush().map_err(|_| "Media write failed")?;
             crate::safety::mark_written(&temporary);
-            std::fs::rename(&temporary, &path).map_err(|_| "Could not finish media file")?;
+            claim
+                .finish(&path)
+                .map_err(|_| "Could not finish media file")?;
             Ok(path)
         })();
         if result.is_err() {
-            let _ = std::fs::remove_file(temporary);
+            let _ = std::fs::remove_file(&temporary);
         }
-        result.map_err(str::to_string)
+        result
     }
 
     fn plan_forwards(
@@ -2406,13 +2424,16 @@ impl Api {
             }
             let mut payload = serde_json::json!({"text": item.text});
             if let Some(index) = item.attachment {
-                let path = self.download_media_at(
-                    &item.source_chat,
-                    &item.source_message,
-                    index,
-                    dirs,
-                    true,
-                )?;
+                let path = self
+                    .download_media_at(
+                        &item.source_chat,
+                        &item.source_message,
+                        index,
+                        dirs,
+                        true,
+                        u64::MAX,
+                    )
+                    .map_err(|error| error.text(crate::i18n::Locale::English))?;
                 let bytes = read_attachment_bounded(&path, 32 * 1024 * 1024)?;
                 let filename = message
                     .attachments
@@ -4704,7 +4725,7 @@ pub fn run_timed(
         }
     };
 
-    if let Err(e) = trim_cache(&dirs, cache_budget(&dirs)) {
+    if let Err(e) = api.cache.trim(&dirs, cache_budget(&dirs)) {
         emit(Event::Info(format!("Cache cleanup failed: {e}")));
     }
 
@@ -4714,41 +4735,9 @@ pub fn run_timed(
     let scheduler = send_later::Worker::new(events.clone(), waker.clone());
     let history = history::Pool::new(api.clone(), events.clone(), waker.clone());
 
-    // Bounded single download worker: a slow image must not block typing,
-    // read state, history or send confirmations on the control worker.
-    let (media_tx, media_rx) =
-        std::sync::mpsc::sync_channel::<(bool, Option<usize>, ChatId, String)>(8);
-    let media_api = api.clone();
-    let media_dirs = dirs.clone();
-    let media_events = events.clone();
-    let media_waker = waker.clone();
-    std::thread::Builder::new()
-        .name("beeper-media".into())
-        .spawn(move || {
-            while let Ok((manual, card, chat, message)) = media_rx.recv() {
-                let result = if card.is_some() {
-                    Err("Carousel attachments are not supported yet".into())
-                } else {
-                    // A split message's part fetches its own attachment of the
-                    // shared bridge message; the event keeps the displayed id.
-                    let (wire, index) = crate::model::attachment_part(&message);
-                    media_api.download_media_at(&chat, wire, index, &media_dirs, manual)
-                };
-                if media_events
-                    .send(Event::Media {
-                        card,
-                        chat,
-                        message,
-                        result,
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                media_waker.wake();
-            }
-        })
-        .expect("Beeper media worker");
+    // A slow transfer must not block typing, read state, history or send
+    // confirmations on the control worker, nor the other downloads.
+    let media = downloads::Pool::new(&api, &dirs, &events, &waker);
 
     let (avatar_tx, avatar_rx) = std::sync::mpsc::sync_channel::<(String, bool)>(8);
     let avatar_api = api.clone();
@@ -5291,7 +5280,6 @@ pub fn run_timed(
         .flatten();
     let mut pending_storage: Option<(u64, bool)> = None;
     // Downloads the worker's queue had no room for wait here, not fail.
-    let mut media_backlog = MediaBacklog::default();
     // A viewer-album request waits for a busy gallery worker instead of failing.
     let mut gallery_backlog = GalleryBacklog::default();
 
@@ -5316,14 +5304,6 @@ pub fn run_timed(
                 chat,
                 around,
                 result: Err("Media history is busy; try the arrow again".into()),
-            });
-        }
-        for (card, chat, message) in media_backlog.flush(&media_tx) {
-            emit(Event::Media {
-                card,
-                chat,
-                message,
-                result: Err("Media queue is busy; retry after current downloads finish".into()),
             });
         }
         loop {
@@ -6344,15 +6324,18 @@ pub fn run_timed(
                     chat,
                     message,
                 } => {
-                    // A full queue parks the request; it is sent as slots free.
-                    // Only an overflowing backlog or a dead worker reports failure.
-                    if let Some((card, chat, message)) =
-                        media_backlog.submit(&media_tx, (manual, card, chat, message))
-                    {
+                    let refused = media.submit(downloads::Job {
+                        manual,
+                        card,
+                        chat,
+                        message,
+                        long: false,
+                    });
+                    if let Some(job) = refused {
                         emit(Event::Media {
-                            card,
-                            chat,
-                            message,
+                            card: job.card,
+                            chat: job.chat,
+                            message: job.message,
                             result: Err(
                                 "Media queue is busy; retry after current downloads finish".into(),
                             ),
@@ -6399,10 +6382,9 @@ pub fn run_timed(
             }
         }
 
-        if let Some((token, clear)) = pending_storage
-            && let Ok(_guard) = api.cache_lock.try_lock()
-        {
-            let result = trim_cache(&dirs, if clear { 0 } else { cache_budget(&dirs) });
+        if let Some((token, clear)) = pending_storage.take() {
+            let budget = if clear { 0 } else { cache_budget(&dirs) };
+            let result = api.cache.trim(&dirs, budget);
             if let Err(e) = &result {
                 emit(Event::Info(format!("Cache cleanup failed: {e}")));
             }
@@ -6411,7 +6393,6 @@ pub fn run_timed(
                 token,
                 cleared: clear && result.is_ok(),
             });
-            pending_storage = None;
         }
 
         while let Ok((local, member, pending_id)) = pending_media_accepted_rx.try_recv() {
@@ -6559,8 +6540,6 @@ fn run_chat_search_cached(
     emit_chat_search(api, chat, query, from, until, emit, result, cache.pages);
 }
 
-type MediaJob = (bool, Option<usize>, ChatId, String);
-
 type GalleryRequest = (ChatId, Option<String>, bool);
 
 /// One viewer-album request waits here when the gallery worker is mid-fetch,
@@ -6608,100 +6587,6 @@ impl GalleryBacklog {
             }
             Err(TrySendError::Disconnected(request)) => Some(request),
         }
-    }
-}
-
-/// Download requests the bounded worker queue had no room for. Without it a
-/// screenful of auto-downloading videos filled the queue and every overflow
-/// became a permanent "Media queue is busy" failure, with no retry.
-#[derive(Default)]
-struct MediaBacklog {
-    waiting: std::collections::VecDeque<MediaJob>,
-}
-
-impl MediaBacklog {
-    const LIMIT: usize = 256;
-
-    /// Queues the job, or hands back what must be reported as failed.
-    fn submit(
-        &mut self,
-        tx: &std::sync::mpsc::SyncSender<MediaJob>,
-        job: MediaJob,
-    ) -> Option<(Option<usize>, ChatId, String)> {
-        use std::sync::mpsc::TrySendError;
-        if self.waiting.is_empty() {
-            match tx.try_send(job) {
-                Ok(()) => return None,
-                Err(TrySendError::Disconnected((_, card, chat, message))) => {
-                    return Some((card, chat, message));
-                }
-                Err(TrySendError::Full(job)) => return self.park(job),
-            }
-        }
-        self.park(job)
-    }
-
-    fn park(&mut self, job: MediaJob) -> Option<(Option<usize>, ChatId, String)> {
-        if let Some(index) = self
-            .waiting
-            .iter()
-            .position(|waiting| (&waiting.2, &waiting.3, waiting.1) == (&job.2, &job.3, job.1))
-        {
-            // A click upgrades an automatic request, including the permission
-            // to download media which automatic-download settings may forbid.
-            if !job.0 || self.waiting[index].0 {
-                return None;
-            }
-            self.waiting.remove(index);
-        } else if self.waiting.len() >= Self::LIMIT {
-            // Keep accepted automatic work in FIFO order; a new click may
-            // replace one automatic job, but never another accepted click.
-            if job.0
-                && let Some(index) = self.waiting.iter().rposition(|waiting| !waiting.0)
-            {
-                let (_, card, chat, message) = self.waiting.remove(index).expect("index in range");
-                self.insert(job);
-                return Some((card, chat, message));
-            }
-            return Some((job.1, job.2, job.3));
-        }
-        self.insert(job);
-        None
-    }
-
-    fn insert(&mut self, job: MediaJob) {
-        if job.0 {
-            let index = self
-                .waiting
-                .iter()
-                .position(|waiting| !waiting.0)
-                .unwrap_or(self.waiting.len());
-            self.waiting.insert(index, job);
-        } else {
-            self.waiting.push_back(job);
-        }
-    }
-
-    /// Moves waiting jobs into freed queue slots; returns those the worker can no longer take.
-    fn flush(
-        &mut self,
-        tx: &std::sync::mpsc::SyncSender<MediaJob>,
-    ) -> Vec<(Option<usize>, ChatId, String)> {
-        use std::sync::mpsc::TrySendError;
-        let mut failed = Vec::new();
-        while let Some(job) = self.waiting.pop_front() {
-            match tx.try_send(job) {
-                Ok(()) => {}
-                Err(TrySendError::Full(job)) => {
-                    self.waiting.push_front(job);
-                    break;
-                }
-                Err(TrySendError::Disconnected((_, card, chat, message))) => {
-                    failed.push((card, chat, message));
-                }
-            }
-        }
-        failed
     }
 }
 
@@ -7538,15 +7423,15 @@ mod tests {
         .unwrap();
         // Over budget, then an explicit Clear cache: the referenced crop
         // survives both while the unreferenced download goes.
-        trim_cache(&dirs, 1).unwrap();
+        downloads::Cache::default().trim(&dirs, 1).unwrap();
         assert!(output.exists(), "a staged crop survives trimming");
         assert!(!old.exists(), "the unreferenced download was trimmed");
-        trim_cache(&dirs, 0).unwrap();
+        downloads::Cache::default().trim(&dirs, 0).unwrap();
         assert!(output.exists(), "a staged crop survives Clear cache");
         // Once discarded, the same clearing reclaims it.
         discard_temp_upload(&output);
         flush_temp_cleanup();
-        trim_cache(&dirs, 0).unwrap();
+        downloads::Cache::default().trim(&dirs, 0).unwrap();
         assert!(!output.exists());
     }
 
@@ -7969,63 +7854,6 @@ mod tests {
     }
 
     #[test]
-    fn full_media_queue_parks_downloads_and_sends_them_as_slots_free() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<MediaJob>(1);
-        let mut backlog = MediaBacklog::default();
-        let job = |m: &str, manual| (manual, None, "c".to_string(), m.to_string());
-        assert!(backlog.submit(&tx, job("a", false)).is_none());
-        // Queue is full: these wait instead of failing.
-        assert!(backlog.submit(&tx, job("b", false)).is_none());
-        assert!(
-            backlog.submit(&tx, job("b", false)).is_none(),
-            "duplicate ignored"
-        );
-        assert!(backlog.submit(&tx, job("click", true)).is_none());
-        assert_eq!(backlog.waiting.len(), 2);
-        assert!(backlog.flush(&tx).is_empty());
-        assert_eq!(rx.recv().unwrap().3, "a");
-        assert!(backlog.flush(&tx).is_empty());
-        assert_eq!(
-            rx.recv().unwrap().3,
-            "click",
-            "a click goes before automatic ones"
-        );
-        assert!(backlog.flush(&tx).is_empty());
-        assert_eq!(rx.recv().unwrap().3, "b");
-        assert!(backlog.waiting.is_empty());
-    }
-
-    #[test]
-    fn media_click_promotes_a_duplicate_and_preserves_click_fifo_at_capacity() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<MediaJob>(1);
-        let mut backlog = MediaBacklog::default();
-        let job = |message: &str, manual| (manual, None, "c".to_owned(), message.to_owned());
-        backlog.submit(&tx, job("in-flight", false));
-        backlog.submit(&tx, job("auto", false));
-        backlog.submit(&tx, job("first-click", true));
-        backlog.submit(&tx, job("auto", true));
-        backlog.submit(&tx, job("auto", false));
-        assert_eq!(backlog.waiting.len(), 2);
-        rx.recv().unwrap();
-        backlog.flush(&tx);
-        assert_eq!(rx.recv().unwrap().3, "first-click");
-        backlog.flush(&tx);
-        let upgraded = rx.recv().unwrap();
-        assert_eq!(upgraded.3, "auto");
-        assert!(upgraded.0, "a click retains manual download permission");
-        backlog.submit(&tx, job("in-flight", false));
-        for index in 0..MediaBacklog::LIMIT {
-            backlog.submit(&tx, job(&format!("auto-{index}"), false));
-        }
-        let refused = backlog.submit(&tx, job("overflow-auto", false)).unwrap();
-        assert_eq!(refused.2, "overflow-auto");
-        let displaced = backlog.submit(&tx, job("priority-click", true)).unwrap();
-        assert_eq!(displaced.2, format!("auto-{}", MediaBacklog::LIMIT - 1));
-        assert!(backlog.waiting.front().unwrap().0);
-        assert_eq!(backlog.waiting.len(), MediaBacklog::LIMIT);
-    }
-
-    #[test]
     fn gallery_backlog_parks_while_the_worker_is_busy_and_sends_when_free() {
         let (tx, rx) = std::sync::mpsc::sync_channel::<GalleryRequest>(1);
         let mut backlog = GalleryBacklog::default();
@@ -8050,22 +7878,6 @@ mod tests {
         let mut backlog = GalleryBacklog::default();
         let request = ("chat".to_string(), None, false);
         assert_eq!(backlog.submit(&tx, request.clone()), Some(request));
-    }
-
-    #[test]
-    fn media_backlog_is_bounded_and_reports_a_dead_worker() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<MediaJob>(1);
-        let mut backlog = MediaBacklog::default();
-        let job = |m: String| (false, None, "c".to_string(), m);
-        assert!(backlog.submit(&tx, job("first".into())).is_none());
-        for i in 0..MediaBacklog::LIMIT {
-            assert!(backlog.submit(&tx, job(format!("m{i}"))).is_none());
-        }
-        assert!(backlog.submit(&tx, job("over".into())).is_some());
-        assert_eq!(backlog.waiting.len(), MediaBacklog::LIMIT);
-        drop(rx);
-        assert_eq!(backlog.flush(&tx).len(), MediaBacklog::LIMIT);
-        assert!(backlog.submit(&tx, job("dead".into())).is_some());
     }
 
     #[test]
@@ -13767,9 +13579,11 @@ mod tests {
         std::fs::create_dir_all(dirs.media_cache_dir()).unwrap();
         let partial = dirs.media_cache_dir().join("beeper-active.part");
         std::fs::write(&partial, [1u8; 9]).unwrap();
-        assert!(reserve_media_chunk(&dirs, 10, 2, &partial).is_err());
+        let cache = downloads::Cache::default();
+        let claim = cache.claim(&partial);
+        assert!(claim.reserve(&dirs, 10, 11).is_err());
         assert_eq!(std::fs::metadata(&partial).unwrap().len(), 9);
-        assert!(reserve_media_chunk(&dirs, 10, 1, &partial).is_ok());
+        assert!(claim.reserve(&dirs, 10, 10).is_ok());
     }
 
     #[test]
@@ -13859,7 +13673,7 @@ mod tests {
         assert!(
             api.download_media("chat", "media", &dirs, false)
                 .unwrap_err()
-                .contains("size limit")
+                .contains("“Cache limit”")
         );
         assert_eq!(measure_cache(&dirs).unwrap().bytes_total(), 0);
         assert!(
@@ -14286,11 +14100,11 @@ mod tests {
         std::fs::write(folder.join("beeper-new.jpg"), [2u8; 8]).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(dirs.archive_db(), folder.join("beeper-linked.db")).unwrap();
-        trim_cache(&dirs, 8).unwrap();
+        downloads::Cache::default().trim(&dirs, 8).unwrap();
         assert!(!folder.join("beeper-old.jpg").exists());
         assert!(folder.join("beeper-new.jpg").exists());
         assert_eq!(measure_cache(&dirs).unwrap().bytes_total(), 8);
-        trim_cache(&dirs, 0).unwrap();
+        downloads::Cache::default().trim(&dirs, 0).unwrap();
         assert!(dirs.archive_db().exists());
         assert!(folder.join("saved-user-download.pdf").exists());
         assert_eq!(measure_cache(&dirs).unwrap().bytes_total(), 0);

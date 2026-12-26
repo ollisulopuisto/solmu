@@ -1227,6 +1227,101 @@ mod idle_tests {
         );
     }
 
+    /// A window with one open chat of `count` text messages, some of them runs
+    /// of the reader's own.
+    fn long_chat(count: usize) -> (tempfile::TempDir, App, egui::Context) {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        crate::demo::populate(&mut app);
+        let chat = app.open_chat.clone().unwrap();
+        for row in &mut app.chats {
+            row.unread = 0;
+        }
+        let conversation = app.conversations.get_mut(&chat).unwrap();
+        let template = conversation.messages.last().unwrap().clone();
+        conversation.messages = (0..count)
+            .map(|index| crate::model::Message {
+                id: format!("long-{index}"),
+                timestamp: template.timestamp - (count - index) as i64 * 600,
+                from_me: index % 7 < 3,
+                content: crate::model::Content::text(format!(
+                    "Synthetic line {index} {}",
+                    "of some length ".repeat(index % 5)
+                )),
+                quoted: None,
+                ..template.clone()
+            })
+            .collect();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        (root, app, ctx)
+    }
+
+    fn draw(app: &mut App, ctx: &egui::Context, width: f32) {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+    }
+
+    /// Opening a long chat, or making its window narrower, measures the texts
+    /// near the view. The others wait until the reader comes near them.
+    #[test]
+    fn a_long_chat_measures_only_the_texts_near_the_view() {
+        let (_root, mut app, ctx) = long_chat(600);
+        for (what, width) in [("opening the chat", 1180.0), ("a narrower window", 900.0)] {
+            super::tally::take("texts measured");
+            for _ in 0..12 {
+                draw(&mut app, &ctx, width);
+            }
+            let measured = super::tally::take("texts measured");
+            assert!(measured > 0, "{what} measures what is on screen");
+            assert!(
+                measured < 250,
+                "{what} measured {measured} texts of 600 messages"
+            );
+        }
+        super::tally::take("texts measured");
+        draw(&mut app, &ctx, 900.0);
+        assert_eq!(
+            super::tally::take("texts measured"),
+            0,
+            "a still chat measures none"
+        );
+    }
+
+    /// The day of each message decides where a date goes. One look at the
+    /// clock's rules for each is enough, with a few more for the rows on
+    /// screen.
+    #[test]
+    fn a_still_long_chat_looks_up_each_day_once() {
+        let (_root, mut app, ctx) = long_chat(600);
+        for _ in 0..12 {
+            draw(&mut app, &ctx, 1180.0);
+        }
+        super::tally::take("days looked up");
+        draw(&mut app, &ctx, 1180.0);
+        let looked_up = super::tally::take("days looked up");
+        assert!(
+            looked_up <= 600 + 600 / 2,
+            "{looked_up} lookups for 600 messages"
+        );
+    }
+
     use super::*;
 
     #[test]

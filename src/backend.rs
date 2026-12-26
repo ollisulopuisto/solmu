@@ -21,6 +21,90 @@ pub mod local_ai;
 mod local_files;
 pub(crate) mod sticker_store;
 mod update_commands;
+
+/// Why an attachment did not download.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DownloadError {
+    /// It is larger than `limit`. `size` is its size, when anything told it.
+    TooLarge {
+        size: Option<u64>,
+        limit: DownloadLimit,
+    },
+    Other(String),
+}
+
+/// The most bytes an attachment may have, and whose limit that is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadLimit {
+    /// The user's own "Cache limit" in Settings.
+    Cache(u64),
+    /// What Solmu downloads after a click.
+    Click(u64),
+    /// What Solmu downloads by itself.
+    Automatic(u64),
+}
+
+impl DownloadLimit {
+    pub fn bytes(self) -> u64 {
+        match self {
+            Self::Cache(bytes) | Self::Click(bytes) | Self::Automatic(bytes) => bytes,
+        }
+    }
+}
+
+impl DownloadError {
+    /// What the user reads.
+    pub fn text(&self, locale: crate::i18n::Locale) -> String {
+        use crate::i18n::gettext;
+        let (size, limit) = match self {
+            Self::Other(error) => return error.clone(),
+            Self::TooLarge { size, limit } => (size, limit),
+        };
+        let text = match (limit, size) {
+            (DownloadLimit::Cache(_), Some(_)) => gettext(
+                locale,
+                "This file is {size}, more than “Cache limit” in Settings allows ({limit})",
+            ),
+            (DownloadLimit::Cache(_), None) => gettext(
+                locale,
+                "This file is larger than “Cache limit” in Settings allows ({limit})",
+            ),
+            (DownloadLimit::Click(_), _) => gettext(
+                locale,
+                "This file is larger than {limit}, the most that Solmu downloads",
+            ),
+            (DownloadLimit::Automatic(_), _) => gettext(
+                locale,
+                "This file is larger than {limit}, the limit for automatic downloads",
+            ),
+        };
+        text.replace("{size}", &mebibytes(size.unwrap_or_default()))
+            .replace("{limit}", &mebibytes(limit.bytes()))
+    }
+}
+
+impl From<String> for DownloadError {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<&str> for DownloadError {
+    fn from(error: &str) -> Self {
+        Self::Other(error.into())
+    }
+}
+
+/// A size in the unit "Cache limit" has, with one decimal at most. Rounded up,
+/// so that a file a little over a limit does not read as just as large.
+fn mebibytes(bytes: u64) -> String {
+    let tenths = (u128::from(bytes) * 10).div_ceil(1024 * 1024);
+    match tenths % 10 {
+        0 => format!("{} MiB", tenths / 10),
+        rest => format!("{}.{rest} MiB", tenths / 10),
+    }
+}
+
 /// Chats a free account pins; the worker enforces the cap.
 pub const PINNED_CHATS: usize = 3;
 /// Chats a WhatsApp Premium ("Plus") account pins.
@@ -1177,7 +1261,7 @@ pub enum Event {
         card: Option<usize>,
         chat: ChatId,
         message: String,
-        result: Result<PathBuf, String>,
+        result: Result<PathBuf, DownloadError>,
     },
     /// Link-time history sync state.
     Syncing(bool),
