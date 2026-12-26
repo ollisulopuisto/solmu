@@ -7355,6 +7355,15 @@ impl App {
                 text,
                 message,
             } => {
+                let message = if message == crate::backend::beeper::EDIT_NOT_SAVED {
+                    crate::i18n::gettext(
+                        self.locale,
+                        "Could not save the edit. Check the message before you try again.",
+                    )
+                    .into_owned()
+                } else {
+                    message
+                };
                 if self.open_chat.as_deref() == Some(chat.as_str())
                     && self.composer.trim().is_empty()
                     && self.editing.is_none()
@@ -7367,9 +7376,8 @@ impl App {
                 } else {
                     // Never overwrite a newer draft or turn it into an edit.
                     // The persistent error retains the failed proposal for copy.
-                    self.toast_error(format!(
-                        "{message}\nProposed edit for message {id}:\n{text}"
-                    ));
+                    let edit = crate::i18n::gettext(self.locale, "Your edit:");
+                    self.toast_error(format!("{message}\n{edit}\n{text}"));
                 }
             }
             Event::BeeperChatSearchError {

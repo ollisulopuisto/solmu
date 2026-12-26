@@ -81,6 +81,8 @@ static LATE_TOKEN: std::sync::Mutex<LateToken> = std::sync::Mutex::new(LateToken
 /// What the window says when a reaction did not go through; it translates them.
 pub const REACTION_NOT_ADDED: &str =
     "Could not add the reaction. Check the message before you try again.";
+/// The same for an edit.
+pub const EDIT_NOT_SAVED: &str = "Could not save the edit. Check the message before you try again.";
 pub const REACTION_GONE: &str = "Nobody has that reaction on the message any more.";
 pub const REACTION_NOT_REMOVED: &str =
     "Could not remove the reaction. Check the message before you try again.";
@@ -5752,14 +5754,15 @@ pub fn run_timed(
                     };
                     match result {
                         Ok(()) => api.refresh_message(&chat, &id, &emit),
-                        Err(e) => emit(Event::BeeperEditUncertain {
-                            chat,
-                            id,
-                            text,
-                            message: format!(
-                                "Edit could not be confirmed: {e}. Check current message before retrying; proposed edit retained."
-                            ),
-                        }),
+                        Err(e) => {
+                            log::warn!("edit not confirmed: {e}");
+                            emit(Event::BeeperEditUncertain {
+                                chat,
+                                id,
+                                text,
+                                message: EDIT_NOT_SAVED.into(),
+                            });
+                        }
                     }
                 }
                 command @ (Command::Revoke { .. }
