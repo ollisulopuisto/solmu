@@ -22345,6 +22345,23 @@ mod tests {
         );
     }
 
+    /// What the server or the code calls a failure stays in the log.
+    #[test]
+    fn a_failed_download_is_told_of_in_plain_words() {
+        for error in [
+            "Media request failed",
+            "Media transfer failed",
+            "Media server returned 502 Bad Gateway",
+            "Media server returned 404 Not Found",
+            "Beeper API response had an unexpected format; no private payload was printed",
+        ] {
+            let told = download_notice(Locale::English, &error.into());
+            for word in ["Media", "server", "50", "40", "API", "WhatsApp", "payload"] {
+                assert!(!told.contains(word), "“{word}” in “{told}”");
+            }
+        }
+    }
+
     /// The album on screen follows the chat: a message deleted while the viewer
     /// is open leaves the strip, and the page is asked for again so a photo
     /// that arrives does not wait for the next open.
