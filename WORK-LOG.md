@@ -7,6 +7,17 @@ and the check before a scheduled message is sent again (`scheduler_api.rs`) do
 too. The last one runs in the Send Later service, so it needs that updated.
 `tests/low_priority_search.rs` asks a made-up Beeper that has the same default.
 
+## 2026-12-25: Choosing a sound or a wallpaper works again
+
+Branch `claude/choose-files-again`, on top of `claude/open-the-log`. "Choose a
+file…" for a notification sound, in Settings and in a chat's menu, and "Choose
+image…" for the wallpaper sent commands only the old WhatsApp backend answered.
+So did "Remove image": the copy stayed on disk and `account.rs` found it at the
+next start. `src/backend/local_files.rs` now answers all four, with the dialogs
+the old backend had. `choose` takes the dialog as an argument, so the tests open
+none. A copy that cannot be deleted is told, since the next start would show it
+again, and a sound picked while the account was changed is kept.
+
 ## 2026-12-25: "Open" beside the log works again
 
 Branch `claude/open-the-log`, on top of `claude/keep-chat-choices`. The button in
@@ -15,6 +26,18 @@ answered. `src/backend/local_files.rs` now answers it, as it does saving and
 copying, so it works without a connection. `tests/open_log.rs` asks for a log
 that does not exist and waits for the message. `open_or_reveal` starts no program
 when neither the file nor its folder is there, so none opens in the test either.
+
+## 2026-12-26: No hole in a chat opened again
+
+Branch `claude/no-hole-in-history`. Opening a chat reads its newest page only,
+and the window put it right after the messages it still had. When more than one
+page had come meanwhile, the ones between were missing without a trace, and a
+chat read to its beginning once never asked for them. The page's first message
+now comes ahead of it (`Event::HistoryFrom`). Unless the window has that message
+already, it lets the older ones go (`App::restart_history`), and scrolling up
+reads them again in order. After a jump to an old message, such as a search
+result, everything from there on is read at once. `src/app/reopen_tests.rs` runs
+the window against a made-up server.
 
 ## 2026-12-26: A message notifies in every chat
 

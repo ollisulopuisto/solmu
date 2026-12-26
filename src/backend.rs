@@ -1294,6 +1294,12 @@ pub struct BeeperAccountInfo {
 
 #[derive(Debug)]
 pub enum Event {
+    /// A chat is read again from its newest page, and this is that page's first
+    /// message. The page follows.
+    HistoryFrom {
+        chat: ChatId,
+        first: (i64, String),
+    },
     MutationResult {
         request: Option<u64>,
         archived: Option<bool>,
@@ -2036,6 +2042,8 @@ pub struct Backend {
     offline: bool,
     local_events: Option<(std::sync::mpsc::Sender<Event>, Waker)>,
     local_picture_dir: Option<PathBuf>,
+    /// Where the wallpaper's copy is kept.
+    local_state: Option<PathBuf>,
     gif_search: Option<linked_media::SearchQueue>,
     /// Stamps each command sent to the worker, for `SOLMU_PERF`.
     queued: Option<std::sync::Arc<crate::perf::QueueClock>>,
@@ -2051,6 +2059,7 @@ impl Backend {
         let (event_tx, event_rx) = std::sync::mpsc::channel();
         let local_events = Some((event_tx.clone(), waker.clone()));
         let local_picture_dir = Some(dirs.media_cache_dir());
+        let local_state = Some(dirs.state.clone());
         let gif_search = linked_media::search_queue(event_tx.clone(), waker.clone());
         let queued = crate::perf::QueueClock::if_enabled();
         let worker_clock = queued.clone();
@@ -2067,6 +2076,7 @@ impl Backend {
             offline: false,
             local_events,
             local_picture_dir,
+            local_state,
             gif_search,
             queued,
             #[cfg(any(test, feature = "demo"))]
@@ -2088,6 +2098,7 @@ impl Backend {
                 offline: true,
                 local_events: None,
                 local_picture_dir: None,
+                local_state: None,
                 gif_search: None,
                 queued: None,
                 #[cfg(any(test, feature = "demo"))]
@@ -2163,6 +2174,7 @@ impl Backend {
             let events = events.clone();
             let waker = waker.clone();
             let picture_dir = self.local_picture_dir.clone();
+            let state = self.local_state.clone();
             let failed_target = match &command {
                 Command::InspectPicture { target, .. } => Some((*target, false)),
                 Command::ApplyPictureEdit { target, .. } => Some((*target, true)),
@@ -2173,7 +2185,9 @@ impl Backend {
             if let Err(error) = std::thread::Builder::new()
                 .name("solmu-local-file".into())
                 .spawn(move || {
-                    if let Some(event) = local_files::run(command, picture_dir.as_deref()) {
+                    if let Some(event) =
+                        local_files::run(command, picture_dir.as_deref(), state.as_deref())
+                    {
                         if let Err(error) = events.send(event) {
                             error.0.discard_owned_media();
                         }
@@ -2415,6 +2429,7 @@ mod worker_wake_tests {
             offline: false,
             local_events: None,
             local_picture_dir: None,
+            local_state: None,
             gif_search: None,
             queued: None,
             demo_commands: None,
