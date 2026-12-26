@@ -7094,15 +7094,14 @@ impl App {
                 self.toast_error(format!("{message}: {error}"));
             }
             Event::NotificationSoundPicked { mention, path } => {
+                let sound = crate::settings::NotificationSound::Custom(path);
                 if live {
-                    crate::notify::play_sound(crate::settings::NotificationSound::Custom(
-                        path.clone(),
-                    ));
-                    self.actions.push(Action::SetNotificationSound {
-                        mention,
-                        sound: crate::settings::NotificationSound::Custom(path),
-                    });
+                    crate::notify::play_sound(sound.clone());
                 }
+                // One choice for all accounts: it holds even if another one
+                // was opened while the dialog was up.
+                self.actions
+                    .push(Action::SetNotificationSound { mention, sound });
             }
             Event::InvitePreview { code, result } => {
                 use crate::model::InviteState;

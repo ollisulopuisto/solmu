@@ -6,7 +6,8 @@ image…" for the wallpaper sent commands only the old WhatsApp backend answered
 So did "Remove image": the copy stayed on disk and `account.rs` found it at the
 next start. `src/backend/local_files.rs` now answers all four, with the dialogs
 the old backend had. `choose` takes the dialog as an argument, so the tests open
-none.
+none. A copy that cannot be deleted is told, since the next start would show it
+again, and a sound picked while the account was changed is kept.
 
 ## 2026-12-25: "Open" beside the log works again
 
