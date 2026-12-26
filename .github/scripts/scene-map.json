@@ -980,7 +980,7 @@
     "src/account.rs": "e3b49e89798ce7f51943edcb81a3d9b20c0b834be93e9da15c5bdceb37e6d9e7",
     "src/animation.rs": "f1984252ecd8f81c7cdfd7db4eedc3fab8b6b5eae7874597e1e55a73c1f02199",
     "src/announcer.rs": "3469f8de6f6091cebc711d08d8776c77168aec7dea4ba72d86e488f2ed3d82ae",
-    "src/app.rs": "3ef66eff346085219510001efc33306d23947b5e267b666096dcefcb8f48d5e5",
+    "src/app.rs": "deb6caa2ad4aca1c29bb13c2bccb4f269593e464c53ec633d4211d67c28eb5c5",
     "src/app_lock.rs": "b017d4b4c54f7121ec0e0274661bbff6b6195d4af403fa9433d5d0440e7f653b",
     "src/appearance.rs": "cd41099dffe17762fb8cbd77e1d782ebf74e7ac2a751d4be82d45a33329775f4",
     "src/archive/drafts.rs": "aee6cfa0d2a606ccad14e5133109ef38257a112f8a8f9b7dda168d1359595e82",

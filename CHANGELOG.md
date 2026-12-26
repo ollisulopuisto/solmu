@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Muting or archiving a linked person holds for all their chats. It used to
+  reach only one of them, and messages from the other network still made a sound.
 - Chats shown while Solmu is starting or offline have the same menu as always.
   It used to offer "Lock chat" there, and the lock was forgotten once the chats
   had loaded.

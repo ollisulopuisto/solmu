@@ -7729,7 +7729,45 @@ impl App {
         self.mark_settings_dirty();
     }
 
-    /// `id`, and the unlocked chats linked to the same person as it.
+    fn set_muted(&mut self, chat: ChatId, until: Option<i64>) {
+        let beeper = self
+            .chat(&chat)
+            .is_some_and(|known| known.backend_account.is_some());
+        if let Some(known) = self.chat_mut(&chat) {
+            known.muted_until = until;
+        }
+        if beeper {
+            // Mutes on Beeper chats are an app-level promise too: they hold
+            // here even where the bridge drops them.
+            self.silence_mute(&chat, until);
+        }
+        // Timed Beeper mute is local. Clear any old remote forever mute so it
+        // cannot resurrect when the local deadline ends.
+        let remote = if beeper && until.is_some_and(|end| end > 0) {
+            None
+        } else {
+            until
+        };
+        self.backend.send(Command::SetMuted(chat, remote));
+    }
+
+    fn set_archived(&mut self, chat: ChatId, archived: bool) {
+        let beeper = self
+            .chat(&chat)
+            .is_some_and(|known| known.backend_account.is_some());
+        if !beeper {
+            if let Some(known) = self.chat_mut(&chat) {
+                known.archived = archived;
+            }
+            if archived && self.open_chat.as_deref() == Some(chat.as_str()) {
+                self.actions.push(Action::CloseChat);
+            }
+        }
+        self.backend.send(Command::SetArchived(chat, archived));
+    }
+
+    /// `id`, and the unlocked chats linked to the same person as it: what the
+    /// list shows as one row.
     fn chats_of_row(&self, id: &ChatId) -> Vec<ChatId> {
         let mut row = vec![id.clone()];
         let person = self.chat(id).filter(|chat| !chat.locked).and_then(|chat| {
@@ -13132,25 +13170,9 @@ impl App {
                 ctx.request_repaint();
             }
             Action::SetMuted(chat, until) => {
-                let beeper = self
-                    .chat(&chat)
-                    .is_some_and(|known| known.backend_account.is_some());
-                if let Some(known) = self.chat_mut(&chat) {
-                    known.muted_until = until;
+                for chat in self.chats_of_row(&chat) {
+                    self.set_muted(chat, until);
                 }
-                if beeper {
-                    // Mutes on Beeper chats are an app-level promise too:
-                    // they hold here even where the bridge drops them.
-                    self.silence_mute(&chat, until);
-                }
-                // Timed Beeper mute is local. Clear any old remote forever
-                // mute so it cannot resurrect when the local deadline ends.
-                let remote = if beeper && until.is_some_and(|end| end > 0) {
-                    None
-                } else {
-                    until
-                };
-                self.backend.send(Command::SetMuted(chat, remote));
             }
             Action::SetLocked(chat, locked) => {
                 if let Some(known) = self.chat_mut(&chat) {
@@ -13609,18 +13631,9 @@ impl App {
                 });
             }
             Action::SetArchived(chat, archived) => {
-                let beeper = self
-                    .chat(&chat)
-                    .is_some_and(|known| known.backend_account.is_some());
-                if !beeper {
-                    if let Some(known) = self.chat_mut(&chat) {
-                        known.archived = archived;
-                    }
-                    if archived && self.open_chat.as_deref() == Some(chat.as_str()) {
-                        self.actions.push(Action::CloseChat);
-                    }
+                for chat in self.chats_of_row(&chat) {
+                    self.set_archived(chat, archived);
                 }
-                self.backend.send(Command::SetArchived(chat, archived));
             }
             // The chat leaves the list once the phone confirmed, through
             // `Event::ChatRemoved`.
