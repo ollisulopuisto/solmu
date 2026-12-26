@@ -614,7 +614,9 @@ fn search_field(app: &mut App, ui: &mut egui::Ui) {
 
 /// Two permanent queue cells, independent of the additional scope.
 fn facet_row(app: &mut App, ui: &mut egui::Ui) {
-    if app.show_starred || app.show_saved {
+    // The archive lists its chats whatever the queue, and a click on one here
+    // would leave it, which its Back does.
+    if app.show_starred || app.show_saved || app.show_archived {
         return;
     }
     let palette = app.palette;
