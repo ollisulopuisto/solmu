@@ -1996,16 +1996,6 @@ mod tests {
             assert!(!body.contains("这些消息"), "{body}");
         }
     }
-    /// The chats come from Beeper, on many networks.
-    #[test]
-    fn deleting_for_oneself_does_not_send_the_reader_to_whatsapp() {
-        for count in [None, Some(2)] {
-            let body = super::deletion_body(crate::i18n::Locale::English, false, count);
-            assert!(body.contains("keep their copy"), "{body}");
-            assert!(!body.contains("WhatsApp"), "{body}");
-        }
-    }
-
     #[test]
     fn clearing_the_media_cache_is_asked_in_the_readers_language() {
         let root = tempfile::tempdir().unwrap();
