@@ -4741,7 +4741,9 @@ pub fn run_timed(
     // confirmations on the control worker, nor the other downloads.
     let media = downloads::Pool::new(&api, &dirs, &events, &waker);
 
-    let (avatar_tx, avatar_rx) = std::sync::mpsc::sync_channel::<(String, bool)>(8);
+    // The window asks for each picture once, so the queue is no longer than
+    // two for each chat and person.
+    let (avatar_tx, avatar_rx) = std::sync::mpsc::channel::<(String, bool)>();
     let avatar_api = api.clone();
     let avatar_dirs = dirs.clone();
     let avatar_events = events.clone();
@@ -6345,11 +6347,8 @@ pub fn run_timed(
                     }
                 }
                 Command::FetchAvatar { id, full } => {
-                    if let Err(error) = avatar_tx.try_send((id, full)) {
-                        let (id, full) = match error {
-                            std::sync::mpsc::TrySendError::Full(v)
-                            | std::sync::mpsc::TrySendError::Disconnected(v) => v,
-                        };
+                    if let Err(std::sync::mpsc::SendError((id, full))) = avatar_tx.send((id, full))
+                    {
                         emit(Event::Avatar {
                             id,
                             full,

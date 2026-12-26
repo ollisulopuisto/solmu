@@ -229,6 +229,9 @@ pub const INFO_TOAST_LIFETIME: Duration = Duration::from_millis(3200);
 pub const UNDO_TOAST_LIFETIME: Duration = Duration::from_secs(8);
 /// Error toasts kept on screen at once; older ones give way to newer ones.
 const MAX_ERROR_TOASTS: usize = 3;
+/// How long a large profile picture that did not arrive is left alone, as the
+/// small ones are.
+const AVATAR_RETRY: Duration = Duration::from_secs(900);
 /// Typing-state timeout when no stop event arrives.
 const TYPING_TIMEOUT: Duration = Duration::from_secs(12);
 /// How long other apps' media stays paused while the next voice message of a
@@ -5447,9 +5450,16 @@ impl App {
         self.source_avatar_full_at(id, Instant::now())
     }
 
-    fn source_avatar_full_at(&mut self, id: &str, _now: Instant) -> Option<PathBuf> {
+    fn source_avatar_full_at(&mut self, id: &str, now: Instant) -> Option<PathBuf> {
         if let Some(known) = self.avatars_full.get(id) {
-            return known.clone();
+            let retry = known.is_none()
+                && self
+                    .avatars_full_missed
+                    .get(id)
+                    .is_some_and(|at| now.duration_since(*at) > AVATAR_RETRY);
+            if !retry {
+                return known.clone();
+            }
         }
         if self.avatar_full_requests.insert(id.to_owned()) {
             self.backend.send(Command::FetchAvatar {
@@ -6813,6 +6823,9 @@ impl App {
                         && let Some(key) = cache.keys().next().cloned()
                     {
                         cache.remove(&key);
+                        if full {
+                            self.avatars_full_missed.remove(&key);
+                        }
                     }
                 }
                 // A changed picture arrives under the file name of the one it
@@ -6824,6 +6837,11 @@ impl App {
                 }
                 let previous = if full {
                     self.avatar_full_requests.remove(&id);
+                    if path.is_none() {
+                        self.avatars_full_missed.insert(id.clone(), Instant::now());
+                    } else {
+                        self.avatars_full_missed.remove(&id);
+                    }
                     self.avatars_full.insert(id, path)
                 } else {
                     self.avatar_requests.remove(&id);

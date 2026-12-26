@@ -106,6 +106,8 @@ pub struct Account {
     pub(crate) avatar_requests: HashSet<String>,
     avatar_checks: HashMap<String, std::time::Instant>,
     pub(crate) avatars_full: HashMap<String, Option<PathBuf>>,
+    /// When each large picture last failed to arrive.
+    pub(crate) avatars_full_missed: HashMap<String, Instant>,
     pub(crate) avatar_full_requests: HashSet<String>,
     pub(crate) played_told: HashSet<String>,
     pub stickers: Vec<PathBuf>,
@@ -287,6 +289,7 @@ impl Account {
             avatar_requests: HashSet::new(),
             avatar_checks: HashMap::new(),
             avatars_full: HashMap::new(),
+            avatars_full_missed: HashMap::new(),
             avatar_full_requests: HashSet::new(),
             played_told: HashSet::new(),
             stickers: Vec::new(),
