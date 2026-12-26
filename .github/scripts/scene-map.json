@@ -180,6 +180,10 @@
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
+    "src/backend/beeper/downloads.rs": {
+      "coverage": "full",
+      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
+    },
     "src/backend/beeper/gallery.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
@@ -1004,13 +1008,14 @@
     "src/automation_mcp.rs": "11971c888cbfdf4708146deff947181b7a26687dc01e637d228e5a3d7c06e3bf",
     "src/autostart.rs": "5ae20c397b1cd00adf8c16f93f8c95999fd774fa8a729f5bd3a9e327a7c078cc",
     "src/backdrop.rs": "a18893812e4b7c436c98f23926aa9b3122d31973f6c35d55fc8272b149bb3feb",
+    "src/backend/beeper/downloads.rs": "130af352807935e15190e105fba82e8589e561d56d60ccad3e97be9f3cb37b99",
     "src/backend/beeper/gallery.rs": "e6c53b1433198e04ca246c2edb8155e1c7ba2b92538fc2ce0dab9d6cc297db77",
     "src/backend/beeper/history.rs": "8192a9cca73d96636c7aef0c31e619b339ab123844b3cada818ce52e41eb93dc",
     "src/backend/beeper/polls.rs": "67752ff640d68bfbe58c6a6832fda6a1650a4705a25af7eb6688554c636391d7",
     "src/backend/beeper/send_later.rs": "e29779fc3dd6559a4864a87e23d76e4e40b4c07c8d334fe8559a5bcf27680067",
     "src/backend/beeper/shared.rs": "9326aec5bfe886e3261a31f871c61373db3411e232794b5f84ae1a96b957ba34",
     "src/backend/beeper/ws.rs": "1920c78ce4411f319d7f6fcfc975326d8ee5596ed533615e7b57a05b28cf826f",
-    "src/backend/beeper.rs": "7210ac97df0f4ec5e514a63f0841f2da46e6e5c293bffa7df2e5ff19bd76eb09",
+    "src/backend/beeper.rs": "82ce5933f56684e6537d2dd067cad9cba2bdc721ea2c1061c4ec7a43030feb43",
     "src/backend/linked_media.rs": "1c0c4b91f748e4721d21a8069a0a0d987ba2a7cd37b6c6ce4de4b6c67cdbe690",
     "src/backend/local_ai.rs": "613afcc6926c639022c01eb2b674426cc7cbd4d6c42b08cc45f2dd1bfaf010df",
     "src/backend/local_files.rs": "db9eb812ee0983b6077d511b1757dc4460a402c1a1482b4099a04b875a734f9e",
