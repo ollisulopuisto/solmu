@@ -3983,11 +3983,10 @@ fn gallery_neighbors(previous: &Message, message: &Message) -> bool {
     if previous.chat != message.chat
         || previous.from_me != message.from_me
         || previous.sender != message.sender
-        || crate::util::day_key(previous.timestamp) != crate::util::day_key(message.timestamp)
     {
         return false;
     }
-    match (album_id(previous), album_id(message)) {
+    let together = match (album_id(previous), album_id(message)) {
         (Some(left), Some(right)) => left == right,
         (None, None) => {
             let plain_image = |row: &Message| {
@@ -4005,7 +4004,9 @@ fn gallery_neighbors(previous: &Message, message: &Message) -> bool {
                     .contains(&message.timestamp.saturating_sub(previous.timestamp))
         }
         _ => false,
-    }
+    };
+    // Last, so that only pictures ask the calendar.
+    together && crate::util::day_key(previous.timestamp) == crate::util::day_key(message.timestamp)
 }
 
 /// Whether this member shares the preceding row. Selection and local hiding
@@ -4784,10 +4785,11 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                         20.0
                     };
                     let timeline: Vec<&Message> = conversation.messages.iter().collect();
+                    let days = days_of(&conversation.messages);
                     let carousel = carousel_cap(ui);
                     let mut run_widths = RunWidths::plan(
                         ui,
-                        &timeline,
+                        (&timeline, days.as_slice().into()),
                         &mut conversation.width_book,
                         (text_cap, inset),
                         !app.settings.reduce_motion && view.animate,
@@ -4840,10 +4842,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                         };
                         let row_is_anchor = view.anchor.is_some_and(row_contains);
                         let before = ui.cursor().top();
-                        let new_day = previous.is_none_or(|previous| {
-                            crate::util::day_key(previous.timestamp)
-                                != crate::util::day_key(message.timestamp)
-                        });
+                        let new_day = index == 0 || days[index - 1] != days[index];
                         if new_day {
                             day_separator_top = before + DAY_SPACE_ABOVE;
                         }
@@ -4980,7 +4979,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                     ui.add_space(4.0);
                                 }
                                 // One tail belongs to the run, never each follower.
-                                let first_in_run = starts_sender_run(message, previous);
+                                let first_in_run = new_day
+                                    || previous.is_none_or(|previous| !same_run(previous, message));
                                 let show_sender =
                                     shows_sender_pictures(chat) && !message.from_me && first_in_run;
                                 let show_avatar = if palette.bubbles == theme::BubbleStyle::Messages
@@ -9243,11 +9243,26 @@ fn carousel_cap(ui: &egui::Ui) -> f32 {
     ((ui.available_width() * 0.95).min(920.0) - 20.0).max(0.0)
 }
 
+/// The local calendar day of each message. Looked up once for a frame: the time
+/// zone's rules make it the dearest thing to ask of a row out of view.
+fn days_of<'a>(messages: impl IntoIterator<Item = &'a Message>) -> Vec<Day> {
+    messages
+        .into_iter()
+        .map(|message| crate::util::day_key(message.timestamp))
+        .collect()
+}
+
+type Day = Option<jiff::civil::Date>;
+
+/// The width a message takes by itself.
+type NaturalWidth<'a> = Box<dyn Fn(&egui::Ui, &Message) -> f32 + 'a>;
+
 /// The content widths of one timeline's bubbles, for one frame. A text is
 /// measured when its row is laid out, once per revision; a long chat does not
 /// measure what the reader never comes near.
 pub(crate) struct RunWidths<'a> {
     messages: &'a [&'a Message],
+    days: std::borrow::Cow<'a, [Day]>,
     /// The key of each message in the book.
     keys: Vec<String>,
     book: &'a mut crate::run_widths::WidthBook,
@@ -9257,7 +9272,7 @@ pub(crate) struct RunWidths<'a> {
     inset: f32,
     now: f64,
     mention_name: Box<dyn Fn(&str) -> String + 'a>,
-    natural: Box<dyn Fn(&egui::Ui, &Message) -> f32 + 'a>,
+    natural: NaturalWidth<'a>,
 }
 
 /// Whether a bubble shares the width of the reader's own bubbles around it.
@@ -9282,7 +9297,7 @@ impl<'a> RunWidths<'a> {
     /// culling. Incoming rows retain their natural width.
     fn plan(
         ui: &egui::Ui,
-        messages: &'a [&'a Message],
+        (messages, days): (&'a [&'a Message], std::borrow::Cow<'a, [Day]>),
         book: &'a mut crate::run_widths::WidthBook,
         (cap, inset): (f32, f32),
         animate: bool,
@@ -9294,6 +9309,7 @@ impl<'a> RunWidths<'a> {
         );
         let mut widths = Self {
             messages,
+            days,
             keys: messages.iter().map(|message| width_key(message)).collect(),
             book,
             cap,
@@ -9391,9 +9407,8 @@ impl<'a> RunWidths<'a> {
 
     /// Whether the message at `index` belongs to the run of the one before.
     fn continues_run(&self, index: usize) -> bool {
-        let (previous, message) = (self.messages[index - 1], self.messages[index]);
-        same_run(previous, message)
-            && crate::util::day_key(previous.timestamp) == crate::util::day_key(message.timestamp)
+        same_run(self.messages[index - 1], self.messages[index])
+            && self.days[index - 1] == self.days[index]
     }
 
     /// The width the message takes by itself.
@@ -9455,7 +9470,7 @@ pub(crate) fn linked_run_widths<'a>(
     let carousel = carousel_cap(ui);
     RunWidths::plan(
         ui,
-        messages,
+        (messages, days_of(messages.iter().copied()).into()),
         book,
         (cap, inset),
         !app.settings.reduce_motion && app.window_focused,
@@ -17576,7 +17591,7 @@ mod tests {
                     };
                     let mut widths = RunWidths::plan(
                         ui,
-                        &rows,
+                        (&rows, days_of(rows.iter().copied()).into()),
                         &mut book,
                         (560.0, 20.0),
                         true,
