@@ -121,10 +121,29 @@ impl WidthBook {
         }
     }
 
-    /// Entries are (stable row key, final content width, may animate). New
-    /// rows always take their final width immediately. Existing rows retarget
-    /// from their currently painted width, never an old endpoint or a queue.
-    pub fn plan(&mut self, entries: &[(String, f32, bool)], now: f64, animate: bool) {
+    /// Whether the row has a width: it was in a plan, or [`settle`] gave it one.
+    ///
+    /// [`settle`]: Self::settle
+    pub fn settled(&self, id: &str) -> bool {
+        self.targets.contains_key(id)
+    }
+
+    /// Gives a row that the last plan left out its width. The other rows, and
+    /// a resize of theirs that is under way, stay as they are.
+    pub fn settle(&mut self, id: &str, width: f32) {
+        self.targets.insert(id.into(), width);
+    }
+
+    /// Entries are (stable row key, final content width, may animate). The
+    /// width is `None` for a row that was not measured yet. New rows always
+    /// take their final width immediately. Existing rows retarget from their
+    /// currently painted width, never an old endpoint or a queue.
+    pub fn plan<W: Copy + Into<Option<f32>>>(
+        &mut self,
+        entries: &[(String, W, bool)],
+        now: f64,
+        animate: bool,
+    ) {
         let appended = self.order.last().is_some_and(|last| {
             entries
                 .iter()
@@ -140,7 +159,7 @@ impl WidthBook {
         let same_targets = same_order
             && entries
                 .iter()
-                .all(|(id, width, _)| self.targets.get(id) == Some(width));
+                .all(|(id, width, _)| self.targets.get(id).copied() == (*width).into());
         if same_targets {
             self.motion
                 .retain(|_, transition| animate && now < transition.start + RESIZE);
@@ -162,6 +181,9 @@ impl WidthBook {
         }
         let mut rank = 0;
         for (id, target, visible) in entries.iter().rev() {
+            let Some(target) = (*target).into() else {
+                continue;
+            };
             let old = self.targets.get(id).copied();
             if old.is_some_and(|old| (old - target).abs() > 0.1)
                 || (appended && self.motion.contains_key(id))
@@ -175,7 +197,7 @@ impl WidthBook {
                         id.clone(),
                         Transition {
                             from,
-                            to: *target,
+                            to: target,
                             start: now + PAUSE + f64::from(rank) * RESIZE,
                         },
                     );
@@ -187,7 +209,7 @@ impl WidthBook {
         }
         self.targets = entries
             .iter()
-            .map(|(id, width, _)| (id.clone(), *width))
+            .filter_map(|(id, width, _)| Some((id.clone(), (*width).into()?)))
             .collect();
         if !same_order {
             self.order = entries.iter().map(|(id, _, _)| id.clone()).collect();
@@ -266,6 +288,32 @@ mod tests {
         assert_eq!(b.width("a", 1. + PAUSE + RESIZE * 1.5), Some(100.));
         assert!((b.width("a", 1. + PAUSE + RESIZE * 3.).unwrap() - 200.).abs() < 0.01);
         assert!(!b.animating(2.));
+    }
+    /// A row out of view is measured when the reader comes near it. A resize
+    /// that is under way elsewhere goes on.
+    #[test]
+    fn a_row_measured_late_does_not_stop_the_others() {
+        let mut b = WidthBook::default();
+        let entries = |a: f32, last: bool| {
+            let mut rows = vec![("far".to_owned(), None, true), ("a".into(), Some(a), true)];
+            rows.extend(last.then(|| ("b".to_owned(), Some(500.), true)));
+            rows
+        };
+        b.plan(&entries(100., false), 0., true);
+        assert!(!b.settled("far"));
+        assert_eq!(b.width("far", 0.), None);
+        b.plan(&entries(200., true), 1., true);
+        let now = 1. + PAUSE + RESIZE * 0.3;
+        let resizing = b.width("a", now).unwrap();
+        assert!((resizing - 200.).abs() > 1., "{resizing}");
+        b.settle("far", 300.);
+        assert_eq!(b.width("far", now), Some(300.));
+        let mut next = entries(200., true);
+        next[0].1 = Some(300.);
+        b.plan(&next, now, true);
+        assert_eq!(b.width("a", now), Some(resizing));
+        assert_eq!(b.width("far", now), Some(300.));
+        assert_eq!(b.width("a", 3.), Some(200.));
     }
     #[test]
     fn rapid_arrival_retargets_without_a_jump_or_queue() {

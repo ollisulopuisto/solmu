@@ -730,6 +730,8 @@ fn day_label_relative_to(
 
 /// Local calendar day used to group messages.
 pub fn day_key(unix_seconds: i64) -> Option<Date> {
+    #[cfg(test)]
+    crate::ui::tally::add("days looked up");
     zoned(unix_seconds).map(|when| when.date())
 }
 

@@ -161,3 +161,80 @@ fn a_search_result_out_of_view_costs_only_the_look_at_its_names() {
          for each match out of view"
     );
 }
+
+/// Allocations in the frame that draws an open chat of `count` messages in a
+/// window that just became narrower.
+fn narrower_frame(count: usize) -> usize {
+    use solmu::model::{Content, Delivery, Message};
+    let root = tempfile::tempdir().unwrap();
+    let (mut app, _events) = App::headless(AppDirs::under(root.path()), Settings::default());
+    app.chats = vec![chat("long", None, None)];
+    let messages = (0..count)
+        .map(|index| Message {
+            id: format!("message-{index}"),
+            chat: "long".into(),
+            sender: "sender".into(),
+            sender_name: None,
+            from_me: index % 7 < 3,
+            timestamp: 1_700_000_000 + index as i64 * 600,
+            history_order: None,
+            content: Content::text(format!(
+                "Synthetic line {index} {}",
+                "of some length ".repeat(index % 5)
+            )),
+            status: Delivery::None,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+            refused: false,
+        })
+        .collect();
+    let conversation = app.conversations.entry("long".into()).or_default();
+    conversation.messages = messages;
+    conversation.complete = true;
+    conversation.requested = true;
+    app.open_chat = Some("long".into());
+    let ctx = egui::Context::default();
+    app.attach(&ctx);
+    let mut frame = |width: f32| {
+        let before = ALLOCATIONS.with(Cell::get);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        ALLOCATIONS.with(Cell::get) - before
+    };
+    for _ in 0..12 {
+        frame(1180.0);
+    }
+    frame(900.0)
+}
+
+/// A window that changes width lays out what it shows, however long the chat.
+#[test]
+fn a_message_out_of_view_costs_nothing() {
+    let few = narrower_frame(350);
+    let many = narrower_frame(1400);
+    let each = many.saturating_sub(few) as f64 / 1050.0;
+    assert!(
+        each < 30.0,
+        "{few} allocations with 350 messages and {many} with 1400, {each:.1} \
+         for each message out of view"
+    );
+}
