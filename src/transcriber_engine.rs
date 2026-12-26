@@ -594,6 +594,16 @@ mod tests {
         assert!(log.ends_with("audio_bytes=9000"), "log: {log}");
     }
 
+    /// An event's first line has a limit, as what follows it does.
+    #[test]
+    fn wyoming_gives_up_on_a_line_without_an_end() {
+        let (addr, _heard) = wyoming_stub_raw(vec![b' '; 2 * MAX_WYOMING_EVENT_BYTES as usize]);
+        let mut engine = Wyoming::new(addr);
+        engine.decode = Some(Box::new(|_| Ok(pcm_fixture(100))));
+        let error = engine.transcribe(Path::new("/a.ogg"), "fi").unwrap_err();
+        assert!(error.contains("too large"), "{error}");
+    }
+
     /// The bug behind "wyoming returned an empty transcript" on a working
     /// server: a reference-library server frames the transcript with
     /// `data_length` instead of inline `data`, so a reader that only looks
