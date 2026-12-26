@@ -36011,6 +36011,8 @@ mod person_tests {
     #[test]
     fn paging_success_cannot_hide_failed_restoration_retry_or_complete_it() {
         let mut app = linked_unread_app();
+        // Without a connection the macOS header has a banner of its own.
+        app.link = LinkStatus::Connected;
         app.open_chat = Some("ada-wa".into());
         app.page = Page::Chats;
         app.window_focused = true;
