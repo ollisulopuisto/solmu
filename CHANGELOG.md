@@ -18,6 +18,20 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- **@** beside a group's unread count tells that an unread message mentions you
+  or everyone. The chat opens at the first one.
+- Messages that come while you read a chat are marked read, so its sender and
+  your other devices know. It used to take leaving the window and coming back.
+- With **Send read receipts** off, a chat you have read stays read in Solmu. Its
+  unread count used to come back within seconds.
+- **Mark as unread** keeps its dot until you read the chat, and chats marked on
+  your other devices have it too.
+- **Notify while the chat is open** works. The open chat never notified.
+- With limited notifications, a chat notifies again after you have read it on
+  another device.
+- With **Show unread counts** off, the narrow column of avatars shows a dot
+  without the number.
+- Solmu no longer looks for a deleted message again each time a new one comes.
 - A chat set to **No sound** stays silent while Solmu is locked and when notifications hide the message.
 - While the chat list is filtered, a row above it names the filters and has a **Show all chats** button. Before, chats were just missing.
 - Muting or archiving a linked person holds for all their chats. It used to
