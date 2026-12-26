@@ -2891,9 +2891,15 @@ impl App {
     /// both under the phone number once it knows the pair, and the raw token
     /// keeps the privacy id recognisable before then.
     fn addresses_us(&self, message: &Message) -> bool {
-        let ours: Vec<&str> = [self.me.as_deref(), self.me_lid.as_deref()]
+        // Every account has an id of its own; one that nobody told is empty.
+        let here = self
+            .chat(&message.chat)
+            .and_then(|chat| self.own_id_on(chat.backend_account.as_deref()?));
+        let ours: Vec<&str> = self
+            .our_ids()
             .into_iter()
-            .flatten()
+            .chain(here)
+            .filter(|id| !id.is_empty())
             .collect();
         let is_us = |id: &str| ours.contains(&id);
         let mentioned = message
@@ -3691,15 +3697,21 @@ impl App {
             chat.kind == crate::model::ChatKind::Direct
                 && chat.backend_origin.is_some()
                 && chat.participants.len() == 1
-                && chat.backend_account.as_deref().is_some_and(|account| {
-                    self.beeper_accounts
-                        .values()
-                        .flatten()
-                        .find(|a| a.id == account)
-                        .and_then(|a| a.own_user_id.as_deref())
-                        .is_some_and(|own| chat.participants[0] == own)
-                })
+                && chat
+                    .backend_account
+                    .as_deref()
+                    .and_then(|account| self.own_id_on(account))
+                    .is_some_and(|own| chat.participants[0] == own)
         })
+    }
+
+    /// Our own user id on a connected account, when the server tells it.
+    fn own_id_on(&self, account: &str) -> Option<&str> {
+        self.beeper_accounts
+            .values()
+            .flatten()
+            .find(|known| known.id == account)
+            .and_then(|known| known.own_user_id.as_deref())
     }
 
     /// Whether the chats come through Beeper: always in the app, and in the
@@ -34784,6 +34796,93 @@ mod app_lock_tests {
         let shown = app.notifications.shown.last().unwrap();
         assert_eq!(shown.title, "Ada Lovelace");
         assert_eq!(shown.body, "the engine is ready");
+    }
+
+    /// We have an id of our own on every network, and only the first account's
+    /// was known: with group messages off, a mention anywhere else was lost.
+    #[test]
+    fn a_mention_or_reply_notifies_on_every_account() {
+        let mut app = unlocked_app();
+        let plain = incoming(&mut app);
+        app.me = Some("@me-first:local".into());
+        let account = |id: &str, own: &str| crate::backend::BeeperAccountInfo {
+            id: id.into(),
+            name: id.into(),
+            network: id.into(),
+            status: "connected".into(),
+            own_user_id: Some(own.into()),
+        };
+        let accounts = vec![
+            account("first", "@me-first:local"),
+            account("second", "@me-second:local"),
+        ];
+        app.beeper_accounts.insert("origin".into(), accounts);
+        app.chats[0].kind = crate::model::ChatKind::Group;
+        app.chats[0].backend_account = Some("second".into());
+        app.settings.beeper.notify_group_messages = false;
+        let alert = app.settings.mention_sound.clone();
+        assert_ne!(alert, app.settings.message_sound);
+        let mut sounds = |message: &Message| {
+            app.notifications.shown.clear();
+            app.maybe_notify(CHAT, message);
+            let shown = app.notifications.shown.iter();
+            shown.map(|shown| shown.sound.clone()).collect::<Vec<_>>()
+        };
+        let mention = |id: &str| crate::model::MentionRef {
+            user: "Someone".into(),
+            id: id.into(),
+        };
+        let reply = |sender: &str| crate::model::Quoted {
+            labelled: None,
+            chat: None,
+            id: "earlier".into(),
+            sender: sender.into(),
+            sender_name: None,
+            summary: "earlier".into(),
+            mentions: Vec::new(),
+        };
+        assert!(sounds(&plain).is_empty(), "group messages are off");
+        let mut to_us = plain.clone();
+        to_us.mentions = vec![mention("@me-second:local")];
+        assert_eq!(sounds(&to_us), std::slice::from_ref(&alert), "a mention");
+        let mut answer = plain.clone();
+        answer.quoted = Some(reply("@me-second:local"));
+        assert_eq!(sounds(&answer), [alert], "a reply");
+
+        let mut to_others = plain.clone();
+        to_others.mentions = vec![mention("@grace:local")];
+        to_others.quoted = Some(reply("@grace:local"));
+        assert!(sounds(&to_others).is_empty());
+    }
+
+    /// The server may leave out who we are, and who wrote the original of a
+    /// reply. Two unknowns are not a match.
+    #[test]
+    fn a_reply_to_somebody_unknown_is_not_a_reply_to_us() {
+        let mut app = unlocked_app();
+        let mut message = incoming(&mut app);
+        app.apply_backend_event(
+            Event::Me {
+                id: String::new(),
+                lid: None,
+                name: None,
+                about: None,
+            },
+            true,
+        );
+        app.chats[0].kind = crate::model::ChatKind::Group;
+        app.settings.beeper.notify_group_messages = false;
+        message.quoted = Some(crate::model::Quoted {
+            labelled: None,
+            chat: None,
+            id: "earlier".into(),
+            sender: String::new(),
+            sender_name: None,
+            summary: "Reply to earlier message".into(),
+            mentions: Vec::new(),
+        });
+        app.maybe_notify(CHAT, &message);
+        assert!(app.notifications.shown.is_empty());
     }
 
     #[test]
