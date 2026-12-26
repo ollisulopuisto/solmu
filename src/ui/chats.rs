@@ -2571,7 +2571,12 @@ fn row_scroll_offset(
 /// Search results grouped into chats, messages, and contacts.
 fn results(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    let chats: Vec<Chat> = app.beeper_display_chats();
+    // Only the ids: a chat is copied when its row is on screen.
+    let chats: Vec<ChatId> = app
+        .visible_chats()
+        .into_iter()
+        .map(|chat| chat.id.clone())
+        .collect();
     let hits: Vec<Message> = app.scoped_search_hits();
     if !app.search.trim().is_empty()
         && !app.locked_folder_open()
@@ -2616,9 +2621,7 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
     let offer_self = !app.search_scope_active()
         && !needle.is_empty()
         && app.offers_self(&needle)
-        && !chats
-            .iter()
-            .any(|chat| app.me.as_deref() == Some(chat.id.as_str()));
+        && !chats.iter().any(|id| app.me.as_ref() == Some(id));
     if chats.is_empty()
         && hits.is_empty()
         && contacts.is_empty()
@@ -2649,17 +2652,29 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             if !chats.is_empty() {
                 section(ui, &palette, &crate::i18n::gettext(app.locale, "Chats"));
-                for chat in &chats {
-                    let reveal = ui.is_enabled()
-                        && app.scroll_chat_into_view.as_deref() == Some(chat.id.as_str());
-                    let response = ui
-                        .push_id(("chat", &chat.id), |ui| row(app, ui, chat))
-                        .inner;
-                    if reveal {
-                        response.scroll_to_me(None);
-                        app.scroll_chat_into_view = None;
-                    }
+                let reveal = app
+                    .scroll_chat_into_view
+                    .as_ref()
+                    .filter(|_| ui.is_enabled())
+                    .and_then(|target| chats.iter().position(|id| id == target));
+                if reveal.is_some() {
+                    app.scroll_chat_into_view = None;
                 }
+                let height = chat_row_height(app.settings.beeper.compact_list);
+                super::flat_groups::rows_in_view(
+                    ui,
+                    height,
+                    chats.len(),
+                    "chat-results",
+                    reveal.map(|index| (index, None)),
+                    |ui, index| {
+                        let id = &chats[index];
+                        if let Some(chat) = app.chat(id).map(|chat| app.beeper_person_preview(chat))
+                        {
+                            ui.push_id(("chat", id), |ui| row(app, ui, &chat));
+                        }
+                    },
+                );
             }
             if !hits.is_empty() || more_messages || limited {
                 section(ui, &palette, &crate::i18n::gettext(app.locale, "Messages"));
@@ -3412,7 +3427,12 @@ pub(super) fn compact_list(app: &mut App, ui: &mut egui::Ui) {
         compact_locked_entry(app, ui);
         return;
     }
-    let chats: Vec<Chat> = app.beeper_display_chats();
+    // Only the ids: a chat is copied when its avatar is on screen.
+    let chats: Vec<ChatId> = app
+        .visible_chats()
+        .into_iter()
+        .map(|chat| chat.id.clone())
+        .collect();
     // Exactly the height the rail gives it: egui's least scrolled height
     // would reach past the window's bottom in a short one.
     let mut scroll_area = egui::ScrollArea::vertical()
@@ -3434,7 +3454,7 @@ pub(super) fn compact_list(app: &mut App, ui: &mut egui::Ui) {
         .scroll_chat_into_view
         .as_ref()
         .filter(|_| !copy)
-        .and_then(|target| chats.iter().position(|chat| chat.id == *target));
+        .and_then(|target| chats.iter().position(|id| id == target));
     if let Some(target_row) = target_row {
         let id = ui.make_persistent_id(egui::IdSalt::new("chat-rail"));
         let current = egui::scroll_area::State::load(ui.ctx(), id)
@@ -3466,9 +3486,12 @@ pub(super) fn compact_list(app: &mut App, ui: &mut egui::Ui) {
                 egui::style::ScrollAnimation::none(),
             );
         }
-        for chat in &chats[range] {
+        for id in &chats[range] {
+            let Some(chat) = app.chat(id).map(|chat| app.beeper_person_preview(chat)) else {
+                continue;
+            };
             let response = ui
-                .push_id(("chat", &chat.id), |ui| compact_row(app, ui, chat))
+                .push_id(("chat", &chat.id), |ui| compact_row(app, ui, &chat))
                 .inner;
             if response.clicked() && !app.locked_folder_open() && !app.show_archived {
                 app.actions.push(Action::KeepUnread(chat.id.clone()));
