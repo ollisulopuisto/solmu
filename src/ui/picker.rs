@@ -1295,7 +1295,7 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                 palette,
                 &gettext(
                     locale,
-                    "Right-click any sticker to add it to your favorites. They stay in sync with your phone.",
+                    "Right-click any sticker to add it to your favorites.",
                 ),
             ),
             StickerShelf::Received if app.stickers_received.is_empty() => shelf_hint(
