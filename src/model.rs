@@ -12,6 +12,11 @@ use serde::{Deserialize, Serialize};
 /// Chat JID string: `<phone>@s.whatsapp.net`, `<id>@g.us`, or `<id>@lid`.
 pub type ChatId = String;
 
+/// A message older than this, in seconds, is no news when it arrives: it was
+/// written while Solmu was closed, or something old about it changed. It makes
+/// no notification.
+pub const NEWS_SECS: i64 = 60;
+
 /// Stable folder name for a linked WhatsApp account on this computer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct AccountId(pub String);
