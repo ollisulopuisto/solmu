@@ -5279,6 +5279,100 @@ mod tests {
             "clicking a favorite chip opens the chat"
         );
     }
+
+    /// The search results alone, as painted: each text with its rect.
+    fn results_frame(
+        app: &mut App,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, Rect)> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(320.0, 700.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| results(app, ui),
+        );
+        output.textures_delta.clear();
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some((
+                    text.galley.text().to_owned(),
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A search with one chat and one message found, and more pages to load.
+    fn searched(stop: Option<SearchStop>) -> (tempfile::TempDir, App, egui::Context) {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            Settings::default(),
+        );
+        app.link = crate::backend::LinkStatus::Connected;
+        app.chats = vec![Chat::new("harbour".into(), "Harbour".into())];
+        app.search = "harbour".into();
+        app.search_hits = vec![message_at("harbour", "harbour trip", 1_700_000_000)];
+        app.beeper_search_state = Some(("harbour".into(), stop, true));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        ctx.all_styles_mut(|style| style.animation_time = 0.0);
+        (directory, app, ctx)
+    }
+
+    /// One click asks for one page: the link is gone until it is answered.
+    #[test]
+    fn a_page_of_messages_on_its_way_is_not_asked_for_again() {
+        let (_directory, mut app, ctx) = searched(None);
+        let link = |frame: &[(String, Rect)]| {
+            let mut found = frame
+                .iter()
+                .filter(|(text, _)| text == "Load more messages");
+            found.next().map(|(_, rect)| rect.center())
+        };
+        results_frame(&mut app, &ctx, Vec::new());
+        let at = link(&results_frame(&mut app, &ctx, Vec::new())).expect("there is more to load");
+        let mut asked = 0;
+        for _ in 0..3 {
+            results_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                let press = egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                results_frame(&mut app, &ctx, vec![press]);
+            }
+            for action in std::mem::take(&mut app.actions) {
+                asked += usize::from(action == Action::SearchMore);
+                app.apply(action, &ctx);
+            }
+        }
+        assert_eq!(asked, 1, "one page is on its way");
+        let answers = [
+            crate::backend::Event::SearchHits {
+                query: "harbour".into(),
+                messages: Vec::new(),
+            },
+            crate::backend::Event::BeeperSearchState {
+                query: "harbour".into(),
+                error: None,
+                truncated: true,
+            },
+        ];
+        for answer in answers {
+            app.apply_backend_event(answer, true);
+        }
+        let answered = results_frame(&mut app, &ctx, Vec::new());
+        assert!(link(&answered).is_some(), "the next page can be asked for");
+    }
 }
 
 #[cfg(test)]
