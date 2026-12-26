@@ -1151,7 +1151,7 @@
     "src/ui/palette.rs": "3fb114e0a995ed684a8231e2a5a2204f434998b54ceabcdb08913006ce63a5de",
     "src/ui/pane.rs": "3c267a2b346a3a26a2dff4f5844e5dd189d5a55759d3122212de535f388d2dc8",
     "src/ui/pending_picture_preview.rs": "b879b45ae3ca051b8c65737cef9935945913a2ab6c0bc9341ef7b811dcc00d00",
-    "src/ui/picker.rs": "7034b19c43339a52384c18af29767080d078e02e07f2013e7ff6e08f02ea52a9",
+    "src/ui/picker.rs": "86051da98c35436494c0737d5bf20f7ec28ee94bdc46eaeef043983a48d58543",
     "src/ui/polls.rs": "03b38d32bf24c1cf1e20df8d0fae76f74e2f2f47e5ce9082f880bb884334ec6d",
     "src/ui/rail.rs": "d887e3b2bf517550dcd0822561f7531c96fec60bce4257dccfe4021813360ac8",
     "src/ui/reply_tail.rs": "bfb269f80946ff0cb0056d1103652f7b2733ac5235cade3a8cd4abdeb84d483d",

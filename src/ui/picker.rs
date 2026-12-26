@@ -1920,4 +1920,76 @@ mod pack_tests {
         frame(&mut app, &ctx, click(tile.center()));
         assert!(app.actions.contains(&Action::SendSticker(sticker)));
     }
+
+    /// Every text and every tab of the sticker tab, once it has settled.
+    fn offered(app: &mut App) -> (Vec<String>, Vec<StickerShelf>) {
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let palette = app.palette;
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(420.0, 420.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| sticker_tab(app, ui, &palette),
+            );
+            output.textures_delta.clear();
+            texts = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+        }
+        let shelves = [
+            StickerShelf::Recent,
+            StickerShelf::Favorites,
+            StickerShelf::Received,
+        ];
+        let tabs = shelves.into_iter().filter(|shelf| {
+            ctx.data(|data| data.get_temp::<egui::Rect>(shelf_tab_id(shelf)))
+                .is_some()
+        });
+        (texts, tabs.collect())
+    }
+
+    /// Beeper names neither the stickers sent nor what a sticker expresses:
+    /// only favorites are known. No tab or search may promise more.
+    #[test]
+    fn the_sticker_tab_offers_only_what_it_can_have() {
+        let directory = tempfile::tempdir().expect("creates a temporary directory");
+        let (mut app, _events) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        let (texts, tabs) = offered(&mut app);
+        assert!(
+            !texts.iter().any(|text| text.starts_with("Stickers ")),
+            "nothing will appear there: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text.contains("to your favorites")),
+            "it says how to have stickers here: {texts:?}"
+        );
+        assert!(!tabs.contains(&StickerShelf::Recent), "{tabs:?}");
+        assert!(!tabs.contains(&StickerShelf::Received), "{tabs:?}");
+        let searchable = |texts: &[String]| texts.iter().any(|text| text.starts_with("Search by"));
+        assert!(!searchable(&texts), "no search can match: {texts:?}");
+        // What is known is offered.
+        let sticker = directory.path().join("duck.webp");
+        std::fs::write(&sticker, b"RIFF0000WEBP").expect("writes");
+        app.stickers = vec![sticker.clone()];
+        app.sticker_emojis = [(sticker, vec!["🦆".to_owned()])].into();
+        let (texts, tabs) = offered(&mut app);
+        assert!(tabs.contains(&StickerShelf::Recent), "{tabs:?}");
+        assert!(tabs.contains(&StickerShelf::Favorites), "{tabs:?}");
+        assert!(searchable(&texts), "{texts:?}");
+    }
 }
