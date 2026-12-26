@@ -747,6 +747,12 @@ pub enum Command {
         message: String,
         emoji: String,
     },
+    /// Takes back our reaction `emoji`: some networks allow several.
+    Unreact {
+        chat: ChatId,
+        message: String,
+        emoji: String,
+    },
     SetArchived(ChatId, bool),
     /// Beeper server reminder; None clears it. ISO8601 UTC timestamp.
     WatchBeeperChats(Vec<ChatId>),

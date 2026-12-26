@@ -50,6 +50,16 @@ Older releases (`v0.24.21` and before) keep their numbers.
 - A chat's info panel lists new pictures, voice messages, documents and links
   while it is open, and drops deleted ones.
 - An attachment whose file is gone from this computer offers its download again.
+- Search in a chat says "No messages found" only when the whole chat was searched. Until then it offers "Load more messages", and "Retry loading messages" after a failure.
+- When a search in the chat list fails, it no longer lists what the search before it found.
+- With more than one reaction of yours on a message, as Slack and Discord allow, a click takes back the one you click. It used to take back the first.
+- A reaction that is a picture of the network's own, as on Slack and Discord, shows by its name, such as `:party_parrot:`. It used to be left out.
+- Screen readers hear a new message in the open chat.
+- With Incognito on in Settings, the open chat's header says "Incognito". A click on it turns it off.
+- Settings say it when another setting holds one back: automatic update downloads without "Check for updates", for example.
+- "Chat theme" and "Background" of one account in Settings change the look of its chats. They used to do nothing.
+- A group invite link that starts Solmu opens on WhatsApp Web, as it does when Solmu is already running.
+- "Add to favorites" refuses a moving GIF or PNG sticker and says why. It used to keep a still picture of it.
 
 ## 26.12.10
 

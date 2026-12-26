@@ -420,3 +420,50 @@ fn a_dialog_ends_the_outline_and_the_bar() {
         page.assert_bar_on("mark-2", &format!("after {dialog} closed"));
     }
 }
+
+/// Slack and Discord let one person react to a message more than once. A
+/// click on one of them is about that one, not about the first in the list.
+#[test]
+fn a_click_on_one_of_our_reactions_takes_back_that_one() {
+    let _clock = midday_clock();
+    let mut page = Page::open("thread-marks", WINDOW);
+    let chat = page.chat.clone();
+    let message = page.app.conversations.get_mut(&chat).unwrap();
+    message.message_mut("mark-2").unwrap().reactions = ["👍", "🎉"]
+        .map(|emoji| crate::model::Reaction {
+            sender: ME.into(),
+            from_me: true,
+            emoji: emoji.into(),
+        })
+        .to_vec();
+    page.run(Vec::new(), 10);
+    page.app.backend.take_demo_commands();
+    let chip = crate::ui::conversation::bubble_id(&chat, "mark-2").with(("reaction", "🎉"));
+    let at = page
+        .ctx
+        .data(|data| data.get_temp::<egui::Rect>(chip))
+        .expect("the second reaction is drawn")
+        .center();
+    let press = |pressed| Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    page.point_at(at, 1);
+    page.run(vec![press(true)], 1);
+    page.run(vec![press(false)], 2);
+    let sent: Vec<_> = page
+        .app
+        .backend
+        .take_demo_commands()
+        .iter()
+        .map(|command| format!("{command:?}"))
+        .filter(|command| command.contains("React {") || command.contains("Unreact {"))
+        .collect();
+    assert_eq!(sent.len(), 1, "one click, one command: {sent:?}");
+    assert!(
+        sent[0].contains("🎉"),
+        "it names what was clicked: {sent:?}"
+    );
+}

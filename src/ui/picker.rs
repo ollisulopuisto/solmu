@@ -495,16 +495,17 @@ fn reaction_picker(app: &mut App, ctx: &egui::Context) {
                                         "reaction-emoji-grid",
                                         "Frequently Used",
                                     ) {
-                                        let current = app
+                                        let ours = app
                                             .conversations
                                             .get(&chat)
                                             .and_then(|conversation| conversation.message(&message))
-                                            .and_then(conversation::own_reaction);
-                                        app.actions.push(Action::React {
-                                            chat: chat.clone(),
-                                            message: message.clone(),
-                                            emoji: conversation::reaction_choice(current, &emoji),
-                                        });
+                                            .is_some_and(|message| {
+                                                conversation::own_reactions(message)
+                                                    .any(|own| own == emoji)
+                                            });
+                                        app.actions.push(conversation::reaction_action(
+                                            &chat, &message, &emoji, ours,
+                                        ));
                                     }
                                 },
                             );

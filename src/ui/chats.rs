@@ -2448,7 +2448,7 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
         }
         // Keep each catalog key a literal call: extraction reads gettext's
         // argument, not a conditional expression.
-        let title = if failed {
+        let title = if failed || app.search_unanswered() {
             crate::i18n::gettext(app.locale, "Message search failed")
         } else {
             crate::i18n::gettext(app.locale, "No results")

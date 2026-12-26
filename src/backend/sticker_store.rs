@@ -46,9 +46,24 @@ pub(super) fn files(dir: &Path) -> Vec<PathBuf> {
     files.into_iter().map(|(_, path)| path).collect()
 }
 
+/// Whether the picture has more than one frame, in a format that `save` turns
+/// into WebP: only a still picture can be written as one.
+fn moves(bytes: &[u8]) -> bool {
+    use image::AnimationDecoder;
+    let bytes = std::io::Cursor::new(bytes);
+    match image::guess_format(bytes.get_ref()) {
+        Ok(image::ImageFormat::Gif) => image::codecs::gif::GifDecoder::new(bytes)
+            .is_ok_and(|gif| gif.into_frames().take(2).filter(Result::is_ok).count() > 1),
+        Ok(image::ImageFormat::Png) => image::codecs::png::PngDecoder::new(bytes)
+            .is_ok_and(|png| png.is_apng().unwrap_or(false)),
+        _ => false,
+    }
+}
+
 /// Keeps a copy of a sticker in `dir`, named after the content of the file it
 /// came from, which is how a favorite is recognised in a chat. A sticker that
-/// is not WebP is kept as one, since the picker and sending expect that.
+/// is not WebP is kept as one, since the picker and sending expect that. A
+/// moving one that is not WebP is refused: it would be kept without moving.
 pub(super) fn save(dir: &Path, source: &Path) -> Result<(), String> {
     if source.parent() == Some(dir) {
         return Ok(());
@@ -61,7 +76,11 @@ pub(super) fn save(dir: &Path, source: &Path) -> Result<(), String> {
     let kept = if matches!(image::guess_format(&bytes), Ok(image::ImageFormat::WebP)) {
         bytes
     } else {
+        // Too large a picture is refused here, before its frames are read.
         let picture = super::linked_media::decode(&bytes)?;
+        if moves(&bytes) {
+            return Err("it is a moving picture".into());
+        }
         let mut encoded = Vec::new();
         image::codecs::webp::WebPEncoder::new_lossless(&mut encoded)
             .encode(

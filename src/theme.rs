@@ -275,6 +275,24 @@ impl Palette {
         })
     }
 
+    /// The palette of a conversation whose account has `choice` for its theme,
+    /// in a window that has this one.
+    pub fn themed(self, choice: Option<crate::settings::ThemeChoice>) -> Self {
+        use crate::settings::ThemeChoice;
+        let palette = match choice {
+            None | Some(ThemeChoice::System) => self,
+            Some(ThemeChoice::Light) => Self::light(),
+            Some(ThemeChoice::Dark) => Self::dark(),
+            // Messages keeps the window's dark sense so the greys never clash.
+            Some(ThemeChoice::Messages) if self.dark => Self::messages(),
+            Some(ThemeChoice::Messages) => Self::messages_light(),
+        };
+        Self {
+            solid: self.solid,
+            ..palette
+        }
+    }
+
     /// Whether this is the Messages theme's glass: a frosted header, glass
     /// pills and tints, on every platform. Whether the desktop also shows
     /// through the window is [`crate::backdrop::active`].
