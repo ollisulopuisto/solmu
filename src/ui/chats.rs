@@ -5378,6 +5378,59 @@ mod tests {
         let answered = results_frame(&mut app, &ctx, Vec::new());
         assert!(link(&answered).is_some(), "the next page can be asked for");
     }
+
+    /// The menu is as wide as its widest item, in every language.
+    #[test]
+    fn no_item_of_a_chats_menu_is_cut_short() {
+        for locale in crate::i18n::Locale::ALL {
+            for beeper in [false, true] {
+                let directory = tempfile::tempdir().unwrap();
+                let (mut app, _) = App::headless(
+                    crate::paths::AppDirs::under(directory.path()),
+                    Settings::default(),
+                );
+                app.locale = locale;
+                let mut chat = Chat::new("fixture".into(), "Fixture".into());
+                chat.kind = crate::model::ChatKind::Direct;
+                chat.backend_account = beeper.then(|| "account".into());
+                app.chats = vec![chat.clone()];
+                app.open_chat_menu = Some(chat.id.clone());
+                let ctx = egui::Context::default();
+                app.attach(&ctx);
+                let mut shapes = Vec::new();
+                for _ in 0..4 {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                vec2(900.0, 1400.0),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            row(&mut app, ui, &chat);
+                        },
+                    );
+                    output.textures_delta.clear();
+                    shapes = output.shapes;
+                }
+                let texts: Vec<_> = shapes
+                    .iter()
+                    .filter_map(|clipped| match &clipped.shape {
+                        egui::Shape::Text(text) => Some(&text.galley),
+                        _ => None,
+                    })
+                    .collect();
+                assert!(texts.len() > 10, "the menu is open");
+                let cut: Vec<_> = texts
+                    .iter()
+                    .filter(|galley| galley.elided)
+                    .map(|galley| galley.text())
+                    .collect();
+                assert!(cut.is_empty(), "{locale:?}: {cut:?}");
+            }
+        }
+    }
 }
 
 #[cfg(test)]
