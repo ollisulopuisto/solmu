@@ -4512,6 +4512,17 @@ pub fn run(
 
 /// [`run`], with `queued` stamped by the sender for each command, so
 /// `SOLMU_PERF` can report how long commands waited in the queue.
+/// The stickers this computer has, for the picker.
+fn sticker_shelves(dirs: &crate::paths::AccountDirs) -> Event {
+    Event::Stickers {
+        favorites: super::sticker_store::files(&dirs.saved_sticker_dir()),
+        packs: Vec::new(),
+        recent: Vec::new(),
+        received: super::sticker_store::files(&dirs.sticker_cache_dir()),
+        emojis: Default::default(),
+    }
+}
+
 pub fn run_timed(
     mut cfg: BeeperConfig,
     dirs: AccountDirs,
@@ -4985,6 +4996,10 @@ pub fn run_timed(
         Err(()) => emit(Event::DraftShelfUnavailable),
     }
 
+    // A sticker opened from a chat says whether it is a favorite, whether or
+    // not the picker has been open.
+    emit(sticker_shelves(&dirs));
+
     let accounts = loop {
         if awaits_token && let Some(token) = BeeperConfig::late_token() {
             awaits_token = false;
@@ -5020,6 +5035,7 @@ pub fn run_timed(
                     Ok(Command::Shutdown) => return,
                     // Only what this computer keeps goes: no connection needed.
                     Ok(Command::RemoveAccount) => emit(Event::AccountRemoved),
+                    Ok(Command::RecentStickers) => emit(sticker_shelves(&dirs)),
                     // Updates come from GitHub, not Beeper.
                     Ok(command @ (Command::CheckForUpdates | Command::InspectUpdate | Command::DownloadUpdate { .. } | Command::InstallUpdate { .. })) => {
                         super::update_commands::spawn(command, &events, &waker);
@@ -6003,13 +6019,7 @@ pub fn run_timed(
                     }
                 }
                 Command::RecentStickers => {
-                    emit(Event::Stickers {
-                        favorites: super::sticker_store::files(&dirs.saved_sticker_dir()),
-                        packs: Vec::new(),
-                        recent: Vec::new(),
-                        received: super::sticker_store::files(&dirs.sticker_cache_dir()),
-                        emojis: Default::default(),
-                    });
+                    emit(sticker_shelves(&dirs));
                 }
                 Command::SendTypedMedia {
                     chat,
