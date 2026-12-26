@@ -601,7 +601,7 @@ fn action(id: &str) -> Option<Action> {
         "info-sidebar" => Action::ToggleInfoSidebar,
         "whats-new" => Action::ShowDialog(Dialog::WhatsNew),
         "shortcuts" => Action::ShowDialog(Dialog::Shortcuts),
-        "help" => Action::OpenUrl("https://zapfast.rocks/using-zapfast/".into()),
+        "help" => Action::OpenUrl(crate::ui::settings::GUIDE.into()),
         "show-window" => Action::ShowWindow,
         "activate-window" => Action::ActivateWindow,
         id if crate::ui::keys::MENU_COMMANDS.contains(&id) => Action::MenuCommand(id.to_owned()),

@@ -2468,8 +2468,14 @@ fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
     });
 }
 
-/// The website's page on writing a theme.
-const THEMES_GUIDE: &str = "https://zapfast.rocks/themes/";
+/// Solmu's guide.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+pub(crate) const GUIDE: &str =
+    "https://github.com/ollisulopuisto/solmu/blob/main/docs/_guide/using-zapfast.md";
+
+/// The page on writing a theme.
+const THEMES_GUIDE: &str =
+    "https://github.com/ollisulopuisto/solmu/blob/main/docs/_reference/themes.md";
 
 /// The interface language menu.
 fn font_picker(ui: &mut egui::Ui, app: &mut App) {
