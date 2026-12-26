@@ -454,7 +454,7 @@ impl AacTrack {
         use symphonia::core::codecs::Decoder;
 
         while self.next <= self.count {
-            let sample = match self.mp4.read_sample(self.track, self.next) {
+            let sample = match crate::animation::read_sample(&mut self.mp4, self.track, self.next) {
                 Ok(Some(sample)) => sample,
                 Ok(None) => return false,
                 Err(error) => {
@@ -1260,7 +1260,7 @@ fn decode(
         waker,
     };
     for sample_id in timeline.first_sample(from)..=count {
-        let Ok(Some(sample)) = mp4.read_sample(track_id, sample_id) else {
+        let Ok(Some(sample)) = crate::animation::read_sample(&mut mp4, track_id, sample_id) else {
             break;
         };
         order.push(sample.start_time as i64 + i64::from(sample.rendering_offset));

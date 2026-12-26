@@ -998,7 +998,7 @@
   "contracts": {
     "src/a11y.rs": "b331f49c22d1b0f453e10a13912457b65f2e9b4f6d939dbbf367168591dca599",
     "src/account.rs": "5aeb3f449552214a3d9bf45cba68461d0693d6fd31e3bfcf030a9a2ae0787515",
-    "src/animation.rs": "e2f48ad8d20814160e430a57a884dd9fbb3649762f5ce3de4bb65bad58989ea1",
+    "src/animation.rs": "c92c19c75815d73f3cc114376f2ee66711fbe113e7733de79fcefe7be9439fc5",
     "src/announcer.rs": "3469f8de6f6091cebc711d08d8776c77168aec7dea4ba72d86e488f2ed3d82ae",
     "src/app.rs": "4110c2d6034b27e7588d1753f6f0656c97f9fa6c8b16a3c9697a02bd83327bc1",
     "src/app_lock.rs": "9e3e2307aa8114c31450aa60ae73d908b0fe0d3622e0456fc85346b02778a1d2",
@@ -1165,7 +1165,7 @@
     "src/util/day_date.rs": "9a40d04cd811b9b5fc5d6009d7667486b45cd9dadd6c79912f3cbb2989bf1772",
     "src/util.rs": "af87684a3e6ea4ccfd18cf95e79a3c54999816c701d2fad425dfe3dec82f3741",
     "src/version.rs": "5ea054f786a26b875bee74c23786e40ceec92c30f8b7a3dd162d6638b6a923da",
-    "src/video.rs": "59b9b7a2f3ddc3b3830ddb7b58bb420634c0f2cd4abc8a141a3a5b9568069574",
+    "src/video.rs": "6189abe2820692e66d27c9a5760f4b51ae79f7ac2de288d2da77ecccb31c4714",
     "src/voice.rs": "df3be56e6182e31c9bb951f48131fe92622b68d901ba1a3ae429fa8ef7c05483",
     "src/wallpaper.rs": "84085dfcec80bd92a79eea7c171f0b34237621b10465add670ff282ee83cf6d7",
     "src/whatsnew.rs": "309813f28ea412b84e0b8a104d7305f011f6c5e2fe773ff8c1a8298f14a1a67a",
