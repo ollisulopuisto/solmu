@@ -2626,6 +2626,11 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
         && !more_messages
         && !limited
     {
+        if app.search_running() {
+            ui.add_space(32.0);
+            ui.vertical_centered(|ui| theme::spinner(ui, 22.0, palette.secondary));
+            return;
+        }
         // Keep each catalog key a literal call: extraction reads gettext's
         // argument, not a conditional expression.
         let title = if failed {

@@ -879,6 +879,12 @@ pub struct BeeperAccountInfo {
 
 #[derive(Debug)]
 pub enum Event {
+    /// A chat is read again from its newest page, and this is that page's first
+    /// message. The page follows.
+    HistoryFrom {
+        chat: ChatId,
+        first: (i64, String),
+    },
     MutationResult {
         request: Option<u64>,
         archived: Option<bool>,
