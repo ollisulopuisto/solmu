@@ -9497,9 +9497,20 @@ mod tests {
                 _ => {}
             }
         }
-        let drawn = |page: &str| {
+        let drawn_with = |page: &str, only_received: bool| {
             let mut app = app();
             apply_flags(&mut app, Some(page));
+            if only_received {
+                let mut receipts = app.message_receipts.take().unwrap();
+                let conversation = app.conversations.get_mut(&receipts.chat).unwrap();
+                let message = conversation.message_mut(&receipts.message).unwrap();
+                message.status = crate::model::Delivery::Read;
+                for recipient in &mut receipts.recipients {
+                    recipient.read_at = None;
+                    recipient.delivered_at = Some(0);
+                }
+                app.message_receipts = Some(receipts);
+            }
             let ctx = egui::Context::default();
             app.attach(&ctx);
             let mut shapes = Vec::new();
@@ -9512,6 +9523,7 @@ mod tests {
             }
             drawn
         };
+        let drawn = |page: &str| drawn_with(page, false);
         let says = |drawn: &[String], text: &str| drawn.iter().any(|line| line == text);
         let unnamed = drawn("message-info-unknown");
         assert!(says(&unnamed, "Read"), "{unnamed:?}");
@@ -9530,6 +9542,10 @@ mod tests {
             !one.iter().any(|line| line.contains("were not recorded")),
             "{one:?}"
         );
+        // It was read, but the network names only who has received it.
+        let received = drawn_with("message-info-partial", true);
+        assert!(says(&received, "Read"), "{received:?}");
+        assert!(says(&received, "Delivered to"), "{received:?}");
     }
 
     #[test]
