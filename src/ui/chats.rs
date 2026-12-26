@@ -4697,6 +4697,40 @@ mod tests {
         );
     }
 
+    /// The full rows and the favorites keep the number to themselves with
+    /// "Show unread counts" off; the column of avatars still told it.
+    #[test]
+    fn the_collapsed_list_hides_unread_counts_when_asked() {
+        fn has_text(shape: &egui::Shape, wanted: &str) -> bool {
+            match shape {
+                egui::Shape::Text(text) => text.galley.text() == wanted,
+                egui::Shape::Vec(shapes) => shapes.iter().any(|shape| has_text(shape, wanted)),
+                _ => false,
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _events) =
+            App::headless(AppDirs::under(directory.path()), Settings::default());
+        let mut chat = Chat::new("ada".into(), "Ada".into());
+        chat.unread = 42;
+        app.chats.push(chat);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut counted = |shown: bool| {
+            app.settings.beeper.show_unread_counts = shown;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(360.0, 400.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| super::super::rail::show(&mut app, ui, true));
+            output.textures_delta.clear();
+            let mut shapes = output.shapes.iter();
+            shapes.any(|clipped| has_text(&clipped.shape, "42"))
+        };
+        assert!(counted(true));
+        assert!(!counted(false), "a dot, without the number");
+    }
+
     /// An app with `count` chats, newest first, and a context to draw it in.
     fn rail_app(count: usize) -> (tempfile::TempDir, App, Vec<String>, egui::Context) {
         let directory = tempfile::tempdir().unwrap();

@@ -1111,7 +1111,7 @@
     "src/ui/album_menu_target.rs": "6d833cb30defbf83aab7e3529902a5fd9e52b3f393da6c0c75e9133676ede719",
     "src/ui/batch_actions.rs": "2ea2fa93ecc79ac397ea4030b9f64cfe90f4e4c68f757dfd60140461fa4c8bab",
     "src/ui/call_log.rs": "55d19b34f4b8478f1345d98a118e740a1400d4aaa7cf2097a14869926cb3badc",
-    "src/ui/chats.rs": "403496ff9bc661847266ec468962930959616f317a75c6571390eb1c69491a1f",
+    "src/ui/chats.rs": "fa4010413a70e475e2718e2bae9168b55b5e7eca6104c3e56b2fc47d2e9c39e1",
     "src/ui/conversation.rs": "70b08dc6e106d8e522aee252d95393d1f4864edf9e6bba113fe61a281a1ac099",
     "src/ui/dialogs.rs": "2237816db759912bf636e02ae0943b286f79c305c1f4075381b353c810fb2b45",
     "src/ui/flat_groups.rs": "579f4a7b139c5b39aff008450677c6484d9e26db2676b03e55882b011e5cbb91",
