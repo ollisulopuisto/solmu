@@ -135,3 +135,17 @@ fn a_message_that_is_gone_is_not_searched_for_again() {
     jump(&mut bench);
     assert_eq!(searches(&mut bench), 1, "until the reader asks again");
 }
+
+/// The open chat has nothing unread, and a chat with nothing unread did not
+/// notify, so "Notify while the chat is open" did nothing.
+#[test]
+fn the_open_chat_notifies_from_its_first_message_when_asked() {
+    let mut bench = Bench::new();
+    bench.app.open_chat(CHAT.into());
+    bench.app.window_focused = true;
+    bench.comes("m3");
+    assert_eq!(bench.app.notifications.shown.len(), 0, "off by default");
+    bench.app.settings.beeper.notify_focused_chat = true;
+    bench.comes("m4");
+    assert_eq!(bench.app.notifications.shown.len(), 1);
+}
