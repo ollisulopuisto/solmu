@@ -518,7 +518,7 @@ struct Api {
     /// participant's picture goes away.
     borrowed_avatar_chats: std::sync::Arc<std::sync::Mutex<HashSet<String>>>,
     /// How many requests that change something have been answered, on any
-    /// thread.
+    /// thread, and how often the push feed told of new messages.
     changes: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
@@ -527,9 +527,7 @@ struct Changing<'a>(&'a Api);
 
 impl Drop for Changing<'_> {
     fn drop(&mut self) {
-        self.0
-            .changes
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.0.something_changed();
     }
 }
 
@@ -1474,6 +1472,12 @@ impl Api {
         let http = Self::client(token, self.loopback)?;
         *self.http.write().unwrap_or_else(|p| p.into_inner()) = http;
         Ok(())
+    }
+
+    /// What is being read now may be from before a change.
+    fn something_changed(&self) {
+        self.changes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Reads with `read`, again up to `retries` times while a change was
@@ -3653,6 +3657,19 @@ fn reaction_run(reactions: &[BeeperReaction]) -> String {
         .join(" ")
 }
 
+/// Whether the message has something to show: not hidden or deleted, not a
+/// content-free event, and not a system notice.
+fn has_content(m: &BeeperMessage) -> bool {
+    m.is_sender.is_some()
+        && !m.is_hidden
+        && !m.is_deleted
+        && !is_empty_preview(m)
+        && !matches!(
+            m.message_type.as_deref(),
+            Some("SYSTEM" | "NOTICE" | "EVENT")
+        )
+}
+
 fn is_empty_preview(m: &BeeperMessage) -> bool {
     m.text.as_deref().is_none_or(str::is_empty)
         && m.attachments.is_empty()
@@ -3662,21 +3679,11 @@ fn is_empty_preview(m: &BeeperMessage) -> bool {
         )
 }
 
-/// The newest message that has something to show: not hidden or deleted, not
-/// a content-free event, and not a system notice.
+/// The newest message that has something to show.
 fn newest_content_message(items: Vec<BeeperMessage>) -> Option<BeeperMessage> {
     items
         .into_iter()
-        .filter(|m| {
-            m.is_sender.is_some()
-                && !m.is_hidden
-                && !m.is_deleted
-                && !is_empty_preview(m)
-                && !matches!(
-                    m.message_type.as_deref(),
-                    Some("SYSTEM" | "NOTICE" | "EVENT")
-                )
-        })
+        .filter(has_content)
         .max_by_key(|m| unix(&Some(m.timestamp.clone())))
 }
 
@@ -6740,7 +6747,18 @@ fn emit_message_search(
     }
 }
 
+#[cfg(test)]
 fn refresh_inventory(api: &Api, accounts: &mut Vec<BeeperAccount>, emit: &dyn Fn(Event)) -> bool {
+    read_inventory(api, accounts, emit).0
+}
+
+/// Reads the accounts and the chat list. Returns whether both answered, and
+/// each listed chat's newest message.
+fn read_inventory(
+    api: &Api,
+    accounts: &mut Vec<BeeperAccount>,
+    emit: &dyn Fn(Event),
+) -> (bool, Vec<ListedMessage>) {
     let account_error = match api.accounts() {
         Ok(updated) => {
             *accounts = updated;
@@ -6757,11 +6775,19 @@ fn refresh_inventory(api: &Api, accounts: &mut Vec<BeeperAccount>, emit: &dyn Fn
     let read = || {
         let page = api.list_chats()?;
         let label = network_labeller(&page.items, accounts);
-        let chats = page.items.iter().map(|c| api.map_chat(c, &label)).collect();
-        Ok::<_, String>(chats)
+        let chats: Vec<Chat> = page.items.iter().map(|c| api.map_chat(c, &label)).collect();
+        drop(label);
+        let newest = page.items.into_iter().filter_map(|chat| {
+            Some(ListedMessage {
+                chat: chat.id,
+                unread: chat.unread_count > 0,
+                message: chat.preview?,
+            })
+        });
+        Ok::<_, String>((chats, newest.collect()))
     };
     match api.settled(polls::RETRIES, read) {
-        Ok(chats) => {
+        Ok((chats, newest)) => {
             let connected = account_error.is_none();
             if let Some(error) = account_error {
                 emit(Event::Link(LinkStatus::Disconnected {
@@ -6773,15 +6799,23 @@ fn refresh_inventory(api: &Api, accounts: &mut Vec<BeeperAccount>, emit: &dyn Fn
                 emit(Event::Link(LinkStatus::Connected));
             }
             emit(Event::Chats(chats));
-            connected
+            (connected, newest)
         }
         Err(error) => {
             emit(Event::Link(LinkStatus::Disconnected {
                 reason: format!("Beeper chat refresh failed: {error}"),
             }));
-            false
+            (false, Vec::new())
         }
     }
+}
+
+/// The newest message of a chat, as the chat list gives it.
+struct ListedMessage {
+    chat: ChatId,
+    /// Whether the chat has anything unread.
+    unread: bool,
+    message: BeeperMessage,
 }
 
 fn poll_media_send(
@@ -7103,11 +7137,7 @@ fn poll_newer(
                         // already: the push feed applies and notifies at
                         // once, and this poll catches up right behind it
                         // (or just ahead of it). First notifier wins.
-                        let base = crate::model::attachment_part(&message.id).0.to_owned();
-                        if feed_applied.len() >= FEED_APPLIED_CAP {
-                            feed_applied.clear();
-                        }
-                        if !feed_applied.insert(base) {
+                        if !first_sighting(feed_applied, &message.id) {
                             continue;
                         }
                         emit(Event::Incoming {
@@ -7193,8 +7223,8 @@ fn hydrated_feed_message(entry: &serde_json::Value) -> bool {
 }
 
 /// Apply a hydrated `message.upserted` payload without an HTTP round trip.
-/// An open or watched (`live`) chat gets the messages and any notification
-/// at once; every chat gets its row preview at once. Returns false when the
+/// An open or watched (`live`) chat gets the messages at once; every chat gets
+/// its row preview and any notification at once. Returns false when the
 /// payload was unusable, so the caller's ordinary poll stays the fallback.
 fn apply_feed_messages(
     api: &Api,
@@ -7251,16 +7281,8 @@ fn apply_feed_messages(
         if !messages.is_empty() {
             // Notify only for messages neither path has shown yet; the
             // forward poll re-returns these ids until its cursor advances.
-            let mut fresh = Vec::new();
-            for message in notification_rows(&messages) {
-                let base = crate::model::attachment_part(&message.id).0.to_owned();
-                if feed_applied.len() >= FEED_APPLIED_CAP {
-                    feed_applied.clear();
-                }
-                if feed_applied.insert(base) {
-                    fresh.push(message);
-                }
-            }
+            let mut fresh = notification_rows(&messages);
+            fresh.retain(|message| first_sighting(feed_applied, &message.id));
             // The UI merge upserts by id, exactly as for the receipt refresh:
             // scroll position, composer and read state are untouched.
             emit(Event::Messages {
@@ -7271,6 +7293,9 @@ fn apply_feed_messages(
             });
             if let Some(event) = preview {
                 emit(event);
+            }
+            if !fresh.is_empty() {
+                api.something_changed();
             }
             for message in fresh {
                 emit(Event::Incoming {
@@ -7285,7 +7310,51 @@ fn apply_feed_messages(
         emit(event);
         applied = true;
     }
+    if announce(api, chat, &visible, feed_applied, emit) {
+        api.something_changed();
+        applied = true;
+    }
     applied
+}
+
+/// Whether neither live path has told of this message yet. Notes that one has
+/// now.
+fn first_sighting(told: &mut HashSet<String>, id: &str) -> bool {
+    if told.len() >= FEED_APPLIED_CAP {
+        told.clear();
+    }
+    told.insert(crate::model::attachment_part(id).0.to_owned())
+}
+
+/// Tells the app of the new messages among `items`, so that they notify. For a
+/// chat that is not open: its conversation is read when it opens. Returns
+/// whether there were any.
+fn announce(
+    api: &Api,
+    chat: &ChatId,
+    items: &[BeeperMessage],
+    told: &mut HashSet<String>,
+    emit: &dyn Fn(Event),
+) -> bool {
+    let now = crate::util::now();
+    let mut messages: Vec<Message> = items
+        .iter()
+        .filter(|m| has_content(m))
+        .flat_map(|m| api.map_messages(m, chat))
+        .filter(|m| now - m.timestamp <= crate::model::NEWS_SECS)
+        .collect();
+    messages.sort_by_key(|m| m.timestamp);
+    let mut any = false;
+    for message in notification_rows(&messages) {
+        if first_sighting(told, &message.id) {
+            any = true;
+            emit(Event::Incoming {
+                chat: chat.clone(),
+                message: Box::new(api.addressed(chat, message, items)),
+            });
+        }
+    }
+    any
 }
 
 #[cfg(test)]
@@ -11558,14 +11627,17 @@ mod tests {
     }
 
     #[test]
-    fn a_feed_upsert_for_an_unwatched_chat_updates_only_the_row_preview() {
+    fn a_feed_upsert_for_an_unwatched_chat_updates_the_row_and_announces_it() {
         let api = Api::new(&BeeperConfig {
             base_url: "http://127.0.0.1:1".into(),
             token: "fixture".into(),
         })
         .unwrap();
         let chat: ChatId = "feed-chat".into();
-        let entries = vec![feed_entry("m1", "feed-chat", "hello")];
+        let mut new = feed_entry("m1", "feed-chat", "hello");
+        new["timestamp"] = jiff::Timestamp::now().to_string().into();
+        // Somebody reacted to an old message: that is no news.
+        let entries = vec![feed_entry("old", "feed-chat", "long ago"), new];
         let events = std::sync::Mutex::new(Vec::new());
         let emit = |event| events.lock().unwrap().push(event);
         let mut applied = HashSet::new();
@@ -11577,15 +11649,19 @@ mod tests {
             &mut applied,
             &emit
         ));
-        assert!(applied.is_empty());
+        assert_eq!(applied, HashSet::from(["m1".to_owned()]));
         let events = events.into_inner().unwrap();
         assert!(events.iter().any(|e| matches!(
             e,
             Event::ChatPreview { chat: c, .. } if c == "feed-chat"
         )));
-        // Conversation and notification work stays with the ordinary poll.
+        // The conversation is read when the chat opens.
         assert!(!events.iter().any(|e| matches!(e, Event::Messages { .. })));
-        assert!(!events.iter().any(|e| matches!(e, Event::Incoming { .. })));
+        let announced = events.iter().filter_map(|e| match e {
+            Event::Incoming { message, .. } => Some(message.id.as_str()),
+            _ => None,
+        });
+        assert_eq!(announced.collect::<Vec<_>>(), ["m1"]);
     }
 
     #[test]
