@@ -202,10 +202,7 @@ fn index_loaded(app: &App, ids: &[String]) -> Index {
 fn fingerprint(app: &App, ids: &[String]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
-    for chat in ids
-        .iter()
-        .filter_map(|id| app.chat(id).filter(|c| !c.locked))
-    {
+    for chat in ids.iter().filter_map(|id| app.chat(id)) {
         let Some(conversation) = app.conversations.get(&chat.id) else {
             continue;
         };
