@@ -107,6 +107,29 @@ copying, so it works without a connection. `tests/open_log.rs` asks for a log
 that does not exist and waits for the message. `open_or_reveal` starts no program
 when neither the file nor its folder is there, so none opens in the test either.
 
+## 2026-12-26: A message notifies in every chat
+
+Branch `claude/notify-every-chat`, on top of `claude/mentions-on-every-network`.
+Only the open chat, and the other chats of the same linked person, ever sent
+`Event::Incoming`, which is the one thing that notifies. Everything else moved
+its row in the list without a sound. A second fault hid the first message of a
+quiet chat: it was dropped because the chat's unread count, which the list
+brings later, was still zero.
+
+- `announce` in `src/backend/beeper.rs` tells of a pushed message in any chat,
+  once, if it is at most a minute old. The conversation itself is still read
+  only when the chat opens.
+- Without the push feed, `announce_listed` in `polls.rs` compares each chat's
+  newest message with the list before it. Of several new messages in a chat
+  between two lists only the newest is told.
+- `App::message_came` counts the chat as unread at once, and keeps a message
+  whose chat the list does not have yet until it does.
+- A list asked for before a pushed message is asked for again
+  (`Api::something_changed`): its old "nothing unread" would take the
+  notification away.
+- A linked person's chats are one conversation, so none of them notifies while
+  it is being read.
+
 ## 2026-12-26: A mention notifies on every network
 
 Branch `claude/mentions-on-every-network`, on top of
