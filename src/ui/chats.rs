@@ -5136,6 +5136,44 @@ mod tests {
                 .1
         };
         let error = rect("Message search is not available right now.");
+    /// The items of a chat's menu have their texts under each other.
+    #[test]
+    fn the_items_of_a_chats_menu_line_up() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            Settings::default(),
+        );
+        let mut chat = Chat::new("fixture".into(), "Fixture".into());
+        chat.kind = crate::model::ChatKind::Direct;
+        chat.backend_account = Some("account".into());
+        app.chats = vec![chat.clone()];
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let palette = app.palette;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(300.0, 1400.0))),
+                ..Default::default()
+            },
+            |ui| context_menu(&mut app, ui, &chat, &palette),
+        );
+        output.textures_delta.clear();
+        let left = |label: &str| {
+            let mut found = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos.x),
+                    _ => None,
+                });
+            found.next().unwrap_or_else(|| panic!("no {label:?}"))
+        };
+        for label in ["Assign section", "Move to…", "Select for archive"] {
+            assert_eq!(left(label), left("Mark as unread"), "{label}");
+        }
+    }
+
         for heading in ["Chats", "Messages"] {
             assert_eq!(error.left(), rect(heading).left(), "{heading}");
         }
