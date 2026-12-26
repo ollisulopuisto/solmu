@@ -1,3 +1,14 @@
+## 2026-12-25: Picked GIFs and stickers are sent in every chat
+
+Branch `claude/gifs-in-every-chat`. Outside a linked person, picking a GIF sent
+`SendGif`, which the Beeper backend ignores: the picker closed and nothing was
+staged, sent or said. A sticker gave "not supported". Both now take the path
+linked people already had: the item waits in the composer and goes out with
+Send as `SendTypedMedia`. The reply stays until then, and an open thread's
+latest message is looked up at Send, not at the pick. The launch tour presses
+Enter to send its sticker. `Command::SendGif` and `Command::SendSticker` have
+no sender left; they go with the other unused commands.
+
 ## 2026-12-25: A test's token no longer meets the counter
 
 Branch `claude/steady-token-test`. `linked_read` tests compared new tokens with

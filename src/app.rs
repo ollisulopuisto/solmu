@@ -11570,9 +11570,7 @@ impl App {
             {
                 self.reply_to = crate::ui::reply_threads::default_reply(self, ctx, chat);
             }
-            Action::SendGif(_) | Action::SendSticker(_) | Action::MakeSticker { send: true }
-                if self.reply_to.is_none() =>
-            {
+            Action::MakeSticker { send: true } if self.reply_to.is_none() => {
                 let target = media_destination
                     .as_deref()
                     .or(self.open_chat.as_deref())
@@ -13709,19 +13707,7 @@ impl App {
                 });
             }
             Action::SendSticker(path) => {
-                if media_destination.is_none() {
-                    if let Some(chat) = self.open_chat.clone() {
-                        let quoting = self.reply_to.take();
-                        self.backend.send(Command::SendSticker {
-                            chat,
-                            path,
-                            quoting,
-                        });
-                        self.picker = None;
-                        self.follow_outgoing();
-                        self.refocus_composer(ctx);
-                    }
-                } else if self.open_chat.is_some() {
+                if self.open_chat.is_some() {
                     let id = self.stage(Pending::Document(path));
                     self.attachment_kinds
                         .insert(id, crate::backend::MediaKind::Sticker);
@@ -13739,15 +13725,7 @@ impl App {
                 });
             }
             Action::SendGif(gif) => {
-                if media_destination.is_none() {
-                    if let Some(chat) = self.open_chat.clone() {
-                        let quoting = self.reply_to.take();
-                        self.backend.send(Command::SendGif { chat, gif, quoting });
-                        self.picker = None;
-                        self.follow_outgoing();
-                        self.refocus_composer(ctx);
-                    }
-                } else if let Some(owner) = self.open_chat.clone() {
+                if let Some(owner) = self.open_chat.clone() {
                     self.backend.send(Command::PrepareGif { owner, gif });
                     self.picker = None;
                     self.refocus_composer(ctx);
@@ -27792,7 +27770,12 @@ mod tests {
                 text: "Text fixture".into(),
                 quoting: None,
             },
-            Action::SendSticker(PathBuf::from("sticker.webp")),
+            Action::SendPending {
+                account: app.account().id.clone(),
+                chat: chat.into(),
+                caption: String::new(),
+                mentions: Vec::new(),
+            },
             Action::ShareStickerPack(PathBuf::from("sticker-pack")),
             Action::ConfirmForward,
             Action::CreatePoll {
@@ -27804,6 +27787,8 @@ mod tests {
                 },
             },
         ];
+        // A picked sticker waits in the composer for the SendPending above.
+        app.apply(Action::SendSticker(PathBuf::from("sticker.webp")), &ctx);
         for send in sends {
             let name = format!("{send:?}");
             app.scroll_chats_to_top = false;
@@ -28310,10 +28295,29 @@ mod tests {
             }),
             &ctx,
         );
+        // Picking sends nothing: the GIF goes with the next Send, as the reply.
+        assert_eq!(app.reply_to.as_deref(), Some("original"));
+        app.apply_backend_event(
+            Event::PreparedMedia {
+                owner: chat.into(),
+                kind: crate::backend::MediaKind::Gif,
+                result: Ok("fixture.mp4".into()),
+            },
+            true,
+        );
+        app.apply(
+            Action::SendPending {
+                account: app.account().id.clone(),
+                chat: chat.into(),
+                caption: String::new(),
+                mentions: Vec::new(),
+            },
+            &ctx,
+        );
         assert!(app.reply_to.is_none());
         assert!(
             std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
-                Command::SendGif { quoting: Some(id), .. } if id.id == "original"))
+                Command::SendTypedMedia { quoting: Some(id), .. } if id.id == "original"))
         );
         // Refused attachments return to the composer with their caption.
         for unsent in [
@@ -29543,14 +29547,35 @@ mod tests {
                     }
                 };
                 app.apply(action, &egui::Context::default());
+                if authorized && (2..=3).contains(&kind) {
+                    // Stickers and GIFs wait in the composer until Send.
+                    if kind == 3 {
+                        app.apply_backend_event(
+                            Event::PreparedMedia {
+                                owner: recipient.into(),
+                                kind: crate::backend::MediaKind::Gif,
+                                result: Ok("fixture.mp4".into()),
+                            },
+                            true,
+                        );
+                    }
+                    app.apply(
+                        Action::SendPending {
+                            account: app.account().id.clone(),
+                            chat: recipient.into(),
+                            caption: String::new(),
+                            mentions: Vec::new(),
+                        },
+                        &egui::Context::default(),
+                    );
+                }
                 let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
                 if authorized {
                     assert!(
                         sent.iter().any(|command| matches!(command,
                             Command::SendText { quoting: Some(quote), .. } |
                             Command::SendFiles { quoting: Some(quote), .. } |
-                            Command::SendSticker { quoting: Some(quote), .. } |
-                            Command::SendGif { quoting: Some(quote), .. } |
+                            Command::SendTypedMedia { quoting: Some(quote), .. } |
                             Command::MakeSticker { quoting: Some(quote), .. } |
                             Command::SendVoice { quoting: Some(quote), .. } if quote == &target
                         )),
@@ -29570,6 +29595,8 @@ mod tests {
                                 | Command::SendImage { .. }
                                 | Command::SendSticker { .. }
                                 | Command::SendGif { .. }
+                                | Command::PrepareGif { .. }
+                                | Command::SendTypedMedia { .. }
                                 | Command::SendVoice { .. }
                                 | Command::MakeSticker { .. }
                         )),
@@ -29581,6 +29608,8 @@ mod tests {
                     }
                     if kind == 1 {
                         assert_eq!(app.pending.len(), 1);
+                    } else {
+                        assert!(app.pending.is_empty(), "kind {kind}");
                     }
                     if (4..=5).contains(&kind) {
                         assert!(app.unsent_voice.is_some());
@@ -30029,22 +30058,39 @@ mod tests {
         let mut app = app();
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
-        app.open_chat = Some("fixture@s.whatsapp.net".into());
+        let ctx = egui::Context::default();
+        let chat = "fixture@s.whatsapp.net";
+        app.open_chat = Some(chat.into());
         app.reply_to = Some("quoted-message".into());
 
         app.apply(
             Action::SendSticker(std::path::PathBuf::from("sticker.webp")),
-            &egui::Context::default(),
+            &ctx,
         );
+        assert!(commands.try_recv().is_err(), "picking never sends");
+        assert_eq!(app.reply_to.as_deref(), Some("quoted-message"));
 
+        app.apply(
+            Action::SendPending {
+                account: app.account().id.clone(),
+                chat: chat.into(),
+                caption: String::new(),
+                mentions: Vec::new(),
+            },
+            &ctx,
+        );
         assert!(app.reply_to.is_none());
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter(|command| matches!(command, Command::SendTypedMedia { .. }))
+            .collect();
         assert!(matches!(
-            commands.try_recv(),
-            Ok(Command::SendSticker {
-                chat,
+            sent.as_slice(),
+            [Command::SendTypedMedia {
+                chat: to,
+                kind: crate::backend::MediaKind::Sticker,
                 quoting: Some(id),
                 ..
-            }) if chat == "fixture@s.whatsapp.net" && id.id == "quoted-message"
+            }] if to == chat && id.id == "quoted-message"
         ));
     }
 
@@ -38220,6 +38266,54 @@ mod linked_attachment_tests {
         );
         assert!(app.pending.is_empty());
         assert!(app.attachment_kinds.is_empty());
+    }
+
+    /// A Beeper chat that belongs to no linked person sends picked GIFs and
+    /// stickers the same way.
+    #[test]
+    fn a_picked_gif_or_sticker_is_staged_and_sent_in_an_ordinary_chat() {
+        for kind in [
+            crate::backend::MediaKind::Gif,
+            crate::backend::MediaKind::Sticker,
+        ] {
+            let (_root, mut app, ctx, mut commands) = fixture();
+            app.settings.beeper.people.clear();
+            app.picker = Some(crate::model::PickerTab::Gifs);
+            if kind == crate::backend::MediaKind::Gif {
+                app.apply(
+                    Action::SendGif(Gif {
+                        id: "fixture".into(),
+                        still: None,
+                        mp4: "https://example.invalid/fixture.mp4".into(),
+                        width: 2,
+                        height: 2,
+                    }),
+                    &ctx,
+                );
+                assert!(
+                    matches!(commands.try_recv(), Ok(Command::PrepareGif { owner, .. }) if owner == "visible"),
+                    "the GIF is fetched for the composer"
+                );
+                app.apply_backend_event(
+                    Event::PreparedMedia {
+                        owner: "visible".into(),
+                        kind,
+                        result: Ok("dance.mp4".into()),
+                    },
+                    true,
+                );
+            } else {
+                app.apply(Action::SendSticker("duck.webp".into()), &ctx);
+            }
+            assert!(commands.try_recv().is_err(), "picking never sends");
+            assert!(app.picker.is_none());
+            assert_eq!(app.pending.len(), 1, "{kind:?} waits in the composer");
+            send_staged(&mut app, &ctx, "visible");
+            assert!(
+                std::iter::from_fn(|| commands.try_recv().ok()).any(|c| matches!(c, Command::SendTypedMedia { chat, kind: sent, caption: Some(caption), .. } if chat == "visible" && sent == kind && caption == "Media caption"))
+            );
+            assert!(app.pending.is_empty());
+        }
     }
 
     #[test]
