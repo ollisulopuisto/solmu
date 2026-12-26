@@ -1,3 +1,30 @@
+## 2026-12-26: Search in a chat, reactions, and settings that did nothing
+
+Branch `claude/search-and-reactions`, on top of `claude/silent-stays-silent`.
+Ten changes, one commit each, with the tests in the ten commits before them:
+
+- **Search in a chat:** `App::chat_search_unanswered` tells that the listed
+  matches are another search's. `offers_more` in `src/ui/pane.rs` decides when
+  the one button shows. Before the first connection the worker answers these
+  searches with a failure.
+- **Search in the chat list:** `App::search_unanswered` is the same for the
+  list. It outlives `search_running`, which ends when nothing will answer.
+- **Reactions:** `Action::Unreact` and `Command::Unreact` name the reaction to
+  take back; an empty emoji in `React` no longer means that. A picture is kept
+  as `:name:` in `Reaction::emoji`, and the worker finds the network's key for
+  it on the message. A key that is only an address has no name and is left out.
+  The chat list's preview still leaves pictures out.
+- **Screen readers:** `App::speak_message`, for a chat that is being read.
+- **Incognito:** the header's chip shows for the setting too. The demo flag is
+  `incognito-setting`.
+- **Settings:** rows held back by another one say so in their description.
+- **Look of an account:** `App::account_look` reads the preferences by
+  `Chat::backend_settings_key`, as Settings writes them. `Palette::themed`
+  gives the palette for a chat theme.
+- **Invites:** `App::open_group_invite` is the one way for a link from outside.
+- **Favorite stickers:** `sticker_store::moves` refuses moving GIF and PNG. The
+  portable harness has the image crate's `gif` feature for it.
+
 ## 2026-12-26: A filtered chat list says what it shows
 
 Branch `claude/name-the-filter`, on top of `claude/mute-a-person`. The filters
