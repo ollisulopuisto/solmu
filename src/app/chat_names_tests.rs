@@ -309,3 +309,40 @@ fn a_linked_views_names_belong_to_the_view_not_its_members() {
     assert_eq!(app.chat_title(&signal), "Ada (studio)", "both members");
     assert!(app.chat_name_matches(&signal, "countess"));
 }
+
+/// We have an id of our own on every account. Only the first account's was
+/// known, so elsewhere we were listed, and offered for a mention, as someone
+/// else.
+#[test]
+fn we_are_you_in_a_group_on_every_account() {
+    const OURS: &str = "@me-second:local";
+    let (mut app, _events, _folder) = app();
+    let account = |id: &str, own: &str| crate::backend::BeeperAccountInfo {
+        id: id.into(),
+        name: id.into(),
+        network: id.into(),
+        status: "connected".into(),
+        own_user_id: Some(own.into()),
+    };
+    app.me = Some("@me-first:local".into());
+    app.beeper_accounts.insert(
+        "origin".into(),
+        vec![account("first", "@me-first:local"), account("second", OURS)],
+    );
+    app.roster_names.insert(OURS.into(), "Alan Turing".into());
+    app.roster_names
+        .insert("@grace:local".into(), "Grace Hopper".into());
+    let known = app.chat_mut(GROUP).unwrap();
+    known.backend_origin = Some("origin".into());
+    known.backend_account = Some("second".into());
+    known.participants = vec![OURS.into(), "@grace:local".into()];
+
+    let chat = chat(&app);
+    let names = |list: Vec<(String, String)>| -> Vec<String> {
+        list.into_iter().map(|(_, name)| name).collect()
+    };
+    assert_eq!(names(app.participant_list(&chat)), ["Grace Hopper", "You"]);
+    assert_eq!(names(app.mention_candidates(&chat, "")), ["Grace Hopper"]);
+    assert_eq!(app.participant_names(&chat), "Grace, You");
+    assert_eq!(app.display_name_or(OURS, Some("Alan Turing")), "You");
+}

@@ -580,3 +580,64 @@ fn the_beeper_offline_banner_offers_details_but_no_retry() {
     // Beeper reconnects by itself; Retry is the WhatsApp banner's.
     assert!(!drawn.iter().any(|text| text == "Retry"), "{drawn:?}");
 }
+
+/// The demo on connected networks, with the sample group open.
+fn network_group() -> (App, egui::Context, String) {
+    let mut app = tests::app();
+    let group = SAMPLES
+        .iter()
+        .find(|sample| sample.id.ends_with("@g.us"))
+        .expect("a sample group")
+        .id;
+    apply_flags(&mut app, Some(&format!("networks,{group}")));
+    app.open_chat = Some(group.to_owned());
+    let ctx = egui::Context::default();
+    app.attach(&ctx);
+    render(&mut app, &ctx);
+    (app, ctx, group.to_owned())
+}
+
+/// The connected account `chat` is on.
+fn account_of<'a>(app: &'a mut App, chat: &str) -> &'a mut crate::backend::BeeperAccountInfo {
+    let id = app.chat(chat).unwrap().backend_account.clone().unwrap();
+    app.beeper_accounts
+        .values_mut()
+        .flatten()
+        .find(|account| account.id == id)
+        .expect("the chat's account")
+}
+
+/// The quote of our own message is ours on every account, whatever name the
+/// network gives us there.
+#[test]
+fn a_reply_to_us_quotes_you_on_every_account() {
+    const OURS: &str = "@alan-turing:local";
+    let (mut app, ctx, group) = network_group();
+    app.me = Some("@me-first:local".into());
+    account_of(&mut app, &group).own_user_id = Some(OURS.into());
+    let messages = &mut app.conversations.get_mut(&group).unwrap().messages;
+    let reply = messages
+        .iter_mut()
+        .rfind(|message| matches!(message.content, crate::model::Content::Text { .. }))
+        .expect("a text message");
+    reply.quoted = Some(crate::model::Quoted {
+        chat: None,
+        id: "earlier".into(),
+        sender: OURS.into(),
+        sender_name: Some("Alan Turing".into()),
+        summary: "Lunch at noon?".into(),
+        labelled: Some(false),
+        mentions: Vec::new(),
+    });
+    ctx.enable_accesskit();
+    render(&mut app, &ctx);
+    let read: Vec<String> = tests::accessible_nodes(&mut app, &ctx, Vec::new())
+        .into_iter()
+        .map(|(label, _, _)| label)
+        .filter(|label| label.contains("Lunch at noon?"))
+        .collect();
+    assert!(!read.is_empty(), "the reply is read out with its quote");
+    for label in read {
+        assert!(label.contains("replying to You: Lunch at noon?"), "{label}");
+    }
+}
