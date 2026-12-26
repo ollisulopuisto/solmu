@@ -11159,7 +11159,7 @@ pub(crate) fn quick_reactions<'a>(
     pinned: &'a [String],
 ) -> Vec<&'a str> {
     let mut list = quick_slots(preferred, pinned);
-    if let Some(mine) = own_reactions(message).next()
+    if let Some(mine) = own_reactions(message).find(|own| !crate::model::is_reaction_name(own))
         && !list.contains(&mine)
     {
         list.push(mine);
@@ -22553,6 +22553,9 @@ mod reaction_tests {
         let quick = quick_reactions(&message, &[], &[]);
         assert_eq!(quick.len(), QUICK_REACTIONS.len() + 1);
         assert_eq!(quick.last(), Some(&"🦀"));
+        // A picture's name is too wide for the row; its chip takes it back.
+        let named = with_reactions(vec![reaction(true, ":party_parrot:")]);
+        assert_eq!(quick_reactions(&named, &[], &[]), QUICK_REACTIONS.to_vec());
     }
 
     #[test]
@@ -22591,6 +22594,22 @@ mod reaction_tests {
                 "emoji row {expected} is not about 21 pt"
             );
             assert!(line.size().y <= GIVEN_REACTION_HEIGHT);
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_reaction_name_is_small_text_and_a_long_one_is_cut() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let line = widgets::reaction_line(ui, ":ship_it:", 2, Color32::WHITE);
+            assert_eq!(line.galley.text(), ":ship_it: 2");
+            let small = |section: &egui::text::LayoutSection| section.format.font_id.size == 13.0;
+            assert!(line.galley.job.sections.iter().all(small));
+            let name = format!(":{}:", "parrot".repeat(20));
+            let line = widgets::reaction_line(ui, &name, 1, Color32::WHITE);
+            assert!(line.size().x < 260.0, "{}", line.size().x);
         });
         output.textures_delta.clear();
     }

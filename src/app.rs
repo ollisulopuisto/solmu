@@ -13665,23 +13665,25 @@ impl App {
                 message,
                 emoji,
             } => {
-                let count = self
-                    .settings
-                    .reaction_emoji
-                    .iter()
-                    .find(|(known, _)| known == &emoji)
-                    .map_or(1, |(_, count)| count.saturating_add(1));
-                self.settings
-                    .reaction_emoji
-                    .retain(|(known, _)| known != &emoji);
-                self.settings
-                    .reaction_emoji
-                    .insert(0, (emoji.clone(), count));
-                self.settings
-                    .reaction_emoji
-                    .sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-                self.settings.reaction_emoji.truncate(36);
-                self.remember_emoji(&emoji);
+                if !crate::model::is_reaction_name(&emoji) {
+                    let count = self
+                        .settings
+                        .reaction_emoji
+                        .iter()
+                        .find(|(known, _)| known == &emoji)
+                        .map_or(1, |(_, count)| count.saturating_add(1));
+                    self.settings
+                        .reaction_emoji
+                        .retain(|(known, _)| known != &emoji);
+                    self.settings
+                        .reaction_emoji
+                        .insert(0, (emoji.clone(), count));
+                    self.settings
+                        .reaction_emoji
+                        .sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+                    self.settings.reaction_emoji.truncate(36);
+                    self.remember_emoji(&emoji);
+                }
                 self.close_reaction_menus(ctx, &chat, &message);
                 self.backend.send(Command::React {
                     chat,
@@ -32478,7 +32480,7 @@ mod tests {
     fn quick_reaction_preferences_count_use_without_counting_removal_or_insertions() {
         let mut app = app();
         let ctx = egui::Context::default();
-        for emoji in ["🦀", "🎉", "🦀"] {
+        for emoji in ["🦀", "🎉", "🦀", ":party_parrot:"] {
             app.apply(
                 Action::React {
                     chat: "fixture".into(),

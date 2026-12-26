@@ -996,7 +996,14 @@ impl Quoted {
 pub struct Reaction {
     pub sender: String,
     pub from_me: bool,
+    /// The emoji, or `:name:` for a picture of the network's own.
     pub emoji: String,
+}
+
+/// Whether a reaction is the `:name:` of a picture, not an emoji. Only its own
+/// message has it: it cannot be offered for others.
+pub fn is_reaction_name(emoji: &str) -> bool {
+    emoji.len() > 2 && emoji.starts_with(':') && emoji.ends_with(':')
 }
 
 /// Documents archived by earlier versions keep their names as sent.

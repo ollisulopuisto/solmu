@@ -54,13 +54,24 @@ pub const REACTION_EMOJI_SIZE: f32 = 17.25;
 pub fn reaction_line(ui: &Ui, emoji_text: &str, count: usize, color: Color32) -> Line {
     let mut job = egui::text::LayoutJob::default();
     let mut placements = Vec::new();
-    emoji::append(
-        ui,
-        &mut job,
-        &mut placements,
-        emoji_text,
-        &egui::TextFormat::simple(crate::theme::regular(REACTION_EMOJI_SIZE), color),
-    );
+    if crate::model::is_reaction_name(emoji_text) {
+        // The name of a picture is text, as small as the count.
+        const LONGEST: usize = 24;
+        let mut name: String = emoji_text.chars().take(LONGEST).collect();
+        if emoji_text.chars().count() > LONGEST {
+            name.push('…');
+        }
+        let format = egui::TextFormat::simple(crate::theme::regular(13.0), color);
+        job.append(&name, 0.0, format);
+    } else {
+        emoji::append(
+            ui,
+            &mut job,
+            &mut placements,
+            emoji_text,
+            &egui::TextFormat::simple(crate::theme::regular(REACTION_EMOJI_SIZE), color),
+        );
+    }
     let accessible_text = if count > 1 {
         format!("{emoji_text} {count}")
     } else {
