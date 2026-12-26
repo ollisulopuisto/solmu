@@ -9,7 +9,6 @@ use crate::theme::{self, Icon, Palette};
 
 use super::conversation;
 use super::focus::{Stop, TabStop};
-use super::labels;
 use super::widgets;
 
 // Roomier by default; retain the existing explicit compact-density choice.
@@ -1223,7 +1222,6 @@ pub(super) fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.add_space(4.0);
     });
-    labels::chip_row(app, ui, &palette);
 }
 
 /// Stable id for a starred row, so its menu can be addressed by the demo,
@@ -1954,7 +1952,6 @@ fn row_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
                 &crate::i18n::gettext(app.locale, "Mute"),
                 &crate::i18n::gettext(app.locale, "Notification sound"),
                 &crate::i18n::gettext(app.locale, "Voice message speed"),
-                &crate::i18n::gettext(app.locale, "Labels"),
             ],
             true,
         ) + 24.0,
@@ -3793,7 +3790,6 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     sound_menu(app, ui, palette, chat);
     voice_speed_menu(app, ui, palette, chat);
     if !beeper {
-        labels::chat_menu(app, ui, chat, palette);
         let lock_label = if chat.locked {
             crate::i18n::gettext(locale, "Unlock chat")
         } else {
@@ -4888,23 +4884,15 @@ mod tests {
 
     /// No horizontal scrollbars in a narrow rail. The rail's four category
     /// filters (Private, Favorites, Groups, Channels) stack one icon per row
-    /// down the rail's column with the label dots below, keeping every
-    /// filter/label reachable instead of the old scrolling UI. The labeled
-    /// All/Unread/Reply later/Read later facets live in the row above the
-    /// chat list; the demo's geometry test covers that row.
+    /// down the rail's column, keeping every filter reachable instead of the
+    /// old scrolling UI. The labeled All/Unread/Reply later/Read later facets
+    /// live in the row above the chat list; the demo's geometry test covers
+    /// that row.
     #[test]
     fn narrow_chip_rows_stack_within_the_viewport_without_horizontal_scrolling() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _events) =
             App::headless(AppDirs::under(directory.path()), Settings::default());
-        app.labels = (0..8)
-            .map(|index| crate::model::Label {
-                id: index.to_string(),
-                name: format!("Label {index}"),
-                color_hex: "#25d366".into(),
-                created_at: 0,
-            })
-            .collect();
         let ctx = egui::Context::default();
         app.attach(&ctx);
         let mut frame = |events| {
@@ -4930,26 +4918,22 @@ mod tests {
             ctx.data(|data| {
                 RAIL.into_iter()
                     .map(|filter| data.get_temp::<Rect>(filter_chip_id(filter)).unwrap())
-                    .chain((0..8).map(|index| {
-                        data.get_temp::<Rect>(super::labels::chip_id(&index.to_string()))
-                            .unwrap()
-                    }))
                     .collect::<Vec<_>>()
             })
         };
         frame(vec![]);
         let before = rects();
-        assert_eq!(before.len(), RAIL.len() + 8);
+        assert_eq!(before.len(), RAIL.len());
         for rect in &before {
             assert!(
                 rect.is_positive() && rect.left() >= 0.0 && rect.right() <= 220.0,
                 "chip outside viewport: {rect:?}"
             );
         }
-        // One icon per row: every filter starts below the one before, the
-        // whole column shares one center line, and the label dots follow.
+        // One icon per row: every filter starts below the one before, and the
+        // whole column shares one center line.
         let column_x = before[0].center().x;
-        for pair in before[..RAIL.len()].windows(2) {
+        for pair in before.windows(2) {
             assert!(
                 pair[1].top() >= pair[0].bottom() - 1.0,
                 "filters stack one per row: {pair:?}"
@@ -4961,8 +4945,7 @@ mod tests {
                 "one centered column: {rect:?}"
             );
         }
-        assert!(before.last().unwrap().top() > before[RAIL.len()].top());
-        for pointer in [before[0].center(), before[RAIL.len()].center()] {
+        for pointer in [before[0].center(), before[RAIL.len() - 1].center()] {
             for _ in 0..5 {
                 frame(vec![egui::Event::PointerMoved(pointer)]);
             }
@@ -6616,11 +6599,11 @@ mod context_menu_key_tests {
             "the section list follows the chat-view items: {texts:?}"
         );
         assert!(
-            at("Archive") < at("Mute") && at("Mute") < at("Labels"),
-            "the second group carries Mute and Labels as in the row menu: {texts:?}"
+            at("Archive") < at("Mute"),
+            "the second group carries Mute as in the row menu: {texts:?}"
         );
         assert!(
-            at("Labels") < at("Close chat") && at("Close chat") < at("Clear chat"),
+            at("Mute") < at("Close chat") && at("Close chat") < at("Clear chat"),
             "Close chat sits before the destructive group: {texts:?}"
         );
         assert_eq!(

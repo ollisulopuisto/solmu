@@ -1163,8 +1163,9 @@ pub struct AccountSettings {
     /// background. Off by default: it asks the phone for history nobody
     /// scrolled to, so an account that has never turned it on does not.
     pub history_prefetch: bool,
-    /// The chip or label the chat list last showed, as
-    /// [`crate::model::ListFilter::key`] writes it; `None` shows every chat.
+    /// The chip the chat list last showed, as
+    /// [`crate::model::ChatFilter::key`] writes it; `None` shows every chat.
+    /// Older versions also wrote `label:` and an id here, which reads as `None`.
     pub list_filter: Option<String>,
     /// Additional scope composed with the queue above the chat list.
     pub chat_category: Option<crate::model::ChatFilter>,

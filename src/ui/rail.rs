@@ -1,7 +1,7 @@
 //! The left rail: one narrow vertical column of icons. Destinations (Chats
 //! Starred, Archived and Locked chats while there are any;
 //! Settings and our own avatar, the account switcher) at the top, the quick
-//! filters, queues, labels and the favorite and pinned chats as icon and
+//! filters, queues and the favorite and pinned chats as icon and
 //! avatar jumps down the middle, and the Beeper networks as one plate per
 //! row at the bottom. Every icon carries its unread badge; every name and
 //! shortcut lives on the tooltip and accessibility label. It replaces the
@@ -304,7 +304,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                     );
                 }
                 if !hidden {
-                    // Quick filters, queues, labels and the favorite chats
+                    // Quick filters, queues and the favorite chats
                     // live here, so the chat-list column keeps only its
                     // search field and chats.
                     ui.spacing_mut().item_spacing.y = row_gap;

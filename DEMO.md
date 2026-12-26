@@ -57,7 +57,7 @@ Use `--demo` instead of `--demo-tour` to explore the sample chats yourself.
 added instead: the composer's plus menu and poll dialog, searching a chat and
 narrowing it to a day, the photo preview, videos and round video messages
 playing in place, sticker shelves and sticker search, message info in a group,
-the Favorites and label chips and a chat's menu, recording a voice message and
+the Favorites chip and a chat's menu, recording a voice message and
 choosing a playback speed, the chat list folded to avatars, hover controls,
 Ctrl-click and Shift-click selection with Forward, and Settings (languages,
 search, and the light theme). `--demo-tour-script launch` is the default.
@@ -190,7 +190,7 @@ python3 scripts/render-demo.py raw.mp4 tour.json whats-new.mp4 --scale 1.5
 
 `--demo-page select-card` selects the last of three sent messages, a tall card with a picture, in the first chat: the selection mode that used to bounce. `--demo-page search-more` shows the chat list's search with more message pages to load (the Load more messages link at the end of the Messages section), `search-more-error` the same search after a page failed, and `search-more-limit` the search stopped at its page limit. `--demo-page scope-search` shows Unread with scoped search and an outside-scope hint; `scope-group` combines Unread and Groups. `grid` shows three synthetic incoming group messages on one bubble column. Add `,light` for the light palette and `--demo --demo-macos` for native Mac layout preview.
 
-The four queue segments remain visible while typing. Filters composes category, favorites, labels, Unreplied and network/account choices rather than replacing the queue. All selects the whole current scope; Reset view removes the scope while preserving the query. The outside count covers available chat and backend message matches, not an estimated total across unloaded server pages. Unknown-chat and locked-chat message hits do not enter scoped results. Hide the chat list is in Filters and still uses Cmd+B (Ctrl+B off Mac).
+The four queue segments remain visible while typing. Filters composes category, favorites, Unreplied and network/account choices rather than replacing the queue. All selects the whole current scope; Reset view removes the scope while preserving the query. The outside count covers available chat and backend message matches, not an estimated total across unloaded server pages. Unknown-chat and locked-chat message hits do not enter scoped results. Hide the chat list is in Filters and still uses Cmd+B (Ctrl+B off Mac).
 
 `--demo-page day-separators` shows five synthetic calendar days: today, yesterday,
 two days ago, three days ago and the previous year, for checking localized date labels.

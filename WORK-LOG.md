@@ -1,3 +1,44 @@
+## 2026-12-26: Chat labels are gone
+
+Branch `claude/cull-labels`, on top of `claude/saved-view-accounts`. Labels were
+coloured tags for chats, kept by the old WhatsApp backend. The Beeper backend
+could not store them: it answers none of `CreateLabel`, `UpdateLabel`,
+`DeleteLabel` and `SetChatLabels`, and only ever sent an empty list. The only
+place that still offered them was the menu of a chat in the saved view, until
+`claude/saved-view-accounts` fixed that. The label manager, the chip row, the
+submenu, the filter, the four commands, `Event::Labels`, `Chat::labels`, the tag
+icon and the demo scenes `labels`, `label-chips`, `label-filter` and
+`labels-dialog` are removed. The setting `list_filter` stays: an old
+`label:` value in it is read as no filter, as before. The letters on messages
+(`src/ui/message_labels.rs`) are another feature and stay.
+
+## 2026-12-26: A saved chat acts like a live one
+
+Branch `claude/saved-view-accounts`, on top of `claude/shared-list-current`. At
+start, and for as long as Solmu is offline, the window shows the chats it saved
+last. They were saved without their account, so the window took them for chats of
+the old WhatsApp backend: their menu offered "Lock chat", "Labels", "Clear chat"
+and "Delete chat", which do nothing, and not "Remind me". A lock chosen there was
+forgotten when the live list came. The account, its server and network are now
+saved too, in the same encrypted file. A copy saved by an older version is
+dropped once, so the first start after the update shows no saved chats. Knowing
+the account, the list also follows its inbox setting: a hidden account's saved
+chats stay out, and an account that lists unread chats only shows all its saved
+ones, because a saved copy does not say what is unread.
+
+## 2026-12-26: The info panel lists new pictures while it is open
+
+Branch `claude/shared-list-current`, on top of `claude/prepared-text-cache`. The
+panel waited for an event that only the old WhatsApp backend sent, so a new
+picture, voice message, document or link showed up only after the panel was
+closed and opened, and a deleted one stayed. Something new to list now asks for
+the list again, one request at a time; a page that brings nothing new does not
+ask, because the answer reads the chat's history. A deleted message leaves the
+list at once, and an answer that was on its way when it was deleted. Before a
+connection the panel says that it could not list the media, rather than waiting
+for ever, and the first live chat list asks again. `Event::ChatSharedChanged` is
+gone.
+
 ## 2026-12-25: The text cache makes room for the chat on screen
 
 Branch `claude/prepared-text-cache`, on top of `claude/cull-events`. A message

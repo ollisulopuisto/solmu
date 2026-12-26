@@ -524,24 +524,6 @@ pub enum Command {
     SetMuted(ChatId, Option<i64>),
     /// Locks or unlocks a chat (the locked folder).
     SetLocked(ChatId, bool),
-    /// Creates a label; the worker owns the clock for its id.
-    CreateLabel {
-        name: String,
-        color_hex: String,
-    },
-    /// Renames and recolours a label.
-    UpdateLabel {
-        id: String,
-        name: String,
-        color_hex: String,
-    },
-    /// Deletes a label and takes it off every chat.
-    DeleteLabel(String),
-    /// Replaces the labels of one chat.
-    SetChatLabels {
-        chat: ChatId,
-        labels: Vec<String>,
-    },
     /// Normalizes, encodes, and sends mono 48 kHz push-to-talk audio.
     SendVoice {
         chat: ChatId,
@@ -971,8 +953,6 @@ pub enum Event {
     },
     /// Full chat list, newest first.
     Chats(Vec<Chat>),
-    /// Every label in creation order. Chats carry the labels they wear.
-    Labels(Vec<crate::model::Label>),
     /// The saved startup view from the last session, sent before any live
     /// data. The app paints it marked as saved until the live list arrives.
     Snapshot(crate::snapshot::Snapshot),
@@ -1031,10 +1011,6 @@ pub enum Event {
         request: u64,
         result: Result<crate::model::ChatMedia, String>,
     },
-    /// What the info panel lists for a chat changed in the archive: a
-    /// picture, a video, a document or a linked text was filed, imported,
-    /// edited, revoked or deleted, or the chat was cleared.
-    ChatSharedChanged(ChatId),
     /// Beeper album page, cumulative within its exact source chat.
     BeeperViewerMedia {
         chat: ChatId,

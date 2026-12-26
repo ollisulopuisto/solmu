@@ -17,7 +17,7 @@ the tooltip and accessibility label.
 
 The maintainer confirmed chat counts for now, rather than individual messages.
 Each badge says how many local chat-list items that queue would show with the
-current query and scope. Network/account, category, favorites, labels, inbox,
+current query and scope. Network/account, category, favorites, inbox,
 archive and locked-folder rules are the list's existing rules. Linked people
 count once. Reply later and Read later retain their hidden-inbox exception.
 This is not a remote total over unloaded message pages. Merely showing counts

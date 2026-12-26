@@ -156,17 +156,6 @@ impl MutationCapabilities {
     }
 }
 
-/// A local chat label: a name, a colour, and nothing that leaves this computer.
-/// Not a WhatsApp Business label; Solmu neither reads nor syncs those.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Label {
-    pub id: String,
-    pub name: String,
-    /// `#rrggbb`, lower case.
-    pub color_hex: String,
-    pub created_at: i64,
-}
-
 /// Chat-list filter chosen from the chips under the search field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChatFilter {
@@ -187,16 +176,8 @@ pub enum ChatFilter {
     Channels,
 }
 
-/// The chat list's filter as settings keep it: a chip or a label. `None` is
-/// the All chip.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ListFilter {
-    Chip(ChatFilter),
-    Label(String),
-}
-
 /// The chat list's primary mode: which chats the list is for, before any
-/// scope (type, network, label) narrows it. Groups arrange every mode's
+/// scope (type, network) narrows it. Groups arrange every mode's
 /// list as sections; a mode never hides a chat's section membership, but
 /// outside Recent a section with no chats in it drops its heading.
 /// Bookmarks is not a mode: it is the Saved list, opened from its own tab.
@@ -256,47 +237,6 @@ impl ListMode {
     }
 }
 
-impl ListFilter {
-    const LABEL: &'static str = "label:";
-
-    /// The text stored for this filter; `None` for showing every chat.
-    pub fn key(chip: ChatFilter, label: Option<&str>) -> Option<String> {
-        if let Some(label) = label {
-            return Some(format!("{}{label}", Self::LABEL));
-        }
-        let key = match chip {
-            ChatFilter::All => return None,
-            ChatFilter::Unread => "unread",
-            ChatFilter::ReplyLater => "reply-later",
-            ChatFilter::ReadLater => "read-later",
-            ChatFilter::Private => "private",
-            ChatFilter::Favorites => "favorites",
-            ChatFilter::Groups => "groups",
-            ChatFilter::Channels => "channels",
-        };
-        Some(key.to_owned())
-    }
-
-    /// Reads a stored filter. Anything unknown, as a later version may
-    /// write, shows every chat.
-    pub fn parse(key: &str) -> Option<Self> {
-        if let Some(label) = key.strip_prefix(Self::LABEL) {
-            return (!label.is_empty()).then(|| Self::Label(label.to_owned()));
-        }
-        let chip = match key {
-            "unread" => ChatFilter::Unread,
-            "reply-later" => ChatFilter::ReplyLater,
-            "read-later" => ChatFilter::ReadLater,
-            "private" => ChatFilter::Private,
-            "favorites" => ChatFilter::Favorites,
-            "groups" => ChatFilter::Groups,
-            "channels" => ChatFilter::Channels,
-            _ => return None,
-        };
-        Some(Self::Chip(chip))
-    }
-}
-
 impl ChatFilter {
     /// Every chip in the sidebar's order, which is also the
     /// Command+Option+digit order: 1 is All, 8 is Channels, and 9 is the
@@ -311,6 +251,28 @@ impl ChatFilter {
         Self::Groups,
         Self::Channels,
     ];
+
+    /// The text settings store for this filter; `None` for showing every chat.
+    pub fn key(self) -> Option<&'static str> {
+        Some(match self {
+            Self::All => return None,
+            Self::Unread => "unread",
+            Self::ReplyLater => "reply-later",
+            Self::ReadLater => "read-later",
+            Self::Private => "private",
+            Self::Favorites => "favorites",
+            Self::Groups => "groups",
+            Self::Channels => "channels",
+        })
+    }
+
+    /// Reads a stored filter. Anything unknown, as another version may have
+    /// written, shows every chat.
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::EVERY
+            .into_iter()
+            .find(|filter| filter.key() == Some(key))
+    }
 
     pub fn label(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
         use crate::i18n::gettext;
@@ -397,8 +359,6 @@ pub struct Chat {
     /// WhatsApp turned off, which is not the same as never having heard about
     /// it: `None` means nobody has said.
     pub ephemeral_expiration: Option<u32>,
-    /// Labels worn by this chat, in creation order. Local to this computer.
-    pub labels: Vec<String>,
     /// This chat's own notification sound; `None` follows Settings.
     pub notification_sound: Option<crate::settings::NotificationSound>,
     /// The oldest unread message that mentions us (or everyone), which the
@@ -571,7 +531,6 @@ impl Chat {
             group_settings: None,
             locked: false,
             ephemeral_expiration: None,
-            labels: Vec::new(),
             notification_sound: None,
             unread_mention: None,
             voice_speed: None,
@@ -842,6 +801,20 @@ mod local_preview_identity_tests {
 }
 
 impl Message {
+    /// Whether the info panel lists this message: a picture, a video, a voice
+    /// message, a document or a text with a web link that has left this
+    /// computer.
+    pub fn is_shared_item(&self) -> bool {
+        !(self.from_me && matches!(self.status, Delivery::Pending | Delivery::Failed))
+            && match &self.content {
+                Content::Image { .. }
+                | Content::Video { .. }
+                | Content::Document { .. }
+                | Content::Audio { .. } => true,
+                content => !content.web_links().is_empty(),
+            }
+    }
+
     /// Returns a valid individual sender only for an incoming, non-revoked group message.
     pub fn private_reply_recipient(&self) -> Option<&str> {
         (!self.from_me
@@ -904,6 +877,23 @@ pub struct ChatMedia {
     pub media_truncated: bool,
     pub docs_truncated: bool,
     pub links_truncated: bool,
+}
+
+impl ChatMedia {
+    /// Takes the message `id` off every list, with all its parts; whether it
+    /// was on any.
+    pub fn forget(&mut self, id: &str) -> bool {
+        let items = |media: &Self| {
+            media.media.len() + media.docs.len() + media.voice.len() + media.links.len()
+        };
+        let before = items(self);
+        for list in [&mut self.media, &mut self.docs, &mut self.voice] {
+            list.retain(|message| !is_message_or_part(&message.id, id));
+        }
+        self.links
+            .retain(|link| !is_message_or_part(&link.message, id));
+        items(self) != before
+    }
 }
 
 impl ChatMedia {
@@ -2519,8 +2509,6 @@ pub enum Dialog {
         message: String,
     },
     ConfirmLockChat(ChatId),
-    /// Manages the local labels.
-    Labels,
     /// Confirms deleting a chat, which cannot be undone.
     ConfirmDeleteChat(ChatId),
     /// Confirms clearing a chat's messages, which cannot be undone.
@@ -3255,31 +3243,11 @@ pub enum Action {
     /// Widens an in-chat find to every chat: the query moves to the chat
     /// list's search field, which then searches all chats.
     FindEverywhere,
-    /// Picks the label the chat list shows; `None` shows every chat.
-    SelectLabel(Option<String>),
     /// Shows one automatic category in the chat list; `None` shows every chat.
     SelectAutoCategory(Option<crate::categories::AutoCategory>),
     /// Moves a chat to a category for good, or back to the automatic rules
     /// with `None`. Local only.
     SetChatCategory(ChatId, Option<crate::categories::AutoCategory>),
-    /// Replaces the labels worn by one chat.
-    SetChatLabels {
-        chat: ChatId,
-        labels: Vec<String>,
-    },
-    /// Creates a label from the name and colour in the manager dialog.
-    CreateLabel {
-        name: String,
-        color_hex: String,
-    },
-    /// Renames and recolours a label.
-    UpdateLabel {
-        id: String,
-        name: String,
-        color_hex: String,
-    },
-    /// Deletes a label and takes it off every chat.
-    DeleteLabel(String),
     /// Shows or leaves the archived chats.
     ShowArchived(bool),
     /// Shows or hides the starred messages in the left panel.
@@ -4039,20 +4007,16 @@ pub(crate) mod tests {
     #[test]
     fn list_filters_survive_their_stored_form() {
         for chip in ChatFilter::EVERY {
-            let key = ListFilter::key(chip, None);
-            let read = key.as_deref().and_then(ListFilter::parse);
+            let read = chip.key().and_then(ChatFilter::parse);
             match chip {
                 ChatFilter::All => assert_eq!(read, None),
-                _ => assert_eq!(read, Some(ListFilter::Chip(chip))),
+                _ => assert_eq!(read, Some(chip)),
             }
         }
-        let key = ListFilter::key(ChatFilter::All, Some("label-7")).unwrap();
-        assert_eq!(
-            ListFilter::parse(&key),
-            Some(ListFilter::Label("label-7".into()))
-        );
-        assert_eq!(ListFilter::parse("something-newer"), None);
-        assert_eq!(ListFilter::parse("label:"), None);
+        assert_eq!(ChatFilter::parse("something-newer"), None);
+        // Older versions stored the chosen label here.
+        assert_eq!(ChatFilter::parse("label:label-7"), None);
+        assert_eq!(ChatFilter::parse("label:"), None);
     }
 
     #[test]

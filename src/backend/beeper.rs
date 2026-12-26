@@ -5132,6 +5132,10 @@ pub fn run_timed(
                         }));
                     },
                     Ok(Command::WatchReceipts(None)) => {},
+                    // The panel says so, and asks again once the chats are in.
+                    Ok(Command::ListChatShared { request, .. }) => emit(Event::ChatShared {
+                        request, result: Err("Beeper is not connected yet".into()),
+                    }),
                     // Updates come from GitHub, not Beeper.
                     Ok(command @ (Command::CheckForUpdates | Command::InspectUpdate | Command::DownloadUpdate { .. } | Command::InstallUpdate { .. })) => {
                         super::update_commands::spawn(command, &events, &waker);
@@ -5196,7 +5200,6 @@ pub fn run_timed(
     // Do not impose WhatsApp's three-pin cap on unrelated Beeper accounts.
     // Beeper itself remains authoritative about its supported limits.
     emit(Event::PinLimit(usize::MAX));
-    emit(Event::Labels(Vec::new()));
     // The favorites bar's order persists beside the drafts: Beeper has no
     // favorites of its own, so the archive is the only copy.
     let favorites = draft_store
