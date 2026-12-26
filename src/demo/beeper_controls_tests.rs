@@ -446,3 +446,25 @@ fn the_older_lists_are_one_that_needs_me() {
     let offered: Vec<_> = offered.iter().map(|row| row.title.as_str()).collect();
     assert_eq!(offered, ["Send Later queue"]);
 }
+
+/// No chat of a connected network can be locked, so the code for locked chats
+/// protected nothing. Settings with one still open, and forget it.
+#[test]
+fn no_code_is_asked_for_chats_that_cannot_be_locked() {
+    let (mut app, ctx) = at("settings-pane=privacy");
+    let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+    let named = |name: &str| nodes.iter().any(|(label, _, _)| label.contains(name));
+    assert!(named("Remove tracking"), "positive control: the pane");
+    assert!(!named("Locked chats"), "{nodes:?}");
+
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("settings.json");
+    let mut old = serde_json::to_value(&app.settings).unwrap();
+    old["chat_lock_code"] = "0001".into();
+    old["reduce_motion"] = true.into();
+    std::fs::write(&file, old.to_string()).unwrap();
+    let settings = crate::settings::Settings::load(&file);
+    settings.save(&file).unwrap();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(!saved.contains("chat_lock"), "the code is forgotten");
+}
