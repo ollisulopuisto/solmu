@@ -118,65 +118,6 @@ pub fn row_near_view(
 ) -> bool {
     top + height >= view_top - overscan && top <= view_bottom + overscan
 }
-/// ASCII case-insensitive contains over raw bytes: a memchr first-byte skip
-/// (both case variants of the query's first byte) with an
-/// `eq_ignore_ascii_case` tail check. No allocation. The caller lowercases
-/// non-ASCII candidates first: they can fold onto ASCII (U+212A KELVIN SIGN
-/// -> "k", U+0130 -> "i" + combining dot above), which a byte scan of the
-/// original bytes would miss.
-fn ascii_case_contains(text: &[u8], q: &[u8]) -> bool {
-    let (first, rest) = (q[0], &q[1..]);
-    let lo = first.to_ascii_lowercase();
-    let hi = first.to_ascii_uppercase();
-    let mut offset = 0usize;
-    while offset + q.len() <= text.len() {
-        match memchr::memchr2(lo, hi, &text[offset..text.len() - rest.len()]) {
-            Some(i) => {
-                let start = offset + i;
-                if text[start + 1..start + q.len()].eq_ignore_ascii_case(rest) {
-                    return true;
-                }
-                offset = start + 1;
-            }
-            None => return false,
-        }
-    }
-    false
-}
-
-/// Literal search of already-loaded data, ignoring case and accents. No
-/// remote query.
-pub fn search_matches(body: &str, query: &str, network: &str, sender: &str) -> bool {
-    let query = query.trim();
-    if query.is_empty() {
-        return true;
-    }
-    let body = crate::literal_hints::without_literal_hints(body);
-    let body = body.as_ref();
-    // Performance optimization:
-    // 1. Return immediately when `query.trim()` is empty without folding.
-    // 2. A query that folds to ASCII against ASCII candidates matches with
-    //    zero allocations; non-ASCII candidates are folded first (they can
-    //    fold onto ASCII: é to e, ß to ss, ı to i), and a query that stays
-    //    non-ASCII takes the folding path for both sides.
-    // 3. Short-circuit across `[body, network, sender]` sequentially to avoid
-    //    redundant checks and allocations once a match is found.
-    let needle = crate::util::search_needle(query);
-    if needle.is_ascii() {
-        let q = needle.as_bytes();
-        [body, network, sender].into_iter().any(|value| {
-            if value.is_ascii() {
-                ascii_case_contains(value.as_bytes(), q)
-            } else {
-                ascii_case_contains(crate::util::search_key(value).as_bytes(), q)
-            }
-        })
-    } else {
-        [body, network, sender]
-            .into_iter()
-            .any(|value| crate::util::search_key(value).contains(&needle))
-    }
-}
 /// Keyboard-focusable fallback operates on the same filtered, ordered rows as the view.
 pub fn latest_replyable<'a>(messages: &[&'a Message]) -> Option<&'a Message> {
     messages
@@ -466,50 +407,6 @@ mod tests {
         assert!(!row_near_view(0.0, 80.0, 300.0, 700.0, 120.0));
     }
     #[test]
-    fn loaded_search_is_literal_unicode_and_source_scoped() {
-        assert!(search_matches(
-            "Hyvää yötä, Alice",
-            "Hyvää",
-            "SIGNAL",
-            "friend"
-        ));
-        assert!(search_matches("plain text", "signal", "Signal", "friend"));
-        assert!(search_matches("plain text", "friend", "Work", "Friend"));
-        assert!(!search_matches("plain text", "signal", "Work", "friend"));
-        assert!(!search_matches("plain text", ".*", "Work", "friend"));
-        assert!(search_matches("plain text", "  ", "Work", "friend"));
-    }
-    #[test]
-    fn loaded_search_matches_unicode_that_lowercases_to_ascii() {
-        // U+212A KELVIN SIGN lowercases to ASCII "k".
-        assert!(search_matches("temp is 300\u{212A}", "k", "Work", "friend"));
-        // U+0130 lowercases to "i" + combining dot above.
-        assert!(search_matches("\u{0130}stanbul", "i", "Work", "friend"));
-        // ASCII candidates keep matching through the fast path.
-        assert!(search_matches("Kernel", "k", "Net", "pal"));
-        assert!(!search_matches("Kernel", "z", "Net", "pal"));
-        // Non-ASCII text that does not lowercase onto the query still misses.
-        assert!(!search_matches("Hyvää yötä", "k", "Net", "pal"));
-    }
-    #[test]
-    fn loaded_search_fast_path_edges() {
-        // Query longer than the candidate.
-        assert!(!search_matches("hi", "high", "Net", "pal"));
-        // Match at the very start and very end of the candidate.
-        assert!(search_matches("laptop", "laptop", "Net", "pal"));
-        assert!(search_matches("xxlaptop", "laptop", "Net", "pal"));
-        // Single-character query.
-        assert!(search_matches("abc", "b", "Net", "pal"));
-        assert!(!search_matches("abc", "d", "Net", "pal"));
-        // Repeated first-byte false starts before the real match.
-        assert!(search_matches("kkkkkkkelvin", "kelvin", "Net", "pal"));
-        assert!(!search_matches("kkkkkkkelvi", "kelvinx", "Net", "pal"));
-        // Uppercase ASCII query.
-        assert!(search_matches("kernel", "KERNEL", "Net", "pal"));
-        // Non-letter first byte.
-        assert!(search_matches("a-b", "-B", "Net", "pal"));
-    }
-    #[test]
     fn primary_never_falls_back() {
         let first = Member {
             origin: "server".into(),
@@ -735,33 +632,5 @@ mod catch_up_tests {
         let paging: Vec<_> = bridges.iter().map(Bridge::paging).collect();
         let mut catch_up = CatchUp::new(100);
         assert_eq!(catch_up.plan(&paging), (vec![], false));
-    }
-
-    #[test]
-    fn loaded_search_ignores_accents_case_and_folding_letters_but_not_finnish_ones() {
-        assert!(search_matches("Päivää, öljyä Åbossa", "PÄIVÄÄ", "", ""));
-        assert!(search_matches("Päivää, öljyä Åbossa", "ÅBO", "", ""));
-        assert!(search_matches(
-            "Pa\u{308}iva\u{308}a\u{308}",
-            "päivää",
-            "",
-            ""
-        ));
-        assert!(search_matches("Päivää", "PA\u{308}IVA\u{308}", "", ""));
-        // Finnish ä, ö and å are their own letters.
-        assert!(!search_matches("Päivää, öljyä Åbossa", "paivaa", "", ""));
-        assert!(!search_matches("Päivää, öljyä Åbossa", "oljy", "", ""));
-        assert!(!search_matches("Päivää, öljyä Åbossa", "abo", "", ""));
-        assert!(!search_matches("Paivaa", "PÄIVÄÄ", "", ""));
-        // Other accents fold.
-        assert!(search_matches("Crème brûlée", "CREME BRULEE", "", ""));
-        assert!(search_matches("Crème", "créme", "", ""));
-        assert!(search_matches("Die Straße", "STRASSE", "", ""));
-        assert!(search_matches("STRASSE", "straße", "", ""));
-        assert!(search_matches("Aydın", "aydin", "", ""));
-        assert!(search_matches("hello", "PÄIVÄ", "", "Päivä"));
-        assert!(!search_matches("hello", "paiva", "", "Päivä"));
-        assert!(!search_matches("hello", "päivä", "", ""));
-        assert!(!search_matches("hello", "\u{301}", "", ""));
     }
 }

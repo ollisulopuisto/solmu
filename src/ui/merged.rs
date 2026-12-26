@@ -61,9 +61,6 @@ struct State {
     destination: Option<Member>,
     reply: Option<(Member, String)>,
     explicit: bool,
-    search: String,
-    source_filter: Option<Member>,
-    search_open: bool,
     /// The destination and whether it was chosen, from before an edit
     /// moved the composer to the edited message's chat.
     before_edit: Option<(Option<Member>, bool)>,
@@ -469,8 +466,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
         .sum();
     // Identity only: management and the explanatory notes live in the
     // Contact info panel, so the timeline keeps its room.
-    let searching =
-        state.search_open || !state.search.trim().is_empty() || state.source_filter.is_some();
     // Where the link is kept is said once, in Contact info's notes.
     let tail = crate::i18n::ngettext(
         app.locale,
@@ -526,17 +521,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
             ui,
             &app.conversation_palette(),
             crate::theme::Icon::Search,
-            searching,
+            false,
             &search,
         )
         .clicked()
         {
             app.actions.push(crate::model::Action::OpenChatSearch);
-            state.search_open = false;
-            if !state.search_open {
-                state.search.clear();
-                state.source_filter = None;
-            }
         }
     };
     egui::Frame::new()
@@ -665,40 +655,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
             "Some linked chats are unavailable or locked; they are excluded.",
         ));
     }
-    if searching {
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut state.search)
-                    .hint_text("Search loaded messages")
-                    .desired_width(220.0),
-            );
-            let label = state
-                .source_filter
-                .as_ref()
-                .and_then(|m| app.chat(&m.chat))
-                .map(network_label)
-                .unwrap_or("All sources");
-            egui::ComboBox::from_id_salt("linked-source-filter")
-                .selected_text(label)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut state.source_filter, None, "All sources");
-                    for member in &valid {
-                        let c = app.chat(&member.chat).unwrap();
-                        ui.selectable_value(
-                            &mut state.source_filter,
-                            Some(member.clone()),
-                            format!("{} [{}]", network_label(c), member.account),
-                        );
-                    }
-                });
-            if ui.button("Clear search").clicked() {
-                state.search.clear();
-                state.source_filter = None;
-            }
-        });
-    }
     // Handle before the composer so Enter in the same frame cannot use the old
-    // route. Search filters do not change which incoming source is newest.
+    // route.
     let can_resume = app.dialog.is_none()
         && !app.show_update
         && app.picker.is_none()
@@ -975,65 +933,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
         .collect();
     super::reply_threads::bar(ui, app.locale);
     let thread_root = super::reply_threads::current(ui.ctx());
-    let filtered =
-        thread_root.is_some() || !state.search.trim().is_empty() || state.source_filter.is_some();
+    let filtered = thread_root.is_some();
     let visible: Vec<_> = messages
         .iter()
         .copied()
-        .filter(|message| {
-            if !super::reply_threads::includes(ui.ctx(), message) {
-                return false;
-            }
-
-            if state
-                .source_filter
-                .as_ref()
-                .is_some_and(|member| member.chat != message.chat)
-            {
-                return false;
-            }
-            if state.search.trim().is_empty() {
-                return true;
-            }
-            let source = app
-                .chat(&message.chat)
-                .map(network_label)
-                .unwrap_or("Beeper");
-            let body = match &message.content {
-                crate::model::Content::Text { text, .. }
-                | crate::model::Content::Interactive { text, .. } => {
-                    std::borrow::Cow::Borrowed(text.as_str())
-                }
-                other => std::borrow::Cow::Owned(other.full_summary()),
-            };
-            crate::merged::search_matches(
-                &body,
-                &state.search,
-                source,
-                message.sender_name.as_deref().unwrap_or(&message.sender),
-            )
-        })
+        .filter(|message| super::reply_threads::includes(ui.ctx(), message))
         .collect();
-    if searching && filtered {
-        ui.small(format!(
-            "{} matches in loaded history only. Search does not change sending destination.",
-            visible.len()
-        ));
-    }
     let mut selected_reply = None;
     let shortcut = latest_reply_shortcut();
-    let shortcut_label = ui.ctx().format_shortcut(&shortcut);
     let keyboard_reply = ui.input_mut(|input| input.consume_shortcut(&shortcut));
-    let mut clicked_reply = false;
-    if searching {
-        ui.horizontal_wrapped(|ui| {
-            clicked_reply = ui.add_enabled(
-                crate::merged::latest_replyable(&visible).is_some(),
-                egui::Button::new(format!("Reply to latest match ({shortcut_label})")),
-            ).on_hover_text(format!("Keyboard fallback: {shortcut_label}. Uses the latest non-deleted loaded search result and its exact source. Narrow by search/source first. Or double-click a message / use its reply menu.")).clicked();
-        });
-    }
-    if (clicked_reply || keyboard_reply)
+    if keyboard_reply
         && let Some(message) = crate::merged::latest_replyable(&visible)
         && let Some(member) = valid.iter().find(|member| member.chat == message.chat)
     {
@@ -1588,8 +1497,8 @@ pub(crate) fn latest_own_editable(app: &App) -> Option<(String, String)> {
         .map(|(_, chat, id)| (chat.clone(), id.clone()))
 }
 
-/// Starts the reply a bubble's arrow, a double-click or "Reply to latest match"
-/// picked, and hands the composer focus like the Cmd-R path does.
+/// Starts the reply a bubble's arrow, a double-click or the latest-message
+/// shortcut picked, and hands the composer focus like the Cmd-R path does.
 fn apply_selected_reply(app: &mut App, state: &mut State, member: Member, id: String) {
     state.reply = Some((member.clone(), id.clone()));
     // Each reply routes home by default: the source's own network and
@@ -2775,7 +2684,6 @@ mod tests {
                 reply: Some((person.members[0].clone(), "original".into())),
                 destination: Some(person.members[0].clone()),
                 explicit,
-                search: "keep filter".into(),
                 ..Default::default()
             };
             ctx.data_mut(|data| {
@@ -2789,7 +2697,6 @@ mod tests {
                 cleared.destination,
                 if explicit { state.destination } else { None }
             );
-            assert_eq!(cleared.search, "keep filter");
             assert!(
                 ctx.data(|data| data.get_temp::<State>(other_key))
                     .unwrap()
@@ -3146,7 +3053,7 @@ mod tests {
     }
 
     #[test]
-    fn command_r_quotes_latest_incoming_exact_source_despite_outgoing_and_search() {
+    fn command_r_quotes_latest_incoming_exact_source_despite_outgoing() {
         let (wa, tg, mut person) = ada_pair();
         person.primary = Member::of(&wa);
         let valid = person.members.clone();
@@ -3183,8 +3090,6 @@ mod tests {
                 State {
                     destination: Some(valid[0].clone()),
                     explicit: true,
-                    search: "does not match".into(),
-                    source_filter: Some(valid[0].clone()),
                     ..Default::default()
                 },
             )
@@ -3309,28 +3214,38 @@ mod tests {
             person.primary = Member::of(&wa);
             let (_dir, mut app, ctx) =
                 linked_app(vec![wa.clone(), tg.clone()], vec![person.clone()]);
-            for (chat, timestamp, text) in [(&wa, 10, "meeting"), (&tg, 20, "unrelated")] {
-                let mut message = sample_message(&chat.id, text, timestamp);
-                message.content = crate::model::Content::text(text);
+            app.open_chat = Some(wa.id.clone());
+            // An open thread leaves the newer message of the other chat out.
+            let mut meeting = sample_message(&wa.id, "meeting", 10);
+            meeting.quoted = Some(crate::model::Quoted {
+                chat: Some(wa.id.clone()),
+                id: "root".into(),
+                sender: wa.id.clone(),
+                sender_name: None,
+                summary: "root".into(),
+                labelled: None,
+                mentions: vec![],
+            });
+            for (chat, messages) in [
+                (
+                    &wa,
+                    vec![sample_message(&wa.id, "root", 5), meeting.clone()],
+                ),
+                (&tg, vec![sample_message(&tg.id, "unrelated", 20)]),
+            ] {
                 app.conversations.insert(
                     chat.id.clone(),
                     crate::app::Conversation {
-                        messages: vec![message],
+                        messages,
                         complete: true,
                         ..Default::default()
                     },
                 );
             }
             let key = egui::Id::new(("linked-person-state", &person.members));
-            ctx.data_mut(|data| {
-                data.insert_temp(
-                    key,
-                    State {
-                        search: "meeting".into(),
-                        ..Default::default()
-                    },
-                )
-            });
+            assert!(handled(&mut app, &ctx, &wa));
+            super::super::reply_threads::open_for_message(&ctx, &meeting);
+            assert!(super::super::reply_threads::active(&ctx));
             reply_key(&mut app, &ctx, &wa, modifiers);
             let state = ctx.data(|data| data.get_temp::<State>(key)).unwrap();
             if modifiers == latest_reply_shortcut().modifiers {

@@ -5,7 +5,7 @@ with a per-chat override.
 
 ## What it does
 
-Filters > Automatic category shows one of:
+Every one-to-one chat and channel is in one category:
 
 - **People**: one-to-one chats active in the last 7 days.
 - **Quiet people**: one-to-one chats idle 7 days or more, up to 30
@@ -15,13 +15,13 @@ Filters > Automatic category shows one of:
   as two tiers. Both limits are constants and easy to change.
 - **Notifications**: channels, broadcasts and read-only chats.
 
-Groups have no category; they stay under the Groups chip. A chat with no
+Groups have no category; they have a filter of their own. A chat with no
 recorded activity is never called quiet.
 
 The rules are deterministic, run on this computer from the chat list's own
-data, and send nothing anywhere. Choosing a category replaces the
-queue, so it combines with network, account, favorites and search.
-Clear it with Any or Reset view. It is not remembered across restarts.
+data, and send nothing anywhere. The category fades names in search and is the
+one **Move to…** changes. No filter shows a single category: that choice was in
+the Filters row, which is gone.
 
 ## Fading in search
 
@@ -46,9 +46,6 @@ override it. Groups cannot be moved.
 - Quiet and Notifications use only the chat list's fields: last activity, kind,
   read-only. Detecting one-way senders such as bots and business numbers needs
   message history (who writes, who answers) and is not done yet.
-- The categories are not segments of the All / Unread / Reply later / Read
-  later toggle and have no counts. They are an opt-in filter first, so the
-  default list does not change.
 - No sound or badge defaults for Notifications; nothing is muted.
 - Categories attach to the chat, not the linked person, like the later marks.
 - No palette commands or shortcuts yet.

@@ -5549,7 +5549,6 @@ dependencies = [
  "libc",
  "libloading",
  "log",
- "memchr",
  "mime_guess2",
  "mp4",
  "objc2 0.6.5",

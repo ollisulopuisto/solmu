@@ -1,9 +1,5 @@
 use solmu::{
-    app::App,
-    backend::BeeperAccountInfo,
-    model::{Chat, ChatFilter},
-    paths::AppDirs,
-    settings::Settings,
+    app::App, backend::BeeperAccountInfo, model::Chat, paths::AppDirs, settings::Settings,
 };
 fn main() {
     let shortcut = solmu::ui::merged::latest_reply_shortcut();
@@ -70,7 +66,6 @@ fn main() {
     app.beeper_account_filter = app.chats[0].backend_settings_key();
     assert_eq!(app.visible_chats()[0].id, "personal");
     assert_eq!(app.visible_chats().len(), 1);
-    assert_eq!(app.unread_chats(ChatFilter::Unread), 1);
     app.search = "Shared".into();
     assert_eq!(app.visible_chats().len(), 1);
     let message = solmu::model::Message {

@@ -68,10 +68,6 @@ pub enum Stop {
     Unread,
     ReplyLater,
     ReadLater,
-    Private,
-    Favorites,
-    Groups,
-    Channels,
     NewChat,
 }
 
@@ -272,7 +268,7 @@ mod tests {
             (Some(Stop::Composer), -1, 2),
             (Some(Stop::Attach), 1, 2),
             (Some(Stop::Attach), -1, 1),
-            (Some(Stop::Channels), 1, 0),
+            (Some(Stop::ReadLater), 1, 0),
             (None, 1, 0),
             (None, -1, 2),
             (Some(Stop::Composer), 5, 2),

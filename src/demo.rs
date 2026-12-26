@@ -6165,11 +6165,13 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         }
                     })
                     .collect();
-                app.actions.push(crate::model::Action::PasteImage {
+                app.stage(crate::app::Pending::Picture {
                     width: 96,
                     height: 64,
-                    rgba,
+                    rgba: std::sync::Arc::new(rgba),
+                    texture: None,
                 });
+                app.focus_composer = true;
             }
             "linked-media" | "linked-voice" => {
                 linked_sample(app);
@@ -21182,24 +21184,6 @@ mod tests {
     }
 
     #[test]
-    fn opening_settings_does_not_write_account_privacy() {
-        let mut app = app();
-        app.backend.record_demo_commands();
-        apply_flags(&mut app, Some("settings"));
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        render(&mut app, &ctx);
-        let commands = app.backend.take_demo_commands();
-        assert!(
-            !commands.iter().any(|command| matches!(
-                command,
-                crate::backend::Command::SetAccountPrivacy { .. }
-            )),
-            "opening Settings must not write privacy"
-        );
-    }
-
-    #[test]
     fn opening_settings_reads_account_privacy_again() {
         let mut app = app();
         app.backend.record_demo_commands();
@@ -23047,10 +23031,11 @@ mod tests {
         let first = SAMPLES[0].id.to_owned();
         let second = SAMPLES[1].id.to_owned();
         for color in [40, 80] {
-            app.actions.push(Action::PasteImage {
+            app.stage(crate::app::Pending::Picture {
                 width: 2,
                 height: 2,
-                rgba: vec![color; 16],
+                rgba: std::sync::Arc::new(vec![color; 16]),
+                texture: None,
             });
         }
         render(&mut app, &ctx);
@@ -23109,12 +23094,33 @@ mod tests {
         render(&mut app, &ctx);
         let chat = sample_ids()[0].to_owned();
         let before = app.conversations[&chat].messages.len();
-        app.actions.push(crate::model::Action::PasteImage {
-            width: 2,
-            height: 2,
-            rgba: vec![200; 16],
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::new("fixture-clipboard-image"),
+                (2_usize, 2_usize, vec![200_u8; 16]),
+            )
         });
-        render(&mut app, &ctx);
+        // A picture paste arrives as the release of Ctrl+V.
+        let modifiers = egui::Modifiers::COMMAND;
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![egui::Event::ModifiersChanged(modifiers)],
+        );
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::Key {
+                    key: egui::Key::V,
+                    physical_key: None,
+                    pressed: false,
+                    repeat: false,
+                    modifiers,
+                },
+                egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+            ],
+        );
         assert_eq!(app.pending.len(), 1, "staged, not sent");
         assert_eq!(app.conversations[&chat].messages.len(), before);
         app.actions.push(crate::model::Action::SendPending {

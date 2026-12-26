@@ -846,11 +846,6 @@ pub enum Command {
     },
     /// Asks the phone for the account privacy snapshot again.
     FetchAccountPrivacy,
-    /// Writes one account privacy category on the phone.
-    SetAccountPrivacy {
-        kind: crate::privacy::PrivacyKind,
-        choice: crate::privacy::PrivacyChoice,
-    },
     /// Ask GitHub whether a newer release exists.
     CheckForUpdates,
     InspectUpdate,

@@ -9491,7 +9491,6 @@ mod tests {
             ("<p>*literal*</p>", "*literal*"),
         ] {
             let mapped = plain_rich_text(html);
-            assert!(crate::merged::search_matches(&mapped, query, "", ""));
             let content = crate::model::Content::text(&mapped);
             let snippet = content.text_matching(query).expect("matching snippet");
             assert_eq!(crate::literal_hints::without_literal_hints(&snippet), query);

@@ -1553,7 +1553,6 @@ dependencies = [
  "jiff",
  "libc",
  "log",
- "memchr",
  "pulldown-cmark",
  "reqwest",
  "rfd",
