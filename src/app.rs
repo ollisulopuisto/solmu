@@ -15507,17 +15507,23 @@ impl App {
             self.locale,
             "This file is no longer on this computer. Download it again.",
         ));
-        // The message shows its download button again.
-        let shown = self
-            .open_chat
-            .clone()
-            .and_then(|chat| self.conversations.get_mut(&chat));
-        for message in shown.into_iter().flat_map(|chat| &mut chat.messages) {
+        // The message shows its download button again, wherever it is drawn: a
+        // linked person's timeline holds several chats, and the info panel
+        // lists messages of its own.
+        let forget = |message: &mut Message| {
             if let Some(card) = message.content.place_of_file(&path)
                 && let Some(media) = message.content.media_at_mut(card)
             {
                 media.path = None;
                 media.state = MediaState::Idle;
+            }
+        };
+        for chat in self.conversations.values_mut() {
+            chat.messages.iter_mut().for_each(forget);
+        }
+        if let Some(listing) = &mut self.info_media {
+            for list in [&mut listing.media, &mut listing.docs, &mut listing.voice] {
+                list.iter_mut().for_each(forget);
             }
         }
     }
@@ -33129,12 +33135,24 @@ mod tests {
                 state: crate::model::MediaState::Idle,
             },
         };
+        // The same file in a chat linked to the open one, and in the panel.
+        let mut linked = row.clone();
+        linked.chat = "ada@signal".into();
+        let mut listed = row.clone();
+        listed.id = "older".into();
+        app.info_media = Some(crate::model::ChatMedia {
+            chat: row.chat.clone(),
+            docs: vec![listed],
+            ..Default::default()
+        });
         app.open_chat = Some(row.chat.clone());
-        app.conversations
-            .entry(row.chat.clone())
-            .or_default()
-            .messages
-            .push(row);
+        for row in [row, linked] {
+            app.conversations
+                .entry(row.chat.clone())
+                .or_default()
+                .messages
+                .push(row);
+        }
         app.apply(Action::OpenFile(path.clone()), &ctx);
         assert!(
             !app.actions
@@ -33148,10 +33166,18 @@ mod tests {
                 .all(|toast| !toast.message.contains("For safety"))
         );
         // The message offers the download again, as before the first one.
-        let row = app.conversations["1@s.whatsapp.net"].message("m1").unwrap();
-        let media = row.content.media().unwrap();
-        assert_eq!(media.path, None);
-        assert_eq!(media.state, MediaState::Idle);
+        for (place, row) in [
+            (
+                "open chat",
+                &app.conversations["1@s.whatsapp.net"].messages[0],
+            ),
+            ("linked chat", &app.conversations["ada@signal"].messages[0]),
+            ("info panel", &app.info_media.as_ref().unwrap().docs[0]),
+        ] {
+            let media = row.content.media().unwrap();
+            assert_eq!(media.path, None, "{place}");
+            assert_eq!(media.state, MediaState::Idle, "{place}");
+        }
     }
 
     #[test]
