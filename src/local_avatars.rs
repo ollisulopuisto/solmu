@@ -254,8 +254,10 @@ pub fn normalize_source(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
     let orientation = decoder
         .orientation()
         .map_err(|_| "Invalid image orientation")?;
-    let mut decoded =
-        image::DynamicImage::from_decoder(decoder).map_err(|_| "Could not decode image")?;
+    let mut decoded = crate::decode_guard::picture(|| {
+        image::DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())
+    })
+    .map_err(|_| "Could not decode image")?;
     decoded.apply_orientation(orientation);
     // Bound the stored source without changing its shape; clamp the target
     // sides so a thin image (8192x1) shrinks to 1024x1, never to zero.

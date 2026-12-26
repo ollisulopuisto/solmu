@@ -136,10 +136,7 @@ pub fn normalized_handle(raw: &str) -> Option<String> {
 }
 
 fn eligible(chat: &Chat) -> bool {
-    chat.kind == ChatKind::Direct
-        && !chat.locked
-        && chat.backend_network.is_some()
-        && Member::of(chat).is_some()
+    chat.kind == ChatKind::Direct && chat.backend_network.is_some() && Member::of(chat).is_some()
 }
 
 /// Pairs of direct chats on different networks of one server that share a
@@ -347,15 +344,12 @@ mod tests {
     }
 
     #[test]
-    fn groups_locked_chats_and_duplicate_ids_are_skipped() {
+    fn groups_and_duplicate_ids_are_skipped() {
         let mut group = chat("g", "Ada Lovelace", "Telegram", &[]);
         group.kind = ChatKind::Group;
-        let mut locked = chat("l", "Ada Lovelace", "Signal", &[]);
-        locked.locked = true;
         let chats = [
             chat("a", "Ada Lovelace", "WhatsApp", &[]),
             group,
-            locked,
             chat("d", "Ada Lovelace", "Instagram", &[]),
             chat("d", "Ada Lovelace", "Instagram", &[]),
         ];

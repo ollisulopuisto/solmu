@@ -611,14 +611,12 @@ mod whatsapp_routing_tests {
         assert_eq!(request.text.as_deref(), Some("Hei & ✓"));
     }
     #[test]
-    fn ambiguity_including_locked_matches_is_retained_but_groups_and_unbound_chats_are_excluded() {
+    fn ambiguity_is_retained_but_groups_and_unbound_chats_are_excluded() {
         let request = parse("16508702892").unwrap();
         let mut chats = vec![
             chat("!a", "one", "WhatsApp", "+16508702892"),
             chat("!b", "two", "WhatsApp", "+16508702892"),
         ];
-        assert_eq!(whatsapp_matches(&chats, &request).len(), 2);
-        chats[0].locked = true;
         assert_eq!(whatsapp_matches(&chats, &request).len(), 2);
         chats[0].kind = ChatKind::Group;
         chats[1].kind = ChatKind::Group;

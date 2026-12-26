@@ -1,322 +1,160 @@
 ---
 title: Settings & Files
-description: Settings and paths for the archive, configuration, caches, and logs.
+description: Settings, and where Solmu keeps its configuration, drafts, caches, and logs.
 nav_order: 0
 ---
 
 ## File locations
 
-Solmu follows each platform's conventions. Each linked number has its own
-folder, `<id>` below, so files, caches, and keys never mix between numbers.
-On Linux:
+The folders keep the name of the project Solmu builds on, so existing data is
+found. Each profile has its own folder, `<id>` below.
 
 | What | Where | Notes |
 | --- | --- | --- |
-| Settings | `~/.config/zapfast/settings.json` | JSON, safe to edit; the app lock password and the locked-chats code are kept only as salted verifiers |
-| App lock | `~/.local/state/solmu/app-lock` | A second copy of the app lock's salted verifier, used when the settings file cannot be read |
-| Account list | `~/.config/zapfast/accounts.json` | Which numbers are linked here and which one is showing |
-| Session keys | `~/.local/state/solmu/accounts/<id>/session.db` | Deleting it unlinks that number |
-| Message archive | `~/.local/state/solmu/accounts/<id>/archive.db` | Encrypted; the only copy of history WhatsApp will not send again |
-| Beeper drafts and startup view | `~/.local/state/solmu/beeper-drafts/drafts.db` | Encrypted; unsent drafts, favorites, and a short saved view of your last open chats (see [Startup view](../startup-view.md)). Not a message archive |
-| Per-number settings | `~/.local/state/solmu/accounts/<id>/settings.json` | Notifications, receipts, typing, automatic downloads, background history, the last open chat, the chat-list tab, and the wallpaper |
-| Stickers and packs | `~/.local/state/solmu/accounts/<id>/stickers/` | Plain WebP files; each pack is a folder |
-| Wallpaper image | `~/.local/state/solmu/accounts/<id>/wallpaper.jpg` | Copy of the chosen picture (or `.png`, `.webp`, `.gif`) |
-| Attachments, avatars | `~/.cache/solmu/accounts/<id>/` | Safe to delete; available files download again when viewed |
-| Last run's log | `~/.local/state/solmu/solmu.log` | `--verbose` for more |
-| The run before's log | `~/.local/state/solmu/solmu.previous.log` | Kept for one more start |
-| Crash log | `~/.local/state/solmu/panic.log` | This run's panics only; safe to delete |
-| The run before's crash log | `~/.local/state/solmu/panic.previous.log` | Kept until a later run panics |
+| Settings | `<config>/settings.json` | JSON, safe to edit while Solmu is closed; the app lock password is kept only as a salted verifier |
+| Profile list | `<config>/accounts.json` | The profiles here and the one showing |
+| Themes | `<config>/themes/` | See [Making a theme]({{ '/themes/' | relative_url }}) |
+| App lock | `<state>/app-lock` | A second copy of the password's verifier, used when the settings file cannot be read |
+| Drafts and startup view | `<state>/accounts/<id>/beeper-drafts/drafts.db` | Encrypted; unsent drafts, favorites, and a short saved view of your last open chats ([Startup view](../startup-view.md)). Not a message archive |
+| Per-profile settings | `<state>/accounts/<id>/settings.json` | Notifications, receipts, typing, automatic downloads, the last open chat, the chat-list tab, and the wallpaper |
+| Favorite stickers | `<state>/accounts/<id>/stickers/` | Plain files |
+| Media, avatars | `<cache>/accounts/<id>/` | Safe to delete; what Beeper still has downloads again |
+| This run's log | `<state>/solmu.log` | |
+| The run before's log | `<state>/solmu.previous.log` | Kept for one more start |
+| Crash log | `<state>/panic.log` | This run's panics; the earlier one is `panic.previous.log` |
 
-Back up the archive if you need its history. WhatsApp sends only recent
-history to a new device, although Solmu can request some older messages from
-the phone. Clearing the media cache makes Solmu download attachments again.
-Expired attachments may still be available through the phone.
-If a downloaded file has gone when you try to open it, Solmu says so and its
-message offers the download again, without a restart.
-A download is reported as complete only after its local path is recorded in
-the archive. If that write fails, the attachment shows a failure instead;
-the downloaded file is kept in its destination.
-**Settings > General > Storage used** shows how much space the account on screen
-has in its media cache, split into images, videos and GIFs, stickers, and other
-files. **Clear…** there deletes that account's cached attachments after asking:
-its messages, its other caches, and the other accounts' files stay, and so do
-files in a download folder you chose.
-**Settings > General > Downloads > Change…** sends new downloads to another folder, leaving
-earlier ones in place. New downloads use one fixed layout inside that folder:
-`<account>/<chat name>/file`, where the account folder is the account's phone
-number, such as `+15550001111` (`Account 1` until the number is known). Chat
-names stay readable, with filesystem-unsafe characters replaced and long names
-shortened. When two chats of one account would share a folder, the first keeps
-it and the others become `Name (2)`, `Name (3)`, and so on; each chat keeps its
-folder. New downloads use the current name; existing files are not moved.
-The downloaded file itself goes there, without a second copy in the cache.
-If the destination is unavailable, downloads fall back to the account's normal
-cache as before. This also applies when the folder cannot accept new files or
-publishing the downloaded file fails. Restarting removes unfinished downloads
-from that account's chat folders, without following linked folders.
-If an account or chat folder is a symbolic link, new downloads use the cache
-instead.
-Documents keep the name they were sent with; a
-file already in the folder is never replaced, and the download becomes
-`name (1).pdf`, `name (2).pdf`, and so on. Characters a file system refuses
-become `_`.
+| System | `<config>` | `<state>` | `<cache>` |
+| --- | --- | --- | --- |
+| Mac app | `~/.zapfast-beeper-prototype/config` | `~/.zapfast-beeper-prototype/state` | `~/.zapfast-beeper-prototype/cache` |
+| macOS, own build | `~/Library/Application Support/me.paolino.zapfast` | the same | `~/Library/Caches/me.paolino.zapfast` |
+| Linux | `~/.config/zapfast` | `~/.local/state/zapfast` | `~/.cache/zapfast` |
+| Windows | `%APPDATA%\paolino\zapfast\config` | `%LOCALAPPDATA%\paolino\zapfast\data` | `%LOCALAPPDATA%\paolino\zapfast\cache` |
 
-On macOS, settings, state, and the logs are in
-`~/Library/Application Support/me.paolino.zapfast` and the caches in
-`~/Library/Caches/me.paolino.zapfast`. On Windows, settings are in
-`%APPDATA%\paolino\solmu\config`, state and the logs in
-`%LOCALAPPDATA%\paolino\solmu\data`, and the caches in
-`%LOCALAPPDATA%\paolino\solmu\cache`.
+`SOLMU_PROFILE_ROOT` puts all of them in one folder of your choice.
 
-On first start, ZapFast moves the corresponding `fastsapp` directories (or
-`fastwhatsapp` from earlier versions), including the session, archive, saved
-stickers, and window state. Existing Solmu directories are never overwritten.
-Quit FastsApp first; launching Solmu while it is running brings the existing
-window forward. A single-number setup from before 0.19 moves into
-`accounts/1/` on first start, keyring key included; if that cannot finish (a
-locked keyring, or a folder already in the way), Solmu stops without moving
-anything and says why in its log.
+Messages are not archived on this computer: their history stays in Beeper.
 
-On Linux and macOS, Solmu restricts its configuration, state, and cache
-directories to your user (`0700`) and stops at startup if it cannot. The
-settings, logs, databases and other files directly in them are readable by your
-user only (`0600`), also those left by earlier versions. Windows uses the
-permissions inherited from your user profile.
+**Settings > General > Storage used** shows how much space the media cache takes.
+**Clear…** there deletes the cached files after asking. **Save as…** in a
+message's menu keeps a file anywhere else.
 
-## Archive encryption
+On Linux and macOS only your user can read these folders, and Solmu stops at
+startup if it cannot make sure of that. Windows uses the permissions of your
+user profile.
 
-The message archive is a SQLCipher database. Its key is a random 256-bit
-secret in the OS credential store: Secret Service on Linux (GNOME Keyring, or
-KeePassXC with Secret Service enabled), Keychain on macOS, or Windows
-Credential Manager. Back up both the archive and its keyring entry: copying
-only `archive.db` to another computer is not enough.
+## Encryption
 
-If the keyring is locked or unavailable, unlock it and click **Retry**;
-Solmu keeps the archive intact and waits before connecting. It never saves
-a replacement plaintext archive.
+The drafts database is encrypted with SQLCipher. Its key is a random 256-bit
+secret in the system's credential store: Secret Service on Linux (GNOME Keyring,
+or KeePassXC with Secret Service enabled), Keychain on macOS, or Windows
+Credential Manager. Copying only the database to another computer is not enough.
+Without the keyring, drafts are not kept over a restart, and Solmu says so; it
+never saves them unencrypted.
 
-A missing key is different from a locked keyring. Restore the original
-credential store or profile location if you can. Deleting the archive or
-creating new credentials will not help: neither can decrypt the existing
-archive. If the key cannot come back, **Start over…** renames the unreadable
-archive to `archive-unreadable-<date>.db`, forgets the linked session, and
-shows the linking screen; linking again brings recent history back from your
-phone. Remove the old Solmu entry under **Linked devices** on the phone
-afterwards.
-
-Only the archive and its SQLite journal are encrypted. Session keys,
-downloaded media, profile pictures, stickers, and settings are ordinary files;
-use full-disk encryption for those, and for swap and backups. Keyring
-unlocking does not protect against software running as you while you are
-logged in.
-
-When asking for help, report the OS, the app version, whether the profile was
-moved or restored, and the error text with personal paths removed. Never
-attach the archive, keys, or full logs from older releases.
+Downloaded media, pictures, stickers and settings are ordinary files. Use
+full-disk encryption for those. The keyring does not protect against software
+that runs as you while you are logged in.
 
 ## Settings
 
-Settings shows one pane at a time, chosen from the toolbar at its top:
-General, Appearance, Chats, Notifications, Privacy, Accounts and Advanced.
-Ctrl+1 to Ctrl+7 (Cmd on macOS) choose a pane by its place, and ← and →
-move along the toolbar while it has focus. Settings reopens on the pane
-shown last. Changes are saved to `settings.json` immediately. The search
-field at the right of the title finds a setting by its name or description,
-in the interface language or in English: it opens the first pane with a
-match and marks the matching rows. About Solmu is in the command palette
-(Ctrl+P) and, on macOS, in the app menu.
+Settings shows one pane at a time, chosen from the toolbar at its top. Ctrl+1 to
+Ctrl+7 (Cmd on macOS) choose a pane by its place, and ← and → move along the
+toolbar while it has focus. Changes are saved at once. The search field finds a
+setting by its name or description, in the interface language or in English.
+Values from earlier versions that no longer exist are ignored, and dropped the
+next time the settings are saved.
+
+**General**
+
+- **Start at login** and **Keep running when the window closes**: run in the tray
+  without a window.
+- **Allow App Nap** (macOS): saves battery, but messages can arrive late.
+- **WhatsApp links** (macOS): which app opens them. See
+  [WhatsApp links](../whatsapp-handoff.md).
+- **Language**: the interface language, or the system's. Messages and names are
+  never translated by it.
+- **Check for updates** and **Download updates automatically**. Restarting stays
+  your choice.
+- **Proxy**: for updates, GIF search and the speech model. It accepts `socks5h://host:port`, `socks5://host:port` and `http://host:port`, each
+  with an optional `user:password@`; a bare `host:port` is an HTTP proxy. When it
+  is empty, `ALL_PROXY` or `HTTPS_PROXY` from the environment is used, and
+  `NO_PROXY` is honored. While the address cannot be read, those three wait
+  instead of going without the proxy.
+- **Downloads**, **App data** and **Storage used**: the folders and their size.
 
 **Appearance**
 
-- **Theme**: dark, light, follow the system, Messages, or a local JSON
-  palette from the themes folder. See [Making a theme]({{ '/themes/' | relative_url }}).
-  **Messages** follows the system's light or dark appearance in macOS's
-  greys, with bubbles shaped, spaced and coloured as Messages on the Mac
-  draws them (yours in iMessage blue, shading deeper down the window), the
-  Mac's system blue for buttons and highlights, a frosted header that
-  messages scroll under, and photos without a bubble. Its sidebar and
-  conversation show the desktop through the window where the platform
-  offers a material: AppKit's on macOS, Mica on Windows 11 22H2 and later,
-  and Hyprland's blur on Linux. Elsewhere, including other Linux desktops,
-  where an unblurred desktop behind the sidebar would cost its text
-  contrast, and in a window opened before choosing it on Windows or Linux,
-  the window is opaque in the theme's colours; it turns translucent from
-  the next window.
-- **Wallpaper**: WhatsApp's light and dark chat wallpaper colours, with or
-  without doodles.
-- **Zoom**: interface scale, also `Ctrl+Plus`, `Ctrl+Minus` and `Ctrl+0`.
-- **Language**: the interface language, or **Auto** to follow the system.
-  Brazilian Portuguese, German, Spanish, Italian, French, Russian, Simplified
-  Chinese, Traditional Chinese, Turkish, and Indonesian are available; otherwise English.
-  Message contents, names, and logs are never translated.
-- **Custom title bar** (Windows and Linux, off by default): Solmu draws
-  its own title bar instead of the desktop's. The window buttons sit in the
-  top corner of whichever pane is there (the open chat's header, the info
-  panel, Settings, the Calls page, the call screen), on the left or the
-  right as GNOME's button layout says, or Windows' three square buttons;
-  the headers drag the window and a double-click maximizes or restores it,
-  and the window's edges resize it. Turning it on or off replaces the
-  window at once, keeping the open chat and any call. It is off by default
-  because some Intel graphics drivers draw a frameless window with a black
-  band at the top, with clicks landing below where they are drawn. macOS
-  always keeps its own traffic lights.
+- **Theme**: dark, light, the system's, Messages, or a JSON palette of your own.
+  See [Making a theme]({{ '/themes/' | relative_url }}). **Messages** follows the
+  look of Messages on the Mac. Its sidebar shows the desktop through the window
+  where the system offers that, and is opaque elsewhere.
+- **Font**, **Wallpaper** and **Zoom** (also `Ctrl+Plus`, `Ctrl+Minus` and
+  `Ctrl+0`).
+- **Reduce motion**.
+- **Compact chat list**, **Show message previews**, **Show unread counts** and
+  **Show network and account labels**: what the chat list shows.
+- **Custom title bar** (Linux and Windows, off by default): Solmu draws its own
+  window buttons and edges. Some Intel graphics drivers draw such a window with a
+  black band at the top.
 
 **Chats**
 
-- **Enter sends**: when off, Enter adds a line and `Ctrl+Enter` (Command+Enter
-  on macOS) sends.
-- **Proofreading**: off by default. When on, Solmu checks Finnish spelling and
-  grammar in the message field with [Punakynä](https://github.com/ollisulopuisto/punakyna)
-  after you pause typing, and draws a wavy line under each suggestion in the
-  theme's error, warning or accent colour for errors, warnings and style. Click an
-  underlined word to see Punakynä's note and its replacements; the text
-  changes only when you click a replacement. Text being composed with an
-  input method is not checked. Solmu never installs or updates Punakynä. It
-  uses `PUNAKYNA_BIN` if set, then `Punakynä.app` in `/Applications` or
-  `~/Applications`, then `punakyna` on the search path, in `~/.local/bin`,
-  `/opt/homebrew/bin` or `/usr/local/bin`. It starts Punakynä on this
-  computer the first time a draft is checked, stops it after five minutes
-  without a check and when Solmu quits, and sends the draft to nothing else.
-  If Punakynä is missing or fails, checking stops without a message until
-  Solmu restarts or the setting is turned off and on; Settings says when
-  Punakynä is not installed.
-- **Download files automatically**: attachments up to 64 MiB download as they
-  come into view. When off, click one to download it. Visible stickers still
-  download automatically. Larger attachments download only when clicked.
-- **Fetch older history**: off by default, and set for
-  each number. When on, Solmu asks the phone for older messages without you
-  scrolling: the open chat first, then pinned chats and the ten most recently
-  active ones (never channels). It sends at most one request every twenty
-  seconds, and only while no other history request is waiting. Each chat is
-  asked for at most five pages each time Solmu runs, and a chat the phone
-  does not answer goes to the back of the queue. Unanswered requests back off
-  for that chat only; other chats keep the normal twenty-second gap. After
-  three unanswered requests in a row, that chat's background recovery pauses
-  until one of those requests gets a late reply, or Solmu reconnects or
-  restarts. This does not mark history complete or prevent manual requests.
-  A matched background reply resets that chat's timeout count, even if late.
-  Requests that cannot be sent still back off the whole account. Pages fetched
-  this way go into the archive without moving the view. A chat the phone says
-  has nothing older is not asked again.
-- **Keep chats archived**: on by default. When off, a new message, received or
-  sent, brings an archived chat back to the list. Applies to all accounts here
-  whose phone has not sent its own **Keep chats archived**; once a phone has,
-  Solmu follows the phone for that account. It does not change the phone's
-  setting.
-- **Pause other media while recording or playing**: pause music and videos in
-  other apps while you record, or while a voice message, audio, or video plays
-  with sound, and resume them afterwards. Linux and Windows only.
-- **Locked chats code**: the local code that opens the **Locked** tab. It hides
-  chats and adds no encryption beyond the encrypted message archive.
+- **Show queue counts**: the number of chats on the Unread tab.
+- **Enter sends**: when off, Enter adds a line and `Ctrl+Enter` sends.
+- **Proofreading**: off by default. Checks Finnish spelling and grammar in the
+  message field with [Punakynä](https://github.com/ollisulopuisto/punakyna), if it
+  is installed on this computer. Click an underlined word to see its note and
+  replacements. The text changes only when you click one, and the draft is sent to
+  nothing else. `PUNAKYNA_BIN` names another copy of the program.
+- **Download files automatically**: files up to 64 MiB. Larger ones download when
+  you click them.
+- **Pause other media while recording or playing** (Linux and Windows).
+- **Quick reactions**: the ones shown first when you react.
 
 **Notifications**
 
-- **Desktop notifications**: for chats you are not looking at. Muted chats stay
-  quiet. The bell beside each number in the account switcher turns the same
-  setting off and on for that number without switching to it.
-- **Show message content in notifications**: on by default. When off, every
-  notification says only "New message" from Solmu, without the chat, the
-  sender, the text, or a picture, as behind the app lock, and plays only the
-  message sound. Clicking one still opens the message. Applies to every
-  account.
-- **Message sound** and **Mention sound**: Pidgin's sounds, the system sound,
-  none, or an audio file. On macOS, Pidgin's sounds and the system sound play
-  with the notification, so Do Not Disturb, Focus, and the notification
-  settings for Solmu silence them; an audio file of your own plays
-  regardless.
-- **Play sounds for group messages**: when off, only mentions and replies to
-  you make a sound in groups.
-- **Limit repeat notifications**: off by default. Choose **Direct messages**,
-  **Groups**, or **Direct messages and groups**. A limited chat sends one
-  notification (and its sound), then stays quiet for 10 minutes. Reading the
-  chat, here or on another device, starts over. In groups, a mention of you or a reply to you always
-  notifies. Settings for this account.
+- **Desktop notifications** for this profile. Muted and archived chats stay
+  quiet.
+- **Show message content**: when off, notifications say only "New message".
+- **Message sound** and **Mention sound**: a built-in sound, the system sound,
+  none, or an audio file.
+- **Limit repeat notifications**: after one notification a chat stays quiet for 10
+  minutes, or until you open it. Mentions and replies to you still notify.
+- **Notify for group messages** and **Play sounds for group messages**: when off,
+  only mentions and replies to you do.
+- **Notify while the chat is open**.
 
 **Privacy**
 
-- **Send read receipts**: the blue ticks others see, subject to the account
-  setting below.
-- **Show when you are typing**: send typing and recording state.
-- **Automatically fetch link previews**: off by default. Visible HTTPS links in
-  the unlocked focused conversation can be fetched directly from their websites.
-  Websites receive your IP address and requested URL, including its query.
-  With this off, **Fetch preview** requests only that selected link and does not
-  change the automatic setting. Supplied Beeper cards are not fetched again.
-  HTTP URLs, private/local destinations and configured proxies are not fetched.
-- **Cached link previews**: memory-only on this device, not saved when Solmu
-  closes. **Clear cached previews** removes local cards and thumbnails and
-  cancels pending requests. Locking, changing accounts/chats or disabling the
-  feature also cancels outstanding work; a request already sent cannot be undone.
-  Requests and cache sizes are bounded, and unavailable links can be retried.
-- **Remove tracking parameters when opening, copying and fetching links**: off
-  by default. Removes known tracking query keys at explicit Open URL, Copy URL
-  and hyperlink Copy link actions. Original messages and general Copy text stay
-  unchanged. Recognized signed/token URLs remain intact. An unrecognized signed
-  link may still need its original parameters; turn this off for that link.
-  If local preview fetching is installed, it uses the same action-time policy.
-- **Last seen**, **Online**, **Profile photo**, **About**, **Groups**, **Read
-  receipts**, **Calls**: your WhatsApp account privacy, stored on WhatsApp's
-  servers and shared with your phone. They can be changed while connected.
-- **App lock**: hide Solmu behind a password. See [App lock](#app-lock).
+- **Send read receipts** and **Show when you are typing**: what others see.
+- **Read without marking chats read**: Incognito. Mark as read still works.
+- **Fetch link previews**: off by default. When on, Solmu fetches HTTPS links in
+  the open chat from their websites, which then see your address and the link.
+  When off, you can fetch one preview at a time. Private addresses are never
+  fetched. The previews are kept until Solmu closes.
+- **Remove tracking from links**: off by default. Removes known tracking
+  parameters when you open, copy or preview a link. Messages stay as they are.
+- **App lock**, **Lock after** and **Unlock with Touch ID**. See
+  [App lock](#app-lock).
 
-**System**
+**Accounts** lists your connected accounts, with an inbox, notifications, a
+theme and a background of their own, and your profiles in Solmu.
 
-- **Keep running when the window closes**: keep Solmu linked in the tray.
-- **Start at login**: start in the tray without a window, where the platform
-  supports it. If the desktop's tray is not up yet, Solmu waits up to 30
-  seconds for it, then opens the window, since a desktop without a tray could
-  not bring it back. On macOS this is a login item under System Settings >
-  General > Login Items, which macOS may ask you to allow there; inside a
-  Flatpak the desktop's background portal asks first.
-- **Check for updates**: ask GitHub once a day whether a newer release exists.
-- **Download updates automatically**: download and verify a new release in the
-  background; restarting stays your choice. Package managers and Flatpak update
-  Solmu themselves.
-- **Proxy**: for the WhatsApp connection, media, profile pictures, GIF search,
-  Signal sticker imports, and update checks. It accepts `socks5h://host:port`
-  (the proxy resolves names, as Tor expects), `socks5://host:port`, and
-  `http://host:port`, each with an optional `user:password@`; a bare
-  `host:port` is an HTTP proxy. Changing it reconnects at once. Empty uses
-  `ALL_PROXY` or `HTTPS_PROXY` from the environment and honors `NO_PROXY`.
-  A call's signaling goes through the proxy, but its audio and video do not:
-  they travel over UDP straight to WhatsApp's call relays, which see this
-  computer's address.
-- **GIPHY API key**: for GIF search, unless the build includes one. Set
-  `SOLMU_GIPHY_KEY` at compile time to include a default key. The earlier
-  `FASTSAPP_GIPHY_KEY` remains a fallback for existing builds.
+**Advanced**
 
-**Account** edits your WhatsApp name, About, and picture, and unlinks this
-computer. **Files** shows the archive, the downloads folder (which you can
-change; earlier downloads stay where they are), and this run's log.
-
-Some choices are made where they are used and remembered in `settings.json`:
-the shortcut hints bar under the composer (its × hides it, and **Show shortcut
-hints under the message box** in the Keyboard shortcuts dialog brings it back),
-**Also save to your phone's contacts** in the new-contact dialog, voice
-playback speed, and the chat list and search pane widths.
-
-Development builds also remember the window's size, position, and maximized
-state in `settings.json`, including when reopening from the tray or a
-notification. The window opens at the same size whatever the interface's
-zoom. On Wayland the compositor controls placement, so Solmu keeps the size
-without choosing the position. These window changes and **Keep chats
-archived** are not yet included in 0.19.0.
-
-Sender pictures appear in groups only, and names from your address book come
-before public profile names. Hiding the chat list (`Ctrl+B`) collapses it to a
-column of avatars with unread badges.
-
-Settings from earlier versions that no longer exist are ignored and dropped
-the next time settings are saved. The two earlier media pause switches become
-the one above: it stays on only if both were on.
+- **Local AI translation**: a model on this computer, or at an address you give.
+- **GIPHY key** for GIF search, unless the build includes one.
+- **Voice notes**: turning voice messages into text. See
+  [local Whisper](../local-whisper.md).
+- **Media tools**, **Show action results above the chat list**, and the **Log**.
 
 ## App lock
 
-Like WhatsApp Web's screen lock, **Settings > Privacy > App lock** hides
+**Settings > Privacy > App lock** hides
 Solmu behind a password of at least six characters. Solmu then starts
 locked and locks again after 1 minute, 15 minutes (the default), or 1 hour
 without input, a choice under **Lock after**; time hidden in the tray counts.
-**Lock Solmu** in the tray menu and `Ctrl+Shift+L` lock it at once.
+**Lock Solmu** in the tray menu and `Ctrl+Alt+Shift+L` lock it at once.
 
 While locked, the window shows only the lock screen. Messages keep arriving
 but stay unread, and notifications say only "New message", without the chat,
@@ -327,7 +165,7 @@ Wrong passwords make the next try wait, up to half a minute. The lock screen
 has no other way in for someone who forgot the password.
 
 The app lock keeps people using this computer out of your chats; it encrypts
-nothing beyond the archive, and someone who can edit your files can remove it
+nothing, and someone who can edit your files can remove it
 from `settings.json`, which keeps only a salted PBKDF2 verifier of the
 password.
 
@@ -344,30 +182,18 @@ kept as `settings-unreadable.json` then too. When the settings of an account are
 damaged, Solmu keeps the file in the same way and turns off read receipts and
 typing for that account until you turn them on again.
 
-The app lock is independent of the locked-chats code: unlocking one never
-opens the other.
-
 ## Updates
 
-With **Check for updates** on, Solmu asks GitHub once a day for a newer
-release. **Update** in the banner downloads and verifies it, and **Restart to
-update** installs it when convenient. Downloads are checked against the
-release's SHA-256 checksums, whose manifest must carry a valid Ed25519
-publisher signature; a missing or invalid signature stops the update. The
-updater keeps a backup and restores it if the new version cannot start.
-Release builds also carry GitHub provenance attestations
-(`gh attestation verify FILE -R crmne/zapfast`).
-
-The in-app updater handles portable downloads (keep `solmu-portable.txt`
-beside the executable), the Windows installer, and the macOS app in
-Applications. AUR, DEB, RPM, Flatpak, Nix, Cargo, and Homebrew installations
-update through their package manager; an AppImage is replaced by downloading
-the new one.
+With **Check for updates** on, Solmu asks GitHub once a day for a newer release
+of [Solmu](https://github.com/ollisulopuisto/solmu/releases). Pre-releases are
+never offered. An update is checked against the release's checksums, whose list
+must carry a valid signature of Solmu's release key; a missing or invalid one
+stops the update. The Mac app updates itself on Apple silicon only.
 
 ## The log
 
 Each run starts `solmu.log` afresh and records warnings and errors, never
-message contents, phone numbers, or keys. Include the end of this file when
+message contents, phone numbers, or keys. Read it before you share it, and include the end of this file when
 reporting an issue. **Settings > Advanced > Log > Open** shows it. The run before
 is kept beside it as `solmu.previous.log`: if Solmu froze and you had to
 restart it, that file holds what happened.
@@ -386,32 +212,3 @@ the window closing and the event loop's end each write a line, so a run that
 vanished shows which of them it saw last. On a wake the chats and messages
 refresh at once instead of on their usual timers, so the first seconds after
 opening the lid make a few more requests than usual.
-
-During a call the log also records the call's numbers every few seconds: the
-video rate, loss and keyframes in each direction, and the audio devices'
-health. They are counts and sizes only.
-
-### Saving a call's video for diagnosis
-
-To work on a video call's picture quality, start Solmu with
-`SOLMU_CALL_VIDEO_DUMP` set to a folder. Each video call then writes the
-video it sends and the video it receives there, as raw H.264
-(`<time>-<call>-sent.h264` and `-received.h264`), which `ffmpeg` and media
-players read. Nothing is written without the variable. The files are the
-picture of both people on the call, so only set it for a call whose other side
-agreed, and delete the files when you are done.
-
-### Saving a call's audio for diagnosis
-
-To work on echo cancellation, start Solmu with `SOLMU_CALL_AUDIO_DUMP` set
-to a folder. Each call's microphone stream then writes four files there,
-`<time>-<stream>-reference.wav` (the other side's voice as your speaker played
-it), `-microphone.wav` (your microphone before any processing), `-output.wav`
-(what was sent after echo cancellation, noise suppression and level control),
-all mono 16 kHz, and `-order.csv`, which lets a developer replay the recording
-through the echo canceller exactly as the call ran it
-(`cargo run --release --example aec_replay -- <folder>/<time>-<stream>-reference.wav`,
-with the options listed at the top of `examples/aec_replay.rs`).
-Nothing is written without the variable. The files are both people's voices,
-so only set it for a call whose other side agreed, and delete the files when
-you are done.

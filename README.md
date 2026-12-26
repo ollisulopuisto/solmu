@@ -39,7 +39,7 @@ The adapter can also use an existing Beeper Desktop/Server API directly. That is
 See [ROADMAP.md](ROADMAP.md) for ideas that are not built yet.
 
 - **Local flat groups.** Latest/Groups views, many-to-many local membership, additive drag with Undo and deduplicated unread counts. [Details and limits](docs/flat-groups.md).
-- **Multi-network chat lists.** Account/network filters, unread and unreplied views, plus a persistent Reply Later queue.
+- **Multi-network chat lists.** Account/network filters, unread and unreplied views, plus one **Needs me** list for the chats and messages you mark.
 - **Chat tabs and linked conversations.** Keep several chats open, or manually group related chats across accounts while preserving their source identity.
 - **Reading and replying.** Message history, quoted replies, avatars, unread badges, text search and supported media/file handling through the Beeper API.
 - **Search with limits shown.** Loaded-history search is distinct from API search. API searches fetch a bounded page and can be partial; linked-view API search targets the selected member rather than every linked source.
@@ -107,7 +107,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the larger check matrix. `contrib/bee
 
 The client is native, but your messaging still depends on Beeper and its network bridges. Solmu does not replace their service, encryption or retention rules. The backend host can access the data and credentials needed to serve your chats; protect it and its backups.
 
-The Mac SSH launcher saves its host, username and write-mode choice locally. It obtains the API token from the existing remote target and passes it to the client in process environment/memory, not in its saved launcher configuration. Other in-app authorization paths use the OS keyring and refuse a plaintext fallback. These are different paths, not a promise that every token is always stored in Keychain.
+The Mac SSH launcher saves its host, username and write-mode choice locally. It reads the API token from the existing remote target over SSH and hands it to the client over a pipe; the token is neither in its saved configuration nor in the client's environment. Other in-app authorization paths use the OS keyring and refuse a plaintext fallback. These are different paths, not a promise that every token is always stored in Keychain.
 
 Local profiles, caches, drafts and scheduler queues contain private data. App lock is not a replacement for disk encryption, a secure OS account or backend access control. Optional media, GIF and local-model features have their own network/data paths; inspect settings before using them with private content.
 

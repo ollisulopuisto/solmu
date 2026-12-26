@@ -208,7 +208,7 @@ mod tests {
         );
         let guarded = vec![
             Action::ShowDialog(Dialog::NewChat),
-            Action::OpenUrl("https://zapfast.rocks/using-zapfast/".into()),
+            Action::OpenUrl(crate::ui::settings::GUIDE.into()),
             Action::OpenChatSearch,
             Action::FocusSearch,
             Action::ToggleSidebar,

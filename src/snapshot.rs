@@ -2,8 +2,8 @@
 //! showed, so the next launch can paint at once while Beeper answers.
 //!
 //! It is not message history. It keeps the most recently opened chats and the
-//! newest messages of each, drops what must not be copied (locked chats, chats
-//! with disappearing messages, deleted and view-once messages, picture
+//! newest messages of each, drops what must not be copied (chats with
+//! disappearing messages, deleted and view-once messages, picture
 //! thumbnails), and expires after a week. This module is pure: building,
 //! filtering and expiry. The encrypted table that stores it is in
 //! `archive/snapshot.rs`.
@@ -63,7 +63,6 @@ pub struct Candidate {
     pub group: bool,
     pub source: Source,
     pub last_activity: i64,
-    pub locked: bool,
     pub disappearing: bool,
     pub messages: Vec<Message>,
 }
@@ -89,7 +88,7 @@ pub fn build(
 ) -> Snapshot {
     let chats: Vec<ChatSnapshot> = candidates
         .into_iter()
-        .filter(|chat| !chat.locked && !chat.disappearing)
+        .filter(|chat| !chat.disappearing)
         .take(MAX_CHATS)
         .map(|chat| {
             let mut messages: Vec<Message> = chat
@@ -172,7 +171,6 @@ mod tests {
             group: false,
             source: Source::default(),
             last_activity: NOW,
-            locked: false,
             disappearing: false,
             messages,
         }
@@ -190,11 +188,10 @@ mod tests {
         let mut candidates: Vec<_> = (1..=8)
             .map(|n| candidate(&format!("c{n}"), vec![message(&format!("c{n}"), "m", 1)]))
             .collect();
-        candidates[1].locked = true;
         candidates[2].disappearing = true;
         let snapshot = build(NOW, None, None, candidates);
         let ids: Vec<_> = snapshot.chats.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["c1", "c4", "c5", "c6", "c7"]);
+        assert_eq!(ids, ["c1", "c2", "c4", "c5", "c6"]);
         assert_eq!(snapshot.version, VERSION);
         assert_eq!(snapshot.saved_at, NOW);
     }
@@ -230,17 +227,20 @@ mod tests {
 
     #[test]
     fn the_open_chat_and_anchor_survive_only_when_the_chat_is_kept() {
-        let mut locked = candidate("secret", vec![message("secret", "m", 1)]);
-        locked.locked = true;
+        let mut vanishing = candidate("secret", vec![message("secret", "m", 1)]);
+        vanishing.disappearing = true;
         let kept = build(
             NOW,
             Some("a"),
             Some("m7"),
-            vec![candidate("a", vec![message("a", "m7", 1)]), locked.clone()],
+            vec![
+                candidate("a", vec![message("a", "m7", 1)]),
+                vanishing.clone(),
+            ],
         );
         assert_eq!(kept.open_chat.as_deref(), Some("a"));
         assert_eq!(kept.scroll_anchor.as_deref(), Some("m7"));
-        let dropped = build(NOW, Some("secret"), Some("m"), vec![locked]);
+        let dropped = build(NOW, Some("secret"), Some("m"), vec![vanishing]);
         assert!(dropped.open_chat.is_none() && dropped.scroll_anchor.is_none());
     }
 

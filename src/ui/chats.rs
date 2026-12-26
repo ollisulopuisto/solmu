@@ -244,8 +244,6 @@ fn search_keyboard(app: &mut App, ui: &egui::Ui) {
     let field = egui::Id::new("chat-search");
     if !ui.is_enabled()
         || app.search.trim().is_empty()
-        || app.locked_folder_open()
-        || app.secret_code_matched()
         || !ui.memory(|memory| memory.has_focus(field))
     {
         return;
@@ -336,7 +334,7 @@ fn bookmarks_switch(app: &mut App, ui: &mut egui::Ui) {
 
 /// Search, title and queues, then the composed scope. Shared by every platform.
 fn header(app: &mut App, ui: &mut egui::Ui) {
-    if app.show_starred || app.show_saved || app.show_archived || app.locked_folder_open() {
+    if app.show_starred || app.show_saved || app.show_archived {
         legacy_header(app, ui);
         if (app.show_starred || app.show_saved) && !app.on_beeper() {
             bookmarks_switch(app, ui);
@@ -561,17 +559,10 @@ fn legacy_header(app: &mut App, ui: &mut egui::Ui) {
                         .clicked()
                         {
                             app.show_archived = false;
-                            if app.locked_folder {
-                                app.actions.push(Action::CloseLockedFolder);
-                            }
                         }
                         header_title(
                             ui,
-                            if app.locked_folder {
-                                "Locked chats"
-                            } else {
-                                "Archived"
-                            },
+                            "Archived",
                             theme::bold(20.0),
                             palette.text,
                             buttons_width,
@@ -621,14 +612,14 @@ fn search_field(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Four permanent queue cells, independent of the additional scope.
+/// Two permanent queue cells, independent of the additional scope.
 fn facet_row(app: &mut App, ui: &mut egui::Ui) {
     if app.show_starred || app.show_saved {
         return;
     }
     let palette = app.palette;
     let width = queue_width(ui.available_width());
-    let cell = width / 4.0;
+    let cell = width / 2.0;
     ui.spacing_mut().item_spacing.x = 0.0;
     // Off avoids even the count passes; no sorting/history work for badges.
     let counts = app
@@ -640,18 +631,15 @@ fn facet_row(app: &mut App, ui: &mut egui::Ui) {
         for (index, (filter, icon, stop)) in [
             (ChatFilter::All, Icon::QueueAll, Stop::All),
             (ChatFilter::Unread, Icon::QueueUnread, Stop::Unread),
-            (ChatFilter::ReplyLater, Icon::QueueReply, Stop::ReplyLater),
-            (ChatFilter::ReadLater, Icon::QueueRead, Stop::ReadLater),
         ]
         .into_iter()
         .enumerate()
         {
             let selected = app.chat_filter == filter;
-            let shortcut = ChatFilter::EVERY.iter().position(|f| *f == filter).unwrap() + 1;
             let mut tooltip = format!(
                 "{} · {}",
                 filter.label(app.locale),
-                super::keys::label(&format!("Ctrl+Alt+{shortcut}"))
+                super::keys::label(&format!("Ctrl+Alt+{}", filter.digit()))
             );
             if let Some(counts) = counts {
                 tooltip.push_str(&format!(
@@ -924,17 +912,10 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                     .clicked()
                     {
                         app.show_archived = false;
-                        if app.locked_folder {
-                            app.actions.push(Action::CloseLockedFolder);
-                        }
                     }
                     header_title(
                         ui,
-                        if app.locked_folder {
-                            "Locked chats"
-                        } else {
-                            "Archived"
-                        },
+                        "Archived",
                         theme::bold(16.0),
                         palette.text,
                         header_buttons_width(ui, &buttons),
@@ -1070,12 +1051,6 @@ fn starred_list(app: &mut App, ui: &mut egui::Ui) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for entry in &app.starred {
-                if app
-                    .chat(&entry.message.chat)
-                    .is_some_and(|chat| chat.locked)
-                {
-                    continue;
-                }
                 starred_row(
                     app,
                     ui,
@@ -1319,9 +1294,6 @@ fn saved_list(app: &mut App, ui: &mut egui::Ui) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for entry in crate::saved::filtered(&app.settings.beeper.saved, &app.saved_search) {
-                if app.chat(&entry.member.chat).is_some_and(|chat| chat.locked) {
-                    continue;
-                }
                 saved_row(app, ui, &palette, entry, &mut actions);
             }
         });
@@ -1505,9 +1477,7 @@ pub(super) fn favorite_bar_chats(app: &App) -> Vec<Chat> {
     let mut favorites: Vec<Chat> = app
         .chats
         .iter()
-        .filter(|c| {
-            c.backend_account.is_some() && c.favorite && !c.is_channel() && !c.locked && !c.archived
-        })
+        .filter(|c| c.backend_account.is_some() && c.favorite && !c.is_channel() && !c.archived)
         .cloned()
         .collect();
     favorites.sort_by(|a, b| {
@@ -1753,8 +1723,6 @@ fn row_menu_width(app: &App, ui: &egui::Ui) -> f32 {
         with_key(&text("Unarchive"), "archive").into(),
         text("Unmute"),
         text("Hide and mute indefinitely"),
-        text("Lock chat"),
-        text("Unlock chat"),
         text("Copy number"),
         with_key(&text("Info"), "info-sidebar").into(),
         text("Leave group"),
@@ -1875,18 +1843,8 @@ const PINNED_ROW_HEIGHT: f32 = 44.0;
 
 /// Whether the list pane may show a pinned open-chat row at all.
 fn pin_applies(app: &App) -> bool {
-    !(app.locked_folder_open()
-        || app.secret_code_matched()
-        || app.show_starred
-        || app.show_saved
-        || !app.search.trim().is_empty())
-        // A locked chat is listed as "Unavailable chat" until the folder is
-        // unlocked; its name must not show on a row of its own either.
-        && app
-            .open_chat
-            .as_ref()
-            .and_then(|id| app.chat(id))
-            .is_some_and(|chat| !chat.locked)
+    !(app.show_starred || app.show_saved || !app.search.trim().is_empty())
+        && app.open_chat.as_ref().and_then(|id| app.chat(id)).is_some()
 }
 
 /// What the list pane showed last frame about the open chat's row: whether
@@ -2047,16 +2005,6 @@ fn list_for_layout(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     // Taken here so a send seen while the list is hidden cannot move it later.
     let to_top = std::mem::take(&mut app.scroll_chats_to_top);
-    if app.locked_folder_open() {
-        locked_list(app, ui);
-        return;
-    }
-    if app.secret_code_matched() {
-        // Typing the secret code hides every other result: the folder entry
-        // is all the search reveals until it is clicked.
-        locked_entry(app, ui);
-        return;
-    }
     if app.show_starred {
         starred_list(app, ui);
         return;
@@ -2096,8 +2044,6 @@ fn list_for_layout(app: &mut App, ui: &mut egui::Ui) {
         } else if app.chat_filter != ChatFilter::All {
             let title = match app.chat_filter {
                 ChatFilter::Unread => "No unread chats",
-                ChatFilter::ReplyLater => "Nothing marked to reply to later",
-                ChatFilter::ReadLater => "Nothing marked to read later",
                 ChatFilter::Private => "No private chats",
                 ChatFilter::Channels => "No channels",
                 ChatFilter::Favorites => {
@@ -2270,99 +2216,6 @@ pub(crate) fn list_offset_id() -> egui::Id {
     egui::Id::new("chat-list-offset")
 }
 
-/// The row the secret code reveals: the only thing the search then shows.
-fn locked_entry(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    let count = app.locked_count();
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(ui.available_width(), theme::ROW_HEIGHT),
-        Sense::click(),
-    );
-    let card = if response.hovered() {
-        palette.surface_hover
-    } else {
-        palette.panel
-    };
-    widgets::row_focus(ui, &palette, response.id, rect, card);
-    if ui.is_rect_visible(rect) {
-        if response.hovered() {
-            widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
-        }
-        let icon_rect =
-            Rect::from_center_size(pos2(rect.left() + 38.0, rect.center().y), Vec2::splat(22.0));
-        Icon::LockOpen
-            .image(palette.accent, 22.0)
-            .paint_at(ui, icon_rect);
-        ui.painter().text(
-            pos2(rect.left() + 76.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            "Locked chats",
-            theme::medium(14.5),
-            palette.text,
-        );
-        ui.painter().text(
-            pos2(rect.right() - 16.0, rect.center().y),
-            egui::Align2::RIGHT_CENTER,
-            count.to_string(),
-            theme::regular(12.5),
-            palette.accent,
-        );
-    }
-    if response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-    {
-        app.actions.push(Action::OpenLockedFolder);
-    }
-}
-
-/// The authenticated folder, including archived chats and local title search.
-fn locked_list(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    let row_height = chat_row_height(app.settings.beeper.compact_list);
-    let chats = app.visible_chats();
-    if chats.is_empty() {
-        widgets::empty_state(
-            ui,
-            &palette,
-            Icon::LockOpen,
-            "No locked chats",
-            "Lock a chat from its context menu to hide it here.",
-        );
-        return;
-    }
-    let chats: Vec<Chat> = chats.into_iter().cloned().collect();
-    ui.spacing_mut().item_spacing.y = 0.0;
-    let mut scroll_area = egui::ScrollArea::vertical()
-        .id_salt("locked-chats")
-        .auto_shrink([false, false]);
-    let target_row = app
-        .scroll_chat_into_view
-        .as_ref()
-        .and_then(|target| chats.iter().position(|chat| chat.id == *target));
-    if let Some(target_row) = target_row {
-        let id = ui.make_persistent_id(egui::IdSalt::new("locked-chats"));
-        let current = egui::scroll_area::State::load(ui.ctx(), id)
-            .unwrap_or_default()
-            .offset
-            .y;
-        let offset = row_scroll_offset(
-            current,
-            ui.available_height(),
-            target_row,
-            row_height,
-            ui.spacing().item_spacing.y,
-        );
-        scroll_area = scroll_area.vertical_scroll_offset(offset);
-        app.scroll_chat_into_view = None;
-    }
-    scroll_area.show_rows(ui, row_height, chats.len(), |ui, range| {
-        for chat in &chats[range] {
-            ui.push_id(("chat", &chat.id), |ui| row(app, ui, chat));
-        }
-    });
-}
-
 /// Returns the smallest offset that fully reveals a fixed-height row.
 fn row_scroll_offset(
     current: f32,
@@ -2393,8 +2246,6 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
         .collect();
     let hits: Vec<Message> = app.scoped_search_hits();
     if !app.search.trim().is_empty()
-        && !app.locked_folder_open()
-        && !app.secret_code_matched()
         && let Some(worker) = app.transcript_reader()
     {
         let (loading, truncated) = worker.saved_account_state(&app.account().id.0, &app.search);
@@ -2998,16 +2849,10 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
                 .paint_at(ui, icon_rect);
             badge_right -= 20.0;
         }
-        if app.reply_later_contains(chat) {
+        if app.needs_me_chat(chat) {
             let icon_rect =
                 Rect::from_center_size(pos2(badge_right - 8.0, line_y + 8.0), Vec2::splat(14.0));
-            Icon::Clock.image(palette.dim, 14.0).paint_at(ui, icon_rect);
-            badge_right -= 20.0;
-        }
-        if app.read_later_contains(chat) {
-            let icon_rect =
-                Rect::from_center_size(pos2(badge_right - 8.0, line_y + 8.0), Vec2::splat(14.0));
-            Icon::ListChecks
+            Icon::Bookmark
                 .image(palette.dim, 14.0)
                 .paint_at(ui, icon_rect);
             badge_right -= 20.0;
@@ -3247,8 +3092,8 @@ pub fn compact_width(_ctx: &egui::Context) -> f32 {
 }
 
 /// The rail's avatars while the list is hidden: the chats the full list
-/// would show right now, under the same filter, search, archive, and
-/// locked-folder state.
+/// would show right now, under the same filter, search and archive
+/// state.
 pub(super) fn compact_list(app: &mut App, ui: &mut egui::Ui) {
     // The copies a narrow window's slide draws show the real column's
     // offset, and leave its requests and carried scroll to it.
@@ -3257,11 +3102,6 @@ pub(super) fn compact_list(app: &mut App, ui: &mut egui::Ui) {
         .data(|data| data.get_temp::<bool>(slide_copy_id()))
         .is_some();
     let to_top = !copy && std::mem::take(&mut app.scroll_chats_to_top);
-    if !app.locked_folder_open() && app.secret_code_matched() {
-        // As in the full list, the secret code reveals only the way in.
-        compact_locked_entry(app, ui);
-        return;
-    }
     // Only the ids: a chat is copied when its avatar is on screen.
     let chats: Vec<ChatId> = app
         .visible_chats()
@@ -3328,7 +3168,7 @@ pub(super) fn compact_list(app: &mut App, ui: &mut egui::Ui) {
             let response = ui
                 .push_id(("chat", &chat.id), |ui| compact_row(app, ui, &chat))
                 .inner;
-            if response.clicked() && !app.locked_folder_open() && !app.show_archived {
+            if response.clicked() && !app.show_archived {
                 app.actions.push(Action::KeepUnread(chat.id.clone()));
             }
             if response.has_focus() {
@@ -3370,43 +3210,6 @@ pub(super) fn compact_list(app: &mut App, ui: &mut egui::Ui) {
         data.insert_temp(list_offset_id().with("compact-viewport"), output.inner_rect);
         data.insert_temp(list_offset_id().with("compact-id"), output.id);
     });
-}
-
-/// The collapsed form of the entry the secret code reveals.
-fn compact_locked_entry(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), COMPACT_CELL), Sense::click());
-    theme::reveal_focus(&response);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Locked chats")
-    });
-    if ui.is_rect_visible(rect) {
-        if response.hovered() {
-            ui.painter().rect_filled(
-                Rect::from_center_size(rect.center(), Vec2::splat(COMPACT_CELL - 4.0)),
-                egui::CornerRadius::same(theme::RADIUS),
-                palette.surface_hover,
-            );
-        }
-        Icon::LockOpen
-            .image(palette.accent, 22.0)
-            .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(22.0)));
-    }
-    ui.ctx()
-        .data_mut(|data| data.insert_temp(compact_locked_id(), response.rect));
-    if response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Locked chats")
-        .clicked()
-    {
-        app.actions.push(Action::OpenLockedFolder);
-    }
-}
-
-/// Where the collapsed locked-chats entry was drawn.
-fn compact_locked_id() -> egui::Id {
-    egui::Id::new("chat-rail-locked")
 }
 
 /// One avatar in the collapsed chat list: a click opens the chat, hovering
@@ -3632,39 +3435,6 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     // Both live in Settings of this app, so every network's chats have them.
     sound_menu(app, ui, palette, chat);
     voice_speed_menu(app, ui, palette, chat);
-    if !beeper {
-        let lock_label = if chat.locked {
-            crate::i18n::gettext(locale, "Unlock chat")
-        } else {
-            crate::i18n::gettext(locale, "Lock chat")
-        };
-        if widgets::menu_item(
-            ui,
-            palette,
-            Some(if chat.locked {
-                Icon::LockOpen
-            } else {
-                Icon::Lock
-            }),
-            lock_label.as_ref(),
-        ) {
-            app.actions.push(if chat.locked {
-                Action::SetLocked(chat.id.clone(), false)
-            } else {
-                Action::ShowDialog(Dialog::ConfirmLockChat(chat.id.clone()))
-            });
-        }
-        if let Some(phone) = chat.phone()
-            && widgets::menu_item(
-                ui,
-                palette,
-                Some(Icon::Copy),
-                &crate::i18n::gettext(locale, "Copy number"),
-            )
-        {
-            app.actions.push(Action::CopyText(format!("+{phone}")));
-        }
-    }
     if beeper
         && chat.kind == crate::model::ChatKind::Direct
         && widgets::menu_item(ui, palette, Some(Icon::Pencil), "Rename…")
@@ -4601,72 +4371,6 @@ mod tests {
         assert_eq!(frame(&mut app), scrolled, "the list keeps its place");
     }
 
-    /// Numbered shortcuts belong to the favorites bar, which skips locked
-    /// chats: inside the unlocked locked folder they open nothing and the
-    /// list stays where it is.
-    #[test]
-    fn numbered_shortcuts_skip_locked_chats_inside_the_locked_folder() {
-        let (_directory, mut app, _ids, ctx) = rail_app(24);
-        for chat in &mut app.chats {
-            chat.locked = true;
-        }
-        app.page = crate::model::Page::Chats;
-        app.settings.set_chat_lock_code(Some("fixture-code"));
-        app.actions
-            .push(Action::UnlockLockedFolder("fixture-code".into()));
-        app.background_frame(&ctx);
-        assert!(app.locked_folder_open());
-        // A locked favorite never reaches the bar.
-        app.chats[8].favorite = true;
-        app.chats[8].backend_account = Some("wa-personal".into());
-
-        let mut frame = |key: Option<Key>| {
-            let mut offset = 0.0;
-            let mut height = 0.0;
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(360.0, 240.0))),
-                    events: key
-                        .into_iter()
-                        .map(|key| egui::Event::Key {
-                            key,
-                            physical_key: None,
-                            pressed: true,
-                            repeat: false,
-                            modifiers: egui::Modifiers::COMMAND,
-                        })
-                        .collect(),
-                    ..Default::default()
-                },
-                |ui| {
-                    super::super::keys::handle(&mut app, ui.ctx());
-                    let scroll_id = ui.make_persistent_id(egui::IdSalt::new("locked-chats"));
-                    height = ui.available_height();
-                    list(&mut app, ui);
-                    offset = egui::scroll_area::State::load(ui.ctx(), scroll_id)
-                        .expect("locked-chats scroll state")
-                        .offset
-                        .y;
-                },
-            );
-            output.textures_delta.clear();
-            (offset, height)
-        };
-        assert_eq!(frame(None).0, 0.0);
-        let (offset, _) = frame(Some(Key::Num9));
-        assert_eq!(offset, 0.0, "no numbered shortcut scrolls the locked list");
-        let (offset, _) = frame(Some(Key::Num1));
-        assert_eq!(offset, 0.0, "the locked list stays where it is");
-        assert!(
-            !app.actions
-                .iter()
-                .any(|action| matches!(action, Action::OpenChat(_))),
-            "locked chats keep their numbers off the favorites bar: {:?}",
-            app.actions
-        );
-        assert!(app.scroll_chat_into_view.is_none());
-    }
-
     #[test]
     fn the_collapsed_list_is_narrow_and_opens_a_chat_on_click() {
         let directory = tempfile::tempdir().unwrap();
@@ -4835,17 +4539,12 @@ mod tests {
     }
 
     #[test]
-    fn all_is_icon_only_while_the_other_three_keep_positive_counts() {
+    fn all_is_icon_only_while_unread_keeps_positive_counts() {
         assert_eq!(queue_badge_count(ChatFilter::All, Some(123)), None);
-        for filter in [
-            ChatFilter::Unread,
-            ChatFilter::ReplyLater,
-            ChatFilter::ReadLater,
-        ] {
-            assert_eq!(queue_badge_count(filter, Some(123)), Some(123));
-            assert_eq!(queue_badge_count(filter, Some(0)), None);
-            assert_eq!(queue_badge_count(filter, None), None);
-        }
+        let filter = ChatFilter::Unread;
+        assert_eq!(queue_badge_count(filter, Some(123)), Some(123));
+        assert_eq!(queue_badge_count(filter, Some(0)), None);
+        assert_eq!(queue_badge_count(filter, None), None);
     }
 
     #[test]
@@ -5023,43 +4722,6 @@ mod tests {
     }
 
     #[test]
-    fn the_secret_code_shows_only_the_way_into_the_locked_folder() {
-        let (_directory, mut app, ids, ctx) = rail_app(3);
-        app.chats[0].locked = true;
-        // A code that also matches an ordinary chat's number.
-        app.settings.set_chat_lock_code(Some("0001"));
-        app.search = "0001".into();
-        rail_frame(&mut app, &ctx, vec![]);
-        for id in &ids {
-            assert!(
-                ctx.data(|data| data.get_temp::<Rect>(compact_chat_id(id)))
-                    .is_none(),
-                "no chat shows while the code is typed"
-            );
-        }
-        let entry = ctx
-            .data(|data| data.get_temp::<Rect>(compact_locked_id()))
-            .expect("the locked entry is drawn");
-        let position = entry.center();
-        for pressed in [true, false] {
-            rail_frame(
-                &mut app,
-                &ctx,
-                vec![
-                    egui::Event::PointerMoved(position),
-                    egui::Event::PointerButton {
-                        pos: position,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            );
-        }
-        assert!(app.actions.contains(&Action::OpenLockedFolder));
-    }
-
-    #[test]
     fn collapsing_and_expanding_keeps_the_saved_list_width() {
         let (_directory, mut app, _ids, ctx) = rail_app(3);
         app.settings.sidebar_width = 400.0;
@@ -5177,9 +4839,12 @@ mod tests {
         assert_eq!(projected.len(), 1);
         assert_eq!(projected[0].unread, 3);
         assert!(projected[0].marked_unread);
-        app.chats[1].locked = true;
+        app.chats[1].backend_account = Some("replacement".into());
         let projected = favorite_bar_chats(&app);
-        assert_eq!(projected[0].unread, 0, "locked member unread must not leak");
+        assert_eq!(
+            projected[0].unread, 0,
+            "another account's unread must not leak"
+        );
         assert!(!projected[0].marked_unread);
     }
 
@@ -6110,29 +5775,6 @@ mod context_menu_key_tests {
     }
 
     #[test]
-    fn a_locked_open_chat_is_never_pinned_with_its_name() {
-        let (_clock, _directory, mut app, ids, ctx) = pin_fixture(10);
-        let name = app.chat_title(&app.chats[0].clone());
-        app.chats[0].locked = true;
-        for _ in 0..4 {
-            assert!(
-                !pin_frame(&mut app, &ctx, vec![]),
-                "the locked chat's name stays off the pinned row"
-            );
-        }
-        let texts = pane_texts(&mut app, &ctx);
-        assert!(
-            !texts.iter().any(|text| text.contains(&name)),
-            "{name:?} was painted: {texts:?}"
-        );
-        // Positive control: unlocked and archived (not listed), it is pinned.
-        app.chats[0].locked = false;
-        app.chats[0].archived = true;
-        assert!(pin_frame(&mut app, &ctx, vec![]));
-        let _ = &ids;
-    }
-
-    #[test]
     fn an_unlisted_open_chat_is_pinned_with_room_reserved_and_its_row_opens_the_archived_view() {
         let (_clock, _directory, mut app, ids, ctx) = pin_fixture(10);
         app.chats[0].archived = true;
@@ -6239,10 +5881,10 @@ mod context_menu_key_tests {
 
         // An older chat-level mark goes with the messages' marks.
         let member = crate::merged::Member::of(&chat).unwrap();
-        app.settings.beeper.reply_later.push(member);
+        app.settings.beeper.needs_me_chats.push(member);
         assert!(click_in_menu(&mut app, &ctx, &chat, "Clear Needs me"));
         assert!(marked(&app).is_empty());
-        assert!(!app.deal_later_marked(&chat));
+        assert!(!app.needs_me_row(&chat));
     }
 
     /// A chat not opened yet, or one with something newer than what is
@@ -6402,28 +6044,18 @@ mod context_menu_key_tests {
             timestamp: 100,
             from_me: false,
         };
-        for (reply, read) in [(true, false), (false, true)] {
-            let b = crate::merged::Member::of(&app.chats[1]).unwrap();
-            app.settings.beeper.saved = vec![saved.clone()];
-            app.settings.beeper.reply_later.clear();
-            app.settings.beeper.read_later.clear();
-            if reply {
-                app.settings.beeper.reply_later.push(b.clone());
-            }
-            if read {
-                app.settings.beeper.read_later.push(b);
-            }
-            let row = linked_row(&app).expect("the person is in Needs me");
-            assert_eq!(row.id, "a", "the row carries the unmarked chat");
-            // Only the older mark is left to clear.
-            app.settings.beeper.saved.clear();
-            let texts = row_menu_texts(&mut app, &ctx, &row);
-            assert!(
-                texts.iter().any(|text| text == "Clear Needs me"),
-                "reply later {reply}, read later {read}: the linked row offers to clear \
-                 its other chat's mark: {texts:?}"
-            );
-        }
+        let b = crate::merged::Member::of(&app.chats[1]).unwrap();
+        app.settings.beeper.saved = vec![saved];
+        app.settings.beeper.needs_me_chats = vec![b];
+        let row = linked_row(&app).expect("the person is in Needs me");
+        assert_eq!(row.id, "a", "the row carries the unmarked chat");
+        // Only the older mark is left to clear.
+        app.settings.beeper.saved.clear();
+        let texts = row_menu_texts(&mut app, &ctx, &row);
+        assert!(
+            texts.iter().any(|text| text == "Clear Needs me"),
+            "the linked row offers to clear its other chat's mark: {texts:?}"
+        );
     }
 
     /// Clearing from the linked row clears every linked chat's old marks,
@@ -6433,19 +6065,14 @@ mod context_menu_key_tests {
         let (_root, mut app, ctx) = linked_pair();
         let a = crate::merged::Member::of(&app.chats[0]).unwrap();
         let b = crate::merged::Member::of(&app.chats[1]).unwrap();
-        app.settings.beeper.reply_later.push(a);
-        app.settings.beeper.read_later.push(b);
+        app.settings.beeper.needs_me_chats = vec![a, b];
         let row = linked_row(&app).expect("the person is in Needs me");
         assert!(
             click_in_menu(&mut app, &ctx, &row, "Clear Needs me"),
             "the linked row offers to clear the marks"
         );
         for chat in app.chats.clone() {
-            assert!(
-                !app.reply_later_contains(&chat) && !app.read_later_contains(&chat),
-                "{} keeps an old mark",
-                chat.id
-            );
+            assert!(!app.needs_me_chat(&chat), "{} keeps an old mark", chat.id);
         }
         app.apply(Action::SetListMode(crate::model::ListMode::Recent), &ctx);
         app.apply(Action::SetListMode(crate::model::ListMode::NeedsMe), &ctx);

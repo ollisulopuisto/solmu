@@ -50,7 +50,7 @@ every member it could not read under `unavailable` with `partial: true`.
   4 MiB, people endpoints return 502.
 
 Query keys are limited to `cursor`, `direction` (before/after), `limit`
-(capped at 100) and, for search, `query`. Anything else is refused with 400.
+(capped at 100, and at 20 for search) and, for search, `query`. Anything else is refused with 400.
 Responses come from the Server unchanged for unrestricted clients.
 
 ### Validating the origin match (non-secret)

@@ -1,12 +1,12 @@
 # Chat list modes and sidebar sections
 
-All is the full list, latest activity first. Unread lists every chat with
+Recent is the full list, latest activity first. Unread lists every chat with
 something unread, muted chats included. Needs me includes unread chats and the
-Deal with later mark, excluding every muted chat. Cmd+D cycles these three.
+ones marked Needs me, excluding every muted chat. Cmd+D cycles these three.
 Bookmarks is not a mode: the bookmark icon in the left rail, Go > Bookmarks in
-the Mac menu bar, or Cmd+Shift+B opens the Saved list, with a Starred and Saved
-switch under its header. Existing read/reply-later marks count as that same
-mark, and Clear Needs me in the chat menu clears both old marks.
+the Mac menu bar, or Cmd+Shift+B opens the Saved list. Marks from the earlier
+Reply later and Read later lists are Needs me marks now, and Clear Needs me in
+the chat menu clears them.
 
 Every mode uses static section headers. Headers do not collapse or filter the
 list. Other is always last. Each chat has one home. Old settings with several

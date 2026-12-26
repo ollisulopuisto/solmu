@@ -109,7 +109,7 @@ macro_rules! avatar {
 
 /// Profile pictures by chat or contact id: the portraits of the people the
 /// sample contacts are named after, and the pets and places others would use.
-const AVATARS: [(&str, &[u8]); 14] = [
+const AVATARS: [(&str, &[u8]); 13] = [
     avatar!("15550001111@s.whatsapp.net", "astronaut.jpg"), // ourselves
     avatar!("393331234567@s.whatsapp.net", "ada.jpg"),
     avatar!("441632960123@s.whatsapp.net", "grace.jpg"),
@@ -119,7 +119,6 @@ const AVATARS: [(&str, &[u8]); 14] = [
     avatar!("491701111111@s.whatsapp.net", "goat.jpg"), // Jonas
     avatar!("491702222222@s.whatsapp.net", "owl.jpg"),  // Mira
     avatar!("491703333333@s.whatsapp.net", "pug.jpg"),  // Tom
-    avatar!("972501234567@s.whatsapp.net", "cat.jpg"),  // Yael
     avatar!("120363012345678901@g.us", "berlin.jpg"),   // Rust Berlin
     avatar!("120363098765432109@g.us", "bread.jpg"),    // Family
     avatar!("120363011122233344@g.us", "bar.jpg"),      // Section 8 Berlin

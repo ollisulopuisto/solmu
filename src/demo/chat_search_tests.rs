@@ -198,7 +198,6 @@ fn a_changed_person_was_not_searched() {
     let mut pane = Pane::with(|app| {
         for index in 0..3 {
             app.chats[index].kind = crate::model::ChatKind::Direct;
-            app.chats[index].locked = false;
         }
         app.open_chat = Some(app.chats[0].id.clone());
         let members = vec![member(app, 0), member(app, 1)];

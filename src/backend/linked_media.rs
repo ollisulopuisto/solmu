@@ -6,8 +6,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 const LIMIT: u64 = 32 * 1024 * 1024;
-fn client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
+/// The client for GIPHY, on the proxy from Settings.
+pub(crate) fn client() -> Result<reqwest::blocking::Client, String> {
+    crate::proxy::client_builder()?
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -225,10 +226,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
-    Ok(reader
-        .decode()
-        .map_err(|_| "Could not decode sticker picture")?
-        .to_rgba8())
+    crate::decode_guard::picture(|| reader.decode().map_err(|error| error.to_string()))
+        .map(|picture| picture.to_rgba8())
+        .map_err(|_| "Could not decode sticker picture".into())
 }
 
 fn make_sticker(

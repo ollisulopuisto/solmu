@@ -893,7 +893,13 @@ fn general(app: &App) -> Vec<Group> {
         .is_empty()
         .then(crate::proxy::for_downloads)
         .flatten();
+    let chosen = app.settings.proxy.trim();
+    let unreadable = !chosen.is_empty() && crate::proxy::Proxy::parse(chosen).is_err();
     let description = match environment {
+        _ if unreadable => translated(
+            locale,
+            "This address cannot be read. Updates, GIF search and the speech model wait until you correct it or clear it.",
+        ),
         Some(proxy) => {
             let redacted = proxy.redacted();
             let text = translated(locale, "Using {proxy} from the environment.");
@@ -904,7 +910,7 @@ fn general(app: &App) -> Vec<Group> {
         }
         None => translated(
             locale,
-            "For updates and the speech model. Empty uses ALL_PROXY or HTTPS_PROXY.",
+            "For updates, GIF search and the speech model. Empty uses ALL_PROXY or HTTPS_PROXY.",
         ),
     };
     network.field(translated(locale, "Proxy"), description, move |ui, app| {
@@ -1179,7 +1185,7 @@ fn chats(app: &App) -> Vec<Group> {
         translated(locale, "Show queue counts"),
         translated(
             locale,
-            "Count chats in All, Unread, Reply later and Read later, within the current search and filters. Linked people count once.",
+            "Count chats in All and Unread, within the current search and filters. Linked people count once.",
         ),
         Bind::Setting(|settings| &mut settings.beeper.show_queue_counts),
     );
@@ -1352,7 +1358,6 @@ fn notifications(app: &App, beeper: bool) -> Vec<Group> {
 /// What others see, what is fetched, and locks.
 fn privacy(app: &App, beeper: bool) -> Vec<Group> {
     let locale = app.locale;
-    let palette = app.palette;
     let held = app.settings.beeper.incognito;
     let mut others = Group::default();
     others.check(
@@ -1423,40 +1428,6 @@ fn privacy(app: &App, beeper: bool) -> Vec<Group> {
 
     let mut locks = Group::default();
     app_lock_rows(app, &mut locks);
-    locks.field(
-        translated(locale, "Locked chats"),
-        translated(
-            locale,
-            "The code opens the Locked tab on this computer. It hides chats, it does not encrypt them.",
-        ),
-        move |ui, app| {
-            // The buffer lives in egui memory: the hash is the only
-            // stored form, so there is nothing to read it back from.
-            let code_id = egui::Id::new("settings-chat-lock-code");
-            let mut code: String = ui.data_mut(|data| data.get_temp(code_id).unwrap_or_default());
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut code)
-                    .font(theme::regular(13.0))
-                    .text_color(palette.text)
-                    .desired_width(grid::MENU_WIDTH.min(ui.available_width()))
-                    .hint_text(crate::i18n::gettext(app.locale, "Secret code"))
-                    .password(true),
-            );
-            if response.changed() {
-                let trimmed = code.trim().to_owned();
-                app.actions.push(Action::SetChatLockCode(Some(trimmed)));
-            }
-            if app.settings.chat_lock_code_hash.is_some()
-                && ui
-                    .button(crate::i18n::gettext(app.locale, "Clear"))
-                    .clicked()
-            {
-                code.clear();
-                app.actions.push(Action::SetChatLockCode(None));
-            }
-            ui.data_mut(|data| data.insert_temp(code_id, code));
-        },
-    );
     vec![others, incognito, links, locks]
 }
 
@@ -1479,10 +1450,7 @@ fn accounts(app: &App, beeper: bool) -> Vec<Group> {
     }
     let mut card = Group::default();
     card.block(
-        vec![
-            translated(locale, "Add account"),
-            translated(locale, "Remove this account"),
-        ],
+        vec![translated(locale, "Remove this account")],
         |ui, app| account(app, ui),
     );
     vec![table, card]
@@ -2468,8 +2436,14 @@ fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
     });
 }
 
-/// The website's page on writing a theme.
-const THEMES_GUIDE: &str = "https://zapfast.rocks/themes/";
+/// Solmu's guide.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+pub(crate) const GUIDE: &str =
+    "https://github.com/ollisulopuisto/solmu/blob/main/docs/_guide/using-zapfast.md";
+
+/// The page on writing a theme.
+const THEMES_GUIDE: &str =
+    "https://github.com/ollisulopuisto/solmu/blob/main/docs/_reference/themes.md";
 
 /// The interface language menu.
 fn font_picker(ui: &mut egui::Ui, app: &mut App) {
@@ -3000,7 +2974,8 @@ fn storage_usage(ui: &mut egui::Ui, app: &mut App) {
     );
 }
 
-/// The account on screen, and adding or removing accounts.
+/// The account on screen, and removing it while another stays. Accounts are
+/// added in Beeper: a second one here would only repeat the same session.
 fn account(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let name = app.me_name.clone().unwrap_or_default();
@@ -3040,17 +3015,6 @@ fn account(app: &mut App, ui: &mut egui::Ui) {
                 let id = app.account().id.clone();
                 app.actions
                     .push(Action::ShowDialog(Dialog::ConfirmRemoveAccount(id)));
-            }
-            if theme::soft_button(
-                ui,
-                &palette,
-                Some(Icon::Plus),
-                &crate::i18n::gettext(app.locale, "Add account"),
-                false,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::AddAccount);
             }
         });
     });
@@ -3609,10 +3573,13 @@ mod tests {
     #[test]
     fn blocks_are_found_by_their_keywords() {
         let mut account = Group::default();
-        account.block(vec![translated(Locale::English, "Add account")], |_, _| {});
-        assert_eq!(titles(&account, &Filter::new("add acc")).len(), 1);
+        account.block(
+            vec![translated(Locale::English, "Remove this account")],
+            |_, _| {},
+        );
+        assert_eq!(titles(&account, &Filter::new("this acc")).len(), 1);
         let mut account = Group::default();
         account.block(Vec::new(), |_, _| {});
-        assert!(titles(&account, &Filter::new("add acc")).is_empty());
+        assert!(titles(&account, &Filter::new("this acc")).is_empty());
     }
 }

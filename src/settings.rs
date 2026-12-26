@@ -5,10 +5,6 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// Verifying the locked-chat code costs about 20 ms, paid once per distinct
-/// typed string. ponytail: fixed cost, revisit if it lags the search field.
-const CHAT_LOCK_ROUNDS: std::num::NonZeroU32 = std::num::NonZeroU32::new(200_000).unwrap();
-
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -621,13 +617,6 @@ pub struct Settings {
     /// Play the message sound for ordinary group messages. Mentions and
     /// replies to us sound either way.
     pub group_sounds: bool,
-    /// Folder for new downloads. `None` keeps them in the cache. Files
-    /// already downloaded stay where they are when this changes.
-    pub download_folder: Option<std::path::PathBuf>,
-    /// Archived chats stay archived when a message arrives or is sent, as
-    /// with the phone's "Keep chats archived". Off, a new message brings the
-    /// chat back to the list.
-    pub keep_chats_archived: bool,
     /// The Settings pane shown last, so Settings reopens on it.
     pub settings_pane: SettingsPane,
     /// Proxy for media and update downloads, such as
@@ -651,14 +640,8 @@ pub struct Settings {
     pub pause_media_while_recording: Option<bool>,
     #[serde(skip_serializing)]
     pub pause_media_while_playing: Option<bool>,
-    /// The last choice of the new-contact dialog's "Save to phone" box, which
-    /// starts the next one and applies when a contact is renamed.
+    /// Whether a contact renamed here is saved to the phone too.
     pub save_contacts_to_phone: bool,
-    /// Legacy plaintext code, accepted once and rewritten as a verifier.
-    #[serde(skip_serializing)]
-    pub chat_lock_code: Option<String>,
-    /// Salted PBKDF2 verifier for the local locked-chats code, `salt$hash`.
-    pub chat_lock_code_hash: Option<String>,
     /// Salted, slow verifier of the app lock password
     /// ([`crate::app_lock::verifier`]); `None` leaves the app lock off.
     pub app_lock_hash: Option<String>,
@@ -804,8 +787,6 @@ impl Default for Settings {
             message_sound: NotificationSound::Receive,
             mention_sound: NotificationSound::Alert,
             group_sounds: true,
-            download_folder: None,
-            keep_chats_archived: true,
             settings_pane: SettingsPane::General,
             proxy: String::new(),
             whatsapp_links_before: None,
@@ -816,8 +797,6 @@ impl Default for Settings {
             pause_other_media: true,
             pause_media_while_recording: None,
             pause_media_while_playing: None,
-            chat_lock_code: None,
-            chat_lock_code_hash: None,
             app_lock_hash: None,
             app_lock_after: AutoLock::default(),
             app_lock_touch_id: false,
@@ -971,7 +950,7 @@ impl Settings {
     }
 
     /// The settings in `path`, and whether this version knew every value in
-    /// it. The unknown ones are the default ones. The values that guard chats
+    /// it. The unknown ones are the default ones. The app lock's password check
     /// must be known, or the file counts as damaged.
     pub fn read_known(path: &Path) -> std::io::Result<(Self, bool)> {
         let contents = std::fs::read_to_string(path)?;
@@ -981,10 +960,6 @@ impl Settings {
         if !whole {
             #[derive(Deserialize)]
             struct Guards {
-                #[serde(default, rename = "chat_lock_code")]
-                _code: Option<String>,
-                #[serde(default, rename = "chat_lock_code_hash")]
-                _code_check: Option<String>,
                 #[serde(default, rename = "app_lock_hash")]
                 _password_check: Option<String>,
             }
@@ -992,12 +967,6 @@ impl Settings {
         }
         settings.migrate();
         settings.fold_legacy_media_pause();
-        if let Some(code) = settings.chat_lock_code.take() {
-            settings.set_chat_lock_code(Some(&code));
-            if let Err(error) = settings.save(path) {
-                log::warn!("could not replace the legacy locked-chat code: {error}");
-            }
-        }
         Ok((settings, whole))
     }
 
@@ -1044,7 +1013,7 @@ impl Settings {
             // each saved member expands to its person's chats once. A
             // member in no person stays its own mark. Nothing is lost.
             let people = std::mem::take(&mut self.beeper.people);
-            for list in [&mut self.beeper.reply_later, &mut self.beeper.read_later] {
+            for list in [&mut self.beeper.needs_me_chats, &mut self.beeper.read_later] {
                 let mut expanded: Vec<crate::merged::Member> = Vec::new();
                 for member in list.drain(..) {
                     let members = people
@@ -1061,6 +1030,11 @@ impl Settings {
                 *list = expanded;
             }
             self.beeper.people = people;
+        }
+        for member in std::mem::take(&mut self.beeper.read_later) {
+            if !self.beeper.needs_me_chats.contains(&member) {
+                self.beeper.needs_me_chats.push(member);
+            }
         }
         if self.version < 1 {
             // Old files store every field, so a default colour cannot be told
@@ -1087,53 +1061,6 @@ impl Settings {
             self.pause_other_media = recording.unwrap_or(true) && playing.unwrap_or(true);
         }
     }
-
-    pub fn set_chat_lock_code(&mut self, code: Option<&str>) {
-        self.chat_lock_code = None;
-        self.chat_lock_code_hash = code
-            .map(str::trim)
-            .filter(|code| !code.is_empty())
-            .map(Self::chat_lock_verifier);
-    }
-
-    /// Checking is deliberately slow, so callers memoize the answer.
-    pub fn verifies_chat_lock_code(&self, code: &str) -> bool {
-        let Some((salt, expected)) = self
-            .chat_lock_code_hash
-            .as_deref()
-            .and_then(|stored| stored.split_once('$'))
-        else {
-            return false;
-        };
-        let (Some(salt), Some(expected)) = (unhex(salt), unhex(expected)) else {
-            return false;
-        };
-        ring::pbkdf2::verify(
-            ring::pbkdf2::PBKDF2_HMAC_SHA256,
-            CHAT_LOCK_ROUNDS,
-            &salt,
-            code.trim().as_bytes(),
-            &expected,
-        )
-        .is_ok()
-    }
-
-    /// `salt$hash`, both hex. Codes are short enough to be guessed offline,
-    /// so the stored form is salted and slow rather than a bare digest.
-    fn chat_lock_verifier(code: &str) -> String {
-        let salt: [u8; 16] = ring::rand::generate(&ring::rand::SystemRandom::new())
-            .expect("the system random generator is unavailable")
-            .expose();
-        let mut hash = [0u8; 32];
-        ring::pbkdf2::derive(
-            ring::pbkdf2::PBKDF2_HMAC_SHA256,
-            CHAT_LOCK_ROUNDS,
-            &salt,
-            code.as_bytes(),
-            &mut hash,
-        );
-        format!("{}${}", hex(&salt), hex(&hash))
-    }
 }
 
 /// Preferences that belong to one WhatsApp account.
@@ -1156,10 +1083,6 @@ pub struct AccountSettings {
     pub save_contacts_to_phone: bool,
     /// This account's copy of the chosen chat wallpaper image.
     pub wallpaper_image: Option<std::path::PathBuf>,
-    /// Whether this account's phone is asked for older history in the
-    /// background. Off by default: it asks the phone for history nobody
-    /// scrolled to, so an account that has never turned it on does not.
-    pub history_prefetch: bool,
     /// The chip the chat list last showed, as
     /// [`crate::model::ChatFilter::key`] writes it; `None` shows every chat.
     /// Older versions also wrote `label:` and an id here, which reads as `None`.
@@ -1210,7 +1133,6 @@ impl Default for AccountSettings {
             limit_notifications: NotificationLimit::Off,
             save_contacts_to_phone: true,
             wallpaper_image: None,
-            history_prefetch: false,
             list_filter: None,
             chat_category: None,
             favorites_only: false,
@@ -1236,7 +1158,6 @@ impl AccountSettings {
             limit_notifications: NotificationLimit::Off,
             save_contacts_to_phone: settings.save_contacts_to_phone,
             wallpaper_image: settings.wallpaper_image.clone(),
-            history_prefetch: false,
             list_filter: None,
             chat_category: None,
             favorites_only: false,
@@ -1749,39 +1670,6 @@ mod tests {
     }
 
     #[test]
-    fn the_locked_chat_verifier_is_salted_and_rejects_other_codes() {
-        let mut settings = Settings::default();
-        settings.set_chat_lock_code(Some(" 1234 "));
-        assert!(settings.verifies_chat_lock_code("1234"));
-        assert!(!settings.verifies_chat_lock_code("1235"));
-        assert!(!settings.verifies_chat_lock_code(""));
-        let first = settings.chat_lock_code_hash.clone();
-        settings.set_chat_lock_code(Some("1234"));
-        // A fresh salt every time, so the same code never stores the same value.
-        assert_ne!(first, settings.chat_lock_code_hash);
-        assert!(settings.verifies_chat_lock_code("1234"));
-        settings.set_chat_lock_code(None);
-        assert!(!settings.verifies_chat_lock_code("1234"));
-    }
-
-    #[test]
-    fn legacy_locked_chat_code_is_rewritten_as_a_verifier() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
-        std::fs::write(&path, r#"{"chat_lock_code":"1234"}"#).unwrap();
-        let settings = Settings::load(&path);
-        assert!(settings.verifies_chat_lock_code("1234"));
-        // The random hex verifier may contain "1234" by chance, so check
-        // fields rather than searching the file for the digits.
-        let stored: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        assert!(stored.get("chat_lock_code").is_none());
-        let verifier = stored["chat_lock_code_hash"].as_str().unwrap();
-        assert_ne!(verifier.trim(), "1234");
-        assert!(verifier.contains('$'));
-    }
-
-    #[test]
     fn wallpaper_palette_contains_the_official_colours() {
         // WhatsApp's 28 light and 21 dark colours, after the theme's own.
         assert_eq!(WallpaperColor::LIGHT.len(), 29);
@@ -1832,7 +1720,7 @@ mod tests {
         let settings_path = dir.path().join("settings.json");
         settings.save_to(&files, &settings_path).unwrap();
         let account = AccountSettings {
-            history_prefetch: true,
+            send_typing: false,
             ..AccountSettings::default()
         };
         let account_path = dir.path().join("accounts").join("2").join("settings.json");
@@ -2053,24 +1941,22 @@ mod giphy_tests {
                     primary: None,
                     other_names: Vec::new(),
                 }],
-                reply_later: vec![member("chat-1")],
-                read_later: vec![member("chat-3")],
+                needs_me_chats: vec![member("chat-1")],
                 ..BeeperPreferences::default()
             },
             ..Settings::default()
         };
-        settings.save(&path).unwrap();
+        let mut file = settings.to_file().unwrap();
+        file["beeper"]["read_later"] =
+            serde_json::to_value([member("chat-3"), member("chat-2")]).unwrap();
+        std::fs::write(&path, file.to_string()).unwrap();
         let loaded = Settings::load(&path);
         assert_eq!(loaded.version, SETTINGS_VERSION);
         assert_eq!(
-            loaded.beeper.reply_later,
-            vec![member("chat-1"), member("chat-2")],
-            "the person's chats each keep the mark they showed"
-        );
-        assert_eq!(
-            loaded.beeper.read_later,
-            vec![member("chat-3")],
-            "a member in no person stays its own mark"
+            loaded.beeper.needs_me_chats,
+            [member("chat-1"), member("chat-2"), member("chat-3")],
+            "the person's chats each keep the mark they showed, and a member \
+             in no person stays its own mark"
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2120,8 +2006,13 @@ pub struct BeeperPreferences {
     /// order they were added. Search only: never shown as the title, never
     /// sent anywhere.
     pub chat_other_names: std::collections::HashMap<String, Vec<String>>,
-    pub reply_later: Vec<crate::merged::Member>,
-    /// Flagged to read later, same local per-chat shape as reply_later.
+    /// Chats marked Needs me as a whole, not by a message. The file keeps the
+    /// name of the older Reply later list.
+    #[serde(rename = "reply_later")]
+    pub needs_me_chats: Vec<crate::merged::Member>,
+    /// The older Read later list, read once and folded into `needs_me_chats`
+    /// by [`Settings::load`].
+    #[serde(skip_serializing)]
     pub read_later: Vec<crate::merged::Member>,
     /// Chats the user moved out of their automatic category; the rules never
     /// re-sort them. Local only, same per-chat key as the later marks.
@@ -2160,7 +2051,7 @@ impl Default for BeeperPreferences {
             dismissed_links: Vec::new(),
             chat_names: std::collections::HashMap::new(),
             chat_other_names: std::collections::HashMap::new(),
-            reply_later: Vec::new(),
+            needs_me_chats: Vec::new(),
             read_later: Vec::new(),
             category_overrides: Vec::new(),
             saved: Vec::new(),

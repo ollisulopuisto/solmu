@@ -15,7 +15,7 @@ Two direct chats on the same Beeper server, on different networks, match when:
 
 Close names, single first names, numbers used as names and placeholder titles
 never match. Fuzzy matching stays in the manual "Link person..." picker.
-Groups, locked chats and chats already linked together are skipped. Two people
+Groups and chats already linked together are skipped. Two people
 you have already linked are never offered for merging, and a person holds at
 most 8 chats.
 

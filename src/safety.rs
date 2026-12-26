@@ -47,6 +47,23 @@ fn has_encoded_control(value: &str) -> bool {
     true
 }
 
+/// A client for the service at `base`. A service on this computer is asked
+/// directly: a proxy for the internet must not see the request or its token.
+pub fn service_client(base: &str) -> reqwest::blocking::ClientBuilder {
+    let builder = reqwest::blocking::Client::builder();
+    let host = reqwest::Url::parse(base)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned));
+    let here = host.is_some_and(|host| {
+        host.eq_ignore_ascii_case("localhost")
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback())
+    });
+    if here { builder.no_proxy() } else { builder }
+}
+
 /// Preview metadata may supply a bare host, but never a desktop URI scheme.
 pub fn preview_url(value: &str) -> Option<String> {
     if value.chars().any(char::is_control) || value.contains('\\') || has_encoded_control(value) {
@@ -77,9 +94,27 @@ pub fn external_url(value: &str) -> Option<String> {
     }
     match url.scheme() {
         "http" | "https" if url.host_str().is_some() => Some(url.to_string()),
-        "mailto" if !url.path().is_empty() => Some(url.to_string()),
+        "mailto" if !url.path().is_empty() => Some(mail_link(url)),
         _ => None,
     }
+}
+
+/// `url` with only the fields that say whom to write and what. A mail program
+/// may understand others, and nobody sees them in the link.
+fn mail_link(mut url: reqwest::Url) -> String {
+    const FIELDS: [&str; 5] = ["to", "cc", "bcc", "subject", "body"];
+    let kept = url
+        .query()
+        .unwrap_or_default()
+        .split('&')
+        .filter(|field| {
+            let name = field.split('=').next().unwrap_or_default();
+            FIELDS.iter().any(|known| name.eq_ignore_ascii_case(known))
+        })
+        .collect::<Vec<_>>()
+        .join("&");
+    url.set_query((!kept.is_empty()).then_some(kept.as_str()));
+    url.to_string()
 }
 
 /// Where the browser opens a group invite link, or `None` when `value` is not

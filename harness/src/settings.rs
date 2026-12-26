@@ -80,7 +80,6 @@ pub struct AccountSettings {
     pub limit_notifications: NotificationLimit,
     pub save_contacts_to_phone: bool,
     pub wallpaper_image: Option<std::path::PathBuf>,
-    pub history_prefetch: bool,
     pub list_filter: Option<String>,
     pub chat_category: Option<crate::model::ChatFilter>,
     pub favorites_only: bool,

@@ -158,7 +158,6 @@ mod tests {
                     network_name: Some("Signal".into()),
                 },
                 last_activity: 10,
-                locked: false,
                 disappearing: false,
                 messages: vec![message],
             }],

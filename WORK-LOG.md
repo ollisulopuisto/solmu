@@ -1,3 +1,32 @@
+## 2026-12-26: Proxy, received files and links, reviewed for safety
+
+Branch `claude/safer-inputs`, on top of `claude/faster-files-and-chats`. Eight
+changes. The tests for the proxy, the accounts, the strip pictures, e-mail links
+and local services came first; those for GIF search, the push connection and received videos
+are in the commits of their changes.
+
+- **Proxy**: `src/proxy.rs` gives a client or an error, never a client without
+  the chosen proxy. Use `client_builder()` for reqwest and `ureq_proxy()?` for
+  ureq in anything new that goes to the internet. The Beeper API keeps its own
+  client: this setting does not apply to it.
+- **Local services**: `safety::service_client` makes the client for a service at
+  an address, and leaves the proxy out when that address is this computer.
+- **Accounts**: `Action::AddAccount` is gone, because each `Account` starts a
+  worker on the one Beeper session. Rosters with several numbers still open.
+- **Decoders**: `decode_guard::picture` wraps every picture decode. A panic
+  outside it ends the app on purpose.
+- **ffmpeg**: arguments for a received file start with
+  `media_tools::ONLY_THIS_VIDEO`.
+- **E-mail links** keep `to`, `cc`, `bcc`, `subject` and `body`.
+- **Push connection**: the handshake answer may have 16 KiB.
+
+Also read and left as they were: link previews, the app lock, the control
+socket, `solmu-reader` and its grants, sign-in, private files, file names and
+quarantine marks, logs and panic logs, themes and settings files. `Cargo.lock`
+was compared with the RustSec advisories: no known vulnerability, and four
+crates are marked unmaintained (`ttf-parser`, `zvariant`, `zvariant_derive`,
+`zbus_names`).
+
 ## 2026-12-26: What failed is said, and eleven small defects
 
 Branch `claude/say-what-failed`, on top of `claude/unread-and-notifications`,
@@ -54,6 +83,36 @@ Five changes, each with tests that failed first (`tests/download_limits.rs`,
 
 What is drawn was compared before and after for the last three: 2,544 frames
 of twelve synthetic chats, and none differed.
+
+## 2026-12-26: What is gone goes, one Needs me list, and guides of our own
+
+Branch `claude/remove-what-is-gone`, on top of the three bundles before it.
+Seven changes, one commit each. The four that a test can show have their tests
+in the commits before them.
+
+- **Reader:** `solmu-reader` asks Beeper for at most 20 matches a page
+  (`MAX_MATCHES` in `src/read_api.rs`). Beeper refuses more.
+- **Help:** `GUIDE` and `THEMES_GUIDE` in `src/ui/settings.rs` are pages of this
+  repository.
+- **Commands nothing answered:** `SetDownloadFolder`, `SetKeepChatsArchived`,
+  `SetHistoryPrefetch`, `SetOnline` and `SetProxy` are gone, with the settings
+  only they used. The proxy setting stays and works through
+  `crate::proxy::configure`.
+- **Events that never came:** `ChatUpdated`, `ContactReady` and `ContactFailed`
+  are gone, with contact cards, New contact and Reply privately. Tests that used
+  `ChatUpdated` go through `Event::Chats` with `relist` and `relist_with_news`.
+- **Needs me:** `needs_me_chats` is the one list of marked chats. The file still
+  calls it `reply_later`; marks in `read_later` are moved to it when the settings
+  are read. The digits 3 and 4 of Ctrl+Alt pick nothing.
+- **Locked chats:** the feature, its code and `Chat::locked` are gone. Only chats
+  outside Beeper could be locked and the lock was never saved, so nothing is left
+  hidden. An old settings file loads, and the next save drops the code. The app
+  lock is untouched.
+- **Docs:** the README, the guide, the reference and `DEMO.md` say what the Beeper
+  client does. Eight pictures and one note that only the old pages used are gone.
+- **Left alone:** `SaveContact`, `LeaveGroup` and other commands for chats outside
+  Beeper have no answer either. The site's address and name in `docs/_config.yml`,
+  and the benchmarks page, are still those of the parent project.
 
 ## 2026-12-26: Search in a chat, reactions, and settings that did nothing
 

@@ -16,19 +16,23 @@ pub struct Edited {
     pub extension: &'static str,
 }
 
+fn decode(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    crate::decode_guard::picture(|| {
+        image::load_from_memory(bytes).map_err(|error| error.to_string())
+    })
+    .map_err(|error| format!("This picture could not be read: {error}"))
+}
+
 /// A picture's size, read without keeping its pixels.
 pub fn inspect(bytes: &[u8]) -> Result<(u32, u32), String> {
-    let picture = image::load_from_memory(bytes)
-        .map_err(|error| format!("This picture could not be read: {error}"))?;
+    let picture = decode(bytes)?;
     Ok((picture.width(), picture.height()))
 }
 
 /// The picture turned by whole quarter turns clockwise, then cropped. The
 /// crop is measured in the turned picture, which is what the editor showed.
 pub fn edit(bytes: &[u8], crop: PictureCrop, turns: u8) -> Result<Edited, String> {
-    let picture = image::load_from_memory(bytes)
-        .map_err(|error| format!("This picture could not be read: {error}"))?
-        .to_rgba8();
+    let picture = decode(bytes)?.to_rgba8();
     turned_and_cropped(picture, crop, turns)
 }
 

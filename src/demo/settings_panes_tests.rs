@@ -282,7 +282,6 @@ fn inventory() -> Vec<(&'static str, &'static str, &'static str)> {
             "Download files automatically",
             "Chats",
         ),
-        ("Locked chats code", "Locked chats", "Privacy"),
         // Notifications.
         (
             "Desktop notifications",
@@ -341,8 +340,6 @@ fn inventory() -> Vec<(&'static str, &'static str, &'static str)> {
         ),
         ("Proxy", "Proxy", "General"),
         ("GIPHY API key", "GIPHY key", "Advanced"),
-        // Account.
-        ("Account", "Add account", "Accounts"),
         // Files.
         ("Local app data", "App data", "General"),
         ("Downloads", "Downloads", "General"),
@@ -513,7 +510,6 @@ fn search_opens_the_pane_with_the_match_and_marks_the_row() {
         ("enter sends", "Chats", "Enter sends"),
         ("mention sound", "Notifications", "Mention sound"),
         ("incognito", "Privacy", "Read without marking chats read"),
-        ("add account", "Accounts", "Add account"),
         ("ffmpeg", "Advanced", "ffmpeg"),
     ] {
         app.settings_search = query.into();

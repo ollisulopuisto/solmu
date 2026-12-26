@@ -39,7 +39,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::ConfirmRemoveAccount(_) => 380.0,
                 Dialog::ConfirmClearMediaCache(_) => 380.0,
                 Dialog::ConfirmLeaveGroup(_) => 380.0,
-                Dialog::NewContact => 380.0,
                 Dialog::NewChat => 500.0,
                 Dialog::Palette => 480.0,
                 Dialog::JumpToChat => 480.0,
@@ -51,7 +50,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     620.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(240.0))
                 }
                 Dialog::TranscriptionLanguage { .. } => 380.0,
-                Dialog::UnlockLockedChats | Dialog::ConfirmLockChat(_) => 380.0,
                 Dialog::ConfirmDeleteChat(_) => 380.0,
                 Dialog::ConfirmClearChat(_) => 380.0,
                 Dialog::ConfirmDeleteMessage { .. } | Dialog::ConfirmDeleteSelection { .. } => {
@@ -98,7 +96,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::ConfirmRemoveAccount(id) => confirm_remove(app, ui, id),
                 Dialog::ConfirmClearMediaCache(id) => confirm_clear_media(app, ui, id),
                 Dialog::ConfirmLeaveGroup(id) => confirm_leave_group(app, ui, &id),
-                Dialog::NewContact => new_contact(app, ui),
                 Dialog::NewChat => new_chat(app, ui),
                 Dialog::Palette => super::palette::show(app, ui),
                 Dialog::JumpToChat => super::switcher::show(app, ui),
@@ -114,8 +111,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::TranscriptionLanguage { chat, message } => {
                     transcription_language(app, ui, &chat, &message)
                 }
-                Dialog::UnlockLockedChats => unlock_locked_chats(app, ui),
-                Dialog::ConfirmLockChat(id) => confirm_lock_chat(app, ui, &id),
                 Dialog::ConfirmDeleteChat(id) => confirm_delete_chat(app, ui, &id),
                 Dialog::ConfirmClearChat(id) => confirm_clear_chat(app, ui, &id),
                 Dialog::ConfirmDeleteMessage {
@@ -345,142 +340,6 @@ fn interactive_option(
     }
 }
 
-fn unlock_locked_chats(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    let setup = app.settings.chat_lock_code_hash.is_none();
-    let title_text = if setup {
-        crate::i18n::gettext(app.locale, "Set up locked chats")
-    } else {
-        crate::i18n::gettext(app.locale, "Locked chats")
-    };
-    title(ui, app, &title_text);
-    let desc_text = if setup {
-        crate::i18n::gettext(
-            app.locale,
-            "Choose a local code to open the Locked tab. It is separate from your phone's code. This hides chats in Solmu, it does not add another encryption layer.",
-        )
-    } else {
-        crate::i18n::gettext(
-            app.locale,
-            "Enter your local Solmu code. Leaving the Locked tab or closing the window locks it again.",
-        )
-    };
-    theme::paragraph(ui, desc_text, theme::regular(13.0), palette.secondary);
-    let entry_id = ui.make_persistent_id("locked-code");
-    let confirm_id = ui.make_persistent_id("locked-code-confirm");
-    // TextEdit consumes Enter while surrendering focus. Capture and consume
-    // it before drawing either editor instead of looking for it afterwards.
-    let mut submit = ui
-        .memory(|memory| memory.has_focus(entry_id) || (setup && memory.has_focus(confirm_id)))
-        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-    let local_code_hint = crate::i18n::gettext(app.locale, "Local code");
-    let entry = ui.add(
-        egui::TextEdit::singleline(&mut app.chat_lock_entry)
-            .id(entry_id)
-            .password(true)
-            .hint_text(local_code_hint)
-            .desired_width(f32::INFINITY),
-    );
-    if ui.memory(|memory| memory.focused().is_none()) {
-        entry.request_focus();
-    }
-    if setup {
-        let confirm_code_hint = crate::i18n::gettext(app.locale, "Confirm code");
-        ui.add(
-            egui::TextEdit::singleline(&mut app.chat_lock_confirm)
-                .id(confirm_id)
-                .password(true)
-                .hint_text(confirm_code_hint)
-                .desired_width(f32::INFINITY),
-        );
-    }
-    if app.chat_lock_error {
-        theme::paragraph(
-            ui,
-            crate::i18n::gettext(app.locale, "That code did not match. Try again."),
-            theme::regular(13.0),
-            palette.danger,
-        );
-    }
-    let ready = !app.chat_lock_entry.trim().is_empty()
-        && (!setup || app.chat_lock_entry.trim() == app.chat_lock_confirm.trim());
-    ui.horizontal(|ui| {
-        let button_label = if setup {
-            crate::i18n::gettext(app.locale, "Set code and open")
-        } else {
-            crate::i18n::gettext(app.locale, "Open locked chats")
-        };
-        submit |= ui
-            .add_enabled_ui(ready, |ui| {
-                theme::pill_button(ui, &palette, &button_label, true)
-            })
-            .inner
-            .clicked();
-        if theme::pill_button(
-            ui,
-            &palette,
-            &crate::i18n::gettext(app.locale, "Cancel"),
-            false,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::CloseDialog);
-        }
-    });
-    if submit && ready {
-        let code = std::mem::take(&mut app.chat_lock_entry);
-        app.actions.push(if setup {
-            Action::CreateChatLockCode(code)
-        } else {
-            Action::UnlockLockedFolder(code)
-        });
-    }
-}
-
-fn confirm_lock_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {
-    let palette = app.palette;
-    title(
-        ui,
-        app,
-        &crate::i18n::gettext(app.locale, "Lock this chat?"),
-    );
-    theme::paragraph(
-        ui,
-        crate::i18n::gettext(
-            app.locale,
-            "This moves the chat to the Locked tab, hiding it from the normal chat list, search, unread badges, and notifications. The lock status also syncs to your phone. Open Locked with a separate local Solmu code to read it.",
-        ),
-        theme::regular(13.0),
-        palette.secondary,
-    );
-    ui.horizontal(|ui| {
-        if theme::pill_button(
-            ui,
-            &palette,
-            &crate::i18n::gettext(app.locale, "Lock chat"),
-            true,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::SetLocked(id.to_owned(), true));
-            app.actions.push(Action::CloseDialog);
-            if app.settings.chat_lock_code_hash.is_none() {
-                app.actions.push(Action::OpenLockedFolder);
-            }
-        }
-        if theme::pill_button(
-            ui,
-            &palette,
-            &crate::i18n::gettext(app.locale, "Cancel"),
-            false,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::CloseDialog);
-        }
-    });
-}
-
 fn new_chat(app: &mut App, ui: &mut egui::Ui) {
     // Making a group turns the same dialog into its steps.
     if app.new_group.is_some() {
@@ -491,7 +350,7 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// The people New chat and New call offer, by name: the contacts and the
-/// one-to-one chats, without ourselves or a locked chat, matching `needle`
+/// one-to-one chats, without ourselves, matching `needle`
 /// (a `search_key`) by name or number.
 pub(super) fn contact_choices(app: &App, needle: &str) -> Vec<crate::model::Contact> {
     let mut contacts = app.contacts.clone();
@@ -510,9 +369,7 @@ pub(super) fn contact_choices(app: &App, needle: &str) -> Vec<crate::model::Cont
         .into_values()
         .filter_map(|contact| {
             let phone = crate::model::phone_of(&contact.id)?;
-            if app.me.as_deref() == Some(contact.id.as_str())
-                || app.chat(&contact.id).is_some_and(|chat| chat.locked)
-            {
+            if app.me.as_deref() == Some(contact.id.as_str()) {
                 return None;
             }
             // Performance optimization: compute the normalized search key once
@@ -793,7 +650,7 @@ fn forward_results(app: &mut App, ui: &mut egui::Ui) {
     ui.label(gettext(locale,"You may close this view. Results stay available. Accepted is not confirmed; unknown outcomes are never retried."));
     egui::ScrollArea::vertical().id_salt("forward-results").max_height((ui.available_height()-70.0).max(40.0)).show(ui,|ui|{
         for group in crate::forward_results::recipients(&app.forward_items) {
-            let title=app.chats.iter().filter(|chat|chat.id==group.chat).find(|chat|crate::merged::Member::of(chat).is_some_and(|member|member.origin==group.origin&&member.account==group.account)).map(|chat|if chat.locked {gettext(locale,"Locked chat").into_owned()}else{app.chat_title(chat)}).unwrap_or_else(||gettext(locale,"Unavailable chat").into_owned());
+            let title=app.chats.iter().filter(|chat|chat.id==group.chat).find(|chat|crate::merged::Member::of(chat).is_some_and(|member|member.origin==group.origin&&member.account==group.account)).map(|chat|app.chat_title(chat)).unwrap_or_else(||gettext(locale,"Unavailable chat").into_owned());
             ui.group(|ui|{
                 ui.strong(title);
                 if group.confirmed==group.total {ui.label(gettext(locale,"Confirmed in chat"));} else {
@@ -909,10 +766,9 @@ fn forward_footer(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// Uses the model's send permissions to reject unavailable forwarding
-/// destinations. Locked chats stay out of the picker, which would otherwise
-/// list them outside the locked folder.
+/// destinations.
 pub(crate) fn forwardable(chat: &crate::model::Chat) -> bool {
-    chat.can_send() && !chat.locked
+    chat.can_send()
 }
 
 pub(super) fn title(ui: &mut egui::Ui, app: &mut App, label: &str) {
@@ -2031,207 +1887,6 @@ fn transcription_language(app: &mut App, ui: &mut egui::Ui, chat: &ChatId, messa
     });
 }
 
-fn new_contact(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    title(ui, app, &crate::i18n::gettext(app.locale, "New contact"));
-    theme::paragraph(
-        ui,
-        crate::i18n::gettext(
-            app.locale,
-            "Enter a phone number with its country code. Add a name to save the contact, or leave it blank to message the number without saving it. WhatsApp uses the first name as the display name.",
-        ),
-        theme::regular(13.0),
-        palette.secondary,
-    );
-    ui.add_space(4.0);
-    let boxed = |ui: &mut egui::Ui, inner: &mut dyn FnMut(&mut egui::Ui) -> egui::Response| {
-        let field = Frame::new()
-            .fill(palette.surface)
-            .corner_radius(CornerRadius::same(theme::RADIUS))
-            .inner_margin(Margin::symmetric(12, 8))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.set_min_height(
-                        ui.ctx()
-                            .fonts_mut(|fonts| fonts.row_height(&theme::regular(16.0)))
-                            + 4.0,
-                    );
-                    inner(ui)
-                })
-                .inner
-            });
-        theme::focus_outline(
-            ui,
-            field.inner.id,
-            field.response.rect,
-            f32::from(theme::RADIUS),
-        );
-        field.inner
-    };
-    macro_rules! edit {
-        ($buffer:expr, $salt:literal, $hint:expr, $width:expr) => {
-            egui::TextEdit::singleline($buffer)
-                .id(egui::Id::new($salt))
-                .hint_text(
-                    egui::RichText::new($hint)
-                        .color(palette.dim)
-                        .font(theme::regular(16.0)),
-                )
-                .font(theme::regular(16.0))
-                .text_color(palette.text)
-                .frame(egui::Frame::NONE)
-                .desired_width($width)
-        };
-    }
-    let phone_empty = app.new_contact_phone.is_empty();
-    let phone_field = boxed(ui, &mut |ui| {
-        let response = ui.add(edit!(
-            &mut app.new_contact_phone,
-            "new-contact-phone",
-            "+1 555 123 4567",
-            f32::INFINITY
-        ));
-        if !response.has_focus() && phone_empty {
-            response.request_focus();
-        }
-        response
-    });
-    ui.add_space(4.0);
-    let first_name_hint = crate::i18n::gettext(app.locale, "First name");
-    let surname_hint = crate::i18n::gettext(app.locale, "Surname");
-    let (first_field, last_field) = ui
-        .horizontal(|ui| {
-            let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0 - 24.0;
-            let format = egui::TextFormat::simple(theme::regular(16.0), palette.text);
-            let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
-                crate::bidi::layout_field(ui, text.as_str(), &format, wrap)
-            };
-            let first_align = if crate::bidi::base_rtl(&app.new_contact_name) {
-                Align::RIGHT
-            } else {
-                Align::LEFT
-            };
-            let last_align = if crate::bidi::base_rtl(&app.new_contact_last) {
-                Align::RIGHT
-            } else {
-                Align::LEFT
-            };
-            let first = boxed(ui, &mut |ui| {
-                ui.add(
-                    edit!(
-                        &mut app.new_contact_name,
-                        "new-contact-first",
-                        first_name_hint.as_ref(),
-                        half
-                    )
-                    .horizontal_align(first_align)
-                    .layouter(&mut layouter),
-                )
-            });
-            let last = boxed(ui, &mut |ui| {
-                ui.add(
-                    edit!(
-                        &mut app.new_contact_last,
-                        "new-contact-last",
-                        surname_hint.as_ref(),
-                        half
-                    )
-                    .horizontal_align(last_align)
-                    .layouter(&mut layouter),
-                )
-            });
-            (first, last)
-        })
-        .inner;
-    // A leading plus, spaces, hyphens and brackets are formatting; anything
-    // else (an extension, a letter) would change the number, so it is refused.
-    let digits = crate::util::international_phone(&app.new_contact_phone).unwrap_or_default();
-    let ready = !digits.is_empty() && !app.new_contact_pending;
-    let named = !app.new_contact_name.trim().is_empty() || !app.new_contact_last.trim().is_empty();
-    let submitted =
-        (phone_field.lost_focus() || first_field.lost_focus() || last_field.lost_focus())
-            && ui.input(|input| input.key_pressed(egui::Key::Enter));
-    ui.add_space(4.0);
-    // As on the phone, each contact chooses; the choice starts the next one.
-    ui.add_enabled(
-        named,
-        egui::Checkbox::new(
-            &mut app.new_contact_to_phone,
-            crate::i18n::gettext(app.locale, "Also save to your phone's contacts"),
-        ),
-    );
-    let to_phone = Some(app.new_contact_to_phone);
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        if app.new_contact_pending {
-            theme::spinner(ui, 16.0, palette.accent);
-            theme::text(
-                ui,
-                crate::i18n::gettext(app.locale, "Checking the number…"),
-                theme::regular(12.5),
-                palette.secondary,
-            );
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let (save, message) = ui
-                .add_enabled_ui(ready, |ui| {
-                    let hint = if app.new_contact_pending {
-                        crate::i18n::gettext(app.locale, "Checking the number…")
-                    } else {
-                        crate::i18n::gettext(
-                            app.locale,
-                            "Enter a phone number with its country code, using only digits, spaces, hyphens and brackets",
-                        )
-                    };
-                    let save = theme::pill_button(
-                        ui,
-                        &palette,
-                        &crate::i18n::gettext(app.locale, "Save contact"),
-                        named,
-                    )
-                    .on_disabled_hover_text(hint.as_ref())
-                    .clicked();
-                    let message = theme::pill_button(
-                        ui,
-                        &palette,
-                        &crate::i18n::gettext(app.locale, "Message"),
-                        !named,
-                    )
-                    .on_disabled_hover_text(hint.as_ref())
-                    .clicked();
-                    (save, message)
-                })
-                .inner;
-            if theme::pill_button(
-                ui,
-                &palette,
-                &crate::i18n::gettext(app.locale, "Cancel"),
-                false,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::CloseDialog);
-            }
-            // Enter saves a named contact or opens an unnamed chat.
-            if ready && (save || (submitted && named)) {
-                app.actions.push(Action::NewContact {
-                    phone: digits.clone(),
-                    first: app.new_contact_name.trim().to_owned(),
-                    last: app.new_contact_last.trim().to_owned(),
-                    to_phone,
-                });
-            } else if ready && (message || submitted) {
-                app.actions.push(Action::NewContact {
-                    phone: digits.clone(),
-                    first: String::new(),
-                    last: String::new(),
-                    to_phone: None,
-                });
-            }
-        });
-    });
-}
-
 /// The disappearing-message timer line, centred under a chat's photo with the
 /// same timer icon as the chat list badge, and what it drew.
 ///
@@ -2341,7 +1996,6 @@ mod tests {
             assert!(!body.contains("这些消息"), "{body}");
         }
     }
-    use crate::model::{Chat, ChatKind};
     use crate::theme;
 
     /// The fills and label colours a `danger_button` paints in one frame
@@ -2626,20 +2280,6 @@ mod tests {
         let choices = super::contact_choices(&app, "");
         let names: Vec<_> = choices.iter().map(|c| app.display_name(&c.id)).collect();
         assert_eq!(names, vec!["Alice Smith", "bob jones", "São Paulo Support"]);
-    }
-
-    #[test]
-    fn locked_chats_are_not_forward_destinations() {
-        let mut chat = Chat::new("1@s.whatsapp.net".into(), "Ada".into());
-        chat.locked = true;
-
-        assert!(!super::forwardable(&chat));
-
-        chat.locked = false;
-        assert!(super::forwardable(&chat));
-
-        chat.kind = ChatKind::Broadcast;
-        assert!(!super::forwardable(&chat));
     }
 }
 

@@ -29,6 +29,19 @@ Older releases (`v0.24.21` and before) keep their numbers.
 - A video that did not download says why under the pointer, as a picture does.
 - The chat menu is as wide as its widest item. "Hide and mute indefinitely" was cut short.
 - The line that says that message search failed starts where the headings below it do.
+- A proxy address that cannot be read stops updates, GIF search and the speech
+  model, and **Settings > General** says so. They used to go without the proxy.
+- GIF search uses the proxy from Settings.
+- Send Later works beside a proxy set for the whole computer, and its messages
+  no longer pass through it on their way to Beeper on the same computer.
+- **Add account** is gone. Solmu shows every account you have in Beeper, and the
+  button only opened the same ones a second time.
+- A broken picture no longer closes Solmu in the picture viewer's strip, the
+  picture editor, stickers or the chat background.
+- A received file is played as a video only if it is one, and very tall videos
+  take less memory.
+- E-mail links pass on the recipients, the subject and the text, and nothing
+  else.
 - Attachments download side by side. A long video no longer holds up other
   pictures, profile pictures or **Clear…** in Settings, and a file that is
   already here opens without asking Beeper for it.
@@ -78,6 +91,10 @@ Older releases (`v0.24.21` and before) keep their numbers.
 - "Chat theme" and "Background" of one account in Settings change the look of its chats. They used to do nothing.
 - A group invite link that starts Solmu opens on WhatsApp Web, as it does when Solmu is already running.
 - "Add to favorites" refuses a moving GIF or PNG sticker and says why. It used to keep a still picture of it.
+- "Reply later" and "Read later" are one list, **Needs me**. Your marks move to it, and Ctrl+Alt+3 and Ctrl+Alt+4 no longer pick the old lists.
+- **Help** and the link to the theme guide open Solmu's own pages. They used to open those of the project Solmu builds on.
+- The old "Locked chats" code is gone from Settings. No Beeper chat could be locked with it, and no chat is hidden by it. The app lock stays.
+- "New contact", contact cards and "Reply privately" are gone. They never worked with Beeper.
 
 ## 26.12.10
 
