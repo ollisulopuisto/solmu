@@ -38,4 +38,4 @@ is cropped out of the launch clips.
 | `avatars/berlin.jpg` | [Berliner Fernsehturm TV Tower February 2026](https://commons.wikimedia.org/wiki/File:Berliner_Fernsehturm_TV_Tower_February_2026.jpg) | Rebeccananonof | CC0 1.0 | Cropped square and resized |
 | `avatars/crab.jpg` | [Fiddler Crab](https://www.flickr.com/photos/38451115@N04/8278458818) | pasukaru76 | CC0 1.0 | Cropped square and resized |
 | `avatars/bread.jpg` | [Sourdough bread fresh from the oven](https://www.flickr.com/photos/93936679@N05/51327616477) | Nutrition, Food Safety & Health | CC0 1.0 | Cropped square and resized |
-| `avatars/goat.jpg`, `avatars/owl.jpg`, `avatars/pug.jpg`, `avatars/cat.jpg`, `avatars/astronaut.jpg`, `avatars/bar.jpg` | The goat, owl, pug, cat, spacewalk and bar pictures above | As above | As above | Cropped square and resized |
+| `avatars/goat.jpg`, `avatars/owl.jpg`, `avatars/pug.jpg`, `avatars/astronaut.jpg`, `avatars/bar.jpg` | The goat, owl, pug, spacewalk and bar pictures above | As above | As above | Cropped square and resized |

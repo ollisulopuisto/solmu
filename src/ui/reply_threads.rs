@@ -174,10 +174,7 @@ struct Index {
 }
 fn index_loaded(app: &App, ids: &[String]) -> Index {
     let mut messages: Vec<&Message> = Vec::new();
-    for chat in ids
-        .iter()
-        .filter_map(|id| app.chat(id).filter(|c| !c.locked))
-    {
+    for chat in ids.iter().filter_map(|id| app.chat(id)) {
         let Some(conversation) = app.conversations.get(&chat.id) else {
             continue;
         };
@@ -320,9 +317,9 @@ pub fn default_reply(
         return None;
     }
     if app.open_chat.as_deref() != Some(chat)
-        || app.chat(chat).is_none_or(|destination| {
-            !destination.can_send() || (destination.locked && !app.locked_folder_open())
-        })
+        || app
+            .chat(chat)
+            .is_none_or(|destination| !destination.can_send())
     {
         return None;
     }
@@ -1600,13 +1597,17 @@ mod tests {
         assert!(app.reply_to.is_none());
     }
     #[test]
-    fn thread_default_rechecks_locked_destination_and_edit_state() {
+    fn thread_default_rechecks_destination_and_edit_state() {
         let (_dir, mut app, ctx) = seeded();
         assert!(default_reply(&app, &ctx, "a").is_some());
         app.editing = Some("2".into());
         assert!(default_reply(&app, &ctx, "a").is_none());
         app.editing = None;
-        app.chats.iter_mut().find(|c| c.id == "a").unwrap().locked = true;
+        app.chats
+            .iter_mut()
+            .find(|c| c.id == "a")
+            .unwrap()
+            .read_only = true;
         assert!(default_reply(&app, &ctx, "a").is_none());
     }
     #[test]

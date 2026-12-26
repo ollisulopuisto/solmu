@@ -260,8 +260,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let valid = app.open_chat == snapshot.open_chat
             && app.account().id.0 == snapshot.account
             && app.chat(&snapshot.chat.id).is_some_and(|chat| {
-                !chat.locked
-                    && chat.backend_origin == snapshot.chat.backend_origin
+                chat.backend_origin == snapshot.chat.backend_origin
                     && chat.backend_account == snapshot.chat.backend_account
             });
         if valid && !messages_covered(app) && !egui::Popup::is_any_open(ui.ctx()) {
@@ -4333,7 +4332,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         data.get_temp::<bool>(theme::keyboard_focus_id())
             .unwrap_or(false)
     });
-    // A chat that cannot send (a channel, a locked chat, a group we left)
+    // A chat that cannot send (a channel, a group we left)
     // draws no message field, so `composer` above left its focus request
     // pending. After keyboard navigation the list, all there is to read,
     // takes that focus instead, in this pass, which draws it: a reader
@@ -6401,8 +6400,7 @@ fn reply_highlight(app: &App, ctx: &egui::Context) -> Option<HoverSnapshot> {
                 && app.account().id.0 == s.account
                 && !app.app_lock.is_locked()
                 && app.chat(&s.chat.id).is_some_and(|chat| {
-                    !chat.locked
-                        && chat.backend_origin == s.chat.backend_origin
+                    chat.backend_origin == s.chat.backend_origin
                         && chat.backend_account == s.chat.backend_account
                 })
                 && app.conversations.get(&s.chat.id).is_some_and(|c| {
@@ -14319,11 +14317,7 @@ fn rich_body_full(
                     // that exists.
                     let opens = crate::target::whatsapp_matches(view.chats, &request)
                         .iter()
-                        .any(|member| {
-                            view.chats
-                                .iter()
-                                .any(|chat| chat.id == member.chat && !chat.locked)
-                        });
+                        .any(|member| view.chats.iter().any(|chat| chat.id == member.chat));
                     let message_clicked = opens
                         && widgets::menu_item(ui, &view.palette, None, message_number.as_ref());
                     #[cfg(test)]

@@ -355,8 +355,6 @@ pub struct Chat {
     /// Who may do what in the group, and who its admins are; `None` until
     /// the group's metadata has said.
     pub group_settings: Option<GroupSettings>,
-    /// Hidden while WhatsApp chat lock is enabled on the phone.
-    pub locked: bool,
     /// Disappearing-message duration in seconds. `Some(0)` is the timer
     /// WhatsApp turned off, which is not the same as never having heard about
     /// it: `None` means nobody has said.
@@ -532,7 +530,6 @@ impl Chat {
             info_locked: None,
             admin: false,
             group_settings: None,
-            locked: false,
             ephemeral_expiration: None,
             notification_sound: None,
             unread_mention: None,
@@ -2484,8 +2481,6 @@ pub enum Dialog {
     /// Phone number used for pairing-code linking.
     /// Contacts and the self-chat shortcut.
     NewChat,
-    /// Manually entered number for messaging or saving a contact.
-    UnlockLockedChats,
     /// Keyboard-first command palette: find chats, apply filters, run
     /// common actions. Message search stays in the search fields.
     Palette,
@@ -2506,7 +2501,6 @@ pub enum Dialog {
         chat: ChatId,
         message: String,
     },
-    ConfirmLockChat(ChatId),
     /// Confirms deleting a chat, which cannot be undone.
     ConfirmDeleteChat(ChatId),
     /// Confirms clearing a chat's messages, which cannot be undone.
@@ -3279,12 +3273,7 @@ pub enum Action {
     SearchSettings(String),
     FocusComposer,
     SetShortcutHints(bool),
-    OpenLockedFolder,
-    UnlockLockedFolder(String),
-    CreateChatLockCode(String),
     MessageYourself,
-    CloseLockedFolder,
-    SetChatLockCode(Option<String>),
     ScrollToBottom,
     /// Scrolls the open chat by about a page, or to the top of its history.
     ScrollPage(Scroll),
@@ -3428,8 +3417,6 @@ pub enum Action {
     SetAccountNotifications(AccountId, bool),
     /// Mutes until Unix time, indefinitely with `Some(0)`, or unmutes with `None`.
     SetMuted(ChatId, Option<i64>),
-    /// Moves a chat into or out of the locked folder.
-    SetLocked(ChatId, bool),
     /// Sends pending attachments with the composer text as caption.
     SendPending {
         /// Account and mentions captured when the composer queues the send.

@@ -1352,7 +1352,6 @@ fn notifications(app: &App, beeper: bool) -> Vec<Group> {
 /// What others see, what is fetched, and locks.
 fn privacy(app: &App, beeper: bool) -> Vec<Group> {
     let locale = app.locale;
-    let palette = app.palette;
     let held = app.settings.beeper.incognito;
     let mut others = Group::default();
     others.check(
@@ -1423,40 +1422,6 @@ fn privacy(app: &App, beeper: bool) -> Vec<Group> {
 
     let mut locks = Group::default();
     app_lock_rows(app, &mut locks);
-    locks.field(
-        translated(locale, "Locked chats"),
-        translated(
-            locale,
-            "The code opens the Locked tab on this computer. It hides chats, it does not encrypt them.",
-        ),
-        move |ui, app| {
-            // The buffer lives in egui memory: the hash is the only
-            // stored form, so there is nothing to read it back from.
-            let code_id = egui::Id::new("settings-chat-lock-code");
-            let mut code: String = ui.data_mut(|data| data.get_temp(code_id).unwrap_or_default());
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut code)
-                    .font(theme::regular(13.0))
-                    .text_color(palette.text)
-                    .desired_width(grid::MENU_WIDTH.min(ui.available_width()))
-                    .hint_text(crate::i18n::gettext(app.locale, "Secret code"))
-                    .password(true),
-            );
-            if response.changed() {
-                let trimmed = code.trim().to_owned();
-                app.actions.push(Action::SetChatLockCode(Some(trimmed)));
-            }
-            if app.settings.chat_lock_code_hash.is_some()
-                && ui
-                    .button(crate::i18n::gettext(app.locale, "Clear"))
-                    .clicked()
-            {
-                code.clear();
-                app.actions.push(Action::SetChatLockCode(None));
-            }
-            ui.data_mut(|data| data.insert_temp(code_id, code));
-        },
-    );
     vec![others, incognito, links, locks]
 }
 

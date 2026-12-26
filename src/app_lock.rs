@@ -5,8 +5,7 @@
 //! beyond what the archive already is, and nothing in the app gets past a
 //! forgotten password: the chats would come straight back from Beeper, so any
 //! such way would open them to everyone. The password is never stored: settings keep a salted PBKDF2
-//! verifier (the same scheme as the locked-chats code, with more rounds), and
-//! checking or making one runs on its own thread because it takes tens of
+//! verifier, and checking or making one runs on its own thread because it takes tens of
 //! milliseconds.
 
 use std::sync::Arc;

@@ -50,7 +50,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     620.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(240.0))
                 }
                 Dialog::TranscriptionLanguage { .. } => 380.0,
-                Dialog::UnlockLockedChats | Dialog::ConfirmLockChat(_) => 380.0,
                 Dialog::ConfirmDeleteChat(_) => 380.0,
                 Dialog::ConfirmClearChat(_) => 380.0,
                 Dialog::ConfirmDeleteMessage { .. } | Dialog::ConfirmDeleteSelection { .. } => {
@@ -112,8 +111,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::TranscriptionLanguage { chat, message } => {
                     transcription_language(app, ui, &chat, &message)
                 }
-                Dialog::UnlockLockedChats => unlock_locked_chats(app, ui),
-                Dialog::ConfirmLockChat(id) => confirm_lock_chat(app, ui, &id),
                 Dialog::ConfirmDeleteChat(id) => confirm_delete_chat(app, ui, &id),
                 Dialog::ConfirmClearChat(id) => confirm_clear_chat(app, ui, &id),
                 Dialog::ConfirmDeleteMessage {
@@ -343,142 +340,6 @@ fn interactive_option(
     }
 }
 
-fn unlock_locked_chats(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    let setup = app.settings.chat_lock_code_hash.is_none();
-    let title_text = if setup {
-        crate::i18n::gettext(app.locale, "Set up locked chats")
-    } else {
-        crate::i18n::gettext(app.locale, "Locked chats")
-    };
-    title(ui, app, &title_text);
-    let desc_text = if setup {
-        crate::i18n::gettext(
-            app.locale,
-            "Choose a local code to open the Locked tab. It is separate from your phone's code. This hides chats in Solmu, it does not add another encryption layer.",
-        )
-    } else {
-        crate::i18n::gettext(
-            app.locale,
-            "Enter your local Solmu code. Leaving the Locked tab or closing the window locks it again.",
-        )
-    };
-    theme::paragraph(ui, desc_text, theme::regular(13.0), palette.secondary);
-    let entry_id = ui.make_persistent_id("locked-code");
-    let confirm_id = ui.make_persistent_id("locked-code-confirm");
-    // TextEdit consumes Enter while surrendering focus. Capture and consume
-    // it before drawing either editor instead of looking for it afterwards.
-    let mut submit = ui
-        .memory(|memory| memory.has_focus(entry_id) || (setup && memory.has_focus(confirm_id)))
-        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-    let local_code_hint = crate::i18n::gettext(app.locale, "Local code");
-    let entry = ui.add(
-        egui::TextEdit::singleline(&mut app.chat_lock_entry)
-            .id(entry_id)
-            .password(true)
-            .hint_text(local_code_hint)
-            .desired_width(f32::INFINITY),
-    );
-    if ui.memory(|memory| memory.focused().is_none()) {
-        entry.request_focus();
-    }
-    if setup {
-        let confirm_code_hint = crate::i18n::gettext(app.locale, "Confirm code");
-        ui.add(
-            egui::TextEdit::singleline(&mut app.chat_lock_confirm)
-                .id(confirm_id)
-                .password(true)
-                .hint_text(confirm_code_hint)
-                .desired_width(f32::INFINITY),
-        );
-    }
-    if app.chat_lock_error {
-        theme::paragraph(
-            ui,
-            crate::i18n::gettext(app.locale, "That code did not match. Try again."),
-            theme::regular(13.0),
-            palette.danger,
-        );
-    }
-    let ready = !app.chat_lock_entry.trim().is_empty()
-        && (!setup || app.chat_lock_entry.trim() == app.chat_lock_confirm.trim());
-    ui.horizontal(|ui| {
-        let button_label = if setup {
-            crate::i18n::gettext(app.locale, "Set code and open")
-        } else {
-            crate::i18n::gettext(app.locale, "Open locked chats")
-        };
-        submit |= ui
-            .add_enabled_ui(ready, |ui| {
-                theme::pill_button(ui, &palette, &button_label, true)
-            })
-            .inner
-            .clicked();
-        if theme::pill_button(
-            ui,
-            &palette,
-            &crate::i18n::gettext(app.locale, "Cancel"),
-            false,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::CloseDialog);
-        }
-    });
-    if submit && ready {
-        let code = std::mem::take(&mut app.chat_lock_entry);
-        app.actions.push(if setup {
-            Action::CreateChatLockCode(code)
-        } else {
-            Action::UnlockLockedFolder(code)
-        });
-    }
-}
-
-fn confirm_lock_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {
-    let palette = app.palette;
-    title(
-        ui,
-        app,
-        &crate::i18n::gettext(app.locale, "Lock this chat?"),
-    );
-    theme::paragraph(
-        ui,
-        crate::i18n::gettext(
-            app.locale,
-            "This moves the chat to the Locked tab, hiding it from the normal chat list, search, unread badges, and notifications. The lock status also syncs to your phone. Open Locked with a separate local Solmu code to read it.",
-        ),
-        theme::regular(13.0),
-        palette.secondary,
-    );
-    ui.horizontal(|ui| {
-        if theme::pill_button(
-            ui,
-            &palette,
-            &crate::i18n::gettext(app.locale, "Lock chat"),
-            true,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::SetLocked(id.to_owned(), true));
-            app.actions.push(Action::CloseDialog);
-            if app.settings.chat_lock_code_hash.is_none() {
-                app.actions.push(Action::OpenLockedFolder);
-            }
-        }
-        if theme::pill_button(
-            ui,
-            &palette,
-            &crate::i18n::gettext(app.locale, "Cancel"),
-            false,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::CloseDialog);
-        }
-    });
-}
-
 fn new_chat(app: &mut App, ui: &mut egui::Ui) {
     // Making a group turns the same dialog into its steps.
     if app.new_group.is_some() {
@@ -489,7 +350,7 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// The people New chat and New call offer, by name: the contacts and the
-/// one-to-one chats, without ourselves or a locked chat, matching `needle`
+/// one-to-one chats, without ourselves, matching `needle`
 /// (a `search_key`) by name or number.
 pub(super) fn contact_choices(app: &App, needle: &str) -> Vec<crate::model::Contact> {
     let mut contacts = app.contacts.clone();
@@ -508,9 +369,7 @@ pub(super) fn contact_choices(app: &App, needle: &str) -> Vec<crate::model::Cont
         .into_values()
         .filter_map(|contact| {
             let phone = crate::model::phone_of(&contact.id)?;
-            if app.me.as_deref() == Some(contact.id.as_str())
-                || app.chat(&contact.id).is_some_and(|chat| chat.locked)
-            {
+            if app.me.as_deref() == Some(contact.id.as_str()) {
                 return None;
             }
             // Performance optimization: compute the normalized search key once
@@ -791,7 +650,7 @@ fn forward_results(app: &mut App, ui: &mut egui::Ui) {
     ui.label(gettext(locale,"You may close this view. Results stay available. Accepted is not confirmed; unknown outcomes are never retried."));
     egui::ScrollArea::vertical().id_salt("forward-results").max_height((ui.available_height()-70.0).max(40.0)).show(ui,|ui|{
         for group in crate::forward_results::recipients(&app.forward_items) {
-            let title=app.chats.iter().filter(|chat|chat.id==group.chat).find(|chat|crate::merged::Member::of(chat).is_some_and(|member|member.origin==group.origin&&member.account==group.account)).map(|chat|if chat.locked {gettext(locale,"Locked chat").into_owned()}else{app.chat_title(chat)}).unwrap_or_else(||gettext(locale,"Unavailable chat").into_owned());
+            let title=app.chats.iter().filter(|chat|chat.id==group.chat).find(|chat|crate::merged::Member::of(chat).is_some_and(|member|member.origin==group.origin&&member.account==group.account)).map(|chat|app.chat_title(chat)).unwrap_or_else(||gettext(locale,"Unavailable chat").into_owned());
             ui.group(|ui|{
                 ui.strong(title);
                 if group.confirmed==group.total {ui.label(gettext(locale,"Confirmed in chat"));} else {
@@ -907,10 +766,9 @@ fn forward_footer(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// Uses the model's send permissions to reject unavailable forwarding
-/// destinations. Locked chats stay out of the picker, which would otherwise
-/// list them outside the locked folder.
+/// destinations.
 pub(crate) fn forwardable(chat: &crate::model::Chat) -> bool {
-    chat.can_send() && !chat.locked
+    chat.can_send()
 }
 
 pub(super) fn title(ui: &mut egui::Ui, app: &mut App, label: &str) {
@@ -2138,7 +1996,6 @@ mod tests {
             assert!(!body.contains("这些消息"), "{body}");
         }
     }
-    use crate::model::{Chat, ChatKind};
     use crate::theme;
 
     /// The fills and label colours a `danger_button` paints in one frame
@@ -2423,20 +2280,6 @@ mod tests {
         let choices = super::contact_choices(&app, "");
         let names: Vec<_> = choices.iter().map(|c| app.display_name(&c.id)).collect();
         assert_eq!(names, vec!["Alice Smith", "bob jones", "São Paulo Support"]);
-    }
-
-    #[test]
-    fn locked_chats_are_not_forward_destinations() {
-        let mut chat = Chat::new("1@s.whatsapp.net".into(), "Ada".into());
-        chat.locked = true;
-
-        assert!(!super::forwardable(&chat));
-
-        chat.locked = false;
-        assert!(super::forwardable(&chat));
-
-        chat.kind = ChatKind::Broadcast;
-        assert!(!super::forwardable(&chat));
     }
 }
 

@@ -81,10 +81,7 @@ fn choice_id(key: &str) -> egui::Id {
 /// Chats a message can go to from here: a bridge chat of this account that
 /// is not locked and accepts messages.
 fn sendable(chat: &Chat) -> bool {
-    chat.can_send()
-        && !chat.locked
-        && chat.backend_origin.is_some()
-        && chat.backend_account.is_some()
+    chat.can_send() && chat.backend_origin.is_some() && chat.backend_account.is_some()
 }
 
 /// The rows matching `needle`: chats, most recent first, then contacts with
@@ -524,7 +521,7 @@ fn chip(app: &mut App, ui: &mut egui::Ui, palette: &Palette, member: &Member) ->
     let chat = app
         .chats
         .iter()
-        .find(|chat| !chat.locked && super::flat_groups::member(app, chat) == *member)
+        .find(|chat| super::flat_groups::member(app, chat) == *member)
         .cloned();
     let name = match &chat {
         Some(chat) if super::merged::linked_count(app, chat) > 1 => format!(
@@ -708,9 +705,10 @@ fn draw_row(
 fn open(app: &mut App, draft: &mut crate::audience_queue::Draft, row: &Row, ctx: &egui::Context) {
     if let Some((member, _)) = row.choices.get(chosen(ctx, row, &draft.members)) {
         if member.account != app.account().id.0
-            || !app.chats.iter().any(|chat| {
-                super::flat_groups::member(app, chat) == *member && chat.can_send() && !chat.locked
-            })
+            || !app
+                .chats
+                .iter()
+                .any(|chat| super::flat_groups::member(app, chat) == *member && chat.can_send())
         {
             draft.notice = Some(
                 gettext(

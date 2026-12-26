@@ -1183,8 +1183,6 @@ fastframe_icons::icons! {
         Image => "image",
         Info => lucide "info",
         Link => "link",
-        Lock => lucide "lock",
-        LockOpen => "lock-open",
         LogOut => lucide "log-out",
         MapPin => "map-pin",
         Maximize => lucide "maximize-2",

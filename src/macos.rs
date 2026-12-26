@@ -173,7 +173,6 @@ fn build_menu() -> tray_icon::menu::Result<Menu> {
         &item("go-chats", "Chats", None),
         &registered("bookmarks"),
         &item("go-archived", "Archived", None),
-        &item("go-locked", "Locked", None),
         &Native::separator(),
         &registered("jump-to-chat"),
         &registered("palette"),

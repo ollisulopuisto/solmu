@@ -1574,46 +1574,6 @@ mod tests {
         );
     }
 
-    /// A member whose private chat is locked shows who they are, and no
-    /// media section: what was shared with them stays in the locked folder.
-    #[test]
-    fn a_locked_members_panel_has_no_media_section() {
-        use crate::backend::Command;
-        let mut app = super::super::tests::app();
-        prepare(&mut app);
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        app.backend.record_demo_commands();
-        let mut tour = Tour::new(None, None);
-        let group = super::super::sample_ids()[1].to_owned();
-        let mira = "491702222222@s.whatsapp.net";
-        let mut private = crate::model::Chat::new(mira.into(), "Mira".into());
-        private.locked = true;
-        app.chats.push(private);
-        app.actions.push(crate::model::Action::OpenChat(group));
-        for _ in 0..3 {
-            frame(&mut app, &mut tour, &ctx, Vec::new());
-        }
-        app.backend.take_demo_commands();
-        click_sender(&mut app, &mut tour, &ctx, "group-reply");
-        for _ in 0..2 {
-            frame(&mut app, &mut tour, &ctx, Vec::new());
-        }
-        assert_eq!(app.info.as_ref().map(|info| info.chat.as_str()), Some(mira));
-        let title = crate::i18n::gettext(app.locale, "Media, links and docs").to_string();
-        assert!(
-            !tour.labels.contains_key(&title),
-            "no media section for a locked chat"
-        );
-        assert!(
-            !app.backend
-                .take_demo_commands()
-                .iter()
-                .any(|command| matches!(command, Command::ListChatShared { .. })),
-            "and nothing is asked for it"
-        );
-    }
-
     #[test]
     fn leaving_is_offered_for_a_group_and_for_a_channel() {
         for (index, leave, title, archive) in [
@@ -1624,7 +1584,7 @@ mod tests {
                 "Leave group and archive",
             ),
             (
-                9usize,
+                8usize,
                 "Leave channel",
                 "Leave this channel?",
                 "Leave channel and archive",

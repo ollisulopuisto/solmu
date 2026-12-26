@@ -109,7 +109,6 @@ impl<'a> IdentityIndex<'a> {
         let available: HashMap<_, _> = app
             .chats
             .iter()
-            .filter(|chat| !chat.locked)
             .filter_map(|chat| Some((linked_key(chat)?, Identity::of(app, chat))))
             .collect();
         for (place, person) in people.iter().enumerate() {
@@ -131,9 +130,6 @@ impl<'a> IdentityIndex<'a> {
     }
     /// The chats of the linked person `chat` belongs to.
     fn linked(&self, chat: &Chat) -> Option<&[Identity<'a>]> {
-        if chat.locked {
-            return None;
-        }
         let place = self.linked.get(&linked_key(chat)?)?;
         Some(&self.people[*place])
     }
@@ -484,12 +480,7 @@ pub fn assign_menu_button(app: &mut App, ui: &mut egui::Ui, chat: &Chat, button:
 /// Headers are static and never change the navigation order.
 pub fn navigation_chats(app: &App) -> Vec<&Chat> {
     let chats = app.visible_chats();
-    if app.list_is_flat()
-        || app.show_archived
-        || app.show_starred
-        || app.locked_folder_open()
-        || app.secret_code_matched()
-        || !app.search.trim().is_empty()
+    if app.list_is_flat() || app.show_archived || app.show_starred || !app.search.trim().is_empty()
     {
         return chats;
     }
@@ -1821,20 +1812,18 @@ mod tests {
         let mut b = a.clone();
         b.id = "b".into();
         b.backend_account = Some("two".into());
-        let mut locked = a.clone();
-        locked.id = "locked".into();
-        locked.locked = true;
+        let mut other = a.clone();
+        other.id = "other".into();
         app.settings.beeper.people.push(crate::merged::Person {
             name: "A".into(),
             members: vec![
                 crate::merged::Member::of(&a).unwrap(),
                 crate::merged::Member::of(&b).unwrap(),
-                crate::merged::Member::of(&locked).unwrap(),
             ],
             primary: None,
             other_names: Vec::new(),
         });
-        app.chats = vec![a, b, locked];
+        app.chats = vec![a, b, other];
         let group = app.settings.flat_groups.create("Work").unwrap();
         app.settings
             .flat_groups
@@ -1990,36 +1979,6 @@ mod tests {
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| list(&mut app, ui, false));
         output.textures_delta.clear();
         assert!(app.scroll_chat_into_view.is_none());
-    }
-
-    #[test]
-    fn locked_assignment_is_exact_and_unlocked_membership_does_not_leak() {
-        let root = tempfile::tempdir().unwrap();
-        let (mut app, _) = App::headless(
-            crate::paths::AppDirs::under(root.path()),
-            Default::default(),
-        );
-        let mut a = Chat::new("locked".into(), "Private".into());
-        a.backend_origin = Some("server".into());
-        a.backend_account = Some("signal".into());
-        a.locked = true;
-        let mut b = a.clone();
-        b.id = "public".into();
-        b.locked = false;
-        app.settings.beeper.people.push(crate::merged::Person {
-            name: "Person".into(),
-            members: vec![
-                crate::merged::Member::of(&a).unwrap(),
-                crate::merged::Member::of(&b).unwrap(),
-            ],
-            primary: None,
-            other_names: Vec::new(),
-        });
-        app.chats = vec![a.clone(), b.clone()];
-        let private_key = member(&app, &a);
-        let public_key = member(&app, &b);
-        assert_eq!(identities(&app, &a), vec![private_key]);
-        assert_eq!(identities(&app, &b), vec![public_key]);
     }
 
     fn recent_app(chats: Vec<Chat>) -> (App, tempfile::TempDir) {

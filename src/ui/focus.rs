@@ -52,7 +52,6 @@ pub enum Stop {
     Starred,
     Saved,
     Archived,
-    Locked,
     Settings,
     Profile,
     Back,

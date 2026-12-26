@@ -560,8 +560,6 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::CloseChatSearch);
         } else if app.open_chat.is_some() {
             actions.push(Action::CloseChat);
-        } else if app.locked_folder {
-            actions.push(Action::CloseLockedFolder);
         }
     }
     if escape {
@@ -2001,7 +1999,6 @@ pub const MENU_COMMANDS: &[&str] = &[
     "go-chats",
     "go-bookmarks",
     "go-archived",
-    "go-locked",
     "go-jump",
     "go-palette",
     "go-next-number",
@@ -2128,7 +2125,6 @@ pub fn menu_actions(app: &App, ctx: &egui::Context, id: &str) -> Vec<Action> {
         "check-for-updates" => Some(Action::CheckForUpdates),
         "go-chats" => return Destination::Chats.actions(app),
         "go-archived" => return Destination::Archived.actions(app),
-        "go-locked" => return Destination::Locked.actions(app),
         "go-bookmarks" => Some(Action::ToggleSaved),
         "go-jump" => Some(Action::ShowDialog(Dialog::JumpToChat)),
         "go-palette" => Some(Action::ShowDialog(Dialog::Palette)),
@@ -3930,11 +3926,11 @@ mod tests {
         let (_root, mut app, ids) = app_with_chats(4);
         favorite_all(&mut app);
         let ctx = egui::Context::default();
-        // Archived and locked favorites leave the bar; a pinned one stays,
+        // Archived chats and former favorites leave the bar; a pinned one stays,
         // a favorite among favorites, and keeps its digit.
         app.chats[3].pinned = true;
         app.chats[2].archived = true;
-        app.chats[1].locked = true;
+        app.chats[1].favorite = false;
         assert!(!press(&mut app, &ctx, Key::Num1, Modifiers::COMMAND));
         assert!(app.actions.contains(&Action::OpenChat(ids[0].clone())));
         app.actions.clear();

@@ -160,7 +160,7 @@ pub(crate) fn attachment_destination(
     };
     let valid = valid_members(app, person, chat);
     // A degraded link renders the ordinary chat. Never use its old destination
-    // or cached reply state, but keep refusing a locked/invalid visible source.
+    // or cached reply state, but keep refusing an invalid visible source.
     if valid.len() < 2 && valid.contains(&current) {
         return Ok(None);
     }
@@ -203,7 +203,6 @@ pub(crate) fn valid_members(app: &App, person: &Person, chat: &Chat) -> Vec<Memb
         .filter(|m| {
             app.chats.iter().any(|c| {
                 m.matches(c)
-                    && !c.locked
                     && c.kind == ChatKind::Direct
                     && c.backend_origin == chat.backend_origin
                     && app.chats.iter().filter(|known| known.id == c.id).count() == 1
@@ -1764,7 +1763,6 @@ fn link_candidates(app: &App, chat: &Chat) -> Vec<Chat> {
         .iter()
         .filter(|c| {
             c.kind == ChatKind::Direct
-                && !c.locked
                 && c.id != chat.id
                 && c.backend_account.is_some()
                 && c.backend_origin == chat.backend_origin
@@ -2731,8 +2729,6 @@ mod tests {
             backend_account: Some("whatsapp".into()),
             ..Chat::new("family@g.us".into(), "Family".into())
         };
-        let mut locked = member_chat("locked@s.whatsapp.net", "whatsapp");
-        locked.locked = true;
         let other_origin = Chat {
             backend_origin: Some("elsewhere".into()),
             poll_capability: None,
@@ -2740,14 +2736,14 @@ mod tests {
         };
         let free = member_chat("ada-free@signal", "signal");
         let (_dir, app, _ctx) = linked_app(
-            vec![wa.clone(), tg, group, locked, other_origin, free.clone()],
+            vec![wa.clone(), tg, group, other_origin, free.clone()],
             vec![person],
         );
         let candidates = link_candidates(&app, &wa);
         assert_eq!(
             candidates.iter().map(|c| &c.id).collect::<Vec<_>>(),
             vec![&free.id],
-            "groups, locked chats, other origins and linked chats stay out"
+            "groups, other origins and linked chats stay out"
         );
     }
 
@@ -2784,10 +2780,9 @@ mod tests {
 
     #[test]
     fn unavailable_links_fall_through_without_removing_saved_members() {
-        for reason in ["missing", "locked", "account", "origin", "duplicate"] {
+        for reason in ["missing", "account", "origin", "duplicate"] {
             let (wa, mut tg, person) = ada_pair();
             match reason {
-                "locked" => tg.locked = true,
                 "account" => tg.backend_account = Some("relinked-account".into()),
                 "origin" => tg.backend_origin = Some("replacement-server".into()),
                 _ => {}
@@ -2823,10 +2818,10 @@ mod tests {
     #[test]
     fn restored_member_reenables_the_saved_link_without_repairing_identity() {
         let (wa, mut tg, person) = ada_pair();
-        tg.locked = true;
+        let account = tg.backend_account.replace("replacement".into());
         let (_dir, mut app, ctx) = linked_app(vec![wa.clone(), tg], vec![person]);
         assert!(!handled(&mut app, &ctx, &wa));
-        app.chats[1].locked = false;
+        app.chats[1].backend_account = account;
         assert!(handled(&mut app, &ctx, &wa));
     }
 

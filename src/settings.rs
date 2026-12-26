@@ -5,10 +5,6 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// Verifying the locked-chat code costs about 20 ms, paid once per distinct
-/// typed string. ponytail: fixed cost, revisit if it lags the search field.
-const CHAT_LOCK_ROUNDS: std::num::NonZeroU32 = std::num::NonZeroU32::new(200_000).unwrap();
-
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -644,14 +640,8 @@ pub struct Settings {
     pub pause_media_while_recording: Option<bool>,
     #[serde(skip_serializing)]
     pub pause_media_while_playing: Option<bool>,
-    /// The last choice of the new-contact dialog's "Save to phone" box, which
-    /// starts the next one and applies when a contact is renamed.
+    /// Whether a contact renamed here is saved to the phone too.
     pub save_contacts_to_phone: bool,
-    /// Legacy plaintext code, accepted once and rewritten as a verifier.
-    #[serde(skip_serializing)]
-    pub chat_lock_code: Option<String>,
-    /// Salted PBKDF2 verifier for the local locked-chats code, `salt$hash`.
-    pub chat_lock_code_hash: Option<String>,
     /// Salted, slow verifier of the app lock password
     /// ([`crate::app_lock::verifier`]); `None` leaves the app lock off.
     pub app_lock_hash: Option<String>,
@@ -807,8 +797,6 @@ impl Default for Settings {
             pause_other_media: true,
             pause_media_while_recording: None,
             pause_media_while_playing: None,
-            chat_lock_code: None,
-            chat_lock_code_hash: None,
             app_lock_hash: None,
             app_lock_after: AutoLock::default(),
             app_lock_touch_id: false,
@@ -962,7 +950,7 @@ impl Settings {
     }
 
     /// The settings in `path`, and whether this version knew every value in
-    /// it. The unknown ones are the default ones. The values that guard chats
+    /// it. The unknown ones are the default ones. The app lock's password check
     /// must be known, or the file counts as damaged.
     pub fn read_known(path: &Path) -> std::io::Result<(Self, bool)> {
         let contents = std::fs::read_to_string(path)?;
@@ -972,10 +960,6 @@ impl Settings {
         if !whole {
             #[derive(Deserialize)]
             struct Guards {
-                #[serde(default, rename = "chat_lock_code")]
-                _code: Option<String>,
-                #[serde(default, rename = "chat_lock_code_hash")]
-                _code_check: Option<String>,
                 #[serde(default, rename = "app_lock_hash")]
                 _password_check: Option<String>,
             }
@@ -983,12 +967,6 @@ impl Settings {
         }
         settings.migrate();
         settings.fold_legacy_media_pause();
-        if let Some(code) = settings.chat_lock_code.take() {
-            settings.set_chat_lock_code(Some(&code));
-            if let Err(error) = settings.save(path) {
-                log::warn!("could not replace the legacy locked-chat code: {error}");
-            }
-        }
         Ok((settings, whole))
     }
 
@@ -1082,53 +1060,6 @@ impl Settings {
         if recording.is_some() || playing.is_some() {
             self.pause_other_media = recording.unwrap_or(true) && playing.unwrap_or(true);
         }
-    }
-
-    pub fn set_chat_lock_code(&mut self, code: Option<&str>) {
-        self.chat_lock_code = None;
-        self.chat_lock_code_hash = code
-            .map(str::trim)
-            .filter(|code| !code.is_empty())
-            .map(Self::chat_lock_verifier);
-    }
-
-    /// Checking is deliberately slow, so callers memoize the answer.
-    pub fn verifies_chat_lock_code(&self, code: &str) -> bool {
-        let Some((salt, expected)) = self
-            .chat_lock_code_hash
-            .as_deref()
-            .and_then(|stored| stored.split_once('$'))
-        else {
-            return false;
-        };
-        let (Some(salt), Some(expected)) = (unhex(salt), unhex(expected)) else {
-            return false;
-        };
-        ring::pbkdf2::verify(
-            ring::pbkdf2::PBKDF2_HMAC_SHA256,
-            CHAT_LOCK_ROUNDS,
-            &salt,
-            code.trim().as_bytes(),
-            &expected,
-        )
-        .is_ok()
-    }
-
-    /// `salt$hash`, both hex. Codes are short enough to be guessed offline,
-    /// so the stored form is salted and slow rather than a bare digest.
-    fn chat_lock_verifier(code: &str) -> String {
-        let salt: [u8; 16] = ring::rand::generate(&ring::rand::SystemRandom::new())
-            .expect("the system random generator is unavailable")
-            .expose();
-        let mut hash = [0u8; 32];
-        ring::pbkdf2::derive(
-            ring::pbkdf2::PBKDF2_HMAC_SHA256,
-            CHAT_LOCK_ROUNDS,
-            &salt,
-            code.as_bytes(),
-            &mut hash,
-        );
-        format!("{}${}", hex(&salt), hex(&hash))
     }
 }
 
@@ -1736,39 +1667,6 @@ mod tests {
             "the language keeps its stable serde name"
         );
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn the_locked_chat_verifier_is_salted_and_rejects_other_codes() {
-        let mut settings = Settings::default();
-        settings.set_chat_lock_code(Some(" 1234 "));
-        assert!(settings.verifies_chat_lock_code("1234"));
-        assert!(!settings.verifies_chat_lock_code("1235"));
-        assert!(!settings.verifies_chat_lock_code(""));
-        let first = settings.chat_lock_code_hash.clone();
-        settings.set_chat_lock_code(Some("1234"));
-        // A fresh salt every time, so the same code never stores the same value.
-        assert_ne!(first, settings.chat_lock_code_hash);
-        assert!(settings.verifies_chat_lock_code("1234"));
-        settings.set_chat_lock_code(None);
-        assert!(!settings.verifies_chat_lock_code("1234"));
-    }
-
-    #[test]
-    fn legacy_locked_chat_code_is_rewritten_as_a_verifier() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
-        std::fs::write(&path, r#"{"chat_lock_code":"1234"}"#).unwrap();
-        let settings = Settings::load(&path);
-        assert!(settings.verifies_chat_lock_code("1234"));
-        // The random hex verifier may contain "1234" by chance, so check
-        // fields rather than searching the file for the digits.
-        let stored: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        assert!(stored.get("chat_lock_code").is_none());
-        let verifier = stored["chat_lock_code_hash"].as_str().unwrap();
-        assert_ne!(verifier.trim(), "1234");
-        assert!(verifier.contains('$'));
     }
 
     #[test]

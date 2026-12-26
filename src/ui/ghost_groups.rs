@@ -33,9 +33,9 @@ fn chat_for<'a>(app: &'a App, member: &Member) -> Option<&'a crate::model::Chat>
         .find(|chat| super::flat_groups::member(app, chat) == *member)
 }
 
-/// A recipient can be sent to when its chat is known, writable and not locked.
+/// A recipient can be sent to when its chat is known and writable.
 pub fn sendable(app: &App, member: &Member) -> bool {
-    chat_for(app, member).is_some_and(|chat| chat.can_send() && !chat.locked)
+    chat_for(app, member).is_some_and(|chat| chat.can_send())
 }
 
 fn refusal_text(app: &App, refusal: Refusal) -> String {
@@ -177,10 +177,6 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
         .members
         .iter()
         .map(|member| match chat_for(app, member) {
-            // A locked chat's name stays hidden until its folder is open.
-            Some(chat) if chat.locked && !app.locked_folder_open() => {
-                (gettext(app.locale, "Locked chat").into_owned(), false)
-            }
             Some(chat) => (app.chat_title(chat), sendable(app, member)),
             None => (gettext(app.locale, "Chat unavailable").into_owned(), false),
         })
@@ -387,21 +383,6 @@ pub(super) fn submit(app: &mut App, compose: &mut Compose) -> bool {
             )
             .into_owned(),
         )
-    } else if compose.keep
-        && compose.group.is_none()
-        && compose
-            .members
-            .iter()
-            .any(|member| chat_for(app, member).is_some_and(|chat| chat.locked))
-    {
-        // Saved groups sit in settings.json; locked chats stay out of it.
-        Some(
-            gettext(
-                app.locale,
-                "Locked chats cannot be kept in a ghost group. Untick Keep or remove them.",
-            )
-            .into_owned(),
-        )
     } else {
         None
     };
@@ -482,13 +463,7 @@ fn queue_results(app: &mut App, ctx: &egui::Context) {
             app.chats
                 .iter()
                 .find(|chat| row.member.matches(chat))
-                .map(|chat| {
-                    if chat.locked {
-                        gettext(locale, "Locked chat").into_owned()
-                    } else {
-                        app.chat_title(chat)
-                    }
-                })
+                .map(|chat| app.chat_title(chat))
                 .unwrap_or_else(|| gettext(locale, "Unavailable chat").into_owned())
         })
         .collect();
@@ -745,15 +720,6 @@ mod tests {
         assert!(!submit(&mut app, &mut compose));
         assert_refused(&app, &compose);
         assert_eq!(app.editing.as_deref(), Some("message-1"));
-    }
-
-    #[test]
-    fn a_locked_member_cannot_be_kept_and_nothing_is_sent() {
-        let (mut app, _root) = app_with(&["a", "b", "l"]);
-        app.chats[2].locked = true;
-        let mut compose = compose_for(&app, &["a", "b", "l"], true);
-        assert!(!submit(&mut app, &mut compose));
-        assert_refused(&app, &compose);
     }
 
     #[test]
