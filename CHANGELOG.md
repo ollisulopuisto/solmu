@@ -28,6 +28,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 - "Message info" on a group message shows who has read it and who has received it, where the network tells. It used to stay at "Loading…".
 - "Add to favorites" on a sticker keeps it for the sticker picker. It used to say so and keep nothing.
 - "Choose a file…" for a notification sound and "Choose image…" for the wallpaper work again. A wallpaper image you remove no longer comes back at the next start.
+- Someone who mentions you or replies to you in a group notifies you on every network, also when group messages are off. It used to work on your first account only, and not for replies.
 - A notification sound or voice message speed chosen for one chat stays chosen. It used to go back to Default within seconds.
 - "Open" beside the log in Settings, Advanced opens the log again. If that fails, Solmu says so.
 - Every chat's right-click menu has **Notification sound** and **Voice message speed** again, for that chat only. The choice stays, and for a linked person it holds in all their chats.
