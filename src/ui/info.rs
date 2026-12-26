@@ -818,14 +818,24 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
     let palette = app.palette;
     let id = shown.id.as_str();
     let mut tiles: Vec<Tile> = Vec::new();
-    if !shown.group && !mine {
+    // Beeper cannot start a chat, so someone met in a group can only be
+    // messaged in the chat we already have with them.
+    let to = if shown.has_chat || !app.on_beeper() {
+        Some(id.to_owned())
+    } else {
+        app.direct_chat_with(id).map(|chat| chat.id.clone())
+    };
+    if !shown.group
+        && !mine
+        && let Some(to) = to
+    {
         tiles.push(Tile {
             icon: Icon::MessageCircle,
             label: crate::i18n::gettext(app.locale, "Message").into_owned(),
             on: None,
             actions: vec![
                 Action::StartChat {
-                    id: id.to_owned(),
+                    id: to,
                     name: shown.name.clone(),
                     // The panel is not a dialog: whatever dialog is up stays.
                     dismiss_dialog: false,

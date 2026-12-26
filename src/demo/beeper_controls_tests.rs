@@ -1,0 +1,286 @@
+//! What cannot be done for a chat connected through Beeper is not offered: no
+//! menu, page, shortcut or settings search leads to a control that does
+//! nothing. Synthetic demo content only.
+
+use super::tests::{accessible_nodes, app, open_more, render};
+use super::*;
+use crate::backend::Command;
+use crate::model::Action;
+use egui::accesskit::Role;
+
+type Nodes = Vec<(String, Role, egui::Pos2)>;
+
+/// The number the demo's `phone-menu` message holds, as a chat lists it.
+const NUMBER: &str = "+15550102040";
+
+/// The demo with every chat on a connected network, at `flags`.
+fn at(flags: &str) -> (App, egui::Context) {
+    let mut app = app();
+    app.settings.interface_language = Some(crate::i18n::Locale::English);
+    app.locale = crate::i18n::Locale::English;
+    apply_flags(&mut app, Some(&format!("networks,{flags}")));
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    app.attach(&ctx);
+    app.backend.record_demo_commands();
+    render(&mut app, &ctx);
+    (app, ctx)
+}
+
+/// What the next frame shows, without the text fields.
+fn shown(app: &mut App, ctx: &egui::Context) -> Nodes {
+    let mut nodes = accessible_nodes(app, ctx, Vec::new());
+    nodes.retain(|(_, role, _)| !matches!(role, Role::TextInput | Role::MultilineTextInput));
+    nodes
+}
+
+/// Clicks the control named `label`; whether there was one.
+fn click(app: &mut App, ctx: &egui::Context, nodes: &Nodes, label: &str) -> bool {
+    let Some((_, _, pos)) = nodes.iter().find(|(name, _, _)| name == label) else {
+        return false;
+    };
+    let button = |pressed| egui::Event::PointerButton {
+        pos: *pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    accessible_nodes(
+        app,
+        ctx,
+        vec![egui::Event::PointerMoved(*pos), button(true)],
+    );
+    accessible_nodes(app, ctx, vec![button(false)]);
+    render(app, ctx);
+    true
+}
+
+fn sample(ending: &str) -> &'static str {
+    SAMPLES
+        .iter()
+        .find(|sample| sample.id.ends_with(ending))
+        .expect("a sample chat")
+        .id
+}
+
+#[test]
+fn no_menu_page_or_shortcut_offers_what_does_nothing() {
+    let group = sample("@g.us");
+    let channel = sample("@newsletter");
+    let walk: Vec<(&str, String, &[&str])> = vec![
+        (
+            "a group's header menu",
+            format!("{group},chat-header-menu"),
+            &["Leave group", "Clear chat"],
+        ),
+        (
+            "a channel's header menu",
+            format!("{channel},chat-header-menu"),
+            &["Leave channel", "Clear chat"],
+        ),
+        ("a group's info", format!("{group},info"), &["Leave group"]),
+        ("the message menu", "react-menu".into(), &["Star"]),
+        (
+            "the attach menu",
+            "composer-tools".into(),
+            &["Send location"],
+        ),
+        (
+            "New message",
+            "new-chat".into(),
+            &["New group", "Add contact"],
+        ),
+        ("the rail", "chat-menu".into(), &["Starred messages"]),
+        (
+            "Settings, General",
+            "settings-pane=general".into(),
+            &["Change…", "Use default"],
+        ),
+        (
+            "Settings, Chats",
+            "settings-pane=chats".into(),
+            &["Fetch older history", "Keep chats archived"],
+        ),
+        (
+            "Settings, Privacy",
+            "settings-pane=privacy".into(),
+            &["Account privacy"],
+        ),
+        (
+            "Settings, Accounts",
+            "settings-pane=accounts".into(),
+            &["Change profile picture", "Edit your name and About"],
+        ),
+    ];
+    let mut dead = Vec::new();
+    let mut look = |place: &str, nodes: &Nodes, controls: &[&str]| {
+        for control in controls {
+            if nodes.iter().any(|(label, _, _)| label == control) {
+                dead.push(format!("{place}: {control}"));
+            }
+        }
+    };
+    for (place, flags, controls) in &walk {
+        let (mut app, ctx) = at(flags);
+        look(place, &shown(&mut app, &ctx), controls);
+    }
+
+    let (mut app, ctx) = at("react-menu");
+    let more = open_more(&mut app, &ctx);
+    look(
+        "the message menu's More…",
+        &more,
+        &["Reload earlier messages"],
+    );
+
+    let (mut app, ctx) = at("");
+    app.open_chat_menu = Some(group.to_owned());
+    render(&mut app, &ctx);
+    look(
+        "the chat list's menu",
+        &shown(&mut app, &ctx),
+        &["Leave group", "Clear chat"],
+    );
+
+    let (mut app, ctx) = at("");
+    app.show_saved = true;
+    render(&mut app, &ctx);
+    look("Saved messages", &shown(&mut app, &ctx), &["Starred"]);
+
+    for search in ["last seen", "profile photo", "older history", "your name"] {
+        let (mut app, ctx) = at("settings");
+        app.settings_search = search.into();
+        render(&mut app, &ctx);
+        look(
+            &format!("the settings search for “{search}”"),
+            &shown(&mut app, &ctx),
+            &[
+                "Account privacy",
+                "Fetch older history",
+                "Edit your name and About",
+            ],
+        );
+    }
+
+    for (keys, what) in crate::ui::keys::help_rows() {
+        if what.contains("Star or unstar") {
+            dead.push(format!("the shortcuts: {keys}"));
+        }
+    }
+    for id in ["go-starred", "chat-clear", "chat-leave"] {
+        if crate::ui::keys::MENU_COMMANDS.contains(&id) {
+            dead.push(format!("the macOS menu bar: {id}"));
+        }
+    }
+    assert!(dead.is_empty(), "these do nothing: {dead:#?}");
+}
+
+/// Leaving marked the group as left at once, and the next chat list undid it.
+#[test]
+fn a_group_that_cannot_be_left_here_stays_as_it_is() {
+    let group = sample("@g.us");
+    let (mut app, ctx) = at(group);
+    let before = app.chat(group).expect("the group").clone();
+    app.actions.push(Action::LeaveGroup {
+        chat: group.to_owned(),
+        archive: true,
+    });
+    render(&mut app, &ctx);
+    let after = app.chat(group).expect("the group");
+    assert!(!after.left, "the group is not marked as left");
+    assert_eq!(after.read_only, before.read_only);
+    assert_eq!(after.participants, before.participants);
+    assert!(
+        !app.backend
+            .take_demo_commands()
+            .iter()
+            .any(|command| matches!(command, Command::LeaveGroup { .. })),
+        "nothing is asked for that cannot be done"
+    );
+}
+
+/// Asking for earlier messages from a message's menu waited for an answer
+/// that never came, and the chat then loaded no older history at all.
+#[test]
+fn older_history_keeps_loading_after_the_message_menu() {
+    let (mut app, ctx) = at("react-menu");
+    let chat = app.open_chat.clone().expect("an open chat");
+    // The demo's chats have no older history; this one does.
+    app.conversations
+        .get_mut(&chat)
+        .expect("its messages")
+        .phone_exhausted = false;
+    let more = open_more(&mut app, &ctx);
+    click(&mut app, &ctx, &more, "Reload earlier messages");
+    app.backend.take_demo_commands();
+    app.fetch_older(&chat, true);
+    render(&mut app, &ctx);
+    assert!(
+        app.backend.take_demo_commands().iter().any(
+            |command| matches!(command, Command::FetchOlder { chat: asked, .. } if *asked == chat)
+        ),
+        "older messages are asked for"
+    );
+}
+
+/// Message on a group member's page opened an empty chat that nothing could
+/// be sent to. It now opens the chat we have with them, and is not there
+/// without one.
+#[test]
+fn a_member_can_be_messaged_only_in_a_chat_we_have() {
+    let group = sample("@g.us");
+    let member = "@member:demo.example";
+    let (mut app, ctx) = at(group);
+    app.actions.push(Action::OpenInfo(member.into()));
+    render(&mut app, &ctx);
+    let offers = |nodes: &Nodes| nodes.iter().any(|(label, _, _)| label == "Message");
+    assert!(
+        !offers(&shown(&mut app, &ctx)),
+        "no chat with them, nothing to open"
+    );
+
+    let mut direct = Chat::new("!direct:demo.example".into(), "Member".into());
+    let there = app.chat(group).expect("the group").clone();
+    direct.kind = crate::model::ChatKind::Direct;
+    direct.backend_network = there.backend_network;
+    direct.backend_account = there.backend_account;
+    direct.backend_origin = there.backend_origin;
+    direct.participants = vec!["@me:demo.example".into(), member.into()];
+    app.chats.push(direct);
+    let chats = app.chats.len();
+    render(&mut app, &ctx);
+    let nodes = shown(&mut app, &ctx);
+    assert!(click(&mut app, &ctx, &nodes, "Message"), "their chat opens");
+    assert_eq!(app.open_chat.as_deref(), Some("!direct:demo.example"));
+    assert_eq!(app.chats.len(), chats, "no chat is made up");
+}
+
+/// The same for a phone number in a message.
+#[test]
+fn a_number_can_be_messaged_only_in_a_chat_we_have() {
+    let popup = |app: &mut App, ctx: &egui::Context| {
+        egui::Popup::open_id(ctx, phone_menu_popup_id());
+        render(app, ctx);
+        egui::Popup::open_id(ctx, phone_menu_popup_id());
+        shown(app, ctx)
+    };
+    let (mut app, ctx) = at("phone-menu");
+    let nodes = popup(&mut app, &ctx);
+    let offers = |nodes: &Nodes, name: &str| nodes.iter().any(|(label, _, _)| label == name);
+    assert!(offers(&nodes, "Copy number"), "the number's menu is open");
+    assert!(
+        !offers(&nodes, "Message"),
+        "no chat with that number, nothing to open"
+    );
+
+    let mut direct = Chat::new("!number:demo.example".into(), "Number".into());
+    direct.kind = crate::model::ChatKind::Direct;
+    direct.backend_network = Some("WhatsApp".into());
+    direct.backend_account = Some("wa-personal".into());
+    direct.backend_origin = app.chats[0].backend_origin.clone();
+    direct.handles = vec![NUMBER.into()];
+    app.chats.push(direct);
+    let nodes = popup(&mut app, &ctx);
+    assert!(click(&mut app, &ctx, &nodes, "Message"), "their chat opens");
+    assert_eq!(app.open_chat.as_deref(), Some("!number:demo.example"));
+}

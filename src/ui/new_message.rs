@@ -271,21 +271,32 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         field.request_focus();
     }
 
+    // The Beeper Server API can neither create a group nor add a contact.
+    let starts = !app.on_beeper();
+    let note = app.offers_self("");
     ui.add_space(8.0);
-    ui.horizontal_wrapped(|ui| {
-        if theme::pill_button(ui, &palette, &gettext(locale, "New group"), false).clicked() {
-            app.actions.push(Action::StartNewGroup);
-        }
-        if theme::pill_button(ui, &palette, &gettext(locale, "Add contact"), false).clicked() {
-            app.actions.push(Action::ShowDialog(Dialog::NewContact));
-        }
-        if app.offers_self("")
-            && theme::pill_button(ui, &palette, &gettext(locale, "Note to self"), false).clicked()
-        {
-            app.actions.push(Action::MessageYourself);
-        }
-    });
-    ui.add_space(4.0);
+    if starts || note {
+        ui.horizontal_wrapped(|ui| {
+            if starts {
+                if theme::pill_button(ui, &palette, &gettext(locale, "New group"), false).clicked()
+                {
+                    app.actions.push(Action::StartNewGroup);
+                }
+                if theme::pill_button(ui, &palette, &gettext(locale, "Add contact"), false)
+                    .clicked()
+                {
+                    app.actions.push(Action::ShowDialog(Dialog::NewContact));
+                }
+            }
+            if note
+                && theme::pill_button(ui, &palette, &gettext(locale, "Note to self"), false)
+                    .clicked()
+            {
+                app.actions.push(Action::MessageYourself);
+            }
+        });
+        ui.add_space(4.0);
+    }
 
     // The footer's height comes from the last frame, so the list takes the
     // rest of the dialog and the footer never falls off its foot.

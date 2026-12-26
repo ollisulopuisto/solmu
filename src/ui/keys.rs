@@ -1566,13 +1566,6 @@ const SAVE_DRAFT: Shortcut = Shortcut {
     description: Some("Save composer or cleared text as a draft"),
     menu: None,
 };
-const MESSAGE_STAR: Shortcut = Shortcut {
-    id: "message-star",
-    keys: &[(COMMAND_ALT, Key::S)],
-    label: Some("Ctrl+Alt+S"),
-    description: Some("Star or unstar the context-menu message"),
-    menu: None,
-};
 const MESSAGE_SAVE: Shortcut = Shortcut {
     id: "message-save",
     keys: &[(COMMAND_ALT, Key::B)],
@@ -1881,7 +1874,6 @@ pub static REGISTRY: &[Row] = &[
     Row::Binding(&MESSAGE_LABELS),
     Row::Binding(&MESSAGE_TEMPLATE_MENU),
     Row::Binding(&FORWARD),
-    Row::Binding(&MESSAGE_STAR),
     Row::Binding(&MESSAGE_SAVE),
     Row::Binding(&SAVE_DRAFT),
     Row::Help(
@@ -1926,7 +1918,7 @@ pub static REGISTRY: &[Row] = &[
     Row::Help("*bold* _italic_ ~strike~", "Format text"),
     Row::Help(
         "Escape",
-        "Dismiss the current action, return from search or Starred, or close the chat",
+        "Dismiss the current action, return from search or Saved, or close the chat",
     ),
     Row::Binding(&NEW_CHAT),
     Row::Binding(&ARCHIVE),
@@ -2005,7 +1997,6 @@ pub const MENU_COMMANDS: &[&str] = &[
     "check-for-updates",
     "go-chats",
     "go-bookmarks",
-    "go-starred",
     "go-archived",
     "go-locked",
     "go-jump",
@@ -2033,8 +2024,6 @@ pub const MENU_COMMANDS: &[&str] = &[
     "view-previous-group",
     "view-collapse-all",
     "view-expand-all",
-    "chat-clear",
-    "chat-leave",
 ];
 
 /// AppKit consumes registered menu accelerators before egui receives a key.
@@ -2135,7 +2124,6 @@ pub fn menu_actions(app: &App, ctx: &egui::Context, id: &str) -> Vec<Action> {
     let action = match id {
         "check-for-updates" => Some(Action::CheckForUpdates),
         "go-chats" => return Destination::Chats.actions(app),
-        "go-starred" => return Destination::Starred.actions(app),
         "go-archived" => return Destination::Archived.actions(app),
         "go-locked" => return Destination::Locked.actions(app),
         "go-bookmarks" => Some(Action::ToggleSaved),
@@ -2179,12 +2167,6 @@ pub fn menu_actions(app: &App, ctx: &egui::Context, id: &str) -> Vec<Action> {
         "view-expand-all" => app
             .grouped_list_showing()
             .then_some(Action::FoldAllGroups(false)),
-        "chat-clear" => chat
-            .filter(|_| app.is_connected())
-            .map(|chat| Action::ShowDialog(Dialog::ConfirmClearChat(chat.id.clone()))),
-        "chat-leave" => chat
-            .filter(|chat| chat.can_leave(&app.our_ids()))
-            .map(|chat| Action::ShowDialog(Dialog::ConfirmLeaveGroup(chat.id.clone()))),
         _ => None,
     };
     action.into_iter().collect()
@@ -2455,7 +2437,6 @@ mod tests {
             ),
             ("Ctrl+Y", "Quick Reply to latest incoming message, then 1-3"),
             ("Ctrl+L", "Forward selected messages, or the latest message"),
-            ("Ctrl+Alt+S", "Star or unstar the context-menu message"),
             ("Ctrl+Alt+B", "Save or unsave the context-menu message"),
             ("Ctrl+Shift+S", "Save composer or cleared text as a draft"),
             (
@@ -2509,7 +2490,7 @@ mod tests {
             ("*bold* _italic_ ~strike~", "Format text"),
             (
                 "Escape",
-                "Dismiss the current action, return from search or Starred, or close the chat",
+                "Dismiss the current action, return from search or Saved, or close the chat",
             ),
             ("Ctrl+N", "New chat or message yourself"),
             ("Ctrl+Shift+E", "Archive or unarchive the open chat"),
@@ -2702,7 +2683,6 @@ mod tests {
         ("close-chat", None),
         ("incoming-bridge", None),
         ("message-edit", None),
-        ("message-star", None),
         ("message-save", None),
         // Contextual composer action, also shown on recovery's Save button.
         ("save-draft", None),
@@ -2731,7 +2711,7 @@ mod tests {
         app.open_chat = Some(ids[0].clone());
         assert!(!menu_actions(&app, &egui::Context::default(), "chat-favorite").is_empty());
         app.dialog = Some(Dialog::Palette);
-        for id in ["chat-favorite", "chat-clear", "chat-leave", "go-jump"] {
+        for id in ["chat-favorite", "go-jump"] {
             assert!(
                 menu_actions(&app, &egui::Context::default(), id).is_empty(),
                 "{id}"

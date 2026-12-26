@@ -117,8 +117,6 @@ pub struct Account {
     pub stickers_saved: Vec<PathBuf>,
     pub sticker_packs: Vec<StickerPack>,
     pub stickers_pending: bool,
-    pub sticker_import_pending: bool,
-    pub sticker_link: String,
     pub poll_draft: PollDraft,
     /// What the location dialog has to read, cleared when it opens.
     pub location_draft: String,
@@ -309,8 +307,6 @@ impl Account {
             stickers_saved: Vec::new(),
             sticker_packs: Vec::new(),
             stickers_pending: false,
-            sticker_import_pending: false,
-            sticker_link: String::new(),
             poll_draft: Default::default(),
             location_draft: String::new(),
             poll_creating: false,

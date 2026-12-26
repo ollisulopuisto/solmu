@@ -1,3 +1,30 @@
+## 2026-12-25: No controls that do nothing
+
+Branch `claude/no-dead-controls`. The Beeper backend ignores the commands of
+the old WhatsApp backend, so a control that sent one did nothing, or worse:
+"Leave group" marked the group as left until the next chat list, and "Reload
+earlier messages" left the chat waiting so that no older history loaded.
+
+- In a chat's own menus, Leave, Clear chat, Star, Reload earlier messages and
+  Send location are not offered for a chat with a `backend_origin`, the rule
+  Create poll already had.
+- `App::on_beeper` hides Starred in the rail and beside Saved, and New group
+  and Add contact on the New message page.
+- Removed with the code only they used: the sticker picker's "+" page,
+  Account privacy, editing the name, About and photo, choosing a download
+  folder ("Open folder" stays, and opens where files really go), "Fetch older
+  history" and "Keep chats archived".
+- Gone from the macOS menu bar: Starred Messages, Clear Chat and Leave. The
+  Star shortcut (Ctrl+Alt+S) and its help row are gone too.
+- "Message" for a group member or a phone number opens the one-to-one chat we
+  already have with them, else it is not shown.
+- The proxy setting no longer says it covers messages and media.
+
+`demo::beeper_controls_tests` walks these places and names what it finds. Left
+for a clean-up: the unused `Command`s and their events, and the group, contact,
+location and starred views, which now show only for demo chats without a
+network. `docs/_guide` still describes them.
+
 ## 2026-12-25: Picked GIFs and stickers are sent in every chat
 
 Branch `claude/gifs-in-every-chat`. Outside a linked person, picking a GIF sent

@@ -36,6 +36,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 - "Remind me" in a chat's menu can wait for a reply: "If no reply in 24 hours" or "in 3 days". The reminder goes away if someone writes first. The idea is from ChatLoom.
 - When a voice message is deleted, its transcript on this computer is deleted too. Transcripts of messages deleted earlier go when you open their chat.
 - A GIF or sticker you pick now waits in the message field, where you can add text, and goes out when you press Send. Before, that worked only in chats linked to a person; elsewhere a picked GIF disappeared.
+- Buttons and menu items that did nothing are gone: leaving a group, clearing a chat, starring a message, reloading earlier messages, sending a location, starting a group, adding a contact, importing stickers, editing your profile and account privacy, choosing another download folder, and two history settings. "Reload earlier messages" also stopped older messages from loading in that chat until Solmu was restarted.
+- **Message** for someone in a group, or for a phone number in a message, opens the chat you have with them and is not shown when there is none. It used to open an empty chat that could not send anything.
 
 ## 26.12.9
 

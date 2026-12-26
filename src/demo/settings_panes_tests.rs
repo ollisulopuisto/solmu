@@ -282,8 +282,6 @@ fn inventory() -> Vec<(&'static str, &'static str, &'static str)> {
             "Download files automatically",
             "Chats",
         ),
-        ("Fetch older history", "Fetch older history", "Chats"),
-        ("Keep chats archived", "Keep chats archived", "Chats"),
         ("Locked chats code", "Locked chats", "Privacy"),
         // Notifications.
         (
@@ -328,7 +326,6 @@ fn inventory() -> Vec<(&'static str, &'static str, &'static str)> {
         ("Cached link previews", "Clear previews", "Privacy"),
         ("App lock", "App lock", "Privacy"),
         ("Lock after", "Lock after", "Privacy"),
-        ("Last seen and online", "Account privacy", "Privacy"),
         // System.
         (
             "Keep running when the window closes",
