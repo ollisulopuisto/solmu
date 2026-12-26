@@ -1019,7 +1019,7 @@
     "src/backend/beeper/downloads.rs": "130af352807935e15190e105fba82e8589e561d56d60ccad3e97be9f3cb37b99",
     "src/backend/beeper/gallery.rs": "e6c53b1433198e04ca246c2edb8155e1c7ba2b92538fc2ce0dab9d6cc297db77",
     "src/backend/beeper/history.rs": "8192a9cca73d96636c7aef0c31e619b339ab123844b3cada818ce52e41eb93dc",
-    "src/backend/beeper/polls.rs": "83d3bfd81cb0eca1d7f984f8ea724b380a881726291ea76d0de053944b624a82",
+    "src/backend/beeper/polls.rs": "53c13deb64f73c8b1bbb4fa1a5e7c6c8b6f112f4129cc54873578942282ea8ea",
     "src/backend/beeper/send_later.rs": "e29779fc3dd6559a4864a87e23d76e4e40b4c07c8d334fe8559a5bcf27680067",
     "src/backend/beeper/shared.rs": "9326aec5bfe886e3261a31f871c61373db3411e232794b5f84ae1a96b957ba34",
     "src/backend/beeper/ws.rs": "dc57e8dcba37a5dc28930caaedf17c5a337e27fd27d9a939a0561363f3dac4fa",
