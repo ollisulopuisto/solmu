@@ -3968,4 +3968,31 @@ mod linked_header_view_group_tests {
         }
         assert_eq!(ends[0], ends[1], "both headers order the view group alike");
     }
+
+    #[test]
+    fn the_linked_header_search_button_shows_the_search_open_and_closes_it() {
+        let (_directory, mut app, ctx, _open, _plain) = app_with_plain();
+        // Without a connection the macOS header has a banner of its own.
+        app.link = crate::backend::LinkStatus::Connected;
+        let search = |app: &mut App| {
+            let buttons = header_buttons(&frame(app, &ctx, Vec::new()));
+            let found = buttons
+                .iter()
+                .find(|node| node.label.starts_with("Search"))
+                .cloned();
+            found.unwrap_or_else(|| panic!("no Search button: {:?}", labels(&buttons)))
+        };
+        let button = search(&mut app);
+        assert_eq!(button.toggled, Some(false));
+        click(&mut app, &ctx, button.rect);
+        assert!(app.chat_search_open);
+        let button = search(&mut app);
+        assert_eq!(
+            button.toggled,
+            Some(true),
+            "it is lit while the search is open"
+        );
+        click(&mut app, &ctx, button.rect);
+        assert!(!app.chat_search_open, "and a second click closes it");
+    }
 }
