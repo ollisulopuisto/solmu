@@ -21933,6 +21933,120 @@ mod tests {
         });
     }
 
+    /// A GIF as Beeper hands one over: downloaded, with its size and without
+    /// a thumbnail.
+    fn downloaded_gif() -> Message {
+        let mut row = message(Content::Video {
+            caption: None,
+            media: media(Some(320), Some(180)),
+            seconds: None,
+            gif: true,
+            note: false,
+        });
+        if let Content::Video { media, .. } = &mut row.content {
+            media.path = Some(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/video/sample.mp4"),
+            );
+        }
+        row
+    }
+
+    /// A GIF in view moves by itself: nothing points at it here.
+    #[test]
+    fn a_gif_in_view_plays_without_the_pointer_on_it() {
+        with_still_view(|view| {
+            let view = View {
+                animate: true,
+                ..*view
+            };
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let row = downloaded_gif();
+            let mut pictures = std::collections::HashSet::new();
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while pictures.len() < 4 && std::time::Instant::now() < deadline {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600., 500.))),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        content(ui, &view, &row, 400.0, 0.0, &mut Vec::new());
+                    },
+                );
+                output.textures_delta.clear();
+                for shape in &output.shapes {
+                    match &shape.shape {
+                        egui::Shape::Mesh(mesh) => {
+                            pictures.insert(mesh.texture_id);
+                        }
+                        egui::Shape::Rect(rect) => {
+                            pictures.extend(rect.brush.as_ref().map(|brush| brush.fill_texture_id));
+                        }
+                        _ => {}
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(
+                pictures.len() >= 4,
+                "the GIF stood still: {} pictures",
+                pictures.len()
+            );
+        });
+    }
+
+    /// The bubble of a clip drawn as a picture is as wide as that picture,
+    /// thumbnail or not.
+    #[test]
+    fn a_tall_clip_without_a_thumbnail_does_not_widen_its_bubble() {
+        let mut row = downloaded_gif();
+        if let Content::Video { media, .. } = &mut row.content {
+            (media.width, media.height) = (Some(200), Some(600));
+        }
+        let settled = natural_content_width(&row, 540.0, None).unwrap();
+        with_still_view(|view| {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut drawn = Rect::NOTHING;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600., 900.))),
+                    ..Default::default()
+                },
+                |ui| {
+                    content(ui, view, &row, 540.0, 0.0, &mut Vec::new());
+                    drawn = ui.min_rect();
+                },
+            );
+            output.textures_delta.clear();
+            assert!(
+                (settled - drawn.width()).abs() < 1.0,
+                "bubble {settled}, picture {}",
+                drawn.width()
+            );
+        });
+    }
+
+    /// A reply shows its thread by a mark beside the bubble, so the bubble
+    /// itself needs only the room of its words.
+    #[test]
+    fn a_short_reply_is_as_wide_as_its_words() {
+        let mut reply = message(Content::text("Who?"));
+        let plain = natural_content_width(&reply, 540.0, Some(40.0));
+        reply.quoted = Some(crate::model::Quoted {
+            chat: None,
+            id: "source".into(),
+            sender: "source-sender".into(),
+            sender_name: None,
+            summary: "source".into(),
+            labelled: None,
+            mentions: vec![],
+        });
+        assert_eq!(natural_content_width(&reply, 540.0, Some(40.0)), plain);
+    }
+
     #[test]
     fn sender_bubbles_share_left_edge_with_and_without_reply_chain() {
         with_still_view(|view| {

@@ -1752,4 +1752,18 @@ mod media_tool_change_tests {
         old_inbox.0.lock().unwrap().push((path, None, true));
         assert!(inbox(&ctx).0.lock().unwrap().is_empty());
     }
+
+    /// Every frame of a clip with reordered frames comes out, in the order it
+    /// is shown: the fixture has 45, with B-frames, as phones' clips do.
+    #[test]
+    fn a_clip_with_reordered_frames_keeps_every_frame() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video/sample.mp4");
+        let decoded = decode_mp4(&path, MAX_FRAMES).expect("the clip decodes");
+        assert_eq!(decoded.frames.len(), 45);
+        let total: Duration = decoded.frames.iter().map(|(_, shown)| *shown).sum();
+        assert!(
+            total.abs_diff(Duration::from_secs(3)) <= Duration::from_millis(50),
+            "the clip keeps its three seconds: {total:?}"
+        );
+    }
 }
