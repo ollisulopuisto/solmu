@@ -1,3 +1,8 @@
+## 2026-12-27: Version 26.12.13
+
+Branch `claude/release-26.12.13`. The version and the CHANGELOG heading only, by
+`bump-version.py`. It carries #860.
+
 ## 2026-12-27: The list says at once what happened to a chat
 
 Branch `claude/feedback-in-list`. `App::change_row` wraps the actions that change a
