@@ -232,26 +232,40 @@ fn an_edit_that_failed_is_told_of_in_plain_words() {
     }
 }
 
-/// The toast for what the adapter answers to `command`.
-fn toast_for(command: Command, wanted: fn(&Event) -> bool) -> String {
-    let event = answer(|_| command, wanted);
+/// The first toast the window shows when the adapter does `command`.
+fn toast_for(command: Command) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under(dir.path()).as_account();
+    let (event_tx, answers) = channel();
+    let (commands, command_rx) = tokio::sync::mpsc::unbounded_channel();
+    commands.send(command).unwrap();
+    let config = BeeperConfig {
+        base_url: made_up_beeper(),
+        token: "made-up".into(),
+    };
+    let worker = std::thread::spawn(move || {
+        beeper::run(config, dirs, event_tx, command_rx, Waker::default());
+    });
     let (_root, mut app, events) = window();
-    tell(&mut app, &events, event);
-    app.toasts
-        .last()
-        .expect("the window says so")
-        .message
-        .clone()
+    let start = Instant::now();
+    while app.toasts.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(60), "no toast");
+        if let Ok(event) = answers.recv_timeout(Duration::from_secs(1)) {
+            tell(&mut app, &events, event);
+        }
+    }
+    commands.send(Command::Shutdown).unwrap();
+    worker.join().unwrap();
+    app.toasts[0].message.clone()
 }
 
 #[test]
 fn a_read_or_unread_mark_that_failed_is_told_of_in_plain_words() {
-    let told = |command| toast_for(command, |event| matches!(event, Event::Info(_)));
-    let read = told(Command::MarkRead {
+    let read = toast_for(Command::MarkRead {
         chat: "team".into(),
         receipts: true,
     });
-    let unread = told(Command::MarkUnread("team".into()));
+    let unread = toast_for(Command::MarkUnread("team".into()));
     for told in [&read, &unread] {
         assert_plain(told);
         assert!(!told.contains("Beeper"), "{told}");
@@ -264,14 +278,11 @@ fn a_read_or_unread_mark_that_failed_is_told_of_in_plain_words() {
 /// message keeps its text and does not claim that it was put back.
 #[test]
 fn a_quick_reply_that_failed_is_told_of_in_plain_words() {
-    let told = toast_for(
-        Command::SendQuickReply {
-            chat: "team".into(),
-            text: "On my way".into(),
-            quoting: "m1".to_owned().into(),
-        },
-        |event| !matches!(event, Event::Info(_)) && format!("{event:?}").contains("On my way"),
-    );
+    let told = toast_for(Command::SendQuickReply {
+        chat: "team".into(),
+        text: "On my way".into(),
+        quoting: "m1".to_owned().into(),
+    });
     assert_plain(&told);
     assert!(told.contains("On my way"), "{told}");
     assert!(!told.contains("restored"), "{told}");
@@ -279,13 +290,10 @@ fn a_quick_reply_that_failed_is_told_of_in_plain_words() {
 
 #[test]
 fn an_action_that_beeper_chats_lack_is_told_of_in_plain_words() {
-    let told = toast_for(
-        Command::SetGroupName {
-            chat: "team".into(),
-            name: "Crew".into(),
-        },
-        |event| matches!(event, Event::Info(_)),
-    );
+    let told = toast_for(Command::SetGroupName {
+        chat: "team".into(),
+        name: "Crew".into(),
+    });
     assert_plain(&told);
     assert!(!told.contains("client"), "{told}");
 }
