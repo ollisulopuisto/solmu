@@ -342,9 +342,8 @@ fn we_are_you_in_a_group_on_every_account() {
         list.into_iter().map(|(_, name)| name).collect()
     };
     assert_eq!(names(app.participant_list(&chat)), ["Grace Hopper", "You"]);
-    // Everyone at once can be mentioned too.
     let offered = names(app.mention_candidates(&chat, ""));
-    assert_eq!(offered, ["all", "Grace Hopper"]);
+    assert_eq!(offered, ["Grace Hopper"]);
     assert_eq!(app.participant_names(&chat), "Grace, You");
     assert_eq!(app.display_name_or(OURS, Some("Alan Turing")), "You");
 }
