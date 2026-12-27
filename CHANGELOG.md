@@ -27,6 +27,12 @@ Older releases (`v0.24.21` and before) keep their numbers.
 - GIFs play smoothly and by themselves while they are in view. With Reduce motion on, they wait for the pointer.
 - The bubble around a GIF or video fits the picture, and a short reply's bubble fits its words.
 - The chat list says "GIF", "Video" or "Photo" for a message without words, not a file name.
+- GIFs play smoothly and by themselves while they are in view. With Reduce motion on, they wait for the pointer.
+- The bubble around a GIF or video fits the picture, and a short reply's bubble fits its words.
+- The chat list says "GIF", "Video" or "Photo" for a message without words, not a file name.
+- Wrong app lock passwords count across a restart, so quitting Solmu does not give more tries without a wait.
+- When a chat cannot be marked as read, or a favorite, a draft or a quick reply is not saved or sent, a notice says so in plain words. It used to show the server's answer.
+- If your favorites cannot be read at start, Solmu says so. The list used to look empty.
 - In a group, the message under "3 unread messages" or a pin notice shows who sent it, also when the message above is from the same person.
 - An archived chat leaves the list at once. Its place says "Archived" for a moment, and a notice offers Undo.
 - If a chat could not be archived, its row comes back and a notice says so.
