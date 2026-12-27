@@ -1,3 +1,13 @@
+## 2026-12-27: Pictures of senders in groups
+
+Branch `claude/sender-pictures`. A chat shown at start asks for its senders'
+pictures before the list of chats says who they are; the miss was then kept for
+15 minutes. `MissedAvatars` in `beeper.rs` remembers such ids and fetches them when
+`map_chat` learns a source. The list names only some members of a large group, so
+`App::ask_for_open_members` asks for all of them once when the group opens; that
+also fills the mention list. Not verified against a real Signal account: Beeper may
+have no picture for some people there.
+
 ## 2026-12-27: Version 26.12.13
 
 Branch `claude/release-26.12.13`. The version and the CHANGELOG heading only, by

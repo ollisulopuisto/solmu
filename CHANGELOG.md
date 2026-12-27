@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Pictures of people in a group appear as soon as they are known. They could stay as initials for a quarter of an hour, and in a large group until its info panel was opened.
+- In a group of more than 20 people, everyone can be mentioned soon after the chat opens.
 - In a group, the message under "3 unread messages" or a pin notice shows who sent it, also when the message above is from the same person.
 - An archived chat leaves the list at once. Its place says "Archived" for a moment, and a notice offers Undo.
 - If a chat could not be archived, its row comes back and a notice says so.

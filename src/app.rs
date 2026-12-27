@@ -692,6 +692,8 @@ pub struct App {
     /// Everyone in the large groups that were asked for: a list of chats
     /// names only some of them.
     large_groups: HashMap<ChatId, Vec<String>>,
+    /// Large groups asked who is in them since they were last opened.
+    members_asked: HashSet<ChatId>,
     /// The shown group's invite link, asked for when its row is drawn and
     /// dropped with the panel: it is a secret, never kept longer.
     pub info_invite: Option<(ChatId, crate::group_admin::LinkState)>,
@@ -1813,6 +1815,7 @@ impl App {
             info_media_failed: false,
             info_members: None,
             large_groups: HashMap::new(),
+            members_asked: HashSet::new(),
             info_invite: None,
             info_focus: None,
             chat_search: String::new(),
@@ -6082,6 +6085,7 @@ impl App {
                     } else {
                         // Show archived messages immediately, including offline.
                         self.ensure_loaded(&open);
+                        self.ask_for_open_members(&open);
                     }
                 }
                 self.place_early_messages();
@@ -8268,6 +8272,21 @@ impl App {
         }
     }
 
+    /// Asks who is in the open chat's large groups, once each: a sender the
+    /// list of chats leaves out has no picture until then, and cannot be
+    /// mentioned.
+    fn ask_for_open_members(&mut self, open: &str) {
+        for chat in self.read_chat_ids(open) {
+            let waits = !self.large_groups.contains_key(&chat)
+                && self
+                    .chat(&chat)
+                    .is_some_and(|chat| chat.is_group() && chat.member_count.is_some());
+            if waits && self.members_asked.insert(chat.clone()) {
+                self.ask_for_members(&chat);
+            }
+        }
+    }
+
     /// Fills in the members a list of chats left out.
     fn apply_members(&self, chat: &mut Chat) {
         if chat.member_count.is_some()
@@ -10028,6 +10047,9 @@ impl App {
         self.focus_composer = true;
         self.ensure_loaded(&id);
         self.ensure_linked_members_loaded(&id);
+        // A request that failed is made again on the next open.
+        self.members_asked.clear();
+        self.ask_for_open_members(&id);
         // Read again on every open: a pin that expired while the chat was
         // closed leaves the line under the header.
         if self
