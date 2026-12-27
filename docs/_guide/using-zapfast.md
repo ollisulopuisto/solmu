@@ -112,6 +112,8 @@ drafts are kept over a restart.
 
 Images up to 64 MiB download as they arrive, and other files up to that size
 when they come into view. Turn this off with **Download files automatically**.
+The picture on a link's card comes the same way, from Beeper; the website is
+not contacted.
 Larger files, up to 500 MiB, download when you click them if they fit in
 **Cache limit** in Settings; otherwise Solmu names the limit. **Save as…** in the menu keeps a
 copy where you choose. Pictures sent together show as a grid with **Download

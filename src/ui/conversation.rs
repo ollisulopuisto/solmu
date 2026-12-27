@@ -14636,6 +14636,94 @@ fn local_link_previews(
     drawn
 }
 
+const LINK_CARD_RADIUS: u8 = 6;
+
+/// Whether a link's card has a place for its picture. Nobody asked for the
+/// picture, so one that does not come leaves no gap and no complaint.
+fn link_picture_shows(picture: &Media, auto_download: bool) -> bool {
+    picture.path.is_some()
+        || match picture.state {
+            MediaState::Idle => auto_download_allowed(picture, false, auto_download),
+            MediaState::Downloading => true,
+            MediaState::Failed(_) => false,
+        }
+}
+
+fn link_pixels_id(path: &Path) -> egui::Id {
+    egui::Id::new(("link-picture-pixels", path))
+}
+
+/// The size of a link's picture: its file's once that was drawn, and until
+/// then what the network says.
+fn link_picture_pixels(ctx: &egui::Context, picture: &Media) -> Option<Vec2> {
+    picture
+        .path
+        .as_deref()
+        .and_then(|path| ctx.data(|data| data.get_temp(link_pixels_id(path))))
+        .or_else(|| Some(vec2(picture.width? as f32, picture.height? as f32)))
+}
+
+/// The room of a picture made for sharing, across a card of this width. A
+/// small, square or tall picture has none, and goes beside the text.
+fn link_banner(pixels: Vec2, width: f32) -> Option<Vec2> {
+    let wide = pixels.x >= CARD_WIDTH && pixels.x >= pixels.y * 1.2 && pixels.y > 0.0;
+    // A narrow strip would be a line.
+    let ratio = (pixels.x / pixels.y).min(4.0);
+    wide.then(|| vec2(width, width / ratio))
+}
+
+/// Draws the picture of a link's card over all of `size`, and asks for it when
+/// it is first on screen.
+fn link_picture(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    picture: &Media,
+    size: Vec2,
+    corners: CornerRadius,
+    actions: &mut Vec<Action>,
+) {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let Some(path) = &picture.path else {
+        ui.painter()
+            .rect_filled(rect, corners, view.palette.surface);
+        if picture.state == MediaState::Idle {
+            actions.push(Action::Download {
+                manual: false,
+                card: Some(crate::model::LINK_PICTURE),
+                chat: message.chat.clone(),
+                message: message.id.clone(),
+            });
+        }
+        return;
+    };
+    let image = widgets::file_image(ui, path);
+    match image.load_for_size(ui.ctx(), size) {
+        Ok(egui::load::TexturePoll::Ready { texture }) => {
+            let id = link_pixels_id(path);
+            if ui.data(|data| data.get_temp(id)) != Some(texture.size) {
+                ui.data_mut(|data| data.insert_temp(id, texture.size));
+                // The card may be laid out another way for its true size.
+                ui.ctx().request_repaint();
+            }
+            image
+                .uv(crate::wallpaper::cover_uv(texture.size, size))
+                .maintain_aspect_ratio(false)
+                .fit_to_exact_size(size)
+                .corner_radius(corners)
+                .paint_at(ui, rect);
+        }
+        Ok(egui::load::TexturePoll::Pending { .. }) => {
+            ui.painter()
+                .rect_filled(rect, corners, view.palette.surface);
+        }
+        Err(_) => actions.push(unreadable_media(view, message, path)),
+    }
+}
+
 /// Link preview with image, title, and description.
 fn preview_card(
     ui: &mut egui::Ui,
@@ -14656,53 +14744,85 @@ fn preview_card(
         .next()
         .unwrap_or_default()
         .to_owned();
+    let picture = preview
+        .picture
+        .as_ref()
+        .filter(|picture| link_picture_shows(picture, view.auto_download));
+    let pixels = picture.and_then(|picture| link_picture_pixels(ui.ctx(), picture));
+    let banner = pixels.and_then(|pixels| link_banner(pixels, width));
+    let beside = thumbnail.is_some() || (picture.is_some() && banner.is_none());
     let response = Frame::new()
         .fill(palette.window.gamma_multiply(0.35))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(8))
+        .corner_radius(CornerRadius::same(LINK_CARD_RADIUS))
         .show(ui, |ui| {
-            // Include margins in the settled card width.
-            let card_width = (width - 16.0).max(0.0);
-            ui.set_width(card_width);
-            // Limit text to the space beside the thumbnail and keep it
-            // left-aligned in own bubbles.
-            let column = (card_width - if thumbnail.is_some() { 72.0 } else { 0.0 }).max(0.0);
-            ui.allocate_ui_with_layout(vec2(card_width, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if let (Some(picture), Some(size)) = (picture, banner) {
+                let corners = CornerRadius {
+                    nw: LINK_CARD_RADIUS,
+                    ne: LINK_CARD_RADIUS,
+                    ..CornerRadius::ZERO
+                };
+                link_picture(ui, view, message, picture, size, corners, actions);
+            }
+            Frame::new().inner_margin(Margin::same(8)).show(ui, |ui| {
+                // Include margins in the settled card width.
+                let card_width = (width - 16.0).max(0.0);
                 ui.set_width(card_width);
-                ui.horizontal(|ui| {
-                    if let Some(bytes) = thumbnail {
-                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(64.0), Sense::hover());
-                        // Off-screen cards are laid out too; only a visible
-                        // one keeps its thumbnail resident.
-                        if ui.is_rect_visible(rect) {
-                            let uri = thumbnail_uri(ui.ctx(), &message.chat, &message.id, bytes);
-                            egui::Image::new(uri)
-                                .fit_to_exact_size(rect.size())
-                                .corner_radius(4.0)
-                                .paint_at(ui, rect);
-                        }
-                    }
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.set_width(column);
-                        if let Some(title) = &preview.title {
-                            widgets::rich_text(ui, title, theme::semibold(13.5), palette.text);
-                        }
-                        if let Some(description) = &preview.description {
-                            let line = widgets::line(
-                                ui,
-                                description,
-                                theme::regular(12.5),
-                                palette.secondary,
-                                ui.available_width(),
-                                2,
-                            );
-                            let (rect, _) = ui.allocate_exact_size(line.size(), Sense::hover());
-                            line.paint(ui, rect.min, palette.secondary);
-                        }
-                        theme::text(ui, &domain, theme::regular(12.0), palette.dim);
-                    });
-                });
+                // Limit text to the space beside the picture and keep it
+                // left-aligned in own bubbles.
+                let column = (card_width - if beside { 72.0 } else { 0.0 }).max(0.0);
+                ui.allocate_ui_with_layout(
+                    vec2(card_width, 0.0),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.set_width(card_width);
+                        ui.horizontal(|ui| {
+                            let side = Vec2::splat(64.0);
+                            if let Some(bytes) = thumbnail {
+                                let (rect, _) = ui.allocate_exact_size(side, Sense::hover());
+                                // Off-screen cards are laid out too; only a visible
+                                // one keeps its thumbnail resident.
+                                if ui.is_rect_visible(rect) {
+                                    let uri =
+                                        thumbnail_uri(ui.ctx(), &message.chat, &message.id, bytes);
+                                    egui::Image::new(uri)
+                                        .fit_to_exact_size(rect.size())
+                                        .corner_radius(4.0)
+                                        .paint_at(ui, rect);
+                                }
+                            } else if let Some(picture) = picture.filter(|_| banner.is_none()) {
+                                let corners = CornerRadius::same(4);
+                                link_picture(ui, view, message, picture, side, corners, actions);
+                            }
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.set_width(column);
+                                if let Some(title) = &preview.title {
+                                    widgets::rich_text(
+                                        ui,
+                                        title,
+                                        theme::semibold(13.5),
+                                        palette.text,
+                                    );
+                                }
+                                if let Some(description) = &preview.description {
+                                    let line = widgets::line(
+                                        ui,
+                                        description,
+                                        theme::regular(12.5),
+                                        palette.secondary,
+                                        ui.available_width(),
+                                        2,
+                                    );
+                                    let (rect, _) =
+                                        ui.allocate_exact_size(line.size(), Sense::hover());
+                                    line.paint(ui, rect.min, palette.secondary);
+                                }
+                                theme::text(ui, &domain, theme::regular(12.0), palette.dim);
+                            });
+                        });
+                    },
+                );
             });
         })
         .response;
@@ -17394,6 +17514,7 @@ mod tests {
                 url: "https://example.com".into(),
                 title: None,
                 description: None,
+                picture: None,
             });
         }
         assert_ne!(width_flags(&row), poster, "preview presence invalidates");
@@ -21184,6 +21305,80 @@ mod tests {
         );
     }
 
+    /// The height of a link card whose picture is as `picture` says, and what
+    /// drawing it asked for.
+    fn link_card(picture: serde_json::Value, auto_download: bool) -> (f32, Vec<Action>) {
+        let mut message = crate::model::tests::message("1@s.whatsapp.net", "m1", 0, false);
+        message.content = serde_json::from_value(serde_json::json!({"kind": "text",
+            "text": "https://example.org/story",
+            "preview": {
+                "url": "https://example.org/story", "title": "A story",
+                "description": "What it tells.", "picture": picture
+            }
+        }))
+        .unwrap();
+        let mut actions = Vec::new();
+        let mut height = 0.0;
+        with_still_view(|view| {
+            let view = &View {
+                auto_download,
+                ..*view
+            };
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let Content::Text {
+                preview: Some(preview),
+                ..
+            } = &message.content
+            else {
+                panic!("a card")
+            };
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 600.0))),
+                    ..Default::default()
+                },
+                |ui| preview_card(ui, view, &message, preview, 320.0, &mut actions),
+            );
+            output.textures_delta.clear();
+            let id = bubble_id(&view.chat.id, &message.id).with("preview");
+            height = ctx.data(|data| data.get_temp::<Rect>(id)).unwrap().height();
+        });
+        (height, actions)
+    }
+
+    fn link_picture(width: u32, height: u32) -> serde_json::Value {
+        serde_json::json!({"mime": "", "size": 0, "width": width, "height": height})
+    }
+
+    #[test]
+    fn a_link_card_keeps_room_for_its_picture_and_asks_for_it() {
+        let (plain, asked) = link_card(serde_json::Value::Null, true);
+        assert!(asked.is_empty());
+        let (with, asked) = link_card(link_picture(1200, 630), true);
+        assert!(
+            (with - plain - 320.0 * 630.0 / 1200.0).abs() < 2.0,
+            "the picture is as wide as the card: {plain} {with}"
+        );
+        assert!(
+            matches!(
+                asked.as_slice(),
+                [Action::Download { manual: false, card: Some(usize::MAX), message, .. }]
+                    if message == "m1"
+            ),
+            "one request for the picture"
+        );
+    }
+
+    /// Nobody asked for the picture, so its absence says nothing.
+    #[test]
+    fn a_link_card_without_downloads_stays_as_it_was() {
+        let (plain, _) = link_card(serde_json::Value::Null, false);
+        let (with, asked) = link_card(link_picture(1200, 630), false);
+        assert_eq!(with, plain);
+        assert!(asked.is_empty());
+    }
+
     #[test]
     fn visible_album_tiles_start_each_eligible_member_automatically() {
         with_still_view(|view| {
@@ -22448,6 +22643,7 @@ mod reaction_tests {
                 url: "https://example.com".into(),
                 title: None,
                 description: None,
+                picture: None,
             }),
         };
         assert!(!bubbleless(&palette, &linked));

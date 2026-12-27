@@ -1,3 +1,15 @@
+## 2026-12-27: Link cards show their picture
+
+Branch `claude/link-pictures`. Beeper supplies a card's picture as `links[].img`,
+which was left out on purpose. `LinkPreview::picture` is a `Media` that downloads
+like an attachment: `Command::Download` with `card: Some(LINK_PICTURE)`, through
+Beeper's asset service only, at most 5 MB, PNG, JPEG or WebP. An `img` that is a
+website's address is left out. `Content::keep_link_picture` holds on to the file
+when the same message comes again. A failure is silent, as for local previews.
+Demo page: `share-card`. Not tried against a real Beeper: whether every network
+gives an address that Beeper serves. Cards fetched from the website (Settings >
+Privacy) still have a small square.
+
 ## 2026-12-27: Version 26.12.12
 
 Branch `claude/release-26.12.12`. The version and the CHANGELOG heading only, by

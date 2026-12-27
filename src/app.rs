@@ -343,9 +343,12 @@ impl Conversation {
             .enumerate()
             .map(|(index, message)| (message.id.clone(), index))
             .collect();
-        for message in incoming {
+        for mut message in incoming {
             match positions.get(&message.id) {
                 Some(&index) => {
+                    message
+                        .content
+                        .keep_link_picture(&self.messages[index].content);
                     let width_stale = self.messages[index].content != message.content
                         || self.messages[index].mentions != message.mentions
                         || self.messages[index].quoted != message.quoted
@@ -6533,6 +6536,7 @@ impl App {
                         _ => Vec::new(),
                     };
                     let moved = existing.timestamp != message.timestamp;
+                    message.content.keep_link_picture(&existing.content);
                     *existing = message;
                     for (index, state) in carousel_states.into_iter().enumerate() {
                         if let (Some(state), Some(media)) =
@@ -12059,8 +12063,10 @@ impl App {
                     .conversations
                     .get_mut(&chat)
                     .and_then(|conversation| conversation.message_mut(&message))
-                    .and_then(|message| message.content.media_at_mut(None))
-                    .filter(|media| media.path.as_ref() == Some(&path))
+                    .and_then(|message| {
+                        let place = message.content.place_of_file(&path)?;
+                        message.content.media_at_mut(place)
+                    })
                 else {
                     return;
                 };
@@ -25719,6 +25725,35 @@ mod tests {
         app.follow_message(chat, "m2");
         assert_eq!(app.message_cursor[chat], "m2");
         assert!(app.reveal_cursor);
+    }
+
+    /// The same for the picture of a link's card, while the link is the same.
+    #[test]
+    fn merge_keeps_a_link_pictures_file() {
+        let row = |url: &str, path: Option<&str>| Message {
+            content: serde_json::from_value(serde_json::json!({"kind": "text",
+                "text": url,
+                "preview": {"url": url, "title": "A story", "description": null, "picture": {
+                    "mime": "", "size": 0, "width": 1200, "height": 630, "path": path
+                }}
+            }))
+            .unwrap(),
+            ..message("fixture@s.whatsapp.net", "link", 1)
+        };
+        let path = |conversation: &Conversation| {
+            let content = &conversation.message("link").unwrap().content;
+            serde_json::to_value(content).unwrap()["preview"]["picture"]["path"].clone()
+        };
+        let mut conversation = Conversation::default();
+        let story = "https://example.org/story";
+        conversation.merge(vec![row(story, Some("/tmp/card.png"))], false);
+        conversation.merge(vec![row(story, None)], false);
+        assert_eq!(path(&conversation), "/tmp/card.png");
+        conversation.merge(vec![row("https://example.org/other", None)], false);
+        assert!(
+            path(&conversation).is_null(),
+            "another link, another picture"
+        );
     }
 
     /// Checks that incoming replacements retain local downloaded media paths and transfer state.
