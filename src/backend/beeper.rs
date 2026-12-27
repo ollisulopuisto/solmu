@@ -1861,7 +1861,7 @@ impl Api {
             && let Some(preview) = wire.preview.as_ref().filter(|p| is_empty_preview(p))
             && let Some(real) = self.real_last_message(&wire.id, &preview.id)
         {
-            let (body, labelled) = body_of(&real);
+            let (body, labelled) = list_line(&real);
             chat.last = Some(Chat::last_preview(&real, body, labelled, own.as_deref()));
         }
         chat
@@ -2743,10 +2743,8 @@ impl Api {
         // Read the opened file through a bound, including if it grows during
         // reading. Checking its earlier path metadata does not bound allocation.
         let bytes = read_attachment_bounded(path, 32 * 1024 * 1024)?;
-        let filename = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("attachment");
+        let filename = upload_name(path, &kind);
+        let filename = filename.as_str();
         // Our recorded clips are known Ogg/Opus, not arbitrary Ogg audio.
         // WhatsApp voice capabilities distinguish this from generic audio/ogg.
         let mime = matches!(kind, Attachment::Voice(_)).then_some("audio/ogg; codecs=opus");
@@ -3865,7 +3863,7 @@ fn newest_content_message(items: Vec<BeeperMessage>) -> Option<BeeperMessage> {
 /// inventory would also show. None when the page has nothing previewable.
 fn chat_preview_of(chat: &ChatId, items: &[BeeperMessage], own: Option<&str>) -> Option<Event> {
     newest_content_message(items.to_vec()).map(|p| {
-        let (body, labelled) = body_of(&p);
+        let (body, labelled) = list_line(&p);
         Event::ChatPreview {
             chat: chat.clone(),
             activity: unix(&Some(p.timestamp.clone())),
@@ -3932,6 +3930,67 @@ fn body_of(m: &BeeperMessage) -> (String, bool) {
         other => format!("[{}]", if other.is_empty() { "message" } else { other }),
     };
     (label, true)
+}
+
+/// What the chat list says of a message, and whether that is a label of ours:
+/// its words, or what it holds, as a quote names it. Only a document is known
+/// by its file name.
+fn list_line(m: &BeeperMessage) -> (String, bool) {
+    let (body, labelled) = body_of(m);
+    if !labelled {
+        return (body, false);
+    }
+    if let Some(content) = attachment_content(m) {
+        return (content.summary(), true);
+    }
+    let gif = m.attachments.first().is_some_and(|file| file.is_gif);
+    let label = match m.message_type.as_deref().unwrap_or("") {
+        "IMAGE" => "Photo",
+        "VIDEO" if gif => "GIF",
+        "VIDEO" => "Video",
+        "VOICE" => "Voice message",
+        "AUDIO" => "Audio",
+        "FILE" => "Document",
+        "STICKER" => "Sticker",
+        "LOCATION" => "Location",
+        "POLL" => "Poll",
+        _ => return (body, true),
+    };
+    (label.to_owned(), true)
+}
+
+/// The name an upload goes out under. A file Solmu made for the message has
+/// a working name nobody else should read.
+fn upload_name(path: &std::path::Path, kind: &Attachment) -> String {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("attachment");
+    // Such a file is told by the name it is made with.
+    let made_here = ["solmu-media-", "pasted-image-", "beeper-edited-"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix));
+    if !made_here {
+        return name.to_owned();
+    }
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default();
+    let stem = match kind {
+        Attachment::Gif => "GIF",
+        Attachment::Sticker => "Sticker",
+        Attachment::Voice(_) => "Voice message",
+        Attachment::Auto | Attachment::Document => match extension {
+            "png" | "jpg" | "jpeg" | "webp" | "gif" => "Photo",
+            _ => return name.to_owned(),
+        },
+    };
+    if extension.is_empty() {
+        stem.to_owned()
+    } else {
+        format!("{stem}.{extension}")
+    }
 }
 
 fn attachment_content(m: &BeeperMessage) -> Option<Content> {
@@ -4486,7 +4545,7 @@ fn map_chat_for(
                 )
         })
         .map(|p| {
-            let (body, labelled) = body_of(p);
+            let (body, labelled) = list_line(p);
             Chat::last_preview(p, body, labelled, own)
         });
     chat
@@ -11103,7 +11162,7 @@ mod tests {
         })
         .unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let image = dir.path().join("pasted-image-1.png");
+        let image = dir.path().join("harbor.png");
         std::fs::write(&image, b"jpeg").unwrap();
         let result = api
             .send_attachment(
@@ -11119,10 +11178,7 @@ mod tests {
         let request = worker.join().unwrap();
         // Beeper picks the type from the uploaded file; the client sends no
         // override, and the caption is the message's text.
-        assert!(
-            request.contains(r#""fileName":"pasted-image-1.png""#),
-            "{request}"
-        );
+        assert!(request.contains(r#""fileName":"harbor.png""#), "{request}");
         assert!(!request.contains(r#""type":"#), "{request}");
         assert!(request.contains(r#""text":"a caption""#), "{request}");
     }
@@ -16327,6 +16383,35 @@ mod tests {
         assert_eq!(body_of(&m).0, "[video: clip.mp4]");
         m.text = Some("caption wins".to_string());
         assert_eq!(body_of(&m).0, "caption wins");
+    }
+
+    #[test]
+    fn the_chat_list_names_what_was_sent_and_not_its_file() {
+        let line = |json: &str| {
+            let m: BeeperMessage = serde_json::from_str(json).unwrap();
+            list_line(&m)
+        };
+        let clip = |gif: bool| {
+            line(&format!(
+                r#"{{"id":"x","senderID":"s","sortKey":"1","timestamp":"2026-10-27T00:00:00Z","type":"VIDEO","attachments":[{{"id":"mxc://a/b","type":"video","isGif":{gif},"fileName":"solmu-media-1-2-3.mp4"}}]}}"#
+            ))
+        };
+        assert_eq!(clip(true), ("GIF".to_owned(), true));
+        assert_eq!(clip(false), ("Video".to_owned(), true));
+        let bare = r#"{"id":"x","senderID":"s","sortKey":"1","timestamp":"2026-10-27T00:00:00Z","type":"IMAGE"}"#;
+        assert_eq!(line(bare), ("Photo".to_owned(), true));
+        let words = r#"{"id":"x","senderID":"s","sortKey":"1","timestamp":"2026-10-27T00:00:00Z","type":"IMAGE","text":"Look"}"#;
+        assert_eq!(line(words), ("Look".to_owned(), false));
+    }
+
+    #[test]
+    fn a_file_made_for_a_message_goes_out_under_a_plain_name() {
+        let made = std::path::Path::new("/tmp/solmu-media-1-2-3.mp4");
+        assert_eq!(upload_name(made, &Attachment::Gif), "GIF.mp4");
+        let pasted = std::path::Path::new("/tmp/pasted-image-1-a.png");
+        assert_eq!(upload_name(pasted, &Attachment::Auto), "Photo.png");
+        let own = std::path::Path::new("/tmp/holiday.mp4");
+        assert_eq!(upload_name(own, &Attachment::Auto), "holiday.mp4");
     }
 
     #[test]
