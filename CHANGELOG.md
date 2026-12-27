@@ -18,6 +18,10 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Wrong app lock passwords count across a restart, so quitting Solmu does not give more tries without a wait.
+- When a chat cannot be marked as read, or a favorite, a draft or a quick reply is not saved or sent, a notice says so in plain words. It used to show the server's answer.
+- If your favorites cannot be read at start, Solmu says so. The list used to look empty.
+
 ## 26.12.13
 
 - A card for a shared link shows the link's picture. It comes from Beeper, so the website is not contacted, and follows "Download files automatically".
