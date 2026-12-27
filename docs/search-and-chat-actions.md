@@ -34,7 +34,8 @@ all of its marks. A linked person's row marks the newest message across the link
 clears the marks on all of them.
 These use existing chat IDs/actions even when the chat was opened from search.
 In a linked timeline these act on the currently selected exact source chat, not
-on every linked account at once. Marks are local; Archive/Unarchive keeps its existing backend semantics.
+on every linked account at once. Marks are local; Archive/Unarchive shows in the list at once and
+is taken back if Beeper refuses.
 Channels do not get Favorite. No messages are sent by these controls.
 
 ## Demo captures
