@@ -39,6 +39,128 @@ pub fn names_us(mention: &MentionRef, ours: &[&str]) -> bool {
             .any(|id| id.split('@').next() == Some(mention.user.as_str()))
 }
 
+/// Where a mention link of a Beeper message points, up to the person's id.
+const LINK: &str = "https://matrix.to/#/";
+
+/// `text` as Beeper takes it: each `@name` of `mentions` becomes a Markdown
+/// link to the person, which Beeper turns into a mention. Code stays as typed.
+pub fn with_links(text: &str, mentions: &[MentionRef]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(next) = text[at..].chars().next() {
+        if next == '`' {
+            let end = code_end(text, at);
+            out.push_str(&text[at..end]);
+            at = end;
+            continue;
+        }
+        let named = (next == '@' && boundary_before(text, at))
+            .then(|| {
+                mentions
+                    .iter()
+                    .filter(|mention| linkable(&mention.id) && !mention.user.is_empty())
+                    .filter(|mention| {
+                        text[at + 1..].starts_with(&mention.user)
+                            && boundary_after(text, at + 1 + mention.user.len())
+                    })
+                    .max_by_key(|mention| mention.user.len())
+            })
+            .flatten();
+        if let Some(mention) = named {
+            out.push('[');
+            for character in mention.user.chars() {
+                if character.is_ascii_punctuation() {
+                    out.push('\\');
+                }
+                out.push(character);
+            }
+            out.push_str("](");
+            out.push_str(LINK);
+            out.push_str(&mention.id);
+            out.push(')');
+            at += 1 + mention.user.len();
+        } else {
+            out.push(next);
+            at += next.len_utf8();
+        }
+    }
+    out
+}
+
+/// The other way round: a text made by [`with_links`] as its writer saw it,
+/// and the people it mentions.
+pub fn without_links(text: &str) -> (String, Vec<MentionRef>) {
+    let mut out = String::with_capacity(text.len());
+    let mut mentions: Vec<MentionRef> = Vec::new();
+    let mut at = 0;
+    while let Some(next) = text[at..].chars().next() {
+        if next == '`' {
+            let end = code_end(text, at);
+            out.push_str(&text[at..end]);
+            at = end;
+        } else if next == '['
+            && let Some((mention, end)) = link_at(text, at)
+        {
+            out.push('@');
+            out.push_str(&mention.user);
+            if !mentions.contains(&mention) {
+                mentions.push(mention);
+            }
+            at = end;
+        } else {
+            out.push(next);
+            at += next.len_utf8();
+        }
+    }
+    (out, mentions)
+}
+
+/// The mention link whose `[` is at `at`, and where it ends.
+fn link_at(text: &str, at: usize) -> Option<(MentionRef, usize)> {
+    let mut user = String::new();
+    let mut characters = text[at + 1..].char_indices();
+    let label_end = loop {
+        match characters.next()? {
+            (_, '\\') => user.push(characters.next()?.1),
+            (end, ']') => break at + 1 + end,
+            (_, '[' | '\n') => return None,
+            (_, character) => user.push(character),
+        }
+    };
+    let id = text[label_end + 1..]
+        .strip_prefix('(')?
+        .strip_prefix(LINK)?;
+    let id = &id[..id.find(')')?];
+    let end = label_end + 2 + LINK.len() + id.len() + 1;
+    let id = id.to_owned();
+    linkable(&id).then_some((MentionRef { user, id }, end))
+}
+
+/// Whether an id can stand in a link as it is. Beeper's ids can.
+fn linkable(id: &str) -> bool {
+    id.len() > 1
+        && id.starts_with('@')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "@:._=-/+".contains(c))
+}
+
+/// Where the code that opens with the backticks at `at` ends, or where they
+/// end when nothing closes them.
+fn code_end(text: &str, at: usize) -> usize {
+    let run = |from: usize| text[from..].bytes().take_while(|b| *b == b'`').count();
+    let ticks = run(at);
+    let mut from = at + ticks;
+    while let Some(next) = text[from..].find('`') {
+        let found = run(from + next);
+        from += next + found;
+        if found == ticks {
+            return from;
+        }
+    }
+    at + ticks
+}
+
 /// Appends the everyone mention once.
 pub fn push_everyone(mentions: &mut Vec<MentionRef>) {
     if !mentions.iter().any(is_everyone) {
@@ -168,6 +290,53 @@ fn same_letter(left: char, right: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn named(user: &str, id: &str) -> MentionRef {
+        MentionRef {
+            user: user.into(),
+            id: id.into(),
+        }
+    }
+
+    #[test]
+    fn a_named_person_is_a_link_and_back() {
+        let ann = named("Ann", "@discord_1:synthetic");
+        let anna = named("Anna B. [x]", "@signal_a-b=2f:local.synthetic");
+        let people = [ann.clone(), anna.clone()];
+        let text = "@Ann, *@Anna B. [x]* and @Ann";
+        let sent = with_links(text, &people);
+        assert_eq!(
+            sent,
+            "[Ann](https://matrix.to/#/@discord_1:synthetic), \
+             *[Anna B\\. \\[x\\]](https://matrix.to/#/@signal_a-b=2f:local.synthetic)* and \
+             [Ann](https://matrix.to/#/@discord_1:synthetic)"
+        );
+        assert_eq!(without_links(&sent), (text.to_owned(), vec![ann, anna]));
+    }
+
+    #[test]
+    fn only_a_picked_name_on_its_own_is_a_link() {
+        let ann = [named("Ann", "@discord_1:synthetic")];
+        for text in [
+            "@Anna and @Bob",
+            "mail@Ann",
+            "`@Ann` and ```\n@Ann\n```",
+            "[Ann](https://example.org/)",
+            "[a [b](",
+            "``",
+            "",
+        ] {
+            assert_eq!(with_links(text, &ann), text);
+            assert_eq!(without_links(text), (text.to_owned(), vec![]));
+        }
+        assert_eq!(
+            with_links("a ` tick, @Ann", &ann),
+            "a ` tick, [Ann](https://matrix.to/#/@discord_1:synthetic)"
+        );
+        for id in ["3585@s.whatsapp.net", "@a) [b](https://example.org", "@"] {
+            assert_eq!(with_links("@Ann", &[named("Ann", id)]), "@Ann");
+        }
+    }
 
     #[test]
     fn a_mention_names_us_by_number_by_privacy_id_or_as_everyone() {

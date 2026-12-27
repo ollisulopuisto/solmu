@@ -14,7 +14,7 @@ use crate::i18n::Locale;
 use crate::image_preview::PreviewState;
 use crate::model::{
     AccountId, Action, Chat, ChatFilter, ChatId, ChatMedia, Contact, Content, Delivery, Dialog,
-    Gif, GifError, InfoPanel, InfoView, MediaState, Message, Page, PickerTab, Scroll,
+    Gif, GifError, InfoPanel, InfoView, MediaState, MentionRef, Message, Page, PickerTab, Scroll,
     SidebarDisplayMode, StickerPack, StickerShelf, Toast, ToastKind,
 };
 use crate::nav::{History, Location};
@@ -10164,7 +10164,7 @@ impl App {
                 if let Some(message) = conversation.message_mut(&id) {
                     message.content = Content::text(text.clone());
                     message.edited = true;
-                    message.mentions = mention_refs(&mentions);
+                    message.mentions = mentions.clone();
                     if mention_everyone {
                         crate::mentions::push_everyone(&mut message.mentions);
                     }
@@ -10225,14 +10225,29 @@ impl App {
         self.follow_outgoing();
     }
 
+    /// Puts a queued message in the composer as it was typed.
+    pub(crate) fn set_composer_with_mentions(&mut self, queued: &str) {
+        let (text, mentions) = crate::mentions::without_links(queued);
+        self.composer = text;
+        self.composer_mentions = mentions
+            .into_iter()
+            .map(|mention| ComposerMention::new(mention.id, mention.user))
+            .collect();
+    }
+
     /// Snapshots selected mentions before the view queues an attachment send.
     pub(crate) fn composer_mentions(&self) -> Vec<ComposerMention> {
         self.composer_mentions.clone()
     }
 
     /// Replaces selected display-name mentions with WhatsApp's `@user`
-    /// tokens and returns the JIDs for message context.
-    fn encode_composer_mentions(&mut self, chat: &str, mut text: String) -> (String, Vec<String>) {
+    /// tokens and returns the people named. A Beeper chat's text keeps the
+    /// names: its ids begin with `@`, and the send links them.
+    fn encode_composer_mentions(
+        &mut self,
+        chat: &str,
+        mut text: String,
+    ) -> (String, Vec<MentionRef>) {
         let participants = self
             .chat(chat)
             .map(|chat| chat.participants.clone())
@@ -10252,18 +10267,17 @@ impl App {
             .map(|mention| mention.name.clone())
             .collect();
         selected.retain(|mention| !ambiguous.contains(&mention.name));
-        let mut mentions = Vec::new();
+        let mut mentions: Vec<MentionRef> = Vec::new();
         let mut encoded = String::with_capacity(text.len());
         let mut at = 0;
         // Match only the original draft. Newly emitted numeric wire tokens
         // must never become another recipient's display-name match.
         while at < text.len() {
             let matched = selected.iter().find_map(|mention| {
-                let user = mention
-                    .id
-                    .split('@')
-                    .next()
-                    .filter(|user| !user.is_empty())?;
+                let user = match mention.id.split('@').next()? {
+                    "" => mention.name.as_str(),
+                    user => user,
+                };
                 let shown = format!("@{}", mention.name);
                 (text[at..].starts_with(&shown)
                     && find_named_mention(&text[at..], &shown) == Some(0))
@@ -10272,8 +10286,11 @@ impl App {
             if let Some((mention, user, len)) = matched {
                 encoded.push('@');
                 encoded.push_str(user);
-                if !mentions.contains(&mention.id) {
-                    mentions.push(mention.id.clone());
+                if !mentions.iter().any(|known| known.id == mention.id) {
+                    mentions.push(MentionRef {
+                        user: user.to_owned(),
+                        id: mention.id.clone(),
+                    });
                 }
                 at += len;
             } else {
@@ -10289,8 +10306,11 @@ impl App {
             let Some(user) = id.split('@').next().filter(|user| !user.is_empty()) else {
                 continue;
             };
-            if contains_mention_token(&text, user) && !mentions.iter().any(|known| known == &id) {
-                mentions.push(id);
+            if contains_mention_token(&text, user) && !mentions.iter().any(|known| known.id == id) {
+                mentions.push(MentionRef {
+                    user: user.to_owned(),
+                    id,
+                });
             }
         }
         // A localized word is only a way to type the mention. The body that
@@ -10352,7 +10372,7 @@ impl App {
         member: crate::merged::Member,
         staged: Staged,
         caption: Option<String>,
-        mentions: Vec<String>,
+        mentions: Vec<MentionRef>,
         quoting: Option<crate::model::ReplyTarget>,
     ) {
         use crate::pending_media::{Job, Payload, Record, State};
@@ -10432,7 +10452,7 @@ impl App {
         };
         // The placeholder names the people the caption mentions, as the
         // sent message will.
-        let shown_mentions = mention_refs(&mentions);
+        let shown_mentions = mentions.clone();
         let job = Job {
             temporary,
             local: local.clone(),
@@ -13564,6 +13584,11 @@ impl App {
                     text: self.composer.clone(),
                     quoting: self.reply_to.as_ref().map(|reply| reply.id.clone()),
                 });
+                // The queue holds text alone, so it goes in as it will be sent.
+                let selected = self.composer_mentions.clone();
+                let (text, mentions) = self.encode_composer_mentions(&chat, text);
+                let text = crate::mentions::with_links(&text, &mentions);
+                self.composer_mentions = selected;
                 self.backend.send(Command::ScheduleSend {
                     scheduler_url: self.settings.scheduler_url.clone(),
                     scheduler_token: self.scheduler_token(),
@@ -16596,18 +16621,6 @@ fn find_named_mention(text: &str, token: &str) -> Option<usize> {
     })
 }
 
-fn mention_refs(ids: &[String]) -> Vec<crate::model::MentionRef> {
-    ids.iter()
-        .filter_map(|id| {
-            let user = id.split('@').next()?.to_owned();
-            (!user.is_empty()).then(|| crate::model::MentionRef {
-                user,
-                id: id.clone(),
-            })
-        })
-        .collect()
-}
-
 /// How long after Ctrl/Cmd goes up a V release still completes the paste
 /// shortcut: a quick tap often lets go of the modifier first (#494).
 const PASTE_RELEASE_GRACE: f64 = 0.5;
@@ -18576,7 +18589,8 @@ mod tests {
             .collect();
         assert_eq!(retried.len(), 1);
         assert_eq!(retried[0].caption.as_deref(), Some("hi @491702222222"));
-        assert_eq!(retried[0].mentions, vec![member.to_string()]);
+        assert_eq!(retried[0].mentions.len(), 1);
+        assert_eq!(retried[0].mentions[0].id, member);
     }
 
     #[test]
@@ -18614,7 +18628,8 @@ mod tests {
             .collect();
         assert_eq!(jobs.len(), 2);
         assert_eq!(jobs[0].caption.as_deref(), Some("hi @491702222222"));
-        assert_eq!(jobs[0].mentions, vec![member.to_string()]);
+        assert_eq!(jobs[0].mentions.len(), 1);
+        assert_eq!(jobs[0].mentions[0].id, member);
         assert_eq!(jobs[1].caption, None);
         assert!(jobs[1].mentions.is_empty());
     }
@@ -19297,7 +19312,7 @@ mod tests {
         assert!(sent.iter().any(|command| matches!(command, Command::SaveDraft { chat: id, text } if id == chat && text.is_empty())));
         assert!(sent.iter().any(|command| matches!(command,
             Command::SendFiles { chat: id, caption: Some(caption), mentions, quoting: Some(quote), .. }
-            if id == chat && caption == "Hello @fixture-member" && mentions == &[member] && quote.id == "synthetic-quote")));
+            if id == chat && caption == "Hello @fixture-member" && mentions.len() == 1 && mentions[0].id == member && quote.id == "synthetic-quote")));
         app.switch_account(&second_id);
         assert!(
             matches!(app.pending.as_slice(), [Staged { item: Pending::File(path), .. }] if path == std::path::Path::new("Second account.pdf"))
@@ -20625,8 +20640,8 @@ mod tests {
             "@174057861464188 and @174057861464189 and @174057861464188 "
         );
         assert_eq!(recipients.len(), 2);
-        assert!(recipients.contains(&first.to_owned()));
-        assert!(recipients.contains(&second.to_owned()));
+        assert!(recipients.iter().any(|known| known.id == first));
+        assert!(recipients.iter().any(|known| known.id == second));
     }
 
     /// Beeper's ids begin with the at sign that ends the name in WhatsApp's.
@@ -20683,6 +20698,7 @@ mod tests {
         let (wire, recipients) =
             app.encode_composer_mentions(chat, "@Mira and @12345 and *@Mira*".into());
         assert_eq!(wire, "@12345 and @67890 and *@12345*");
+        let recipients: Vec<_> = recipients.iter().map(|known| known.id.as_str()).collect();
         assert_eq!(recipients, [first, second]);
     }
 
@@ -20734,8 +20750,16 @@ mod tests {
         let (encoded, recipients) = app.encode_composer_mentions(chat, draft);
         assert_eq!(encoded, wire);
         assert_eq!(recipients.len(), 2);
-        assert!(recipients.contains(&"174057861464188@s.whatsapp.net".into()));
-        assert!(recipients.contains(&"174057861464189@s.whatsapp.net".into()));
+        assert!(
+            recipients
+                .iter()
+                .any(|known| known.id == "174057861464188@s.whatsapp.net")
+        );
+        assert!(
+            recipients
+                .iter()
+                .any(|known| known.id == "174057861464189@s.whatsapp.net")
+        );
     }
 
     #[test]
@@ -20774,7 +20798,8 @@ mod tests {
                 let text = app.composer.clone();
                 let (wire, mentions) = app.encode_composer_mentions(chat, text);
                 assert_eq!(wire, "hi *@174057861464188*");
-                assert_eq!(mentions, vec!["174057861464188@s.whatsapp.net"]);
+                assert_eq!(mentions.len(), 1);
+                assert_eq!(mentions[0].id, "174057861464188@s.whatsapp.net");
             } else {
                 assert_eq!(app.composer, draft);
                 assert_eq!(app.composer_mentions, vec![prior]);
@@ -31180,7 +31205,8 @@ mod tests {
         let (text, mentions) = app.encode_composer_mentions(chat_id, "hello @Mira Example".into());
 
         assert_eq!(text, "hello @491702222222");
-        assert_eq!(mentions, vec![member]);
+        assert_eq!(mentions.len(), 1);
+        assert_eq!(mentions[0].id, member);
     }
 
     #[test]
@@ -31195,7 +31221,8 @@ mod tests {
         let (text, mentions) = app.encode_composer_mentions(chat_id, "still @491702222222!".into());
 
         assert_eq!(text, "still @491702222222!");
-        assert_eq!(mentions, vec![member]);
+        assert_eq!(mentions.len(), 1);
+        assert_eq!(mentions[0].id, member);
     }
 
     #[test]

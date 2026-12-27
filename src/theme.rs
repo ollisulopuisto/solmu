@@ -447,6 +447,13 @@ impl Palette {
         }
     }
 
+    /// A mentioned name on a bubble: the accent, moved toward the text
+    /// colour as far as reading it takes.
+    pub fn mention_on(&self, own: bool) -> Color32 {
+        let fill = if own { self.bubble_out } else { self.bubble_in };
+        readable_on(fill, self.accent, self.text, 4.5)
+    }
+
     /// The media player's colours on a bubble of `fill`. Call this on the
     /// bubble's own palette (`on_bubble`), so custom themes steer it.
     ///

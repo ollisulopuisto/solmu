@@ -32410,7 +32410,10 @@ mod bubble_detail_tests {
             member,
             staged,
             Some(format!("@{user} the slides")),
-            vec![mentioned.to_owned()],
+            vec![crate::model::MentionRef {
+                user: user.to_owned(),
+                id: mentioned.to_owned(),
+            }],
             None,
         );
         app.scroll_to_bottom = true;

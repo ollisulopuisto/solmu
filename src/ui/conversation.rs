@@ -13724,7 +13724,7 @@ fn rich_body(
         color: view.palette.text,
         secondary: view.palette.secondary,
         link: view.palette.link,
-        mention: view.palette.accent,
+        mention: view.palette.mention_on(message.from_me),
     };
     // A very long body lays out only a bounded prefix while collapsed, so a
     // pasted wall of text costs a few dozen lines per frame, not the lot. The

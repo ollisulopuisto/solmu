@@ -2516,17 +2516,15 @@ impl Api {
         chat: &str,
         text: &str,
         reply: Option<&str>,
-        mentions: &[String],
+        mentions: &[crate::model::MentionRef],
     ) -> Result<SendAccepted, String> {
         if self.read_only {
             return Err("Beeper read-only mode: no changes were sent".into());
         }
+        let text = crate::mentions::with_links(text, mentions);
         let mut payload = serde_json::json!({"text":text});
         if let Some(reply) = reply {
             payload["replyToMessageID"] = crate::model::attachment_part(reply).0.into();
-        }
-        if !mentions.is_empty() {
-            payload["mentions"] = mentions.into();
         }
         let _changing = Changing(self);
         let response = self
@@ -2644,7 +2642,7 @@ impl Api {
         kind: Attachment,
         caption: Option<&str>,
         reply: Option<&str>,
-        mentions: &[String],
+        mentions: &[crate::model::MentionRef],
         cancel: Option<&std::sync::atomic::AtomicBool>,
         post_started: Option<&std::sync::atomic::AtomicBool>,
         expected: Option<&crate::merged::Member>,
@@ -2715,14 +2713,10 @@ impl Api {
         // answers the message send with 400 Bad Request.
         let mut message = serde_json::json!({ "attachment": attachment });
         if let Some(caption) = caption {
-            message["text"] = caption.into();
+            message["text"] = crate::mentions::with_links(caption, mentions).into();
         }
         if let Some(reply) = reply {
             message["replyToMessageID"] = crate::model::attachment_part(reply).0.into();
-        }
-        // Mentions name people in the caption, as they do in a text send.
-        if !mentions.is_empty() {
-            message["mentions"] = mentions.into();
         }
         if let Some(expected) = expected {
             let current = self.get_chat(chat)?;
@@ -4795,7 +4789,7 @@ pub fn run_timed(
         // deleted once its message is accepted, never the user's own files.
         bool,
         // The people the caption mentions; sent with the caption only.
-        Vec<String>,
+        Vec<crate::model::MentionRef>,
     );
     let (upload_tx, upload_rx) = std::sync::mpsc::sync_channel::<UploadBatch>(2);
     let (accepted_tx, accepted_rx) = std::sync::mpsc::channel::<(ChatId, String)>();
@@ -9129,8 +9123,16 @@ mod tests {
         assert!(result.is_ok());
     }
 
+    /// Somebody a message mentions.
+    fn ada() -> crate::model::MentionRef {
+        crate::model::MentionRef {
+            user: "Ada".into(),
+            id: "@ada:local-signal.localhost".into(),
+        }
+    }
+
     #[test]
-    fn mentions_are_posted_as_user_id_list() {
+    fn a_mentioned_person_is_posted_as_a_link() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base_url = format!("http://{}", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
@@ -9140,8 +9142,10 @@ mod tests {
             let request = String::from_utf8_lossy(&bytes[..n]);
             let body: serde_json::Value =
                 serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-            let mentions_ok = body["mentions"]
-                == serde_json::json!(["@wl_1:local-signal.localhost", "3585@s.whatsapp.net"]);
+            let mentions_ok = body
+                == serde_json::json!({
+                    "text": "hi [Ada](https://matrix.to/#/@ada:local-signal.localhost)"
+                });
             let status = if mentions_ok { 200 } else { 400 };
             let response = r#"{"pendingMessageID":"fixture"}"#;
             write!(stream,"HTTP/1.1 {status} Status\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).unwrap();
@@ -9151,11 +9155,7 @@ mod tests {
             token: "fixture".into(),
         })
         .unwrap();
-        let mentions = vec![
-            "@wl_1:local-signal.localhost".to_string(),
-            "3585@s.whatsapp.net".to_string(),
-        ];
-        let result = api.send_text("fixture", "hi @m", None, &mentions);
+        let result = api.send_text("fixture", "hi @Ada", None, &[ada()]);
         server.join().unwrap();
         assert!(result.is_ok());
     }
@@ -10035,14 +10035,14 @@ mod tests {
             height: 1,
             rgba: vec![1, 2, 3, 255],
             view_once: false,
-            caption: Some("hi @3585".into()),
-            mentions: vec!["3585@s.whatsapp.net".into()],
+            caption: Some("hi @Ada".into()),
+            mentions: vec![ada()],
             quoting: None,
         };
         let command = refuse_unsupported_payload(command).expect("mentioned image passes");
         assert!(matches!(
             command,
-            Command::SendImage { mentions, .. } if mentions == vec!["3585@s.whatsapp.net".to_string()]
+            Command::SendImage { mentions, .. } if mentions == vec![ada()]
         ));
     }
 
@@ -13571,7 +13571,7 @@ mod tests {
             chat: "work/chat".into(),
             id: "message".into(),
             text: "proposed words".into(),
-            mentions: vec!["unsupported".into()],
+            mentions: vec![ada()],
         })
         .unwrap();
         let events = collect_until(&event_rx, Duration::from_secs(5), &|e| {
@@ -15000,8 +15000,8 @@ mod tests {
                 paths: vec![first, second],
                 documents: true,
                 view_once: false,
-                caption: Some("hi @3585".into()),
-                mentions: vec!["3585@s.whatsapp.net".into()],
+                caption: Some("hi @Ada".into()),
+                mentions: vec![ada()],
                 quoting: None,
             },
             &|requests, _| posted_messages(requests) >= 2,
@@ -15013,13 +15013,11 @@ mod tests {
             "files with a mentioned caption were kept: {events:?}"
         );
         assert_eq!(sends.len(), 2, "{sends:?}");
-        assert_eq!(sends[0]["text"], "hi @3585");
         assert_eq!(
-            sends[0]["mentions"],
-            serde_json::json!(["3585@s.whatsapp.net"])
+            sends[0]["text"],
+            "hi [Ada](https://matrix.to/#/@ada:local-signal.localhost)"
         );
         assert!(sends[1].get("text").is_none(), "{}", sends[1]);
-        assert!(sends[1].get("mentions").is_none(), "{}", sends[1]);
     }
 
     /// A view-once batch is refused as the app refuses one: the files and

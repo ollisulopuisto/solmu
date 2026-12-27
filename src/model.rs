@@ -648,6 +648,8 @@ impl Chat {
     /// phone has not said who is in, so nothing is offered yet.
     pub fn can_mention_everyone(&self) -> bool {
         self.is_group()
+            // Beeper has no way to mention everyone.
+            && self.backend_account.is_none()
             && self.can_send()
             && !self.participants.is_empty()
             && (self.participants.len() <= crate::mentions::OPEN_LIMIT || self.admin)

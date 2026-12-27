@@ -395,7 +395,7 @@ pub enum Command {
         chat: ChatId,
         text: String,
         quoting: Option<crate::model::ReplyTarget>,
-        mentions: Vec<String>,
+        mentions: Vec<crate::model::MentionRef>,
     },
     SendLocation {
         chat: ChatId,
@@ -584,7 +584,7 @@ pub enum Command {
         chat: ChatId,
         id: String,
         text: String,
-        mentions: Vec<String>,
+        mentions: Vec<crate::model::MentionRef>,
     },
     Revoke {
         chat: ChatId,
@@ -610,7 +610,7 @@ pub enum Command {
         /// Sends the one supported photo as a WhatsApp view-once message.
         view_once: bool,
         caption: Option<String>,
-        mentions: Vec<String>,
+        mentions: Vec<crate::model::MentionRef>,
         /// The message the first file replies to.
         quoting: Option<crate::model::ReplyTarget>,
     },
@@ -623,7 +623,7 @@ pub enum Command {
         /// Sends this pasted picture as a WhatsApp view-once message.
         view_once: bool,
         caption: Option<String>,
-        mentions: Vec<String>,
+        mentions: Vec<crate::model::MentionRef>,
         quoting: Option<crate::model::ReplyTarget>,
     },
     /// Syncs chat mute state. `Some(0)` is indefinite and `None` unmutes.
