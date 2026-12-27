@@ -298,6 +298,23 @@ impl AppLock {
         }
     }
 
+    /// Goes on from `failures` wrong passwords in a row before a restart.
+    pub fn with_failures(mut self, failures: u32) -> Self {
+        self.failures = failures;
+        self.wait_again();
+        self
+    }
+
+    /// Wrong passwords in a row.
+    pub fn failures(&self) -> u32 {
+        self.failures
+    }
+
+    fn wait_again(&mut self) {
+        let wait = wait_after(self.failures);
+        self.retry_at = (!wait.is_zero()).then(|| self.now() + wait);
+    }
+
     /// Replaces the clock, and counts inactivity from its present.
     #[cfg(test)]
     pub fn set_clock(&mut self, clock: Clock) {
@@ -528,8 +545,7 @@ impl AppLock {
         self.pending_save = None;
         self.failures = self.failures.saturating_add(1);
         self.wrong = true;
-        let wait = wait_after(self.failures);
-        self.retry_at = (!wait.is_zero()).then(|| self.now() + wait);
+        self.wait_again();
     }
 }
 

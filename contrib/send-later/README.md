@@ -49,7 +49,7 @@ tunnel (`127.0.0.1:23374`) already uses:
 1. Install the daemon on the Studio machine (macOS: the same
    `install_macos.sh` / launchd agent applies; `install_linux.sh` installs the
    `solmu-scheduler.service` systemd user unit on a Linux host instead).
-2. Give the MacBook a tunnel: `ssh -N -L 23376:127.0.0.1:23376 dst@192.168.1.222`,
+2. Give the MacBook a tunnel: `ssh -N -L 23376:127.0.0.1:23376 you@server.local`,
    managed by the same mechanism that maintains the API tunnel.
 3. Copy the token file to the MacBook's config dir (0600); both sides
    must hold the same secret.
