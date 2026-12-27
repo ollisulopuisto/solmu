@@ -1,3 +1,8 @@
+## 2026-12-27: Version 26.12.12
+
+Branch `claude/release-26.12.12`. The version and the CHANGELOG heading only, by
+`bump-version.py`. It carries #858.
+
 ## 2026-12-27: A mention reaches the person
 
 Branch `claude/mentions-reach-people`. A person picked after `@` was dropped before

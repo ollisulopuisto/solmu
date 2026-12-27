@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+## 26.12.12
+
 - A person you pick after `@` is sent as a mention. Until now only the name went out, as text. Captions and Send Later do it too.
 - `@` no longer offers "all" in a group. It notified nobody.
 - A mentioned name is readable in your own bubble. It was green on green.
