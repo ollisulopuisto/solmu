@@ -25721,6 +25721,35 @@ mod tests {
         assert!(app.reveal_cursor);
     }
 
+    /// The same for the picture of a link's card, while the link is the same.
+    #[test]
+    fn merge_keeps_a_link_pictures_file() {
+        let row = |url: &str, path: Option<&str>| Message {
+            content: serde_json::from_value(serde_json::json!({"kind": "text",
+                "text": url,
+                "preview": {"url": url, "title": "A story", "description": null, "picture": {
+                    "mime": "", "size": 0, "width": 1200, "height": 630, "path": path
+                }}
+            }))
+            .unwrap(),
+            ..message("fixture@s.whatsapp.net", "link", 1)
+        };
+        let path = |conversation: &Conversation| {
+            let content = &conversation.message("link").unwrap().content;
+            serde_json::to_value(content).unwrap()["preview"]["picture"]["path"].clone()
+        };
+        let mut conversation = Conversation::default();
+        let story = "https://example.org/story";
+        conversation.merge(vec![row(story, Some("/tmp/card.png"))], false);
+        conversation.merge(vec![row(story, None)], false);
+        assert_eq!(path(&conversation), "/tmp/card.png");
+        conversation.merge(vec![row("https://example.org/other", None)], false);
+        assert!(
+            path(&conversation).is_null(),
+            "another link, another picture"
+        );
+    }
+
     /// Checks that incoming replacements retain local downloaded media paths and transfer state.
     #[test]
     fn merge_keeps_a_downloaded_medias_path_and_state() {

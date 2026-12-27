@@ -21184,6 +21184,80 @@ mod tests {
         );
     }
 
+    /// The height of a link card whose picture is as `picture` says, and what
+    /// drawing it asked for.
+    fn link_card(picture: serde_json::Value, auto_download: bool) -> (f32, Vec<Action>) {
+        let mut message = crate::model::tests::message("1@s.whatsapp.net", "m1", 0, false);
+        message.content = serde_json::from_value(serde_json::json!({"kind": "text",
+            "text": "https://example.org/story",
+            "preview": {
+                "url": "https://example.org/story", "title": "A story",
+                "description": "What it tells.", "picture": picture
+            }
+        }))
+        .unwrap();
+        let mut actions = Vec::new();
+        let mut height = 0.0;
+        with_still_view(|view| {
+            let view = &View {
+                auto_download,
+                ..*view
+            };
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let Content::Text {
+                preview: Some(preview),
+                ..
+            } = &message.content
+            else {
+                panic!("a card")
+            };
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 600.0))),
+                    ..Default::default()
+                },
+                |ui| preview_card(ui, view, &message, preview, 320.0, &mut actions),
+            );
+            output.textures_delta.clear();
+            let id = bubble_id(&view.chat.id, &message.id).with("preview");
+            height = ctx.data(|data| data.get_temp::<Rect>(id)).unwrap().height();
+        });
+        (height, actions)
+    }
+
+    fn link_picture(width: u32, height: u32) -> serde_json::Value {
+        serde_json::json!({"mime": "", "size": 0, "width": width, "height": height})
+    }
+
+    #[test]
+    fn a_link_card_keeps_room_for_its_picture_and_asks_for_it() {
+        let (plain, asked) = link_card(serde_json::Value::Null, true);
+        assert!(asked.is_empty());
+        let (with, asked) = link_card(link_picture(1200, 630), true);
+        assert!(
+            (with - plain - 320.0 * 630.0 / 1200.0).abs() < 2.0,
+            "the picture is as wide as the card: {plain} {with}"
+        );
+        assert!(
+            matches!(
+                asked.as_slice(),
+                [Action::Download { manual: false, card: Some(usize::MAX), message, .. }]
+                    if message == "m1"
+            ),
+            "one request for the picture"
+        );
+    }
+
+    /// Nobody asked for the picture, so its absence says nothing.
+    #[test]
+    fn a_link_card_without_downloads_stays_as_it_was() {
+        let (plain, _) = link_card(serde_json::Value::Null, false);
+        let (with, asked) = link_card(link_picture(1200, 630), false);
+        assert_eq!(with, plain);
+        assert!(asked.is_empty());
+    }
+
     #[test]
     fn visible_album_tiles_start_each_eligible_member_automatically() {
         with_still_view(|view| {
