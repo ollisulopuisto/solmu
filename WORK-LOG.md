@@ -1,3 +1,15 @@
+## 2026-12-27: Code for WhatsApp-only features removed
+
+Branch `claude/mention-far`. Every live chat has `backend_origin` and
+`backend_account`, so what needed either to be missing ran only in demo content:
+group administration, New group, contacts in search, the native forward, leaving,
+clearing and deleting chats, answering interactive messages, pinning messages, the
+sticker maker and shared packs. They are gone, with their commands, events and demo
+pages. Still here because demo content shows them: polls, sending a location,
+starring, pin notices. Known and not changed: `MarkPlayed` and
+`FetchAccountPrivacy` are sent but nothing handles them, and an account without
+chats is told to message a contact, which Beeper cannot start.
+
 ## 2026-12-27: GIFs play smoothly and by themselves
 
 Branch `claude/gifs-play`. `animation::decode_mp4_from` used a decoder that flushed

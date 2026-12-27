@@ -290,9 +290,9 @@ fn a_quick_reply_that_failed_is_told_of_in_plain_words() {
 
 #[test]
 fn an_action_that_beeper_chats_lack_is_told_of_in_plain_words() {
-    let told = toast_for(Command::SetGroupName {
+    let told = toast_for(Command::RefreshPoll {
         chat: "team".into(),
-        name: "Crew".into(),
+        message: "m1".into(),
     });
     assert_plain(&told);
     assert!(!told.contains("client"), "{told}");
