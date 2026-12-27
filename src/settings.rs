@@ -645,6 +645,8 @@ pub struct Settings {
     /// Salted, slow verifier of the app lock password
     /// ([`crate::app_lock::verifier`]); `None` leaves the app lock off.
     pub app_lock_hash: Option<String>,
+    /// Wrong app lock passwords in a row, so that a restart keeps the wait.
+    pub app_lock_failures: u32,
     /// How long Solmu may go unused before the app lock locks it.
     pub app_lock_after: AutoLock,
     /// Offer Touch ID on the lock screen. After the next successful
@@ -798,6 +800,7 @@ impl Default for Settings {
             pause_media_while_recording: None,
             pause_media_while_playing: None,
             app_lock_hash: None,
+            app_lock_failures: 0,
             app_lock_after: AutoLock::default(),
             app_lock_touch_id: false,
             allow_app_nap: false,

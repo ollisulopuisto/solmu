@@ -1729,7 +1729,8 @@ impl App {
             });
         let locale = crate::i18n::resolve(settings.interface_language);
         // With a password set, Solmu starts locked.
-        let app_lock = crate::app_lock::AppLock::new(settings.app_lock_hash.is_some());
+        let app_lock = crate::app_lock::AppLock::new(settings.app_lock_hash.is_some())
+            .with_failures(settings.app_lock_failures);
         let tray_lockable = settings.app_lock_hash.is_some();
         let mut app = Self {
             media_tool_setup: Default::default(),
@@ -7638,6 +7639,7 @@ impl App {
                 };
                 self.toast_error(shown);
             }
+            Event::Failed(failure) => self.toast_error(failure.text(self.locale)),
             Event::AccountRemoved => {}
         }
         // A hidden account's events never touch the window's selection.
@@ -15666,6 +15668,12 @@ impl App {
                 }
                 let password = self.app_lock.take_pending_save();
                 self.app_lock.unlocked(matched);
+                // Saved at once, so that a restart gives no more tries.
+                let failures = self.app_lock.failures();
+                if self.settings.app_lock_failures != failures {
+                    self.settings.app_lock_failures = failures;
+                    self.save_settings();
+                }
                 if matched {
                     // Touch ID on: keep the password that just worked in the
                     // OS keychain, so the next lock opens by touch.
@@ -15724,6 +15732,7 @@ impl App {
         self.app_lock.form = None;
         self.app_lock.deferred.clear();
         self.app_lock.release();
+        self.settings.app_lock_failures = 0;
         if self.settings.app_lock_hash.take().is_some() {
             self.save_app_lock();
         }
@@ -17193,6 +17202,9 @@ mod reading_tests;
 
 #[cfg(test)]
 mod reopen_tests;
+
+#[cfg(test)]
+mod lock_tries_tests;
 
 #[cfg(test)]
 mod update_check_tests;
