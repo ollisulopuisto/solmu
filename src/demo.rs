@@ -1392,7 +1392,17 @@ fn mentions_sample(app: &mut App) {
         user: "Tom Baker".into(),
         id: "491703333333@s.whatsapp.net".into(),
     }];
+    let mentions = row.mentions.clone();
     conversation.messages.push(row);
+    let mut own = message(
+        group,
+        "own-mention-fixture",
+        true,
+        crate::util::now() - 30,
+        Content::text("@Tom Baker and the butter"),
+    );
+    own.mentions = mentions;
+    conversation.messages.push(own);
 }
 
 /// Opens the sample group with an own reply quoting another member, beside
