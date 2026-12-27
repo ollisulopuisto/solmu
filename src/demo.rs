@@ -1255,9 +1255,8 @@ pub fn populate(app: &mut App) {
     app.focus_composer = false;
 }
 
-/// A WhatsApp sticker pack shared by Ada, and with `open`, its stickers in
-/// the dialog that adds it.
-fn shared_pack_sample(app: &mut App, open: bool) {
+/// A WhatsApp sticker pack shared by Ada.
+fn shared_pack_sample(app: &mut App) {
     let id = SAMPLES[0].id;
     let Some(conversation) = app.conversations.get_mut(id) else {
         return;
@@ -1278,13 +1277,6 @@ fn shared_pack_sample(app: &mut App, open: bool) {
     };
     conversation.messages.push(row);
     app.scroll_to_bottom = true;
-    if open {
-        sticker_sample(app, crate::model::StickerShelf::Recent, "");
-        app.picker = None;
-        let ducks = app.sticker_packs.first().cloned();
-        app.sticker_preview = ducks.map(|pack| (pack, "Ada Lovelace".to_owned()));
-        app.dialog = Some(Dialog::StickerPack);
-    }
 }
 
 /// Opens the sticker tab on `shelf` with stock and emoji stickers tagged the
@@ -6082,23 +6074,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     .first()
                     .map(|path| crate::image_preview::StickerPreview::new(path.clone()));
             }
-            "sticker-maker" => {
-                let (photo, _) = sample_files(app);
-                let crop = crate::model::StickerCrop::centered(900, 1200).resized(620, 900, 1200);
-                app.sticker_draft = Some(crate::model::StickerDraft {
-                    source: photo,
-                    width: 900,
-                    height: 1200,
-                    transparent: false,
-                    crop: crop.moved(0, 130, 900, 1200),
-                    keep_transparent: false,
-                    emojis: "🌅 🌊".into(),
-                });
-                app.dialog = Some(Dialog::StickerMaker);
-            }
-            "sticker-pack-message" | "sticker-pack-view" => {
-                shared_pack_sample(app, part == "sticker-pack-view")
-            }
+            "sticker-pack-message" => shared_pack_sample(app),
             "gifs" => {
                 app.picker = Some(crate::model::PickerTab::Gifs);
                 app.settings.giphy_key = "demo".into();
@@ -11907,8 +11883,6 @@ mod tests {
             "sticker-animated",
             "sticker-view",
             "sticker-pack-message",
-            "sticker-maker",
-            "sticker-pack-view",
             "typing",
             "composer-tools",
             "mention",

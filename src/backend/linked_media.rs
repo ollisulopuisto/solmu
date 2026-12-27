@@ -189,16 +189,6 @@ pub(super) fn run(command: Command) -> Option<Event> {
             kind: super::MediaKind::Gif,
             result: download(&gif.mp4),
         }),
-        Command::PrepareSticker {
-            owner,
-            source,
-            crop,
-            transparent,
-        } => Some(Event::PreparedMedia {
-            owner,
-            kind: super::MediaKind::Sticker,
-            result: make_sticker(&source, crop, transparent),
-        }),
         _ => None,
     }
 }
@@ -231,34 +221,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
         .map_err(|_| "Could not decode sticker picture".into())
 }
 
-fn make_sticker(
-    source: &std::path::Path,
-    crop: crate::model::StickerCrop,
-    transparent: bool,
-) -> Result<PathBuf, String> {
-    let picture = decode(&read(source)?)?;
-    let crop = crop.clamped(picture.width(), picture.height());
-    let cropped =
-        image::imageops::crop_imm(&picture, crop.x, crop.y, crop.side, crop.side).to_image();
-    let mut scaled =
-        image::imageops::resize(&cropped, 512, 512, image::imageops::FilterType::Lanczos3);
-    if !transparent {
-        for pixel in scaled.pixels_mut() {
-            let alpha = u16::from(pixel[3]);
-            for c in &mut pixel.0[..3] {
-                *c = ((u16::from(*c) * alpha + 255 * (255 - alpha)) / 255) as u8;
-            }
-            pixel[3] = 255;
-        }
-    }
-    let mut encoded = Vec::new();
-    image::codecs::webp::WebPEncoder::new_lossless(&mut encoded)
-        .encode(&scaled, 512, 512, image::ExtendedColorType::Rgba8)
-        .map_err(|_| "Could not encode sticker")?;
-    let path = save_temporary(&encoded, "webp")?;
-    super::beeper::register_temp_upload(&path);
-    Ok(path)
-}
 fn search(
     query: &str,
     key: &str,
@@ -345,35 +307,6 @@ mod tests {
             assert!(media_url(url).is_err(), "{url}");
         }
         assert!(media_url("https://media.giphy.com/media/id/giphy.mp4").is_ok());
-    }
-    #[test]
-    fn sticker_preparation_keeps_transparency_and_clamps_crop() {
-        let root = tempfile::tempdir().unwrap();
-        let input = root.path().join("input.png");
-        image::RgbaImage::from_pixel(4, 3, image::Rgba([10, 20, 30, 100]))
-            .save(&input)
-            .unwrap();
-        let output = make_sticker(
-            &input,
-            crate::model::StickerCrop {
-                x: 999,
-                y: 999,
-                side: 999,
-            },
-            true,
-        )
-        .unwrap();
-        let sticker = image::open(&output).unwrap().to_rgba8();
-        assert_eq!(sticker.dimensions(), (512, 512));
-        assert_eq!(sticker.get_pixel(1, 1)[3], 100);
-        std::fs::remove_file(output).unwrap();
-        let output =
-            make_sticker(&input, crate::model::StickerCrop::centered(4, 3), false).unwrap();
-        assert_eq!(
-            image::open(&output).unwrap().to_rgba8().get_pixel(1, 1)[3],
-            255
-        );
-        std::fs::remove_file(output).unwrap();
     }
     #[test]
     fn linked_gif_search_coalesces_edits_and_keeps_only_latest_pending_query() {

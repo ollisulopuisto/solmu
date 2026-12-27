@@ -12188,16 +12188,6 @@ fn content(
                     if let Some(caption) = caption {
                         widgets::rich_text(ui, caption, theme::regular(13.5), palette.text);
                     }
-                    if theme::link(
-                        ui,
-                        crate::i18n::gettext(view.locale, "View stickers"),
-                        theme::regular(12.5),
-                        palette.link,
-                    )
-                    .clicked()
-                    {
-                        actions.push(Action::ViewStickerPack(message.id.clone()));
-                    }
                 });
             });
             None

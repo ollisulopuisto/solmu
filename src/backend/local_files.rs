@@ -9,7 +9,6 @@ pub(super) fn handles(command: &Command) -> bool {
         command,
         Command::InspectPicture { .. }
             | Command::ApplyPictureEdit { .. }
-            | Command::PrepareSticker { .. }
             | Command::PrepareGif { .. }
             | Command::PrepareClipboardImage(_)
             | Command::SaveAttachmentAs { .. }
@@ -84,10 +83,7 @@ pub(super) fn run(
         _ => {}
     }
 
-    if matches!(
-        &command,
-        Command::PrepareSticker { .. } | Command::PrepareGif { .. }
-    ) {
+    if matches!(&command, Command::PrepareGif { .. }) {
         return super::linked_media::run(command);
     }
     run_with_dialogs(

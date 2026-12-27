@@ -1576,27 +1576,6 @@ fn paint_tile(
     }
 }
 
-/// Sticker tiles to look at, as in a shared pack before adding it.
-pub fn sticker_preview_grid(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    stickers: &[PathBuf],
-    animate: bool,
-) {
-    let columns = 5;
-    let gap = 6.0;
-    let cell = (ui.available_width() - gap * (columns as f32 - 1.0)) / columns as f32;
-    ui.spacing_mut().item_spacing = vec2(gap, gap);
-    for row in stickers.chunks(columns) {
-        ui.horizontal(|ui| {
-            for path in row {
-                let (rect, response) = ui.allocate_exact_size(Vec2::splat(cell), Sense::hover());
-                paint_tile(ui, palette, path, rect, response.hovered(), animate);
-            }
-        });
-    }
-}
-
 /// A file's size and modification time, used to notice when a sticker changed
 /// on disk so its memoized motion probe can be re-run.
 #[derive(Clone, Copy, Debug, PartialEq)]

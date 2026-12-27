@@ -666,30 +666,10 @@ pub enum Command {
     DeleteStickerPack {
         dir: PathBuf,
     },
-    /// Downloads a sticker pack shared in a chat so it can be viewed.
-    ViewStickerPack {
-        chat: ChatId,
-        message: String,
-    },
-    /// Copies a viewed pack into the packs here.
-    AddStickerPack {
-        dir: PathBuf,
-        name: String,
-    },
     /// Sends a pack as a WhatsApp sticker pack message.
     SendStickerPack {
         chat: ChatId,
         dir: PathBuf,
-    },
-    /// Makes a sticker from a picture, then adds it to favorites or, with a
-    /// chat, sends it there.
-    MakeSticker {
-        source: PathBuf,
-        crop: crate::model::StickerCrop,
-        transparent: bool,
-        emojis: Vec<String>,
-        chat: Option<ChatId>,
-        quoting: Option<crate::model::ReplyTarget>,
     },
     /// Reads a staged picture's size, so the cropper can open on it.
     InspectPicture {
@@ -720,13 +700,6 @@ pub enum Command {
         full_name: String,
         first_name: Option<String>,
         to_phone: bool,
-    },
-    /// Prepare a sticker locally before it joins the owning linked draft.
-    PrepareSticker {
-        owner: ChatId,
-        source: PathBuf,
-        crop: crate::model::StickerCrop,
-        transparent: bool,
     },
     /// Retrieve a public GIF without using the authenticated Beeper client.
     PrepareGif {
@@ -1107,14 +1080,6 @@ pub enum Event {
         query: String,
         results: Result<Vec<Gif>, GifError>,
     },
-    /// A picture chosen for the sticker maker: its file, size, and whether it
-    /// has see-through pixels.
-    StickerPicture {
-        path: PathBuf,
-        width: u32,
-        height: u32,
-        transparent: bool,
-    },
     /// A staged picture's size, so the cropper can open on it.
     PictureInspected {
         target: crate::app::AttachmentId,
@@ -1126,9 +1091,6 @@ pub enum Event {
         target: crate::app::AttachmentId,
         result: Result<PathBuf, String>,
     },
-    /// A shared sticker pack, ready to view, with its publisher; or why it
-    /// could not be opened.
-    StickerPackPreview(Result<(StickerPack, String), String>),
     /// The favorite stickers after one was added or removed, or why it was not.
     FavoriteStickers {
         added: bool,

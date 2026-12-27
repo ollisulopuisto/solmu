@@ -835,8 +835,6 @@ pub struct App {
     pub sticker_search: String,
     /// Emojis each listed sticker is tagged with.
     pub sticker_emojis: std::collections::HashMap<PathBuf, Vec<String>>,
-    /// The picture being made into a sticker.
-    pub sticker_draft: Option<crate::model::StickerDraft>,
     /// The staged picture being cropped, while the cropper is open.
     pub picture_edit: Option<crate::model::PictureEdit>,
     pub pending_picture_preview: Option<AttachmentId>,
@@ -856,10 +854,6 @@ pub struct App {
     /// they came from. Cropping a pasted picture leaves a file where the strip
     /// had the pixels, so the cropper has to draw from the buffer itself.
     pub picture_texture: Option<(usize, egui::TextureHandle)>,
-    /// A pack shared in a chat, being viewed: the pack and its publisher.
-    pub sticker_preview: Option<(StickerPack, String)>,
-    /// Whether the viewed pack is still downloading.
-    pub sticker_preview_pending: bool,
     /// The wheel step, and on Linux the touchpad's scale, glide and axis
     /// lock.
     pub(crate) scrolling: fastframe_scroll::Scrolling,
@@ -1904,9 +1898,6 @@ impl App {
             sticker_shelf: StickerShelf::default(),
             sticker_search: String::new(),
             sticker_emojis: std::collections::HashMap::new(),
-            sticker_preview: None,
-            sticker_preview_pending: false,
-            sticker_draft: None,
             picture_edit: None,
             pending_picture_preview: None,
             picture_inspecting: None,
@@ -6906,26 +6897,6 @@ impl App {
             Event::ClipboardImage(result) => {
                 self.handle_clipboard_image(result, write_clipboard_image);
             }
-            Event::StickerPicture {
-                path,
-                width,
-                height,
-                transparent,
-            } => {
-                self.sticker_draft = Some(crate::model::StickerDraft {
-                    source: path,
-                    width,
-                    height,
-                    transparent,
-                    crop: crate::model::StickerCrop::centered(width, height),
-                    keep_transparent: transparent,
-                    emojis: String::new(),
-                });
-                if live {
-                    self.picker = None;
-                    self.dialog = Some(Dialog::StickerMaker);
-                }
-            }
             Event::PictureInspected { target, result } => {
                 // Only the picture still being waited for may open the cropper.
                 // Anything else was cancelled or overtaken while its size was
@@ -6985,18 +6956,6 @@ impl App {
                     },
                     Err(error) => {
                         self.picture_applying.remove(&target);
-                        self.toast_error(error);
-                    }
-                }
-            }
-            Event::StickerPackPreview(result) => {
-                self.sticker_preview_pending = false;
-                match result {
-                    Ok(preview) => self.sticker_preview = Some(preview),
-                    Err(error) => {
-                        if live && self.dialog == Some(Dialog::StickerPack) {
-                            self.dialog = None;
-                        }
                         self.toast_error(error);
                     }
                 }
@@ -11084,7 +11043,6 @@ impl App {
                 | Action::SendRecording
                 | Action::SendGif(_)
                 | Action::SendSticker(_)
-                | Action::MakeSticker { send: true }
         ) && let Err(error) = crate::ui::merged::attachment_destination(self, ctx)
         {
             self.toast_error(error.into_owned());
@@ -11147,13 +11105,6 @@ impl App {
             {
                 self.reply_to = crate::ui::reply_threads::default_reply(self, ctx, chat);
             }
-            Action::MakeSticker { send: true } if self.reply_to.is_none() => {
-                let target = media_destination
-                    .as_deref()
-                    .or(self.open_chat.as_deref())
-                    .and_then(|chat| crate::ui::reply_threads::default_reply(self, ctx, chat));
-                self.reply_to = target;
-            }
             Action::SendRecording if self.reply_to.is_none() && self.unsent_voice.is_none() => {
                 let target = media_destination
                     .as_deref()
@@ -11168,12 +11119,10 @@ impl App {
                 Some((chat.as_str(), quoting.as_ref()))
             }
             Action::SendPending { chat, .. } => Some((chat.as_str(), self.reply_to.as_ref())),
-            Action::SendGif(_) | Action::SendSticker(_) | Action::MakeSticker { send: true } => {
-                media_destination
-                    .as_deref()
-                    .or(self.open_chat.as_deref())
-                    .map(|chat| (chat, self.reply_to.as_ref()))
-            }
+            Action::SendGif(_) | Action::SendSticker(_) => media_destination
+                .as_deref()
+                .or(self.open_chat.as_deref())
+                .map(|chat| (chat, self.reply_to.as_ref())),
             _ => None,
         };
         if let Some((chat, Some(target))) = reply_send
@@ -13063,55 +13012,6 @@ impl App {
             }
             Action::SelectStickerShelf(shelf) => {
                 self.sticker_shelf = shelf;
-            }
-            Action::ViewStickerPack(message) => {
-                if let Some(chat) = self.open_chat.clone() {
-                    self.sticker_preview = None;
-                    self.sticker_preview_pending = true;
-                    self.dialog = Some(Dialog::StickerPack);
-                    self.backend
-                        .send(Command::ViewStickerPack { chat, message });
-                }
-            }
-            Action::MakeSticker { send } => {
-                if let Some(draft) = self.sticker_draft.take() {
-                    let chat = if send {
-                        media_destination.clone().or_else(|| self.open_chat.clone())
-                    } else {
-                        None
-                    };
-                    let quoting = chat.as_ref().and(self.reply_to.clone());
-                    if media_destination.is_some() && send {
-                        // Keep the crop draft if preparation fails. A late
-                        // result must not erase a newer sticker draft.
-                        self.sticker_draft = Some(draft.clone());
-                        self.backend.send(Command::PrepareSticker {
-                            owner: self.open_chat.clone().unwrap(),
-                            source: draft.source,
-                            crop: draft.crop,
-                            transparent: draft.transparent && draft.keep_transparent,
-                        });
-                    } else {
-                        self.backend.send(Command::MakeSticker {
-                            source: draft.source,
-                            crop: draft.crop,
-                            transparent: draft.transparent && draft.keep_transparent,
-                            emojis: crate::sticker_meta::clean_emojis(&draft.emojis),
-                            chat,
-                            quoting,
-                        });
-                    }
-                }
-                self.dialog = None;
-            }
-            Action::AddStickerPack => {
-                if let Some((pack, _)) = &self.sticker_preview {
-                    self.backend.send(Command::AddStickerPack {
-                        dir: pack.dir.clone(),
-                        name: pack.name.clone(),
-                    });
-                }
-                self.dialog = None;
             }
             Action::ShareStickerPack(dir) => {
                 if let Some(chat) = self.open_chat.clone() {
@@ -26378,7 +26278,7 @@ mod tests {
     #[test]
     fn hidden_private_quotes_cannot_be_sent_by_any_composer_action() {
         for authorized in [false, true] {
-            for kind in 0..7 {
+            for kind in 0..6 {
                 let mut app = app();
                 let (backend, mut commands) = Backend::recording();
                 app.backend = backend;
@@ -26424,25 +26324,13 @@ mod tests {
                         app.unsent_voice = Some((recipient.into(), vec![0.0; 10]));
                         Action::SendRecording
                     }
-                    5 => {
+                    _ => {
                         app.recording = Some(crate::audio::Recorder::recorded_fixture(vec![
                                 0.0;
                                 crate::voice::RATE
                                     as usize
                             ]));
                         Action::SendRecording
-                    }
-                    _ => {
-                        app.sticker_draft = Some(crate::model::StickerDraft {
-                            source: PathBuf::from("synthetic-sticker.png"),
-                            width: 1,
-                            height: 1,
-                            transparent: false,
-                            crop: crate::model::StickerCrop::centered(1, 1),
-                            keep_transparent: false,
-                            emojis: String::new(),
-                        });
-                        Action::MakeSticker { send: true }
                     }
                 };
                 app.apply(action, &egui::Context::default());
@@ -26475,16 +26363,11 @@ mod tests {
                             Command::SendText { quoting: Some(quote), .. } |
                             Command::SendFiles { quoting: Some(quote), .. } |
                             Command::SendTypedMedia { quoting: Some(quote), .. } |
-                            Command::MakeSticker { quoting: Some(quote), .. } |
                             Command::SendVoice { quoting: Some(quote), .. } if quote == &target
                         )),
                         "kind {kind}"
                     );
-                    if kind == 6 {
-                        assert_eq!(app.reply_to, Some(target));
-                    } else {
-                        assert!(app.reply_to.is_none());
-                    }
+                    assert!(app.reply_to.is_none());
                 } else {
                     assert!(
                         !sent.iter().any(|command| matches!(
@@ -26497,7 +26380,6 @@ mod tests {
                                 | Command::PrepareGif { .. }
                                 | Command::SendTypedMedia { .. }
                                 | Command::SendVoice { .. }
-                                | Command::MakeSticker { .. }
                         )),
                         "kind {kind}"
                     );
@@ -35254,26 +35136,6 @@ mod linked_attachment_tests {
                 "hidden {hidden}, elsewhere {elsewhere}"
             );
         }
-    }
-    #[test]
-    fn linked_sticker_creation_prepares_for_owner_without_sending() {
-        let (_root, mut app, ctx, mut commands) = fixture();
-        let draft = crate::model::StickerDraft {
-            source: "source.png".into(),
-            width: 4,
-            height: 3,
-            transparent: true,
-            crop: crate::model::StickerCrop::centered(4, 3),
-            keep_transparent: true,
-            emojis: "duck".into(),
-        };
-        app.sticker_draft = Some(draft.clone());
-        app.apply(Action::MakeSticker { send: true }, &ctx);
-        assert!(
-            matches!(commands.try_recv(), Ok(Command::PrepareSticker { owner, .. }) if owner == "visible")
-        );
-        assert_eq!(app.sticker_draft, Some(draft));
-        assert!(commands.try_recv().is_err());
     }
     #[test]
     fn linked_discard_cleans_owned_media_and_prunes_kind_without_deleting_originals() {
