@@ -14,6 +14,8 @@ setting; `theme::keep_still` turns egui's animations off with it. Not changed: a
 second press of the archive key brings the open chat back instead of moving to the
 next one, since opening the next would mark it read. Batch archiving keeps its
 own results view and has no strips.
+In the open chat, the unread line and a pin notice now end a sender's run, as a
+new day does: the name, picture and tail start again under them.
 
 ## 2026-12-27: Link cards show their picture
 

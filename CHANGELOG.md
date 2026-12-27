@@ -18,6 +18,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- In a group, the message under "3 unread messages" or a pin notice shows who sent it, also when the message above is from the same person.
 - An archived chat leaves the list at once. Its place says "Archived" for a moment, and a notice offers Undo.
 - If a chat could not be archived, its row comes back and a notice says so.
 - A chat that leaves the list because its Needs me or favorite mark was cleared says so in its place.
