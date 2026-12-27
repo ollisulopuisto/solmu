@@ -21596,6 +21596,30 @@ mod tests {
         );
     }
 
+    /// The list of chats names only some of a large group. Whoever writes there
+    /// may be one it leaves out, whose picture is then unknown.
+    #[test]
+    fn an_open_large_group_asks_once_who_is_in_it() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let mut group = Chat::new("large".into(), "Large".into());
+        group.kind = crate::model::ChatKind::Group;
+        group.participants = vec!["ada".into()];
+        group.member_count = Some(40);
+        let asked = |commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter(|command| matches!(command, Command::LoadMembers(chat) if chat == "large"))
+                .count()
+        };
+        app.apply_backend_event(Event::Chats(vec![group.clone()]), true);
+        assert_eq!(asked(&mut commands), 0, "nobody opened it yet");
+        app.open_chat("large".into());
+        assert_eq!(asked(&mut commands), 1);
+        app.apply_backend_event(Event::Chats(vec![group.clone()]), true);
+        assert_eq!(asked(&mut commands), 0, "each new list does not ask again");
+    }
+
     #[test]
     fn hiding_the_chat_list_always_collapses_it_to_avatars() {
         let mut app = app();
