@@ -90,10 +90,6 @@ pub struct Account {
     /// The chat row to light up for a moment, after the pinned open-chat row
     /// brought it into view. `started` is the UI clock at its first paint.
     pub chat_flash: Option<ChatFlash>,
-    /// Rows that have left the list while their places still say so.
-    pub(crate) leaving: Vec<crate::ui::row_feedback::Leaving>,
-    /// Marks that were just set or cleared on a row.
-    pub(crate) leaps: Vec<crate::ui::row_feedback::Leap>,
     /// Chats archived or unarchived here that Beeper has not answered for.
     pub(crate) archiving: HashMap<ChatId, Archiving>,
     pub drafts: HashMap<ChatId, String>,
@@ -275,8 +271,6 @@ impl Account {
             opens: 0,
             scroll_chat_into_view: None,
             chat_flash: None,
-            leaving: Vec::new(),
-            leaps: Vec::new(),
             archiving: HashMap::new(),
             drafts: HashMap::new(),
             draft_shelves_loaded: false,

@@ -554,6 +554,10 @@ pub struct App {
     pub reduce_transparency: bool,
     /// The system asks for reduced motion. Set as `reduce_transparency` is.
     pub system_reduce_motion: bool,
+    /// Rows that have left the list while their places still say so.
+    pub(crate) leaving: Vec<Leaving>,
+    /// Marks that were just set or cleared on a row.
+    pub(crate) leaps: Vec<Leap>,
     pub custom_themes: theme::Catalog,
     applied_dark: Option<bool>,
     /// Reveals a new palette from the middle of the window outwards.
@@ -1754,6 +1758,8 @@ impl App {
             applied_dark: None,
             reduce_transparency: false,
             system_reduce_motion: false,
+            leaving: Vec::new(),
+            leaps: Vec::new(),
             theme_transition: fastframe_theme::Transition::default(),
             reveal_theme_changes: !cfg!(test),
             zoom_applied: false,
