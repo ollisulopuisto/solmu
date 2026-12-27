@@ -230,7 +230,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.ctx().data_mut(|d| {
         d.insert_temp(
             egui::Id::new("hover-grid-reduce-motion"),
-            app.settings.reduce_motion,
+            app.reduces_motion(),
         )
     });
     bar_pointer(ui.ctx());
@@ -4872,7 +4872,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                         (&timeline, days.as_slice().into()),
                         &mut conversation.width_book,
                         (text_cap, inset),
-                        !app.settings.reduce_motion && view.animate,
+                        !app.reduces_motion() && view.animate,
                         view.mention_names,
                         |ui, message| {
                             let cap = if is_carousel(message) {
@@ -9548,7 +9548,7 @@ pub(crate) fn linked_run_widths<'a>(
         (messages, days_of(messages.iter().copied()).into()),
         book,
         (cap, inset),
-        !app.settings.reduce_motion && app.window_focused,
+        !app.reduces_motion() && app.window_focused,
         |id| app.mention_name(id),
         move |ui, message| {
             let cap = if is_carousel(message) { carousel } else { cap };

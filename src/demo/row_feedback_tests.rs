@@ -391,6 +391,10 @@ fn reduced_motion_covers_menus_switches_and_scrolling() {
     bench.app.settings.reduce_motion = false;
     bench.frame(Vec::new());
     assert_eq!(moves(&bench), (true, true), "they stay still afterwards");
+    // The Mac's own setting does the same.
+    bench.app.system_reduce_motion = true;
+    bench.frame(Vec::new());
+    assert_eq!(moves(&bench), (false, false), "the system's choice");
 }
 
 /// The last row says so too, before the list says that it is empty.

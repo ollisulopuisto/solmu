@@ -9,6 +9,7 @@ use crate::theme::{self, Icon, Palette};
 
 use super::conversation;
 use super::focus::{Stop, TabStop};
+use super::row_feedback::{self, Mark};
 use super::widgets;
 
 // Roomier by default; retain the existing explicit compact-density choice.
@@ -2026,7 +2027,7 @@ fn list_for_layout(app: &mut App, ui: &mut egui::Ui) {
     // that the flat list's "No chats yet" would not get wrong.
     if !app.show_archived
         && (!app.list_is_flat()
-            || (app.list_mode != crate::model::ListMode::Recent && app.visible_chats().is_empty()))
+            || (app.list_mode != crate::model::ListMode::Recent && app.drawn_chats().is_empty()))
     {
         super::flat_groups::list(app, ui, to_top);
         return;
@@ -2036,7 +2037,7 @@ fn list_for_layout(app: &mut App, ui: &mut egui::Ui) {
     // One traversal keeps both the ids and the favorite flags: a per-row
     // app.chat lookup would repeat a hash search for every chat every frame.
     let (chat_ids, favorites): (Vec<ChatId>, Vec<bool>) = app
-        .visible_chats()
+        .drawn_chats()
         .into_iter()
         .map(|chat| (chat.id.clone(), chat.favorite))
         .unzip();
@@ -2077,7 +2078,17 @@ fn list_for_layout(app: &mut App, ui: &mut egui::Ui) {
     // Virtual headers have short, noninteractive rows of their own.
     ui.spacing_mut().item_spacing.y = 0.0;
     let row_height = chat_row_height(app.settings.beeper.compact_list);
-    let offsets = section_offsets(&list_rows, row_height);
+    let mut offsets = section_offsets(&list_rows, row_height);
+    if !app.leaving.is_empty() {
+        // The rows below a leaving one close up behind it.
+        let mut given = 0.0;
+        for (index, row) in list_rows.iter().enumerate() {
+            if let ChatListRow::Chat(chat) = row {
+                given += row_feedback::closed(app, ui.ctx(), &chat_ids[*chat]) * row_height;
+            }
+            offsets[index + 1] -= given;
+        }
+    }
     let mut scroll_area = egui::ScrollArea::vertical()
         .id_salt("chat-list")
         .auto_shrink([false, false]);
@@ -2162,6 +2173,9 @@ fn list_for_layout(app: &mut App, ui: &mut egui::Ui) {
                 else {
                     continue;
                 };
+                if row_feedback::strip(app, ui, &display.id, row_height).is_some() {
+                    continue;
+                }
                 // Key by chat so an open menu survives list reordering.
                 let response = ui
                     .push_id(("chat", &display.id), |ui| row(app, ui, &display))
@@ -2355,6 +2369,7 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
                     chats.len(),
                     "chat-results",
                     reveal.map(|index| (index, None)),
+                    &[],
                     |ui, index| {
                         let id = &chats[index];
                         if let Some(chat) = app.chat(id).map(|chat| app.beeper_person_preview(chat))
@@ -2777,12 +2792,14 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
             widgets::paint_disappearing_badge(ui, &palette, avatar_rect);
         }
         network_badges(app, ui, &palette, avatar_rect, chat);
-        if chat.favorite {
+        let leap = |mark, has| row_feedback::mark(app, ui.ctx(), &chat.id, mark, has);
+        let needs_me = leap(Mark::NeedsMe, app.needs_me_chat(chat));
+        if let Some(scale) = leap(Mark::Favorite, chat.favorite) {
             // Paint only: the row remains the sole click target.
             let heart = favorite_indicator_rect(avatar_rect);
             Icon::Heart
-                .image(palette.secondary, FAVORITE_MARK)
-                .paint_at(ui, heart);
+                .image(palette.secondary, FAVORITE_MARK * scale.x.max(1.0))
+                .paint_at(ui, row_feedback::scaled(heart, scale, rect));
         }
 
         let left = rect.left() + 76.0;
@@ -2854,12 +2871,12 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
                 .paint_at(ui, icon_rect);
             badge_right -= 20.0;
         }
-        if app.needs_me_chat(chat) {
+        if let Some(scale) = needs_me {
             let icon_rect =
                 Rect::from_center_size(pos2(badge_right - 8.0, line_y + 8.0), Vec2::splat(14.0));
             Icon::Bookmark
-                .image(palette.dim, 14.0)
-                .paint_at(ui, icon_rect);
+                .image(palette.dim, 14.0 * scale.x.max(1.0))
+                .paint_at(ui, row_feedback::scaled(icon_rect, scale, rect));
             badge_right -= 20.0;
         }
         let mut x = left;

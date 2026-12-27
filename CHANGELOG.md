@@ -18,6 +18,11 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- An archived chat leaves the list at once. Its place says "Archived" for a moment, and a notice offers Undo.
+- If a chat could not be archived, its row comes back and a notice says so.
+- A chat that leaves the list because its Needs me or favorite mark was cleared says so in its place.
+- A new Needs me or favorite mark in the chat list leaps up large and lands at its own size.
+- "Reduce motion" covers the whole window: menus, switches, scrolling with the keys and the slide in a narrow window. It also follows Reduce motion in the Mac's System Settings.
 - A card for a shared link shows the link's picture. It comes from Beeper, so the website is not contacted, and follows "Download files automatically".
 
 ## 26.12.12

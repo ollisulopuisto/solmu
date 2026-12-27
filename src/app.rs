@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::account::Account;
+use crate::account::{Account, Archiving};
 use crate::audio::{Player, Recorder};
 use crate::backend::{Backend, Command, DownloadError, Event, LinkStatus, Refusal, Unsent, Waker};
 use crate::i18n::Locale;
@@ -22,6 +22,7 @@ use crate::paths::AppDirs;
 use crate::settings::{AccountRoster, NotificationSound, Settings, ThemeChoice};
 use crate::single_instance::{ControlCommand, Guard};
 use crate::theme::{self, Palette};
+use crate::ui::row_feedback::{Leap, Leaving, Mark, Why};
 
 /// The notice a failed attachment download shows, in the chat bubble and in
 /// the viewer alike.
@@ -226,6 +227,8 @@ const COMPOSING_RENEWAL: Duration = Duration::from_secs(6);
 pub const INFO_TOAST_LIFETIME: Duration = Duration::from_millis(3200);
 /// An Undo toast stays long enough to read and reach.
 pub const UNDO_TOAST_LIFETIME: Duration = Duration::from_secs(8);
+/// How long an archiving may go unanswered before Beeper's lists count again.
+const ARCHIVE_ANSWER: Duration = Duration::from_secs(60);
 /// Error toasts kept on screen at once; older ones give way to newer ones.
 const MAX_ERROR_TOASTS: usize = 3;
 /// How long a large profile picture that did not arrive is left alone, as the
@@ -307,7 +310,11 @@ impl KeyScroll {
     /// still to cover that this frame moves: all of it once time is up. A
     /// pass redone in the same frame gets 0.
     pub fn advance(&mut self, now: f64) -> f32 {
-        let t = ((now - self.start) / f64::from(self.duration)).clamp(0.0, 1.0) as f32;
+        let t = if self.duration > 0.0 {
+            ((now - self.start) / f64::from(self.duration)).clamp(0.0, 1.0) as f32
+        } else {
+            1.0
+        };
         if t >= 1.0 || self.progress >= 1.0 {
             self.progress = 1.0;
             return 1.0;
@@ -545,6 +552,8 @@ pub struct App {
     /// The system asks for reduced transparency. The window sets it each
     /// frame on macOS.
     pub reduce_transparency: bool,
+    /// The system asks for reduced motion. Set as `reduce_transparency` is.
+    pub system_reduce_motion: bool,
     pub custom_themes: theme::Catalog,
     applied_dark: Option<bool>,
     /// Reveals a new palette from the middle of the window outwards.
@@ -1744,6 +1753,7 @@ impl App {
             custom_themes: theme::Catalog::default(),
             applied_dark: None,
             reduce_transparency: false,
+            system_reduce_motion: false,
             theme_transition: fastframe_theme::Transition::default(),
             reveal_theme_changes: !cfg!(test),
             zoom_applied: false,
@@ -2204,6 +2214,10 @@ impl App {
 
     /// Drops App-owned pointers into the previous account's chats and media.
     fn clear_account_ui(&mut self) {
+        self.leaving.clear();
+        self.leaps.clear();
+        self.toasts
+            .retain(|toast| !matches!(toast.kind, ToastKind::UndoArchive { .. }));
         self.batch_ui.selected_chats.clear();
         self.batch_ui.selected_identities.clear();
         self.batch_ui.reviewing_archive = false;
@@ -4521,6 +4535,83 @@ impl App {
             .collect()
     }
 
+    /// The visible chats, and the rows that have just left them where they
+    /// stood: what the list draws.
+    pub(crate) fn drawn_chats(&self) -> Vec<&Chat> {
+        let mut chats = self.visible_chats();
+        if !self.leaving.is_empty() {
+            let find = |id: &str| self.chat(id);
+            Leaving::place(&self.leaving, self.list_view(), &mut chats, find);
+        }
+        chats
+    }
+
+    fn list_view(&self) -> crate::ui::row_feedback::View {
+        (self.show_archived, self.chat_filter, self.list_mode)
+    }
+
+    /// Whether changes are shown at once, without movement: here, or in the
+    /// whole system.
+    pub fn reduces_motion(&self) -> bool {
+        self.settings.reduce_motion || self.system_reduce_motion
+    }
+
+    /// Makes a change to the row of `chat`. If the row leaves the list with
+    /// it, its place says `why` for a moment, and a mark that comes or goes
+    /// shows that it does.
+    fn change_row(
+        &mut self,
+        ctx: &egui::Context,
+        chat: &ChatId,
+        why: Why,
+        change: impl FnOnce(&mut Self),
+    ) {
+        let ids = |chats: Vec<&Chat>| -> Vec<ChatId> {
+            chats.into_iter().map(|chat| chat.id.clone()).collect()
+        };
+        let marks = |app: &Self, id: &ChatId| {
+            let chat = app.chat(id)?;
+            Some((app.needs_me_chat(chat), chat.favorite))
+        };
+        let row = self.chats_of_row(chat);
+        let view = self.list_view();
+        let listed = ids(self.visible_chats());
+        let drawn = ids(self.drawn_chats());
+        let shown = listed.into_iter().find(|id| row.contains(id));
+        let before = shown.as_ref().and_then(|id| marks(self, id));
+        change(self);
+        let after = ids(self.visible_chats());
+        self.leaving
+            .retain(|leaving| !after.contains(&leaving.chat));
+        let now = ctx.input(|input| input.time);
+        let Some(id) = shown else {
+            return;
+        };
+        if !after.iter().any(|id| row.contains(id)) {
+            self.leaving.retain(|leaving| leaving.chat != id);
+            let leaving = Leaving::new(id, why, now, &drawn, view);
+            self.leaving.push(leaving);
+            return;
+        }
+        if let (Some(before), Some(after)) = (before, marks(self, &id)) {
+            for (mark, was, set) in [
+                (Mark::NeedsMe, before.0, after.0),
+                (Mark::Favorite, before.1, after.1),
+            ] {
+                if was != set {
+                    self.leaps
+                        .retain(|leap| leap.chat != id || leap.mark != mark);
+                    self.leaps.push(Leap {
+                        chat: id.clone(),
+                        mark,
+                        set,
+                        since: now,
+                    });
+                }
+            }
+        }
+    }
+
     /// The rows of the chat list, before any of them is copied to be drawn.
     pub fn listed_chats(&self) -> Vec<ListedChat<'_>> {
         self.visible_chats()
@@ -5444,6 +5535,9 @@ impl App {
                 if let Some(archived) = archived.filter(|_| result.is_ok()) {
                     self.silence_hide(&chat, archived);
                 }
+                if let (Some(archived), None) = (archived, request) {
+                    self.archiving_answered(&chat, archived, result.is_ok());
+                }
                 let matched = if self.batch_ui.owner == self.account().id.0
                     && request == self.batch_ui.request
                     && request.is_some()
@@ -5894,6 +5988,7 @@ impl App {
                 self.end_saved_view(&chats);
                 for chat in &mut chats {
                     self.apply_silence(chat);
+                    self.apply_archiving(chat);
                     self.apply_choice(chat);
                     self.leave_out_read_here(chat);
                     self.apply_members(chat);
@@ -7766,6 +7861,50 @@ impl App {
         self.settings_dirty = true;
     }
 
+    /// A list Beeper read before it archived a chat does not take back what
+    /// was asked for. Without an answer in a minute, the list is right.
+    fn apply_archiving(&mut self, chat: &mut Chat) {
+        if let Some(archiving) = self.archiving.get(&chat.id) {
+            if archiving.asked.elapsed() < ARCHIVE_ANSWER {
+                chat.archived = archiving.wanted;
+            } else {
+                self.archiving.remove(&chat.id);
+            }
+        }
+    }
+
+    /// Beeper archived or unarchived `chat`, or would not. The last answer
+    /// decides: what was refused is taken back, and said.
+    fn archiving_answered(&mut self, chat: &str, archived: bool, done: bool) {
+        let Some(archiving) = self.archiving.get_mut(chat) else {
+            return;
+        };
+        if done {
+            archiving.known = archived;
+        }
+        archiving.unanswered = archiving.unanswered.saturating_sub(1);
+        if archiving.unanswered > 0 {
+            return;
+        }
+        let Archiving { wanted, known, .. } = *archiving;
+        self.archiving.remove(chat);
+        if known == wanted {
+            return;
+        }
+        if let Some(chat) = self.chat_mut(chat) {
+            chat.archived = known;
+        }
+        self.leaving.retain(|leaving| leaving.chat != chat);
+        self.toasts
+            .retain(|toast| !matches!(toast.kind, ToastKind::UndoArchive { .. }));
+        let said = if wanted {
+            crate::i18n::gettext(self.locale, "The chat could not be archived")
+        } else {
+            crate::i18n::gettext(self.locale, "The chat could not be unarchived")
+        };
+        self.toast(said);
+    }
+
     /// Reasserts the local Silence promise over freshly synced state. The
     /// server is the truth for everything it persists; a chat silenced here
     /// stays hidden and muted until Unarchive or Unmute, whatever the bridge
@@ -7846,15 +7985,77 @@ impl App {
         let beeper = self
             .chat(&chat)
             .is_some_and(|known| known.backend_account.is_some());
-        if !beeper {
-            if let Some(known) = self.chat_mut(&chat) {
-                known.archived = archived;
-            }
-            if archived && self.open_chat.as_deref() == Some(chat.as_str()) {
-                self.actions.push(Action::CloseChat);
-            }
+        let was = self.chat_mut(&chat).map(|known| {
+            let was = known.archived;
+            known.archived = archived;
+            was
+        });
+        if beeper {
+            // Shown at once; taken back if Beeper refuses.
+            let archiving = self.archiving.entry(chat.clone()).or_insert(Archiving {
+                wanted: archived,
+                known: was.unwrap_or(!archived),
+                unanswered: 0,
+                asked: Instant::now(),
+            });
+            archiving.wanted = archived;
+            archiving.unanswered += 1;
+            archiving.asked = Instant::now();
+        } else if archived && self.open_chat.as_deref() == Some(chat.as_str()) {
+            self.actions.push(Action::CloseChat);
         }
         self.backend.send(Command::SetArchived(chat, archived));
+    }
+
+    fn set_favorite(&mut self, chat: ChatId, favorite: bool) {
+        // A new favorite joins the end of the bar until the archive
+        // numbers it back.
+        let mut order = self.favorite_order();
+        order.retain(|id| id != &chat);
+        if favorite {
+            order.push(chat.clone());
+        }
+        self.apply_favorite_order(&order);
+        if self.favorites.is_some() {
+            self.favorites = Some(order);
+        }
+        // One concept: a favorite is the local mark, and a Beeper chat
+        // also carries the bridge pin. Favoriting pins it while a pin
+        // is free; unfavoriting unpins it, so the pin cannot bring the
+        // favorite back. Over the pin limit the favorite stays local.
+        let bridge_pin = self
+            .chat(&chat)
+            .filter(|known| known.backend_account.is_some())
+            .map(|known| known.pinned);
+        self.backend
+            .send(Command::SetFavorite(chat.clone(), favorite));
+        if bridge_pin.is_some_and(|pinned| pinned != favorite)
+            && (!favorite || self.pinned_count() < self.pin_limit)
+        {
+            if let Some(known) = self.chat_mut(&chat) {
+                known.pinned = favorite;
+                known.pinned_at = if favorite {
+                    jiff::Timestamp::now().as_millisecond()
+                } else {
+                    0
+                };
+            }
+            self.backend.send(Command::SetPinned(chat, favorite));
+        }
+    }
+
+    /// Archives or unarchives every chat of the row of `chat`.
+    fn archive_row(&mut self, ctx: &egui::Context, chat: &ChatId, archived: bool) {
+        let why = if archived {
+            Why::Archived
+        } else {
+            Why::Unarchived
+        };
+        self.change_row(ctx, chat, why, |app| {
+            for chat in app.chats_of_row(chat) {
+                app.set_archived(chat, archived);
+            }
+        });
     }
 
     /// `id`, and the chats linked to the same person as it: what the
@@ -10928,7 +11129,9 @@ impl App {
         self.typing.retain(|_, typers| !typers.is_empty());
         self.toasts.retain(|toast| match toast.kind {
             ToastKind::Error => true,
-            ToastKind::Undo(_) => toast.created.elapsed() < UNDO_TOAST_LIFETIME,
+            ToastKind::Undo(_) | ToastKind::UndoArchive { .. } => {
+                toast.created.elapsed() < UNDO_TOAST_LIFETIME
+            }
             ToastKind::Info => toast.created.elapsed() < INFO_TOAST_LIFETIME,
         });
         if self.settings.check_for_updates
@@ -11229,6 +11432,7 @@ impl App {
         if self.applied_dark.is_some()
             && self.palette != palette
             && self.reveal_theme_changes
+            && !self.reduces_motion()
             && !self.palette.vibrant()
             && !palette.vibrant()
         {
@@ -12401,9 +12605,18 @@ impl App {
                 chat,
                 message,
                 saved,
-            } => self.set_saved(chat, message, saved),
-            Action::SetNeedsMe(chat, true) => self.mark_latest_needs_me(&chat),
-            Action::SetNeedsMe(chat, false) => self.clear_needs_me(&chat),
+            } => self.change_row(ctx, &chat.clone(), Why::Cleared, |app| {
+                app.set_saved(chat, message, saved);
+            }),
+            Action::SetNeedsMe(chat, needs) => {
+                self.change_row(ctx, &chat, Why::Cleared, |app| {
+                    if needs {
+                        app.mark_latest_needs_me(&chat);
+                    } else {
+                        app.clear_needs_me(&chat);
+                    }
+                });
+            }
             Action::ToggleForwardRecipient(id) => {
                 if !matches!(self.dialog, Some(Dialog::Forward { .. }))
                     || self.forward_reviewing
@@ -13608,9 +13821,24 @@ impl App {
                 });
             }
             Action::SetArchived(chat, archived) => {
-                for chat in self.chats_of_row(&chat) {
-                    self.set_archived(chat, archived);
+                self.archive_row(ctx, &chat, archived);
+                // One way back, for the latest: the words name no chat.
+                self.toasts
+                    .retain(|toast| !matches!(toast.kind, ToastKind::UndoArchive { .. }));
+                let said = if archived {
+                    crate::i18n::gettext(self.locale, "Chat archived")
+                } else {
+                    crate::i18n::gettext(self.locale, "Chat unarchived")
+                };
+                self.toast(said);
+                if let Some(toast) = self.toasts.last_mut() {
+                    toast.kind = ToastKind::UndoArchive { chat, archived };
                 }
+            }
+            Action::UndoArchive { chat, archived } => {
+                self.toasts
+                    .retain(|toast| !matches!(toast.kind, ToastKind::UndoArchive { .. }));
+                self.archive_row(ctx, &chat, !archived);
             }
             // The chat leaves the list once the phone confirmed, through
             // `Event::ChatRemoved`.
@@ -13649,40 +13877,9 @@ impl App {
             Action::AddChatOtherName { chat, name } => self.add_chat_other_name(&chat, &name),
             Action::RemoveChatOtherName { chat, name } => self.remove_chat_other_name(&chat, &name),
             Action::SetFavorite(chat, favorite) => {
-                // A new favorite joins the end of the bar until the archive
-                // numbers it back.
-                let mut order = self.favorite_order();
-                order.retain(|id| id != &chat);
-                if favorite {
-                    order.push(chat.clone());
-                }
-                self.apply_favorite_order(&order);
-                if self.favorites.is_some() {
-                    self.favorites = Some(order);
-                }
-                // One concept: a favorite is the local mark, and a Beeper chat
-                // also carries the bridge pin. Favoriting pins it while a pin
-                // is free; unfavoriting unpins it, so the pin cannot bring the
-                // favorite back. Over the pin limit the favorite stays local.
-                let bridge_pin = self
-                    .chat(&chat)
-                    .filter(|known| known.backend_account.is_some())
-                    .map(|known| known.pinned);
-                self.backend
-                    .send(Command::SetFavorite(chat.clone(), favorite));
-                if bridge_pin.is_some_and(|pinned| pinned != favorite)
-                    && (!favorite || self.pinned_count() < self.pin_limit)
-                {
-                    if let Some(known) = self.chat_mut(&chat) {
-                        known.pinned = favorite;
-                        known.pinned_at = if favorite {
-                            jiff::Timestamp::now().as_millisecond()
-                        } else {
-                            0
-                        };
-                    }
-                    self.backend.send(Command::SetPinned(chat, favorite));
-                }
+                self.change_row(ctx, &chat.clone(), Why::Unfavorited, |app| {
+                    app.set_favorite(chat, favorite);
+                });
             }
             Action::MoveFavorite(chat, position) => {
                 let mut order = self.favorite_order();
@@ -16158,11 +16355,11 @@ impl App {
         self.theme_transition.paint(ctx);
         // Release the image caches of everything that scrolled away.
         crate::image_cache::sweep(ctx);
-        // Only fading info toasts animate. Errors wait for the reader.
+        // Info toasts fade, with an Undo or without. Errors wait for the reader.
         if self
             .toasts
             .iter()
-            .any(|toast| toast.kind == ToastKind::Info)
+            .any(|toast| toast.kind != ToastKind::Error)
         {
             ctx.request_repaint_after(Duration::from_millis(120));
         }

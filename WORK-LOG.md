@@ -1,3 +1,20 @@
+## 2026-12-27: The list says at once what happened to a chat
+
+Branch `claude/feedback-in-list`. `App::change_row` wraps the actions that change a
+row (archive, Needs me, favourite) and compares the list before and after. A row
+that left gets a strip in its place (`src/ui/row_feedback.rs`: 540 ms still,
+280 ms out to the left, then the gap closes); a mark that came or went leaps.
+`visible_chats` drops the chat at once, so counts and the keyboard are right from
+the start; only `drawn_chats`, which the two lists draw, still has the row.
+Beeper chats are archived locally before the answer: `Account::archiving` holds
+off lists Beeper read before it, and a refusal takes the change back. Several
+requests for one chat are counted, and the last answer decides.
+"Reduce motion" goes through `App::reduces_motion`, which includes the Mac's own
+setting; `theme::keep_still` turns egui's animations off with it. Not changed: a
+second press of the archive key brings the open chat back instead of moving to the
+next one, since opening the next would mark it read. Batch archiving keeps its
+own results view and has no strips.
+
 ## 2026-12-27: Link cards show their picture
 
 Branch `claude/link-pictures`. Beeper supplies a card's picture as `links[].img`,

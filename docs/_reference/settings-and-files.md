@@ -90,7 +90,8 @@ next time the settings are saved.
   where the system offers that, and is opaque elsewhere.
 - **Font**, **Wallpaper** and **Zoom** (also `Ctrl+Plus`, `Ctrl+Minus` and
   `Ctrl+0`).
-- **Reduce motion**.
+- **Reduce motion**: changes show at once, without movement. On the Mac, Reduce
+  motion in System Settings does the same.
 - **Compact chat list**, **Show message previews**, **Show unread counts** and
   **Show network and account labels**: what the chat list shows.
 - **Custom title bar** (Linux and Windows, off by default): Solmu draws its own

@@ -35,6 +35,7 @@ pub(crate) mod proofread;
 pub mod rail;
 pub(crate) mod reply_tail;
 pub(crate) mod reply_threads;
+pub(crate) mod row_feedback;
 pub(crate) mod send_later;
 pub mod settings;
 pub(crate) mod settings_grid;
@@ -70,6 +71,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             app.dialog = None;
         }
     }
+    theme::keep_still(ctx, app.reduces_motion());
+    row_feedback::tick(app, ctx);
     local_avatars::install(app, ctx);
     track_keyboard_focus(ctx);
     info::release_thumbnails(app, ctx);
@@ -294,6 +297,11 @@ fn narrow_slide(ctx: &egui::Context, view: Option<NarrowView>) -> Option<f32> {
         before
     });
     if view.is_none() {
+        ctx.data_mut(|data| data.remove::<f64>(start_id));
+        return None;
+    }
+    // egui's own animations are off with Reduce motion, and so is this one.
+    if ctx.global_style().animation_time <= 0.0 {
         ctx.data_mut(|data| data.remove::<f64>(start_id));
         return None;
     }
@@ -856,10 +864,8 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
     let palette = app.palette;
     let lifetime = crate::app::INFO_TOAST_LIFETIME.as_secs_f32();
     // Errors carry buttons, so the area must take clicks while one is shown.
-    let has_error = app
-        .toasts
-        .iter()
-        .any(|toast| matches!(toast.kind, ToastKind::Error | ToastKind::Undo(_)));
+    let has_error = app.toasts.iter().any(|toast| toast.kind != ToastKind::Info);
+    let still = app.reduces_motion();
     let mut actions = Vec::new();
     // Stay clear of the composer: an error waiting to be dismissed must not
     // cover the send button.
@@ -876,15 +882,22 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
             ui.spacing_mut().item_spacing.y = 8.0;
             for (index, toast) in app.toasts.iter().enumerate() {
                 let error = toast.kind == ToastKind::Error;
-                let undo = matches!(toast.kind, ToastKind::Undo(_));
-                let lifetime = if undo {
+                let undo = match &toast.kind {
+                    ToastKind::Undo(added) => Some(Action::UndoLinks(added.clone())),
+                    ToastKind::UndoArchive { chat, archived } => Some(Action::UndoArchive {
+                        chat: chat.clone(),
+                        archived: *archived,
+                    }),
+                    ToastKind::Info | ToastKind::Error => None,
+                };
+                let lifetime = if undo.is_some() {
                     crate::app::UNDO_TOAST_LIFETIME.as_secs_f32()
                 } else {
                     lifetime
                 };
                 // Errors appear at once: fading in needs frames that an idle
                 // window does not draw.
-                let alpha = if error {
+                let alpha = if error || still {
                     1.0
                 } else {
                     let age = toast.created.elapsed().as_secs_f32();
@@ -913,7 +926,7 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
                             (ctx.content_rect().width() - 150.0).clamp(80.0, 360.0),
                         );
                         // An error carries two buttons, an Undo toast one wide one.
-                        let buttons = if error || undo {
+                        let buttons = if error || undo.is_some() {
                             2.0 * 26.0 + 12.0
                         } else {
                             0.0
@@ -942,7 +955,7 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
                             ui.ctx().data_mut(|data| {
                                 data.insert_temp(toast_close_id(index).with("text"), rect);
                             });
-                            if let ToastKind::Undo(added) = &toast.kind {
+                            if let Some(undo) = undo {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -950,7 +963,7 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
                                             .button(crate::i18n::gettext(app.locale, "Undo"))
                                             .clicked()
                                         {
-                                            actions.push(Action::UndoLinks(added.clone()));
+                                            actions.push(undo);
                                         }
                                     },
                                 );
