@@ -1,3 +1,8 @@
+## 2026-12-27: Version 26.12.13
+
+Branch `claude/release-26.12.13`. The version and the CHANGELOG heading only, by
+`bump-version.py`. It carries #860.
+
 ## 2026-12-27: Link cards show their picture
 
 Branch `claude/link-pictures`. Beeper supplies a card's picture as `links[].img`,
