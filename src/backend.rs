@@ -569,11 +569,6 @@ pub enum Command {
         chat: ChatId,
         request: u64,
     },
-    /// Creates an archive chat before its first message is sent.
-    EnsureChat {
-        chat: ChatId,
-        name: String,
-    },
     PrepareEdit {
         chat: ChatId,
         id: String,

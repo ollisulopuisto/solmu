@@ -3816,13 +3816,10 @@ impl App {
         let Some(me) = self.me.as_deref() else {
             return false;
         };
-        if !self.beeper_accounts.is_empty() {
-            // Beeper: offer the self-chat only when the Server lists one.
-            // The legacy "message yourself" flow would open a placeholder
-            // whose history, live updates and sends all 404.
-            if self.beeper_self_chat().is_none() {
-                return false;
-            }
+        // Only when the Server lists one: a placeholder's history, live
+        // updates and sends all 404.
+        if self.beeper_self_chat().is_none() {
+            return false;
         }
         if needle.is_empty() {
             return true;
@@ -5150,45 +5147,6 @@ impl App {
             } else {
                 crate::util::search_key(self.search.trim()).is_empty()
             })
-    }
-
-    /// Matching individual contacts without an existing chat, sorted by name.
-    pub fn matching_contacts(&self) -> Vec<&Contact> {
-        let needle = crate::util::search_key(self.search.trim());
-        if needle.is_empty() || self.search_scope_active() {
-            return Vec::new();
-        }
-        // Performance optimization:
-        // Precompute the lowercase sort key once per matching candidate contact (similar
-        // to `contact_choices()` in `src/ui/dialogs.rs`). Pairing `(sort_key, contact)`
-        // avoids allocating a new lowercased String repeatedly across O(n log n) comparisons
-        // in `sort_by`.
-        let mut contacts: Vec<(String, &Contact)> = self
-            .contacts
-            .values()
-            .filter(|contact| crate::model::phone_of(&contact.id).is_some())
-            .filter(|contact| self.me.as_deref() != Some(contact.id.as_str()))
-            .filter(|contact| !self.chats.iter().any(|chat| chat.id == contact.id))
-            .filter_map(|contact| {
-                let name = contact.display_name();
-                let matches_name =
-                    name.is_some_and(|n| crate::util::search_key(n).contains(&needle));
-                let matches_phone = contact
-                    .id
-                    .split('@')
-                    .next()
-                    .is_some_and(|phone| phone.contains(&needle));
-                if matches_name || matches_phone {
-                    let sort_key = name.unwrap_or(&contact.id).to_lowercase();
-                    Some((sort_key, contact))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        contacts.sort_by(|a, b| a.0.cmp(&b.0));
-        contacts.truncate(15);
-        contacts.into_iter().map(|(_, contact)| contact).collect()
     }
 
     /// Archived chats with unread messages, for the Archived chip.
@@ -11651,17 +11609,11 @@ impl App {
             // Applied by `apply_call_action` before anything else.
             Action::NavigateBack => self.navigate_back(ctx),
             Action::NavigateForward => self.navigate_forward(ctx),
-            Action::StartChat {
-                id,
-                name,
-                dismiss_dialog,
-            } => {
+            Action::StartChat { id, dismiss_dialog } => {
+                // Beeper cannot start a chat, and a placeholder for one that
+                // is not listed would fail every request about it.
                 if self.chat(&id).is_none() {
-                    self.chats.push(Chat::new(id.clone(), name.clone()));
-                    self.backend.send(Command::EnsureChat {
-                        chat: id.clone(),
-                        name,
-                    });
+                    return;
                 }
                 self.open_chat(id);
                 if dismiss_dialog {
@@ -11706,28 +11658,19 @@ impl App {
                 }
             }
             Action::MessageYourself => {
-                // Under Beeper only a Server-listed self-chat (the
-                // account-identifier contract) may open: fail closed
-                // instead of a placeholder that 404s every call.
-                let beeper = !self.beeper_accounts.is_empty();
-                let target = if beeper {
-                    self.beeper_self_chat().map(|chat| chat.id.clone())
-                } else {
-                    self.me.clone()
-                };
-                let Some(id) = target else {
-                    if beeper {
-                        self.toast(crate::i18n::gettext(
-                            self.locale,
-                            "This Beeper Server lists no chat with yourself",
-                        ));
-                    }
+                // Only a Server-listed self-chat (the account-identifier
+                // contract) may open: fail closed instead of a placeholder
+                // that 404s every call.
+                let Some(id) = self.beeper_self_chat().map(|chat| chat.id.clone()) else {
+                    self.toast(crate::i18n::gettext(
+                        self.locale,
+                        "This Beeper Server lists no chat with yourself",
+                    ));
                     return;
                 };
                 self.apply(
                     Action::StartChat {
                         id,
-                        name: "You".to_owned(),
                         dismiss_dialog: true,
                     },
                     ctx,
@@ -15206,7 +15149,6 @@ impl App {
                 self.actions.push(Action::ShowWindow);
                 self.actions.push(Action::StartChat {
                     dismiss_dialog: true,
-                    name: request.display_name(),
                     id: request.chat.clone(),
                 });
                 if let Some(text) = request.text {
@@ -20596,7 +20538,6 @@ mod tests {
             Action::StartChat {
                 dismiss_dialog: true,
                 id: chat.into(),
-                name: "Peer".into(),
             },
             &ctx,
         );
@@ -20638,7 +20579,6 @@ mod tests {
                 Action::StartChat {
                     dismiss_dialog: true,
                     id: chat.into(),
-                    name: "Peer".into(),
                 },
                 &ctx,
             );
@@ -20679,7 +20619,6 @@ mod tests {
             Action::StartChat {
                 dismiss_dialog: true,
                 id: chat.into(),
-                name: "Peer".into(),
             },
             &ctx,
         );
@@ -20709,7 +20648,6 @@ mod tests {
             Action::StartChat {
                 dismiss_dialog: true,
                 id: chat.into(),
-                name: "Peer".into(),
             },
             &ctx,
         );
@@ -20743,7 +20681,6 @@ mod tests {
             Action::StartChat {
                 dismiss_dialog: true,
                 id: chat.into(),
-                name: "Peer".into(),
             },
             &ctx,
         );
@@ -20781,7 +20718,6 @@ mod tests {
             Action::StartChat {
                 dismiss_dialog: true,
                 id: chat.into(),
-                name: "Peer".into(),
             },
             &ctx,
         );
@@ -29632,51 +29568,6 @@ mod tests {
     }
 
     #[test]
-    fn matching_contacts_are_people_not_yet_talked_to() {
-        let mut app = app();
-        app.me = Some("490000000000@s.whatsapp.net".into());
-        let contact = |id: &str, name: &str| crate::model::Contact {
-            id: id.into(),
-            full_name: Some(name.into()),
-            first_name: None,
-            push_name: None,
-        };
-        // Exclude contacts that already have chats.
-        app.contacts.insert(
-            "491700000001@s.whatsapp.net".into(),
-            contact("491700000001@s.whatsapp.net", "Ada Lovelace"),
-        );
-        app.chats.push(Chat::new(
-            "491700000001@s.whatsapp.net".into(),
-            "Ada Lovelace".into(),
-        ));
-        // Include contacts without chats.
-        app.contacts.insert(
-            "491700000002@s.whatsapp.net".into(),
-            contact("491700000002@s.whatsapp.net", "Adele Goldberg"),
-        );
-        // Exclude groups and our own id.
-        app.contacts
-            .insert("12345@g.us".into(), contact("12345@g.us", "Adventurers"));
-        app.contacts.insert(
-            "490000000000@s.whatsapp.net".into(),
-            contact("490000000000@s.whatsapp.net", "Adah Me"),
-        );
-        app.search = "ad".into();
-        let names: Vec<&str> = app
-            .matching_contacts()
-            .iter()
-            .filter_map(|contact| contact.display_name())
-            .collect();
-        assert_eq!(names, vec!["Adele Goldberg"]);
-        // Match phone-number digits.
-        app.search = "491700000002".into();
-        assert_eq!(app.matching_contacts().len(), 1);
-        app.search = String::new();
-        assert!(app.matching_contacts().is_empty());
-    }
-
-    #[test]
     fn the_unread_chip_finds_a_chat_marked_unread_by_hand() {
         let mut app = app();
         let ctx = egui::Context::default();
@@ -30349,12 +30240,33 @@ mod tests {
         );
     }
 
+    /// Signs in as Carmine on a server that lists the chat with ourselves.
+    fn list_self_chat(app: &mut App) {
+        app.me = Some("15550000000@s.whatsapp.net".into());
+        app.me_name = Some("Carmine".into());
+        let origin = "http://127.0.0.1:23374";
+        app.beeper_accounts.insert(
+            origin.into(),
+            vec![crate::backend::BeeperAccountInfo {
+                id: "work".into(),
+                name: "Work".into(),
+                network: "WhatsApp".into(),
+                status: "connected".into(),
+                own_user_id: app.me.clone(),
+            }],
+        );
+        let mut own = Chat::new("!self:beeper.local".into(), "Carmine".into());
+        own.backend_origin = Some(origin.into());
+        own.backend_account = Some("work".into());
+        own.participants = app.me.iter().cloned().collect();
+        app.chats.push(own);
+    }
+
     #[test]
     fn contact_searches_offer_to_message_ourselves() {
         let mut app = app();
         assert!(!app.offers_self(""), "not before we know who we are");
-        app.me = Some("15550000000@s.whatsapp.net".into());
-        app.me_name = Some("Carmine".into());
+        list_self_chat(&mut app);
         for needle in ["", "carm", "you", "message your", "555000"] {
             assert!(app.offers_self(needle), "{needle}");
         }
@@ -30526,13 +30438,16 @@ mod tests {
     }
 
     #[test]
-    fn message_yourself_creates_one_chat() {
+    fn message_yourself_opens_the_listed_chat_and_invents_none() {
         let mut app = app();
         let ctx = egui::Context::default();
-        app.me = Some("15550000000@s.whatsapp.net".into());
+        app.apply(Action::MessageYourself, &ctx);
+        assert_eq!(app.open_chat, None);
+        assert!(app.chats.is_empty(), "no placeholder chat");
+        list_self_chat(&mut app);
         app.dialog = Some(Dialog::NewChat);
         app.apply(Action::MessageYourself, &ctx);
-        assert_eq!(app.open_chat, app.me);
+        assert_eq!(app.open_chat.as_deref(), Some("!self:beeper.local"));
         assert!(app.dialog.is_none());
         app.apply(Action::MessageYourself, &ctx);
         assert_eq!(app.chats.len(), 1);
@@ -30742,26 +30657,17 @@ mod tests {
     }
 
     #[test]
-    fn chat_and_contact_search_ignore_composed_and_decomposed_accents() {
+    fn chat_search_ignores_composed_and_decomposed_accents() {
         let mut app = app();
         app.chats
             .push(Chat::new("1@s.whatsapp.net".into(), "Ángel".into()));
-        let contact = Contact {
-            id: "2@s.whatsapp.net".into(),
-            full_name: Some("A\u{301}ngel".into()),
-            first_name: None,
-            push_name: None,
-        };
-        app.contacts.insert(contact.id.clone(), contact);
         for query in ["angel", "ÁNGEL", "A\u{301}ngel"] {
             app.search = query.into();
             assert_eq!(app.visible_chats().len(), 1, "{query}");
-            assert_eq!(app.matching_contacts().len(), 1, "{query}");
         }
         assert_eq!(app.chats[0].name, "Ángel");
         app.search = "bob".into();
         assert!(app.visible_chats().is_empty());
-        assert!(app.matching_contacts().is_empty());
     }
 
     #[test]
@@ -31859,7 +31765,6 @@ mod app_lock_tests {
             Action::StartChat {
                 dismiss_dialog: true,
                 id: CHAT.into(),
-                name: "+1 555 000 0000".into(),
             },
             &ctx,
         );
@@ -31960,7 +31865,6 @@ mod app_lock_tests {
         app.apply(
             Action::StartChat {
                 id: CHAT.into(),
-                name: "+1 555 000 0000".into(),
                 dismiss_dialog: true,
             },
             &ctx,
@@ -31975,7 +31879,6 @@ mod app_lock_tests {
         app.apply(
             Action::StartChat {
                 id: CHAT.into(),
-                name: "+1 555 000 0000".into(),
                 dismiss_dialog: true,
             },
             &ctx,
@@ -31992,7 +31895,6 @@ mod app_lock_tests {
         app.apply(
             Action::StartChat {
                 id: CHAT.into(),
-                name: "+1 555 000 0000".into(),
                 dismiss_dialog: true,
             },
             &ctx,
@@ -32021,7 +31923,6 @@ mod app_lock_tests {
             Action::StartChat {
                 dismiss_dialog: true,
                 id: CHAT.into(),
-                name: "+1 555 000 0000".into(),
             },
             &ctx,
         );
@@ -32048,7 +31949,6 @@ mod app_lock_tests {
             Action::StartChat {
                 dismiss_dialog: true,
                 id: CHAT.into(),
-                name: "+1 555 0000".into(),
             },
             &ctx,
         );

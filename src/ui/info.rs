@@ -696,7 +696,6 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
             actions: vec![
                 Action::StartChat {
                     id: to,
-                    name: shown.name.clone(),
                     // The panel is not a dialog: whatever dialog is up stays.
                     dismiss_dialog: false,
                 },

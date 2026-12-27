@@ -2651,10 +2651,9 @@ pub enum Action {
     /// Steps forward again after a back step.
     NavigateForward,
     OpenChat(ChatId),
-    /// Creates and opens a chat for a contact without one.
+    /// Opens a listed chat, closing the dialog it was picked in.
     StartChat {
         id: ChatId,
-        name: String,
         dismiss_dialog: bool,
     },
     /// Puts a template in the named chat's composer without sending it, the

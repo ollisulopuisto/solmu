@@ -4,7 +4,7 @@ use egui::{Align, Frame, Key, Layout, Margin, Rect, Sense, Stroke, Vec2, pos2, v
 
 use crate::app::App;
 use crate::backend::SearchStop;
-use crate::model::{Action, Chat, ChatFilter, ChatId, Contact, Dialog, Message};
+use crate::model::{Action, Chat, ChatFilter, ChatId, Dialog, Message};
 use crate::theme::{self, Icon, Palette};
 
 use super::conversation;
@@ -2295,23 +2295,12 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
                 );
             });
     }
-    let contacts: Vec<Contact> = if app.search_scope_active() {
-        Vec::new()
-    } else {
-        app.matching_contacts().into_iter().cloned().collect()
-    };
     let needle = crate::util::search_key(app.search.trim());
     let offer_self = !app.search_scope_active()
         && !needle.is_empty()
         && app.offers_self(&needle)
         && !chats.iter().any(|id| app.me.as_ref() == Some(id));
-    if chats.is_empty()
-        && hits.is_empty()
-        && contacts.is_empty()
-        && !offer_self
-        && !more_messages
-        && !limited
-    {
+    if chats.is_empty() && hits.is_empty() && !offer_self && !more_messages && !limited {
         if app.search_running() {
             ui.add_space(32.0);
             ui.vertical_centered(|ui| theme::spinner(ui, 22.0, palette.secondary));
@@ -2375,14 +2364,9 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
                     page_limit(app, ui);
                 }
             }
-            if !contacts.is_empty() || offer_self {
+            if offer_self {
                 section(ui, &palette, &crate::i18n::gettext(app.locale, "Contacts"));
-                if offer_self {
-                    ui.push_id("self", |ui| self_row(app, ui));
-                }
-                for contact in &contacts {
-                    ui.push_id(("contact", &contact.id), |ui| contact_row(app, ui, contact));
-                }
+                ui.push_id("self", |ui| self_row(app, ui));
             }
             ui.add_space(8.0);
         });
@@ -2580,19 +2564,6 @@ fn hit_row(app: &mut App, ui: &mut egui::Ui, hit: &Message) {
         app.actions.push(Action::OpenMessage {
             chat: hit.chat.clone(),
             message: hit.id.clone(),
-        });
-    }
-}
-
-/// A contact without a chat. Clicking starts one.
-pub(super) fn contact_row(app: &mut App, ui: &mut egui::Ui, contact: &Contact) {
-    let name = app.display_name(&contact.id);
-    let detail = crate::model::phone_of(&contact.id).map(crate::util::phone);
-    if person_row(app, ui, &contact.id, &name, detail.as_deref()).clicked() {
-        app.actions.push(Action::StartChat {
-            id: contact.id.clone(),
-            name,
-            dismiss_dialog: true,
         });
     }
 }

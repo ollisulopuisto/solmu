@@ -39,8 +39,8 @@ struct Row {
     /// per linked network, the default first. Empty for a WhatsApp contact
     /// or chat, which only opens.
     choices: Vec<(Member, String)>,
-    /// What a row without choices starts: the WhatsApp id and name.
-    start: Option<(String, String)>,
+    /// The chat a row without choices opens.
+    start: Option<String>,
     activity: i64,
 }
 
@@ -159,14 +159,14 @@ fn rows(app: &App, needle: &str) -> (Vec<Row>, Vec<Row>) {
         let existing = app.chat(&contact.id);
         let row = Row {
             key: contact.id.clone(),
-            title: name.clone(),
+            title: name,
             avatar: contact.id.clone(),
             badges: None,
             detail: crate::model::phone_of(&contact.id)
                 .map(crate::util::phone)
                 .unwrap_or_default(),
             choices: Vec::new(),
-            start: Some((contact.id.clone(), name)),
+            start: Some(contact.id.clone()),
             activity: existing.map_or(0, |chat| chat.last_activity),
         };
         if existing.is_some() {
@@ -713,10 +713,9 @@ fn open(app: &mut App, draft: &mut crate::audience_queue::Draft, row: &Row, ctx:
                 files: draft.files.clone(),
             });
         }
-    } else if let Some((id, name)) = &row.start {
+    } else if let Some(id) = &row.start {
         app.actions.push(Action::StartChat {
             id: id.clone(),
-            name: name.clone(),
             dismiss_dialog: true,
         });
     }
