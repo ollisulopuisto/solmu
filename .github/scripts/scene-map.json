@@ -1010,7 +1010,7 @@
   "contracts": {
     "src/a11y.rs": "b331f49c22d1b0f453e10a13912457b65f2e9b4f6d939dbbf367168591dca599",
     "src/account.rs": "86d6998d07adb6a862a0e11d36e303608feb44736e74ce2acf48b2b8e584e4c3",
-    "src/animation.rs": "910f4b9d08762ef4e3cd683f32b504a0e33816cdb89a399fef38aca67dbf97bb",
+    "src/animation.rs": "88dbc5f59abe7dc7e2dc65117f46dea4b97b8d04e3cf09a3f3864330232648fe",
     "src/announcer.rs": "3469f8de6f6091cebc711d08d8776c77168aec7dea4ba72d86e488f2ed3d82ae",
     "src/app.rs": "eb70e4c4a6ad0e346e508ddfa700e1d15eeeb365d0c7ed32f22eb498c86c2bdc",
     "src/app_lock.rs": "9e3e2307aa8114c31450aa60ae73d908b0fe0d3622e0456fc85346b02778a1d2",

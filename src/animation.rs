@@ -1138,11 +1138,19 @@ mod tests {
         std::fs::write(&path, damaged(b"stts", 8, 0)).unwrap();
         let ctx = egui::Context::default();
         let inbox = Inbox::default();
-        assert!(matches!(
-            start_decode(&ctx, &inbox, &path, false),
-            Start::Started
-        ));
         let started = Instant::now();
+        // The decoder slots are shared with the tests that run beside this
+        // one. A busy one is asked again, as a drawn animation does.
+        loop {
+            match start_decode(&ctx, &inbox, &path, false) {
+                Start::Started => break,
+                Start::Busy => {
+                    assert!(started.elapsed() < Duration::from_secs(60), "no free slot");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Start::Failed => panic!("the decoder thread did not start"),
+            }
+        }
         let arrived = loop {
             if let Some(arrived) = inbox.0.lock().unwrap().pop() {
                 break arrived;
