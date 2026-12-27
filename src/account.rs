@@ -179,7 +179,8 @@ pub struct Account {
     pub stars: HashMap<ChatId, HashSet<String>>,
     /// Ids of each chat's pinned messages, for its menu and its bubble mark.
     pub pins: HashMap<ChatId, HashSet<String>>,
-    /// Active pins of each chat, for the line under its header.
+    /// Active pins of each chat, for their notices in the transcript. Only demo
+    /// content has them.
     pub chat_pins: HashMap<ChatId, Vec<crate::archive::Pinned>>,
     /// A starred row asked to reply: the quote starts once the message it
     /// points at is loaded, because the composer drops a quote whose message

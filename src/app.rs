@@ -5782,34 +5782,6 @@ impl App {
                 }
             }
             Event::StarredList(list) => self.starred = list,
-            Event::Pins { chat, items } => {
-                self.pins.insert(
-                    chat.clone(),
-                    items.iter().map(|item| item.id.clone()).collect(),
-                );
-                self.chat_pins.insert(chat, items);
-            }
-            Event::PinChanged {
-                chat,
-                message,
-                pinned,
-            } => {
-                let ids = self.pins.entry(chat.clone()).or_default();
-                if pinned {
-                    ids.insert(message);
-                } else {
-                    ids.remove(&message);
-                }
-                if live {
-                    // One literal per branch, so both reach the catalogs.
-                    let label = if pinned {
-                        crate::i18n::gettext(self.locale, "Pinned for 7 days")
-                    } else {
-                        crate::i18n::gettext(self.locale, "Pin removed")
-                    };
-                    self.toast(label);
-                }
-            }
             Event::Chats(mut chats) => {
                 self.end_saved_view(&chats);
                 for chat in &mut chats {
@@ -6702,8 +6674,7 @@ impl App {
                 if live {
                     self.forget_shared_items(&chat, &id);
                 }
-                // A deleted message leaves the line under the header and
-                // the mark on its bubble behind.
+                // A deleted message takes its pin and the mark with it.
                 if let Some(pins) = self.chat_pins.get_mut(&chat) {
                     pins.retain(|pin| !gone(&pin.id));
                 }
@@ -7374,11 +7345,6 @@ impl App {
                 // accepts a static key, so unknown errors stay as the worker
                 // wrote them.
                 let shown = match message.as_str() {
-                    "This chat already has three pinned messages" => crate::i18n::gettext(
-                        self.locale,
-                        "This chat already has three pinned messages",
-                    )
-                    .into_owned(),
                     crate::backend::beeper::REMINDER_FAILED => crate::i18n::gettext(
                         self.locale,
                         "Could not change the reminder. Try again.",
@@ -9606,8 +9572,6 @@ impl App {
         self.focus_composer = true;
         self.ensure_loaded(&id);
         self.ensure_linked_members_loaded(&id);
-        // Read again on every open: a pin that expired while the chat was
-        // closed leaves the line under the header.
         if self
             .conversations
             .get(&id)
@@ -13330,33 +13294,6 @@ impl App {
             Action::SetArchived(chat, archived) => {
                 for chat in self.chats_of_row(&chat) {
                     self.set_archived(chat, archived);
-                }
-            }
-            Action::SetMessagePinned {
-                chat,
-                message,
-                pinned,
-            } => {
-                // WhatsApp keeps three active pins per chat, and the phone
-                // replaces an existing one when a fourth arrives. Refuse the
-                // fourth here, where the count is already known.
-                let now = crate::util::now();
-                let active = self.chat_pins.get(&chat).map_or(0, |rows| {
-                    rows.iter()
-                        .filter(|row| row.expires_at > now && row.id != message)
-                        .count()
-                });
-                if pinned && active >= 3 {
-                    self.toast(crate::i18n::gettext(
-                        self.locale,
-                        "This chat already has three pinned messages",
-                    ));
-                } else {
-                    self.backend.send(Command::SetMessagePinned {
-                        chat,
-                        message,
-                        pinned,
-                    });
                 }
             }
             Action::SetChatName { chat, name } => self.set_chat_name(&chat, &name),
@@ -23684,58 +23621,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_fourth_pinned_message_is_refused_here() {
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        let ctx = egui::Context::default();
-        let chat = "1@s.whatsapp.net".to_owned();
-        app.pins.insert(
-            chat.clone(),
-            ["a".to_owned(), "b".to_owned(), "c".to_owned()]
-                .into_iter()
-                .collect(),
-        );
-        app.chat_pins.insert(
-            chat.clone(),
-            vec![pinned_row("a"), pinned_row("b"), pinned_row("c")],
-        );
-        app.apply(
-            Action::SetMessagePinned {
-                chat: chat.clone(),
-                message: "d".into(),
-                pinned: true,
-            },
-            &ctx,
-        );
-        assert!(
-            !matches!(commands.try_recv(), Ok(Command::SetMessagePinned { .. })),
-            "a fourth pin never reaches the phone"
-        );
-        assert!(
-            app.toasts
-                .iter()
-                .any(|toast| toast.message.contains("three pinned messages")),
-            "and the window says why"
-        );
-        app.apply(
-            Action::SetMessagePinned {
-                chat,
-                message: "a".into(),
-                pinned: false,
-            },
-            &ctx,
-        );
-        assert!(
-            matches!(
-                commands.try_recv(),
-                Ok(Command::SetMessagePinned { pinned: false, .. })
-            ),
-            "unpinning always goes through"
-        );
-    }
-
     /// A bridge-level deletion names the shared message id: every split part
     /// of a multi-attachment message leaves the conversation with it.
     #[test]
@@ -23812,40 +23697,6 @@ mod tests {
     }
 
     #[test]
-    fn an_expired_pin_does_not_count_toward_the_cap() {
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        let chat = "1@s.whatsapp.net".to_owned();
-        let mut rows = vec![pinned_row("a"), pinned_row("b"), pinned_row("c")];
-        for row in &mut rows {
-            row.expires_at = 1;
-        }
-        app.pins.insert(
-            chat.clone(),
-            ["a".to_owned(), "b".to_owned(), "c".to_owned()]
-                .into_iter()
-                .collect(),
-        );
-        app.chat_pins.insert(chat.clone(), rows);
-        app.apply(
-            Action::SetMessagePinned {
-                chat,
-                message: "d".into(),
-                pinned: true,
-            },
-            &egui::Context::default(),
-        );
-        assert!(
-            matches!(
-                commands.try_recv(),
-                Ok(Command::SetMessagePinned { pinned: true, .. })
-            ),
-            "expired rows leave a free slot"
-        );
-    }
-
-    #[test]
     fn a_revoked_message_leaves_the_pin_banner() {
         let mut app = app();
         let (backend, events) = Backend::detached();
@@ -23863,49 +23714,6 @@ mod tests {
         app.handle_events();
         assert!(app.chat_pins.get(chat).is_some_and(Vec::is_empty));
         assert!(app.pins.get(chat).is_some_and(HashSet::is_empty));
-    }
-
-    #[test]
-    fn a_worker_pin_refusal_uses_the_reader_language() {
-        let mut app = app();
-        let (backend, events) = Backend::detached();
-        app.backend = backend;
-        app.locale = crate::i18n::Locale::Spanish;
-        events
-            .send(Event::Error(
-                "This chat already has three pinned messages".into(),
-            ))
-            .unwrap();
-        app.handle_events();
-        assert!(
-            app.toasts
-                .iter()
-                .any(|toast| toast.message.contains("fijados")),
-            "the toast is translated"
-        );
-    }
-
-    /// The Beeper backend cannot supply pins; neither opening nor history restore
-    /// should dispatch a request for an unsupported, invisible surface.
-    #[test]
-    fn opening_and_restoring_a_chat_do_not_request_unsupported_pins() {
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        let chat = "1@s.whatsapp.net";
-        app.chats.push(Chat::new(chat.into(), "Fixture".into()));
-
-        app.open_chat(chat.into());
-
-        app.ensure_loaded(chat);
-        app.conversations.get_mut(chat).unwrap().requested = false;
-        app.ensure_loaded(chat);
-        while let Ok(command) = commands.try_recv() {
-            assert!(
-                !matches!(command, Command::LoadPins(_)),
-                "unsupported pin load"
-            );
-        }
     }
 
     /// One pinned row, as the backend hands it over.

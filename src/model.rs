@@ -3079,12 +3079,6 @@ pub enum Action {
         /// The reminder goes away if someone writes in the chat first.
         unless_reply: bool,
     },
-    /// Pins or unpins one message for everyone in the chat.
-    SetMessagePinned {
-        chat: ChatId,
-        message: String,
-        pinned: bool,
-    },
     /// Marks a chat as a favorite, or removes the mark, here and on the phone.
     SetFavorite(ChatId, bool),
     /// Moves a favorite to a new zero-based place in the favorites bar.

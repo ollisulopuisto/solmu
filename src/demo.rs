@@ -6249,9 +6249,8 @@ pub fn phone_menu_popup_id() -> egui::Id {
         .with("popup")
 }
 
-/// Three pinned messages in the first sample chat: their lines under the
-/// header, their marks on the bubbles, and the notice each pin leaves in the
-/// transcript. Plain text, a long line that gets cut, and emoji, so one
+/// Three pinned messages in the first sample chat: their marks on the
+/// bubbles, and the notice each pin leaves in the transcript. Plain text, a long line that gets cut, and emoji, so one
 /// capture covers all three.
 fn pin_sample(app: &mut App) {
     let chat = SAMPLES[0].id;
@@ -23274,9 +23273,7 @@ mod tests {
         );
     }
 
-    /// Every control the line under the header draws is reachable without a
-    /// pointer: the row opens its message and the pin beside it steps to the
-    /// next pin, and both are labelled buttons.
+    /// Beeper has no pinned messages, so no line under the header shows them.
     #[test]
     fn unsupported_pinned_header_is_not_offered() {
         let mut app = app();

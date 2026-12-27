@@ -454,8 +454,6 @@ pub enum Command {
         chat: ChatId,
         token: u64,
     },
-    /// Asks for one chat's active pins, for the line under its header.
-    LoadPins(ChatId),
     /// Requests messages before the archive's earliest message. `explicit`
     /// marks a request the reader made by scrolling to the top: only those
     /// report a phone that did not answer, since automatic requests (short
@@ -816,12 +814,6 @@ pub enum Command {
         repeat: Option<crate::recurrence::Repeat>,
     },
     SetPinned(ChatId, bool),
-    /// Pins or unpins one message for everyone in the chat.
-    SetMessagePinned {
-        chat: ChatId,
-        message: String,
-        pinned: bool,
-    },
     /// Marks a chat as a favorite, or removes the mark. Persisted locally;
     /// Beeper has no favorites of its own to sync with.
     SetFavorite(ChatId, bool),
@@ -1031,17 +1023,6 @@ pub enum Event {
         chat: ChatId,
         around: Option<String>,
         result: Result<(Vec<crate::model::MediaItem>, bool), String>,
-    },
-    /// Active pins of one chat, for the line under its header.
-    Pins {
-        chat: ChatId,
-        items: Vec<crate::archive::Pinned>,
-    },
-    /// A pin the server accepted, or refused, for one message.
-    PinChanged {
-        chat: ChatId,
-        message: String,
-        pinned: bool,
     },
     /// Chat messages in ascending order. `older` prepends them; `complete`
     /// means the archive has no earlier rows.
