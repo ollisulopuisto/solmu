@@ -552,30 +552,6 @@ impl Chat {
         self.looks_unread() && !self.is_channel()
     }
 
-    /// Whether Leave is offered. `ours` holds every id we may be listed
-    /// under (phone number and privacy id). An empty group member list, or no
-    /// known id of ours, means the membership is not known yet, so the group
-    /// still offers it. A channel stays leaveable until leaving marks it.
-    pub fn can_leave(&self, ours: &[&str]) -> bool {
-        // Leaving has no endpoint in the Beeper Server API.
-        if self.backend_origin.is_some() {
-            return false;
-        }
-        // A chat we already left has nothing to leave, even when the phone
-        // never told us who was in it. `read_only` cannot say this on its own:
-        // an announcement group we are still in carries it too.
-        if self.left {
-            return false;
-        }
-        if self.is_channel() {
-            return !self.read_only;
-        }
-        if !self.is_group() {
-            return false;
-        }
-        ours.is_empty() || self.participants.is_empty() || self.lists_any(ours)
-    }
-
     /// Whether we may mention everyone. A group of at most
     /// [`crate::mentions::OPEN_LIMIT`] people allows any member who can post.
     /// A larger group allows only admins. An empty member list means the
@@ -2479,12 +2455,6 @@ pub enum Dialog {
         chat: ChatId,
         message: String,
     },
-    /// Confirms deleting a chat, which cannot be undone.
-    ConfirmDeleteChat(ChatId),
-    /// Confirms clearing a chat's messages, which cannot be undone.
-    ConfirmClearChat(ChatId),
-    /// Leaves a group or channel, optionally archiving the chat.
-    ConfirmLeaveGroup(ChatId),
     /// Confirms deleting one message. The archive is the only copy, so a
     /// local delete cannot be undone either.
     ConfirmDeleteMessage {
@@ -3120,15 +3090,6 @@ pub enum Action {
         /// The reminder goes away if someone writes in the chat first.
         unless_reply: bool,
     },
-    /// Leaves a group or a channel. `archive` also hides the chat in Archived.
-    LeaveGroup {
-        chat: ChatId,
-        archive: bool,
-    },
-    /// Deletes a chat here and on the phone.
-    DeleteChat(ChatId),
-    /// Clears a chat's messages here and on the phone, keeping the chat.
-    ClearChat(ChatId),
     /// Pins or unpins one message for everyone in the chat.
     SetMessagePinned {
         chat: ChatId,
@@ -3593,19 +3554,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_left_chat_stops_offering_leave_even_without_members() {
-        let me = "me@s.whatsapp.net";
+    fn a_left_chat_takes_no_messages() {
         let mut chat = super::Chat::new("1-2@g.us".into(), "Rust".into());
-        // An empty member list means the phone never told us who is in, which
-        // is exactly when the old check kept offering Leave after a leave.
-        assert!(chat.can_leave(&[me]));
+        assert!(chat.can_send());
         chat.left = true;
-        assert!(!chat.can_leave(&[me]), "we already left");
-        assert!(!chat.can_send(), "and we cannot post in it");
-        // Being a member again clears it, so a rejoin is leaveable once more.
-        chat.left = false;
-        chat.participants = vec![me.into()];
-        assert!(chat.can_leave(&[me]));
+        assert!(!chat.can_send());
     }
 
     #[test]
@@ -4073,36 +4026,6 @@ pub(crate) mod tests {
         assert_eq!(ChatKind::from_id("1@lid"), ChatKind::Direct);
         assert_eq!(ChatKind::from_id("1-2@g.us"), ChatKind::Group);
         assert_eq!(ChatKind::from_id("1@newsletter"), ChatKind::Broadcast);
-    }
-
-    #[test]
-    fn a_group_can_be_left_until_we_are_no_longer_a_member() {
-        let me = "me@s.whatsapp.net";
-        let mut chat = Chat::new("1-2@g.us".into(), "Rust".into());
-        assert!(
-            chat.can_leave(&[me]),
-            "unknown membership still offers leave"
-        );
-        chat.participants = vec![me.into(), "other@s.whatsapp.net".into()];
-        assert!(chat.can_leave(&[me]));
-        chat.participants.retain(|id| id != me);
-        assert!(!chat.can_leave(&[me]));
-        // Before the worker knows our own pair, the list may name our privacy id.
-        chat.participants.push("98765@lid".into());
-        assert!(chat.can_leave(&[me, "98765@lid"]));
-        assert!(!chat.can_leave(&[me]));
-        assert!(!Chat::new("1@s.whatsapp.net".into(), "Ada".into()).can_leave(&[me]));
-        assert!(!Chat::new("1@broadcast".into(), "List".into()).can_leave(&[me]));
-    }
-
-    #[test]
-    fn a_channel_can_be_left_until_it_is_read_only() {
-        let me = "me@s.whatsapp.net";
-        let mut chat = Chat::new("1@newsletter".into(), "News".into());
-        assert!(chat.is_channel());
-        assert!(chat.can_leave(&[me]));
-        chat.read_only = true;
-        assert!(!chat.can_leave(&[me]));
     }
 
     #[test]

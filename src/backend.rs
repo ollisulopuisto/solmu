@@ -821,16 +821,6 @@ pub enum Command {
         replaces: Option<String>,
         repeat: Option<crate::recurrence::Repeat>,
     },
-    /// Leaves a group or channel. `archive` also hides the chat in Archived.
-    LeaveGroup {
-        chat: ChatId,
-        archive: bool,
-    },
-    /// Deletes a chat on the phone, then here once the phone agreed.
-    DeleteChat(ChatId),
-    /// Clears a chat's messages on the phone, then here once the phone
-    /// agreed. The chat itself stays.
-    ClearChat(ChatId),
     SetPinned(ChatId, bool),
     /// Pins or unpins one message for everyone in the chat.
     SetMessagePinned {
@@ -1123,15 +1113,6 @@ pub enum Event {
     MessageDeleted {
         chat: ChatId,
         id: String,
-    },
-    /// A chat was deleted here or on a linked device.
-    ChatRemoved {
-        chat: ChatId,
-    },
-    /// A chat's messages were cleared while the chat itself stays.
-    ChatCleared {
-        chat: ChatId,
-        through: i64,
     },
     PreparedMedia {
         owner: ChatId,

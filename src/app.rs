@@ -3387,98 +3387,6 @@ impl App {
         }
     }
 
-    /// Drops every trace of a chat that no longer exists. This discards the
-    /// draft too, because there is nothing left to send it to, and it clears `last_chat` so a restart does not reopen it.
-    fn forget_chat(&mut self, id: &str) {
-        self.leave_chat(id);
-        self.chats.retain(|chat| chat.id != id);
-        self.conversations.remove(id);
-        // The recorded places belong to the account on screen, and chat ids
-        // repeat across accounts.
-        if !self.events_hidden {
-            self.nav_history.forget(id);
-        }
-        self.drafts.remove(id);
-        self.draft_mentions.remove(id);
-        self.attachment_drafts.remove(id);
-        self.typing.remove(id);
-        self.unread_kept.remove(id);
-        self.later_kept.remove(id);
-        if self.scroll_chat_into_view.as_deref() == Some(id) {
-            self.scroll_chat_into_view = None;
-        }
-        if self.settings.last_chat.as_deref() == Some(id) {
-            self.settings.last_chat = None;
-        }
-        if self.account().settings.last_chat.as_deref() == Some(id) {
-            self.account_mut().settings.last_chat = None;
-            self.account_mut().mark_settings_dirty();
-        }
-    }
-
-    /// Takes everything on screen away from a chat the user can no longer
-    /// reach, whether it was locked or deleted: its notifications, search
-    /// hits and dialogs, and, when it is open, the conversation with its
-    /// composer, recording and playback. Keeping a draft is up to the caller.
-    fn leave_chat(&mut self, id: &str) {
-        if !self.events_hidden && self.open_chat.as_deref() == Some(id) {
-            self.invalidate_composer_undo();
-        }
-        self.clear_chat_notifications(id);
-        self.search_hits.retain(|message| message.chat != id);
-        // A locked or deleted chat keeps none of its pinned words on screen.
-        self.pins.remove(id);
-        self.chat_pins.remove(id);
-        if self.events_hidden {
-            if self.open_chat.as_deref() == Some(id) {
-                self.open_chat = None;
-            }
-            return;
-        }
-        if self.info.as_ref().is_some_and(|info| info.chat == id) {
-            self.close_info();
-        }
-        if self.image_preview.as_ref().map(PreviewState::chat) == Some(id) {
-            self.image_preview = None;
-        }
-        if matches!(
-            &self.dialog,
-            Some(
-                Dialog::CreatePoll(chat)
-                    | Dialog::SendLocation(chat)
-                    | Dialog::ConfirmDeleteChat(chat)
-                    | Dialog::ConfirmClearChat(chat)
-            ) if chat == id
-        ) || matches!(
-            &self.dialog,
-            Some(Dialog::Forward { chat, .. } | Dialog::ConfirmDeleteMessage { chat, .. } | Dialog::ConfirmDeleteSelection { chat, .. })
-                if chat == id
-        ) {
-            self.dialog = None;
-            self.poll_creating = false;
-        }
-        if self.open_chat.as_deref() == Some(id) {
-            self.stop_composing(id);
-            self.set_open_chat(None);
-            self.composer.clear();
-            self.composer_mentions.clear();
-            self.pending.clear();
-            self.pending_view_once = false;
-            self.forget_unstaged_pictures();
-            self.reply_to = None;
-            self.editing = None;
-            self.picker = None;
-            self.reaction_target = None;
-            self.reaction_anchor = None;
-            self.emoji_start = None;
-            self.mention_start = None;
-            self.emoji_jump = None;
-            self.dialog = None;
-            self.recording = None;
-            self.player.stop();
-        }
-    }
-
     /// Whether the main pane can show the open chat: on the chat list's
     /// page, and on the Calls tab beside its history.
     pub fn chat_view(&self) -> bool {
@@ -6808,50 +6716,6 @@ impl App {
                 }
                 self.forget_transcript(&chat, &id);
             }
-            Event::ChatRemoved { chat } => {
-                self.forget_chat(&chat);
-                self.stars.remove(&chat);
-                if let Some(worker) = self.transcript_reader() {
-                    worker.remove_chat(self.account().id.0.clone(), chat.clone());
-                }
-                // The note's language overrides follow its transcripts.
-                let prefix = format!("{}\t{chat}\t", self.account().id.0);
-                if self
-                    .settings
-                    .transcription_language_overrides
-                    .keys()
-                    .any(|key| key.starts_with(&prefix))
-                {
-                    self.settings
-                        .transcription_language_overrides
-                        .retain(|key, _| !key.starts_with(&prefix));
-                    self.settings_dirty = true;
-                }
-                self.reload_lists();
-            }
-            Event::ChatCleared { chat, through } => {
-                if let Some(worker) = self.transcript_reader() {
-                    worker.remove_chat(self.account().id.0.clone(), chat.clone());
-                }
-                let prefix = format!("{}\t{chat}\t", self.account().id.0);
-                if self
-                    .settings
-                    .transcription_language_overrides
-                    .keys()
-                    .any(|key| key.starts_with(&prefix))
-                {
-                    self.settings
-                        .transcription_language_overrides
-                        .retain(|key, _| !key.starts_with(&prefix));
-                    self.settings_dirty = true;
-                }
-                self.handle_chat_cleared(&chat, through, live);
-                self.stars.remove(&chat);
-                // Clearing the chat clears its pins in the archive too.
-                self.pins.remove(&chat);
-                self.chat_pins.remove(&chat);
-                self.reload_lists();
-            }
             Event::Media {
                 card,
                 chat,
@@ -7905,68 +7769,6 @@ impl App {
             return None;
         }
         self.conversations.get(source)?.message(target)
-    }
-
-    /// Empties a chat that stays listed. Search hits and anything pointing at
-    /// one of its messages would otherwise refer to rows that are gone, and a
-    /// pending edit would send `EditText` for a message that no longer exists.
-    fn handle_chat_cleared(&mut self, id: &str, through: i64, live: bool) {
-        // A confirmation that is open for this chat is about messages that are
-        // already gone: clearing again would take what arrived since.
-        if matches!(&self.dialog, Some(Dialog::ConfirmClearChat(chat)) if chat == id) {
-            self.dialog = None;
-        }
-        self.clear_chat_notifications(id);
-        // Clearing a chat also removes its stored draft.
-        self.drafts.remove(id);
-        self.draft_mentions.remove(id);
-        self.attachment_drafts.remove(id);
-        self.search_hits
-            .retain(|message| message.chat != id || message.timestamp > through);
-        // Nothing earlier is left here, and the phone no longer has it either.
-        let open = self.open_chat.as_deref() == Some(id);
-        let editing = self.editing.clone();
-        let reply = self.reply_to.clone();
-        let reaction = self.reaction_target.clone();
-        let (editing_gone, reply_gone, reaction_gone) = {
-            let conversation = self.conversations.entry(id.to_owned()).or_default();
-            conversation
-                .messages
-                .retain(|message| message.timestamp > through);
-            conversation.requested = true;
-            conversation.complete = true;
-            conversation.phone_exhausted = true;
-            conversation.loading_older = false;
-            (
-                editing
-                    .as_ref()
-                    .is_some_and(|edit| conversation.message(edit).is_none()),
-                reply.as_ref().is_some_and(|reply| {
-                    reply.source_chat(id) == id && conversation.message(&reply.id).is_none()
-                }),
-                reaction
-                    .as_ref()
-                    .is_some_and(|(_, target)| conversation.message(target).is_none()),
-            )
-        };
-        if open && live {
-            if editing_gone {
-                self.editing = None;
-                self.composer.clear();
-                self.composer_mentions.clear();
-            }
-            if reply_gone {
-                self.reply_to = None;
-            }
-            if reaction_gone {
-                self.reaction_target = None;
-                self.reaction_anchor = None;
-                self.picker = None;
-            }
-        }
-        // The album the viewer is browsing was built from the rows that just
-        // went: ask for it again, so it offers what the chat still has.
-        self.refresh_viewer_album(id);
     }
 
     /// The pack the sticker tab shows, when it still exists.
@@ -13454,26 +13256,6 @@ impl App {
                     emoji,
                 });
             }
-            Action::LeaveGroup { chat, archive } => {
-                self.dialog = None;
-                if self
-                    .chat(&chat)
-                    .is_some_and(|known| known.backend_origin.is_some())
-                {
-                    return;
-                }
-                let ours: Vec<String> = self.our_ids().into_iter().map(str::to_owned).collect();
-                if let Some(known) = self.chat_mut(&chat) {
-                    known.read_only = true;
-                    known.left = true;
-                    known.participants.retain(|id| !ours.contains(id));
-                }
-                // Archiving and closing the open conversation both wait for the
-                // phone: a refused leave rolls the mark back, and a chat that
-                // archived and closed itself would not come back. The
-                // confirmed update does both.
-                self.backend.send(Command::LeaveGroup { chat, archive });
-            }
             Action::TranslateLocally(text) => {
                 if self.local_ai.busy() {
                     self.toast("Wait for the current local translation to finish");
@@ -13567,12 +13349,6 @@ impl App {
                     self.set_archived(chat, archived);
                 }
             }
-            // The chat leaves the list once the phone confirmed, through
-            // `Event::ChatRemoved`.
-            Action::DeleteChat(chat) => self.backend.send(Command::DeleteChat(chat)),
-            // The messages go once the phone confirmed, through
-            // `Event::ChatCleared`; the chat stays either way.
-            Action::ClearChat(chat) => self.backend.send(Command::ClearChat(chat)),
             Action::SetMessagePinned {
                 chat,
                 message,
@@ -18453,30 +18229,6 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_chat_is_not_reopened_from_the_history() {
-        let ctx = egui::Context::default();
-        let mut app = app();
-        let chat = "15550007777@s.whatsapp.net";
-        app.chats.push(Chat::new(chat.into(), "Ada".into()));
-        app.apply_actions(&ctx);
-
-        app.actions.push(Action::OpenChat(chat.into()));
-        app.apply_actions(&ctx);
-        app.actions.push(Action::Open(Page::Settings));
-        app.apply_actions(&ctx);
-
-        // The phone deletes the chat while the window is elsewhere.
-        app.forget_chat(chat);
-        app.apply_actions(&ctx);
-        assert_eq!(app.open_chat, None);
-
-        // The step skips the removed chat instead of reopening it.
-        app.apply(Action::NavigateBack, &ctx);
-        assert_eq!(app.page, Page::Chats);
-        assert_eq!(app.open_chat, None);
-    }
-
-    #[test]
     fn a_gone_chat_is_never_reopened_from_a_stale_place() {
         let ctx = egui::Context::default();
         let mut app = app();
@@ -18641,25 +18393,6 @@ mod tests {
                 "a tracked failure surfaces in the results bar, never as a toast"
             );
         }
-    }
-
-    #[test]
-    fn a_hidden_accounts_chat_removal_leaves_the_history_alone() {
-        let directory = tempfile::tempdir().unwrap();
-        let chat = "15550007777@s.whatsapp.net";
-        let (mut app, events) = two_accounts_on_settings(directory.path(), chat);
-        let ctx = egui::Context::default();
-
-        events
-            .send(crate::backend::Event::ChatRemoved { chat: chat.into() })
-            .unwrap();
-        app.handle_events();
-
-        // The chat is gone from the hidden account only, and chat ids repeat
-        // across accounts, so the window's own place still names it.
-        app.apply(Action::NavigateBack, &ctx);
-        assert_eq!(app.page, Page::Chats);
-        assert_eq!(app.open_chat.as_deref(), Some(chat));
     }
 
     #[test]
@@ -19157,23 +18890,11 @@ mod tests {
         );
     }
 
-    /// Clearing, deleting or unlinking removes the affected stored and active attachment drafts.
+    /// Unlinking removes the stored and active attachment drafts.
     #[test]
-    fn clearing_deleting_and_unlinking_discard_attachment_drafts() {
+    fn unlinking_discards_attachment_drafts() {
         let mut app = app();
-        app.open_chat("cleared".into());
-        app.composer = "Caption".into();
-        app.stage_files(vec!["Cleared.pdf".into()]);
         app.open_chat("other".into());
-        assert!(app.has_draft("cleared"));
-        app.handle_chat_cleared("cleared", 1, true);
-        assert!(!app.has_draft("cleared"));
-        app.open_chat("deleted".into());
-        app.stage_files(vec!["Deleted.pdf".into()]);
-        app.open_chat("other".into());
-        assert!(app.has_draft("deleted"));
-        app.forget_chat("deleted");
-        assert!(!app.has_draft("deleted"));
         app.stage_files(vec!["Unlinked.pdf".into()]);
         app.open_chat("last".into());
         app.stage_files(vec!["Active.pdf".into()]);
@@ -20737,42 +20458,6 @@ mod tests {
         );
         app.apply(Action::OpenChat(chat.into()), &ctx);
         assert_eq!(app.composer, "Half written", "and it comes back");
-    }
-
-    /// A chat that is gone or emptied takes its confirmation with it: a modal
-    /// left behind for a chat that no longer exists still dispatches its
-    /// action, and after a remote clear that action would take what arrived
-    /// since.
-    #[test]
-    fn a_remote_removal_or_clear_closes_the_confirmation() {
-        let mut app = app();
-        let (backend, events) = Backend::detached();
-        app.backend = backend;
-        let chat = "peer@s.whatsapp.net";
-        app.chats.push(Chat::new(chat.into(), "Peer".into()));
-
-        app.dialog = Some(Dialog::ConfirmClearChat(chat.into()));
-        events
-            .send(Event::ChatCleared {
-                chat: chat.into(),
-                through: 100,
-            })
-            .unwrap();
-        app.handle_events();
-        assert!(
-            app.dialog.is_none(),
-            "a cleared chat closes its confirmation"
-        );
-
-        app.dialog = Some(Dialog::ConfirmClearChat(chat.into()));
-        events
-            .send(Event::ChatRemoved { chat: chat.into() })
-            .unwrap();
-        app.handle_events();
-        assert!(
-            app.dialog.is_none(),
-            "a removed chat closes its confirmation"
-        );
     }
 
     /// Demo and test runs share the machine with a linked Solmu, whose real
@@ -23034,118 +22719,6 @@ mod tests {
         assert!(!chat.marked_unread);
     }
 
-    #[test]
-    fn leaving_a_group_marks_it_read_only_and_can_archive() {
-        let mut app = app();
-        let me = "me@s.whatsapp.net";
-        app.me = Some(me.into());
-        let id = "1-2@g.us".to_owned();
-        let mut chat = Chat::new(id.clone(), "Rust".into());
-        chat.participants = vec![me.into(), "other@s.whatsapp.net".into()];
-        app.chats.push(chat);
-        app.open_chat = Some(id.clone());
-        app.dialog = Some(Dialog::ConfirmLeaveGroup(id.clone()));
-        let ctx = egui::Context::default();
-        app.apply(
-            Action::LeaveGroup {
-                chat: id.clone(),
-                archive: false,
-            },
-            &ctx,
-        );
-        let chat = app.chat(&id).expect("chat");
-        assert!(chat.read_only);
-        assert!(!chat.participants.iter().any(|id| id == me));
-        assert!(!chat.archived);
-        assert_eq!(app.open_chat.as_deref(), Some(id.as_str()));
-        assert!(app.dialog.is_none());
-        // The chat no longer offers leave once we are out of it.
-        assert!(!chat.can_leave(&app.our_ids()));
-        app.apply(
-            Action::LeaveGroup {
-                chat: id.clone(),
-                archive: true,
-            },
-            &ctx,
-        );
-        let chat = app.chat(&id).expect("chat");
-        assert!(!chat.archived, "the archive waits for the phone");
-        assert_eq!(
-            app.open_chat.as_deref(),
-            Some(id.as_str()),
-            "and the conversation stays open until then"
-        );
-    }
-
-    #[test]
-    fn a_refused_leave_rolls_back_the_local_mark() {
-        let mut app = app();
-        let me = "me@s.whatsapp.net";
-        app.me = Some(me.into());
-        let id = "1-2@g.us".to_owned();
-        let mut chat = Chat::new(id.clone(), "Rust".into());
-        chat.participants = vec![me.into(), "other@s.whatsapp.net".into()];
-        app.chats.push(chat.clone());
-        let ctx = egui::Context::default();
-        app.apply(
-            Action::LeaveGroup {
-                chat: id.clone(),
-                archive: false,
-            },
-            &ctx,
-        );
-        assert!(
-            app.chat(&id).expect("chat").read_only,
-            "the menu marks the chat at once"
-        );
-        // The worker could not reach the phone, so it sends the archive row
-        // back untouched. The mark has to go with it.
-        relist(&mut app, chat, true);
-        let chat = app.chat(&id).expect("chat");
-        assert!(!chat.read_only, "the refused leave is rolled back");
-        assert!(!chat.left, "and so is the leave itself");
-        assert!(chat.participants.iter().any(|id| id == me));
-        assert!(chat.can_leave(&app.our_ids()), "and it can be tried again");
-    }
-
-    #[test]
-    fn leaving_a_channel_marks_it_read_only_and_can_archive() {
-        let mut app = app();
-        let id = "1@newsletter".to_owned();
-        let chat = Chat::new(id.clone(), "News".into());
-        app.chats.push(chat);
-        app.open_chat = Some(id.clone());
-        app.dialog = Some(Dialog::ConfirmLeaveGroup(id.clone()));
-        let ctx = egui::Context::default();
-        app.apply(
-            Action::LeaveGroup {
-                chat: id.clone(),
-                archive: false,
-            },
-            &ctx,
-        );
-        let chat = app.chat(&id).expect("chat");
-        assert!(chat.read_only);
-        assert!(!chat.archived);
-        assert_eq!(app.open_chat.as_deref(), Some(id.as_str()));
-        assert!(app.dialog.is_none());
-        assert!(!chat.can_leave(&app.our_ids()));
-        app.apply(
-            Action::LeaveGroup {
-                chat: id.clone(),
-                archive: true,
-            },
-            &ctx,
-        );
-        let chat = app.chat(&id).expect("chat");
-        assert!(!chat.archived, "the archive waits for the phone");
-        assert_eq!(
-            app.open_chat.as_deref(),
-            Some(id.as_str()),
-            "and the conversation stays open until then"
-        );
-    }
-
     /// The filter an account's list showed does not come back at the next
     /// start, whichever version stored it.
     #[test]
@@ -24256,26 +23829,6 @@ mod tests {
     }
 
     #[test]
-    fn clearing_a_chat_drops_its_pins() {
-        let mut app = app();
-        let (backend, events) = Backend::detached();
-        app.backend = backend;
-        let chat = "1@s.whatsapp.net";
-        app.chats.push(Chat::new(chat.into(), "Fixture".into()));
-        app.chat_pins.insert(chat.into(), vec![pinned_row("m1")]);
-
-        events
-            .send(Event::ChatCleared {
-                chat: chat.into(),
-                through: 100,
-            })
-            .unwrap();
-        app.handle_events();
-
-        assert!(!app.chat_pins.contains_key(chat), "the pins went with it");
-    }
-
-    #[test]
     fn an_expired_pin_does_not_count_toward_the_cap() {
         let mut app = app();
         let (backend, mut commands) = Backend::recording();
@@ -24384,249 +23937,6 @@ mod tests {
                 sender: String::new(),
             },
         }
-    }
-
-    #[test]
-    fn a_deleted_chat_leaves_only_after_the_phone_confirmed_it() {
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        let chat = "peer@s.whatsapp.net";
-        let other = "friend@s.whatsapp.net";
-        app.chats.push(Chat::new(chat.into(), "Peer".into()));
-        app.chats.push(Chat::new(other.into(), "Friend".into()));
-        app.conversations
-            .entry(chat.into())
-            .or_default()
-            .merge(vec![message(chat, "m1", 100)], false);
-        app.drafts.insert(chat.into(), "half-written".into());
-        app.open_chat = Some(chat.into());
-        app.settings.last_chat = Some(chat.into());
-        app.unread_kept.insert(chat.into());
-        app.scroll_chat_into_view = Some(chat.into());
-        app.search_hits.push(message(chat, "m1", 100));
-        app.search_hits.push(message(other, "m2", 100));
-        app.info = Some(InfoPanel {
-            chat: chat.into(),
-            view: InfoView::Overview,
-        });
-        app.dialog = Some(Dialog::ConfirmClearChat(chat.into()));
-
-        let ctx = egui::Context::default();
-        app.apply(Action::DeleteChat(chat.into()), &ctx);
-
-        // Nothing changes here until the phone has deleted the chat too.
-        assert!(app.chat(chat).is_some());
-        assert!(app.drafts.contains_key(chat));
-        assert!(
-            std::iter::from_fn(|| commands.try_recv().ok())
-                .any(|command| matches!(command, Command::DeleteChat(id) if id == chat))
-        );
-
-        let (backend, events) = Backend::detached();
-        app.backend = backend;
-        events
-            .send(Event::ChatRemoved { chat: chat.into() })
-            .unwrap();
-        app.handle_events();
-
-        assert!(app.chat(chat).is_none());
-        assert!(!app.conversations.contains_key(chat));
-        // The draft goes with the chat: closing would have kept it, but there
-        // is nothing left to send it to.
-        assert!(!app.drafts.contains_key(chat));
-        assert_eq!(app.open_chat, None);
-        // A restart must not try to reopen a chat that is gone.
-        assert_eq!(app.settings.last_chat, None);
-        // Nothing may keep pointing at a chat that is gone.
-        assert!(!app.unread_kept.contains(chat));
-        assert_eq!(app.scroll_chat_into_view, None);
-        assert!(app.search_hits.iter().all(|hit| hit.chat != chat));
-        assert!(app.dialog.is_none());
-        assert!(app.info.is_none(), "the panel goes with the chat");
-        // Neighbouring chats and their search hits stay.
-        assert!(app.chat(other).is_some());
-        assert_eq!(app.search_hits.len(), 1);
-    }
-
-    /// A pending delete-message question belongs to one chat. When that chat
-    /// goes away the message is gone with it, so the question must not stay
-    /// open over another chat.
-    #[test]
-    fn a_removed_chat_closes_its_pending_message_deletion() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, events) =
-            App::headless(AppDirs::under(directory.path()), Settings::default());
-        let chat = "peer@s.whatsapp.net";
-        let other = "other@s.whatsapp.net";
-        for id in [chat, other] {
-            app.chats.push(Chat::new(id.into(), "Peer".into()));
-        }
-        app.dialog = Some(Dialog::ConfirmDeleteMessage {
-            chat: other.into(),
-            message: "m1".into(),
-            for_everyone: true,
-        });
-
-        events
-            .send(Event::ChatRemoved { chat: chat.into() })
-            .unwrap();
-        app.handle_events();
-        // Another chat's question stays open.
-        assert!(app.dialog.is_some());
-
-        events
-            .send(Event::ChatRemoved { chat: other.into() })
-            .unwrap();
-        app.handle_events();
-        assert_eq!(app.dialog, None);
-    }
-
-    #[test]
-    fn a_cleared_chat_keeps_its_row_until_the_phone_confirmed_it() {
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        let chat = "peer@s.whatsapp.net";
-        let other = "friend@s.whatsapp.net";
-        app.chats.push(Chat::new(chat.into(), "Peer".into()));
-        app.conversations
-            .entry(chat.into())
-            .or_default()
-            .merge(vec![message(chat, "m1", 100)], false);
-        app.drafts.insert(chat.into(), "half-written".into());
-        app.open_chat = Some(chat.into());
-        app.search_hits.push(message(chat, "m1", 100));
-        app.search_hits.push(message(other, "m2", 100));
-
-        let ctx = egui::Context::default();
-        app.apply(Action::ClearChat(chat.into()), &ctx);
-
-        // Nothing changes here until the phone has cleared the chat too.
-        assert!(app.chat(chat).is_some());
-        assert_eq!(
-            app.conversations.get(chat).map(|open| open.messages.len()),
-            Some(1)
-        );
-        assert!(app.drafts.contains_key(chat));
-        assert!(
-            std::iter::from_fn(|| commands.try_recv().ok())
-                .any(|command| matches!(command, Command::ClearChat(id) if id == chat))
-        );
-
-        let (backend, events) = Backend::detached();
-        app.backend = backend;
-        events
-            .send(Event::ChatCleared {
-                chat: chat.into(),
-                through: 100,
-            })
-            .unwrap();
-        app.handle_events();
-
-        // The chat stays open with nothing left in it, and its draft goes.
-        assert!(app.chat(chat).is_some());
-        assert_eq!(
-            app.conversations.get(chat).map(|open| open.messages.len()),
-            Some(0)
-        );
-        assert!(!app.drafts.contains_key(chat));
-        assert_eq!(app.open_chat, Some(chat.into()));
-        // Only the cleared chat loses its search hits.
-        assert!(app.search_hits.iter().all(|hit| hit.chat != chat));
-        assert_eq!(app.search_hits.len(), 1);
-    }
-
-    #[test]
-    fn clearing_a_chat_preserves_a_surviving_edit_and_other_account_composer() {
-        let chat = "peer@s.whatsapp.net";
-        for live in [true, false] {
-            let mut app = app();
-            app.open_chat = Some(chat.into());
-            app.composer = "Synthetic edited text".into();
-            app.editing = Some("newer".into());
-            app.conversations
-                .entry(chat.into())
-                .or_default()
-                .merge(vec![message(chat, "newer", 200)], false);
-            app.handle_chat_cleared(chat, 100, live);
-            assert_eq!(app.composer, "Synthetic edited text");
-            assert_eq!(app.editing.as_deref(), Some("newer"));
-        }
-        let mut app = app();
-        app.open_chat = Some(chat.into());
-        app.composer = "Other account draft".into();
-        app.handle_chat_cleared(chat, 100, false);
-        assert_eq!(app.composer, "Other account draft");
-        app.handle_chat_cleared("another@s.whatsapp.net", 100, true);
-        assert_eq!(app.composer, "Other account draft");
-    }
-
-    #[test]
-    fn a_chat_deleted_on_the_phone_disappears_here_too() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, events) =
-            App::headless(AppDirs::under(directory.path()), Settings::default());
-        let chat = "peer@s.whatsapp.net";
-        app.chats.push(Chat::new(chat.into(), "Peer".into()));
-        app.open_chat = Some(chat.into());
-
-        events
-            .send(Event::ChatRemoved { chat: chat.into() })
-            .unwrap();
-        let ctx = egui::Context::default();
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            app.background_frame(ui.ctx())
-        });
-        output.textures_delta.clear();
-
-        assert!(app.chat(chat).is_none());
-        assert_eq!(app.open_chat, None);
-    }
-
-    #[test]
-    fn a_chat_cleared_on_the_phone_keeps_the_chat_but_drops_its_messages() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, events) =
-            App::headless(AppDirs::under(directory.path()), Settings::default());
-        let chat = "peer@s.whatsapp.net";
-        app.chats.push(Chat::new(chat.into(), "Peer".into()));
-        app.conversations
-            .entry(chat.into())
-            .or_default()
-            .merge(vec![message(chat, "m1", 100)], false);
-        app.open_chat = Some(chat.into());
-        app.editing = Some("m1".into());
-        app.composer = "edited text".into();
-        app.reply_to = Some("m1".into());
-        app.reaction_target = Some((chat.into(), "m1".into()));
-        app.search_hits.push(message(chat, "m1", 100));
-
-        events
-            .send(Event::ChatCleared {
-                chat: chat.into(),
-                through: 100,
-            })
-            .unwrap();
-        let ctx = egui::Context::default();
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            app.background_frame(ui.ctx())
-        });
-        output.textures_delta.clear();
-
-        assert!(app.chat(chat).is_some());
-        let conversation = &app.conversations[chat];
-        assert!(conversation.messages.is_empty());
-        // Nothing older remains, locally or on the phone, so neither is asked.
-        assert!(conversation.complete && conversation.phone_exhausted);
-        // Nothing may point at a message that was just removed.
-        assert_eq!(app.editing, None);
-        assert!(app.composer.is_empty());
-        assert_eq!(app.reply_to, None);
-        assert_eq!(app.reaction_target, None);
-        assert!(app.search_hits.is_empty());
-        // The chat itself stays open.
-        assert_eq!(app.open_chat.as_deref(), Some(chat));
     }
 
     #[test]
@@ -27273,45 +26583,6 @@ mod tests {
         assert!(app.reply_to.is_none());
     }
 
-    /// Leaving or deleting one recipient must not erase another recipient's quote draft.
-    #[test]
-    fn leaving_a_chat_preserves_other_private_reply_drafts() {
-        for delete in [false, true] {
-            let mut app = app();
-            let left = "15550001111@s.whatsapp.net";
-            let other = "15550002222@s.whatsapp.net";
-            let quote = ReplyTarget {
-                id: "original".into(),
-                chat: Some("12345@g.us".into()),
-            };
-            app.chats
-                .push(Chat::new(left.into(), "Left fixture".into()));
-            app.chats
-                .push(Chat::new(other.into(), "Other fixture".into()));
-            app.open_chat = Some(left.into());
-            app.reply_to = Some(quote.clone());
-            app.attachment_drafts.insert(
-                other.into(),
-                AttachmentDraft {
-                    pending: Vec::new(),
-                    view_once: false,
-                    quoting: Some(quote.clone()),
-                },
-            );
-            if delete {
-                app.forget_chat(left);
-            } else {
-                app.leave_chat(left);
-            }
-            assert!(app.open_chat.is_none());
-            assert!(app.reply_to.is_none());
-            assert!(!app.attachment_drafts.contains_key(left));
-            assert!(app.attachment_drafts.contains_key(other));
-            app.open_chat(other.into());
-            assert_eq!(app.reply_to, Some(quote));
-        }
-    }
-
     /// Every send preserves hidden private quotes and drafts while their source is missing.
     #[test]
     fn hidden_private_quotes_cannot_be_sent_by_any_composer_action() {
@@ -28804,7 +28075,7 @@ mod tests {
     }
 
     #[test]
-    fn the_info_panel_closes_with_a_chat_switch_a_close_or_a_leave() {
+    fn the_info_panel_closes_with_a_chat_switch_or_a_close() {
         let mut app = app();
         let ctx = egui::Context::default();
         let (ada, bob) = ("1@s.whatsapp.net", "2@s.whatsapp.net");
@@ -28816,20 +28087,13 @@ mod tests {
         assert!(app.info.is_some(), "the same chat again keeps it");
         app.apply(Action::OpenChat(bob.into()), &ctx);
         assert!(app.info.is_none(), "another chat closes it");
-        // A member's panel over a group goes when that member's chat is
-        // deleted; every panel goes when the chat under it is closed.
-        app.apply(Action::OpenInfo(ada.into()), &ctx);
-        app.leave_chat(ada);
-        assert!(app.info.is_none());
-        assert!(app.open_chat.is_some(), "the chat under it stays open");
         app.apply(Action::OpenInfo(bob.into()), &ctx);
         app.apply(Action::CloseChat, &ctx);
         assert!(app.info.is_none());
     }
 
     /// The chat under the panel can go without a close or a switch: the
-    /// account is unlinked, or the open group is left while a member's panel
-    /// is showing. The panel goes with it either way.
+    /// account is unlinked. The panel goes with it.
     #[test]
     fn the_info_panel_goes_when_the_chat_under_it_goes() {
         let mut app = app();
@@ -28837,18 +28101,6 @@ mod tests {
         app.backend = backend;
         let ctx = egui::Context::default();
         let group = "1-2@g.us";
-        let mira = "2@s.whatsapp.net";
-        let mut chat = Chat::new(group.into(), "Rust".into());
-        chat.participants = vec![mira.into()];
-        app.chats.push(chat);
-        app.apply(Action::OpenChat(group.into()), &ctx);
-        app.apply(Action::OpenInfo(mira.into()), &ctx);
-        app.leave_chat(group);
-        assert!(app.open_chat.is_none());
-        assert!(
-            app.info.is_none(),
-            "leaving the open group closes a member's panel"
-        );
         app.chats.push(Chat::new(group.into(), "Rust".into()));
         app.apply(Action::OpenChat(group.into()), &ctx);
         app.apply(Action::OpenInfo(group.into()), &ctx);
@@ -34170,38 +33422,6 @@ mod transcription_tests {
                 .iter()
                 .any(|line| line.contains("global None, message None")),
             "no pinned language, none sent: {recorded:?}"
-        );
-    }
-
-    #[test]
-    fn removing_or_clearing_a_chat_removes_its_transcripts() {
-        let mut app = app();
-        app.chats
-            .push(Chat::new("ada@s.whatsapp.net".into(), "Ada".into()));
-        let worker = crate::transcribe_worker::Worker::stub([]);
-        app.transcriber = Some(worker);
-        app.apply_backend_event(
-            Event::ChatRemoved {
-                chat: "ada@s.whatsapp.net".into(),
-            },
-            false,
-        );
-        until_recorded(
-            app.transcriber.as_ref().unwrap(),
-            "remove-chat ada@s.whatsapp.net",
-        );
-        app.chats
-            .push(Chat::new("berta@s.whatsapp.net".into(), "Berta".into()));
-        app.apply_backend_event(
-            Event::ChatCleared {
-                chat: "berta@s.whatsapp.net".into(),
-                through: 0,
-            },
-            false,
-        );
-        until_recorded(
-            app.transcriber.as_ref().unwrap(),
-            "remove-chat berta@s.whatsapp.net",
         );
     }
 }

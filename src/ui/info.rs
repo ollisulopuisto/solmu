@@ -9,7 +9,7 @@ use egui::{Align, Align2, Color32, CornerRadius, Frame, Margin, Rect, Sense, Str
 use egui::{pos2, vec2};
 
 use crate::app::{App, InfoFocus};
-use crate::model::{Action, ChatMedia, Content, Dialog, InfoView, MediaTab, Message};
+use crate::model::{Action, ChatMedia, Content, InfoView, MediaTab, Message};
 use crate::theme::{self, Icon};
 
 use super::focus::{Stop, TabStop};
@@ -45,7 +45,6 @@ pub const MEDIA_ROW_STOP: u8 = 10;
 const OWN_NAME_STOP: u8 = 12;
 const ADD_NAME_STOP: u8 = 13;
 const TAB_STOP: u8 = 20;
-const LEAVE_STOP: u8 = 31;
 pub(crate) const RETRY_STOP: u8 = 32;
 
 /// The media view's title, and the overview row that opens it.
@@ -200,7 +199,6 @@ struct Shown {
     channel: bool,
     phone: Option<String>,
     members: usize,
-    can_leave: bool,
     muted_until: Option<i64>,
     muted: bool,
     favorite: bool,
@@ -222,7 +220,6 @@ impl Shown {
                 (&fallback, false)
             }
         };
-        let ours = app.our_ids();
         Self {
             id: chat.id.clone(),
             name: app.chat_title(chat),
@@ -238,7 +235,6 @@ impl Shown {
             channel: chat.is_channel(),
             phone: chat.phone().map(str::to_owned),
             members: chat.members(),
-            can_leave: chat.can_leave(&ours),
             muted_until: chat.muted_until,
             muted: chat.muted(crate::util::now()),
             favorite: chat.favorite,
@@ -296,7 +292,6 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     // Saving or cancelling leaves the editor buffer checked out.
     let mut editing = app.contact_edit.take().filter(|_| editable);
     let mut saved = None;
-    let mut leave = false;
     // A Beeper direct chat keeps a local name and may be linked to others.
     let local_chat = app
         .chat(id)
@@ -548,26 +543,6 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     if shown.group && shown.members > 0 {
         ui.add_space(8.0);
         members(app, ui, shown, window, photo);
-    }
-    if shown.can_leave {
-        ui.add_space(8.0);
-        let leave_label = if shown.channel {
-            crate::i18n::gettext(app.locale, "Leave channel")
-        } else {
-            crate::i18n::gettext(app.locale, "Leave group")
-        };
-        ui.vertical_centered(|ui| {
-            if super::dialogs::danger_button(ui, app, leave_label.as_ref())
-                .tab_stop(Stop::InfoControl(LEAVE_STOP))
-                .clicked()
-            {
-                leave = true;
-            }
-        });
-    }
-    if leave {
-        app.actions
-            .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(id.to_owned())));
     }
 }
 

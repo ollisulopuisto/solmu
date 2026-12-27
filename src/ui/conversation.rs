@@ -1282,14 +1282,6 @@ pub(crate) fn view_group(app: &mut App, ui: &mut egui::Ui, palette: &Palette, ch
 /// The width of the chat header's menu.
 fn header_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
     let info_label = crate::i18n::gettext(app.locale, "Info");
-    // The item and the width that has to hold it are measured from the same
-    // localized label: a translation wider than the English one would
-    // otherwise be clipped.
-    let leave_label = if chat.is_channel() {
-        crate::i18n::gettext(app.locale, "Leave channel")
-    } else {
-        crate::i18n::gettext(app.locale, "Leave group")
-    };
     let select_messages_label = crate::i18n::gettext(app.locale, "Select messages");
     let favorite_label = if chat.favorite {
         crate::i18n::gettext(app.locale, "Remove from favorites")
@@ -1301,7 +1293,6 @@ fn header_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
     } else {
         crate::i18n::gettext(app.locale, "Archive")
     };
-    let clear_label = crate::i18n::gettext(app.locale, "Clear chat");
     let close_label = crate::i18n::gettext(app.locale, "Close chat");
     let info_hint = super::keys::hint("info-sidebar");
     let archive_hint = super::keys::hint("archive");
@@ -1322,8 +1313,6 @@ fn header_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
             favorite_label.as_ref(),
             archive_row.as_str(),
             "Mute",
-            clear_label.as_ref(),
-            leave_label.as_ref(),
             close_row.as_str(),
         ],
         true,
@@ -8012,18 +8001,11 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
     } else {
         crate::i18n::gettext(app.locale, "Archive")
     };
-    let clear_label = crate::i18n::gettext(app.locale, "Clear chat");
-    let leave_label = if chat.is_channel() {
-        crate::i18n::gettext(app.locale, "Leave channel")
-    } else {
-        crate::i18n::gettext(app.locale, "Leave group")
-    };
     let close_label = crate::i18n::gettext(app.locale, "Close chat");
     let archive_hint = super::keys::hint("archive");
     let close_hint = cfg!(target_os = "macos").then(|| super::keys::label("Control+W"));
     // A linked chat's header shows this menu for its open chat. Its
-    // timeline has no message selection, and its chats are Beeper chats,
-    // which cannot be cleared (the chat list does not offer it either).
+    // timeline has no message selection.
     let linked = super::merged::person_for_view(app, chat).is_some();
     if widgets::menu_item_hinted(
         ui,
@@ -8085,34 +8067,6 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
         close_hint.as_deref(),
     ) {
         app.actions.push(Action::CloseChat);
-    }
-    let can_leave = chat.can_leave(&app.our_ids());
-    // Clearing has no endpoint in the Beeper Server API either.
-    let can_clear = !linked && chat.backend_origin.is_none();
-    if can_leave || can_clear {
-        widgets::menu_separator(ui, palette);
-    }
-    if can_leave && widgets::menu_item(ui, palette, Some(Icon::LogOut), leave_label.as_ref()) {
-        app.actions
-            .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(
-                chat.id.clone(),
-            )));
-    }
-    // Clearing reaches the phone, so it waits for a
-    // connection, as deleting does in the chat list.
-    if can_clear
-        && widgets::menu_item_enabled(
-            ui,
-            palette,
-            Some(Icon::Eraser),
-            clear_label.as_ref(),
-            app.is_connected(),
-        )
-    {
-        app.actions
-            .push(Action::ShowDialog(Dialog::ConfirmClearChat(
-                chat.id.clone(),
-            )));
     }
 }
 

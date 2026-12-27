@@ -38,7 +38,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::ConfirmRemoveAccount(_) => 380.0,
                 Dialog::ConfirmClearMediaCache(_) => 380.0,
-                Dialog::ConfirmLeaveGroup(_) => 380.0,
                 Dialog::NewChat => 500.0,
                 Dialog::Palette => 480.0,
                 Dialog::JumpToChat => 480.0,
@@ -50,8 +49,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     620.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(240.0))
                 }
                 Dialog::TranscriptionLanguage { .. } => 380.0,
-                Dialog::ConfirmDeleteChat(_) => 380.0,
-                Dialog::ConfirmClearChat(_) => 380.0,
                 Dialog::ConfirmDeleteMessage { .. } | Dialog::ConfirmDeleteSelection { .. } => {
                     380.0
                 }
@@ -93,7 +90,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::ConfirmRemoveAccount(id) => confirm_remove(app, ui, id),
                 Dialog::ConfirmClearMediaCache(id) => confirm_clear_media(app, ui, id),
-                Dialog::ConfirmLeaveGroup(id) => confirm_leave_group(app, ui, &id),
                 Dialog::NewChat => super::new_message::show(app, ui),
                 Dialog::Palette => super::palette::show(app, ui),
                 Dialog::JumpToChat => super::switcher::show(app, ui),
@@ -109,8 +105,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::TranscriptionLanguage { chat, message } => {
                     transcription_language(app, ui, &chat, &message)
                 }
-                Dialog::ConfirmDeleteChat(id) => confirm_delete_chat(app, ui, &id),
-                Dialog::ConfirmClearChat(id) => confirm_clear_chat(app, ui, &id),
                 Dialog::ConfirmDeleteMessage {
                     chat,
                     message,
@@ -1021,48 +1015,6 @@ fn selected_message_count(locale: crate::i18n::Locale, count: usize) -> String {
     .replace("{count}", &count.to_string())
 }
 
-fn confirm_delete_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {
-    let locale = app.locale;
-    let name = app.chat(id).map_or_else(
-        || crate::i18n::gettext(locale, "this chat").into_owned(),
-        |chat| app.chat_title(chat),
-    );
-    let body = crate::i18n::gettext(
-        locale,
-        "This deletes your chat with {name}, including all messages, on this computer and on your phone. It cannot be undone.",
-    )
-    .replace("{name}", &name);
-    confirm_destructive(
-        app,
-        ui,
-        &crate::i18n::gettext(locale, "Delete chat?"),
-        &[&body],
-        &crate::i18n::gettext(locale, "Delete"),
-        [Action::DeleteChat(id.to_owned())],
-    );
-}
-
-fn confirm_clear_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {
-    let locale = app.locale;
-    let name = app.chat(id).map_or_else(
-        || crate::i18n::gettext(locale, "this chat").into_owned(),
-        |chat| app.chat_title(chat),
-    );
-    let body = crate::i18n::gettext(
-        locale,
-        "This clears every message in your chat with {name}, including downloaded media, on this computer and on your phone. The chat itself stays. It cannot be undone.",
-    )
-    .replace("{name}", &name);
-    confirm_destructive(
-        app,
-        ui,
-        &crate::i18n::gettext(locale, "Clear chat?"),
-        &[&body],
-        &crate::i18n::gettext(locale, "Clear chat"),
-        [Action::ClearChat(id.to_owned())],
-    );
-}
-
 fn cancel_row(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     ui.add_space(10.0);
@@ -1613,70 +1565,6 @@ fn confirm_destructive(
                 app.actions.push(Action::CloseDialog);
             }
             if theme::pill_button(ui, &palette, &cancel, false).clicked() {
-                app.actions.push(Action::CloseDialog);
-            }
-        });
-    });
-}
-
-fn confirm_leave_group(app: &mut App, ui: &mut egui::Ui, id: &str) {
-    let palette = app.palette;
-    let chat = app.chat(id);
-    let archived = chat.is_some_and(|chat| chat.archived);
-    let channel = chat.is_some_and(crate::model::Chat::is_channel);
-    let locale = app.locale;
-    let question = if channel {
-        crate::i18n::gettext(locale, "Leave this channel?")
-    } else {
-        crate::i18n::gettext(locale, "Leave this group?")
-    };
-    title(ui, app, question.as_ref());
-    theme::paragraph(
-        ui,
-        crate::i18n::gettext(
-            locale,
-            "You will not receive new messages. The local history stays on this computer.",
-        ),
-        theme::regular(13.5),
-        palette.text,
-    );
-    ui.add_space(10.0);
-    let leave_label = if channel {
-        crate::i18n::gettext(locale, "Leave channel")
-    } else {
-        crate::i18n::gettext(locale, "Leave group")
-    };
-    if danger_button(ui, app, leave_label.as_ref()).clicked() {
-        app.actions.push(Action::LeaveGroup {
-            chat: id.to_owned(),
-            archive: false,
-        });
-    }
-    if !archived {
-        ui.add_space(4.0);
-        let archive_label = if channel {
-            crate::i18n::gettext(locale, "Leave channel and archive")
-        } else {
-            crate::i18n::gettext(locale, "Leave group and archive")
-        };
-        if theme::pill_button(ui, &palette, archive_label.as_ref(), false).clicked() {
-            app.actions.push(Action::LeaveGroup {
-                chat: id.to_owned(),
-                archive: true,
-            });
-        }
-    }
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if theme::pill_button(
-                ui,
-                &palette,
-                crate::i18n::gettext(locale, "Cancel").as_ref(),
-                false,
-            )
-            .clicked()
-            {
                 app.actions.push(Action::CloseDialog);
             }
         });

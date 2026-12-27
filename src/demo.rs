@@ -5075,11 +5075,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "clear-media" => {
                 app.dialog = Some(Dialog::ConfirmClearMediaCache(app.account().id.clone()));
             }
-            "leave-group" => {
-                let group = SAMPLES[1].id.to_owned();
-                app.open_chat = Some(group.clone());
-                app.dialog = Some(Dialog::ConfirmLeaveGroup(group));
-            }
             "left-group" => {
                 // The chat after the phone confirmed the leave.
                 let group = SAMPLES[1].id.to_owned();
@@ -5091,27 +5086,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 }
                 app.open_chat = Some(group);
             }
-            "leave-channel" => {
-                let channel = SAMPLES
-                    .iter()
-                    .find(|sample| sample.id.ends_with("@newsletter"))
-                    .expect("channel sample")
-                    .id
-                    .to_owned();
-                app.open_chat = Some(channel.clone());
-                app.dialog = Some(Dialog::ConfirmLeaveGroup(channel));
-            }
             "toasts" => {
                 app.toast("History loaded");
                 app.toast_error(
                     "Could not open the attachment: No application knows how to open \"Notes on the Engine.pdf\" (error -10814)",
                 );
-            }
-            "delete-chat" => {
-                app.dialog = app.open_chat.clone().map(Dialog::ConfirmDeleteChat);
-            }
-            "clear-chat" => {
-                app.dialog = app.open_chat.clone().map(Dialog::ConfirmClearChat);
             }
             "select" => {
                 if let Some(chat) = app.open_chat.clone() {
@@ -12120,12 +12099,8 @@ mod tests {
             "forward-selected",
             "forward-review",
             "forward-full",
-            "leave-group",
             "left-group",
-            "leave-channel",
             "toasts",
-            "delete-chat",
-            "clear-chat",
             "unread-divider",
             "quotes",
             "quote-jump",
