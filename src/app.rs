@@ -12481,38 +12481,20 @@ impl App {
                     );
                     return;
                 }
-                let to_chats = std::mem::take(&mut self.forward_recipients);
-                if self
-                    .chat(&chat)
-                    .is_some_and(|source| source.backend_origin.is_some())
-                {
-                    self.forward_recipients = to_chats;
-                    match self.prepare_composed_forward(&chat, &messages) {
-                        Ok(items) => {
-                            self.forward_generation = self.forward_generation.wrapping_add(1);
-                            self.forward_items = items;
-                            self.forward_results_seen = false;
-                            self.backend.send(Command::BeeperForward {
-                                generation: self.forward_generation,
-                                prepared: false,
-                                append_at: 0,
-                                items: self.forward_items.iter().cloned().enumerate().collect(),
-                            });
-                        }
-                        Err(error) => self.toast_error(error),
+                match self.prepare_composed_forward(&chat, &messages) {
+                    Ok(items) => {
+                        self.forward_generation = self.forward_generation.wrapping_add(1);
+                        self.forward_items = items;
+                        self.forward_results_seen = false;
+                        self.backend.send(Command::BeeperForward {
+                            generation: self.forward_generation,
+                            prepared: false,
+                            append_at: 0,
+                            items: self.forward_items.iter().cloned().enumerate().collect(),
+                        });
                     }
-                    return;
+                    Err(error) => self.toast_error(error),
                 }
-                self.backend.send(Command::Forward {
-                    from_chat: chat,
-                    messages,
-                    to_chats,
-                });
-                self.follow_sent_chat();
-                self.dialog = None;
-                self.forward_search.clear();
-                self.forward_reviewing = false;
-                self.selection = None;
             }
             Action::StartSelection => {
                 // Choosing it again keeps what is already ticked.
@@ -13760,7 +13742,7 @@ impl App {
                 if matches!(&dialog, Dialog::SendLocation(_)) {
                     self.location_draft.clear();
                 }
-                if let Dialog::Forward { chat, messages } = &dialog {
+                if matches!(&dialog, Dialog::Forward { .. }) {
                     self.forward_view_closed = false;
                     self.forward_search.clear();
                     self.forward_recipients.clear();
@@ -13769,10 +13751,6 @@ impl App {
                     self.forward_items.clear();
                     self.forward_results_seen = false;
                     self.forward_generation = self.forward_generation.wrapping_add(1);
-                    self.backend.send(Command::ForwardLimit {
-                        from_chat: chat.clone(),
-                        messages: messages.clone(),
-                    });
                 }
                 if dialog == Dialog::ScheduledList {
                     self.scheduled_messages = None;
@@ -19204,20 +19182,50 @@ mod tests {
         assert!(app.pending.is_empty());
     }
 
-    /// The recipients of each forward the app asked for, skipping the
-    /// forwarding-limit questions that opening the dialog sends.
+    /// Each forward the app asked for, as its messages with their recipients.
     fn sent_forwards(
         commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>,
-    ) -> Vec<(String, Vec<String>, Vec<String>)> {
+    ) -> Vec<Vec<(String, String)>> {
         std::iter::from_fn(|| commands.try_recv().ok())
             .filter_map(|command| match command {
-                Command::Forward {
-                    from_chat,
-                    messages,
-                    to_chats,
-                } => Some((from_chat, messages, to_chats)),
+                Command::BeeperForward { items, .. } => Some(
+                    items
+                        .into_iter()
+                        .map(|(_, item)| (item.source_message, item.destination))
+                        .collect(),
+                ),
                 _ => None,
             })
+            .collect()
+    }
+
+    /// A chat of one Beeper account, as a forward needs on both ends.
+    fn beeper_chat(id: &str) -> Chat {
+        let mut chat = Chat::new(id.into(), id.into());
+        chat.backend_origin = Some("http://127.0.0.1:23373".into());
+        chat.backend_account = Some("work".into());
+        chat
+    }
+
+    /// Lists `source`, holding `messages`, and the chats they can go to.
+    fn list_forward_chats(app: &mut App, messages: &[&str], recipients: &[&str]) {
+        app.chats.push(beeper_chat("source"));
+        app.chats
+            .extend(recipients.iter().map(|id| beeper_chat(id)));
+        let messages = (1..)
+            .zip(messages)
+            .map(|(at, id)| message("source", id, at))
+            .collect();
+        app.conversations
+            .entry("source".into())
+            .or_default()
+            .merge(messages, false);
+    }
+
+    /// The pairs [`sent_forwards`] reports.
+    fn pairs(sent: &[(&str, &str)]) -> Vec<(String, String)> {
+        sent.iter()
+            .map(|(message, to)| ((*message).to_owned(), (*to).to_owned()))
             .collect()
     }
 
@@ -19443,16 +19451,9 @@ mod tests {
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
         let ctx = egui::Context::default();
-        for id in ["first", "second"] {
-            app.chats.push(Chat::new(id.into(), id.into()));
-        }
+        list_forward_chats(&mut app, &["m1", "m2"], &["first", "second"]);
         let dialog = forward_dialog(&["m1", "m2"]);
         app.apply(Action::ShowDialog(dialog.clone()), &ctx);
-        assert!(
-            matches!(commands.try_recv(), Ok(Command::ForwardLimit { from_chat, messages })
-                if from_chat == "source" && messages == ["m1", "m2"]),
-            "opening the dialog asks for the limit"
-        );
         app.apply(Action::ConfirmForward, &ctx);
         app.apply(Action::ToggleForwardRecipient("first".into()), &ctx);
         app.forward_search = "second".into();
@@ -19473,11 +19474,12 @@ mod tests {
         app.apply(Action::ConfirmForward, &ctx);
         assert_eq!(
             sent_forwards(&mut commands),
-            [(
-                "source".to_owned(),
-                vec!["m1".to_owned(), "m2".to_owned()],
-                vec!["first".to_owned(), "second".to_owned()]
-            )],
+            [pairs(&[
+                ("m1", "first"),
+                ("m1", "second"),
+                ("m2", "first"),
+                ("m2", "second")
+            ])],
             "one batch for every recipient, in the order they were picked"
         );
         app.apply(Action::ConfirmForward, &ctx);
@@ -19485,7 +19487,8 @@ mod tests {
             sent_forwards(&mut commands).is_empty(),
             "double confirmation never duplicates"
         );
-        assert!(app.dialog.is_none());
+        // That forward has ended.
+        app.forward_items.clear();
         app.apply(Action::ShowDialog(dialog), &ctx);
         app.apply(Action::ToggleForwardRecipient("first".into()), &ctx);
         app.apply(Action::CloseDialog, &ctx);
@@ -19503,19 +19506,11 @@ mod tests {
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
         let ctx = egui::Context::default();
-        app.chats.push(Chat::new("first".into(), "First".into()));
+        list_forward_chats(&mut app, &["m"], &["first"]);
         app.apply(Action::ShowDialog(forward_dialog(&["m"])), &ctx);
         app.apply(Action::ToggleForwardRecipient("first".into()), &ctx);
         app.apply(Action::ConfirmForward, &ctx);
-        assert_eq!(
-            sent_forwards(&mut commands),
-            [(
-                "source".to_owned(),
-                vec!["m".to_owned()],
-                vec!["first".to_owned()]
-            )]
-        );
-        assert!(app.dialog.is_none());
+        assert_eq!(sent_forwards(&mut commands), [pairs(&[("m", "first")])]);
     }
 
     #[test]
@@ -19525,9 +19520,11 @@ mod tests {
         app.backend = backend;
         let ctx = egui::Context::default();
         let ids: Vec<String> = (0..7).map(|index| format!("chat-{index}")).collect();
-        for id in &ids {
-            app.chats.push(Chat::new(id.clone(), id.clone()));
-        }
+        list_forward_chats(
+            &mut app,
+            &["m"],
+            &ids.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
         app.apply(Action::ShowDialog(forward_dialog(&["m"])), &ctx);
         for id in &ids {
             app.apply(Action::ToggleForwardRecipient(id.clone()), &ctx);
@@ -19542,7 +19539,7 @@ mod tests {
         app.apply(Action::ConfirmForward, &ctx);
         let sent = sent_forwards(&mut commands);
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].2.len(), crate::model::FORWARD_LIMIT);
+        assert_eq!(sent[0].len(), crate::model::FORWARD_LIMIT);
     }
 
     #[test]
@@ -19554,8 +19551,7 @@ mod tests {
             let (backend, mut commands) = Backend::recording();
             app.backend = backend;
             let ctx = egui::Context::default();
-            app.chats.push(Chat::new("target".into(), "Target".into()));
-            app.chats.push(Chat::new("valid".into(), "Valid".into()));
+            list_forward_chats(&mut app, &["m"], &["target", "valid"]);
             app.apply(Action::ShowDialog(forward_dialog(&["m"])), &ctx);
             app.apply(Action::ToggleForwardRecipient("target".into()), &ctx);
             app.apply(Action::ToggleForwardRecipient("valid".into()), &ctx);
@@ -19573,8 +19569,7 @@ mod tests {
             // The one recipient left goes without another confirmation.
             app.apply(Action::ConfirmForward, &ctx);
             let sent = sent_forwards(&mut commands);
-            assert_eq!(sent.len(), 1);
-            assert_eq!(sent[0].2, ["valid"]);
+            assert_eq!(sent, [pairs(&[("m", "valid")])]);
             assert!(app.toasts.iter().any(|toast| toast.message
                 == "Não é mais possível enviar mensagens para uma das conversas selecionadas"));
         }
@@ -23645,7 +23640,13 @@ mod tests {
         app.backend = backend;
         let ctx = egui::Context::default();
         let chat = "1@s.whatsapp.net";
-        app.chats = vec![Chat::new(chat.into(), "Ada".into())];
+        let bound = |id: &str, name: &str| {
+            let mut chat = Chat::new(id.into(), name.into());
+            chat.backend_origin = Some("http://127.0.0.1:23373".into());
+            chat.backend_account = Some("work".into());
+            chat
+        };
+        app.chats = vec![bound(chat, "Ada")];
         app.open_chat = Some(chat.into());
         app.conversations.entry(chat.into()).or_default().merge(
             vec![
@@ -23661,8 +23662,7 @@ mod tests {
             app.selection,
             Some((chat.into(), vec!["first".into(), "third".into()]))
         );
-        app.chats
-            .push(Chat::new("2@s.whatsapp.net".into(), "Grace".into()));
+        app.chats.push(bound("2@s.whatsapp.net", "Grace"));
         app.apply(
             Action::ShowDialog(Dialog::Forward {
                 chat: chat.into(),
@@ -23678,12 +23678,14 @@ mod tests {
         app.apply(Action::ConfirmForward, &ctx);
         let forwarded: Vec<String> = std::iter::from_fn(|| commands.try_recv().ok())
             .flat_map(|command| match command {
-                Command::Forward { messages, .. } => messages,
+                Command::BeeperForward { items, .. } => items
+                    .into_iter()
+                    .map(|(_, item)| item.source_message)
+                    .collect(),
                 _ => Vec::new(),
             })
             .collect();
         assert_eq!(forwarded, ["first", "third"]);
-        assert!(app.selection.is_none());
         // Shift-click selects everything between the last click and this one,
         // skipping what cannot be forwarded.
         let mut deleted = message(chat, "gone", 4);
@@ -25843,13 +25845,6 @@ mod tests {
         let ctx = egui::Context::default();
         let chat = "fixture@s.whatsapp.net";
         app.open_chat = Some(chat.into());
-        app.chats
-            .push(Chat::new("other@s.whatsapp.net".into(), "Other".into()));
-        app.dialog = Some(Dialog::Forward {
-            chat: chat.into(),
-            messages: vec!["fixture-message".into()],
-        });
-        app.forward_recipients = vec!["other@s.whatsapp.net".into()];
         let sends = [
             Action::SendText {
                 chat: chat.into(),
@@ -25863,7 +25858,6 @@ mod tests {
                 mentions: Vec::new(),
             },
             Action::ShareStickerPack(PathBuf::from("sticker-pack")),
-            Action::ConfirmForward,
             Action::CreatePoll {
                 chat: chat.into(),
                 draft: crate::model::PollDraft {

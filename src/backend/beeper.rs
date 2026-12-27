@@ -6433,7 +6433,6 @@ pub fn run_timed(
                     }
                 }
                 Command::SendSticker { .. }
-                | Command::Forward { .. }
                 | Command::CreatePoll { .. }
                 | Command::VotePoll { .. }
                 | Command::RefreshPoll { .. } => {

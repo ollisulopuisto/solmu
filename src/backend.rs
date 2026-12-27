@@ -420,17 +420,6 @@ pub enum Command {
         append_at: usize,
         items: Vec<(usize, crate::composed_forward::Item)>,
     },
-    Forward {
-        from_chat: ChatId,
-        messages: Vec<String>,
-        to_chats: Vec<ChatId>,
-    },
-    /// Asks how many chats these messages may be forwarded to at once. No
-    /// backend answers, so [`FORWARD_LIMIT`](crate::model::FORWARD_LIMIT) holds.
-    ForwardLimit {
-        from_chat: ChatId,
-        messages: Vec<String>,
-    },
     /// Updates our typing state in a chat.
     Composing {
         chat: ChatId,

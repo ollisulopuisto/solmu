@@ -13096,7 +13096,10 @@ mod tests {
                     !app.backend
                         .take_demo_commands()
                         .iter()
-                        .any(|command| matches!(command, crate::backend::Command::Forward { .. }))
+                        .any(|command| matches!(
+                            command,
+                            crate::backend::Command::BeeperForward { .. }
+                        ))
                 );
             }
         }
@@ -13165,7 +13168,7 @@ mod tests {
                     );
                     assert_eq!(app.forward_recipients, selected);
                     assert!(!app.backend.take_demo_commands().iter().any(|command| {
-                        matches!(command, crate::backend::Command::Forward { .. })
+                        matches!(command, crate::backend::Command::BeeperForward { .. })
                     }));
                 }
             }
@@ -13221,7 +13224,10 @@ mod tests {
                     !app.backend
                         .take_demo_commands()
                         .iter()
-                        .any(|command| matches!(command, crate::backend::Command::Forward { .. }))
+                        .any(|command| matches!(
+                            command,
+                            crate::backend::Command::BeeperForward { .. }
+                        ))
                 );
                 if pos == rect.center() {
                     assert_eq!(app.forward_recipients, [SAMPLES[0].id]);
