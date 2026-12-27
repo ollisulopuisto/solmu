@@ -308,6 +308,10 @@ fn draw_row(app: &mut App, ui: &mut egui::Ui, chat: &Chat, dim_kept: bool) {
     if dim_kept && !chat.looks_unread() && app.unread_kept_contains(&chat.id) {
         ui.multiply_opacity(0.55);
     }
+    let height = super::chats::chat_row_height(app.settings.beeper.compact_list);
+    if super::row_feedback::strip(app, ui, &chat.id, height).is_some() {
+        return;
+    }
     let response = super::chats::row(app, ui, chat);
     ui.ctx().data_mut(|data| {
         data.insert_temp(super::chats::chat_row_id(&chat.id), response.rect);
@@ -527,7 +531,8 @@ fn visible_range(
     let end = ((clip.bottom() - top) / row_height).ceil().max(0.0) as usize;
     first.min(count)..end.min(count).max(first.min(count))
 }
-/// Takes the room of `count` rows of `height`, scrolls to the row `reveal`
+/// Takes the room of `count` rows of `height`, less what the rows named in
+/// `short` have given up of theirs (in row order), scrolls to the row `reveal`
 /// names, and draws the rows in view.
 pub(super) fn rows_in_view(
     ui: &mut egui::Ui,
@@ -535,15 +540,22 @@ pub(super) fn rows_in_view(
     count: usize,
     salt: impl std::hash::Hash + std::fmt::Debug,
     reveal: Option<(usize, Option<egui::Align>)>,
+    short: &[(usize, f32)],
     mut row: impl FnMut(&mut egui::Ui, usize),
 ) {
+    // What the rows above `index` have given up together.
+    let given = |index: usize| -> f32 {
+        let above = short.iter().take_while(|(row, _)| *row < index);
+        above.map(|(_, given)| given).sum()
+    };
+    let all_given = given(count);
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), height * count as f32),
+        egui::vec2(ui.available_width(), height * count as f32 - all_given),
         egui::Sense::hover(),
     );
     if let Some((index, align)) = reveal {
         let row = egui::Rect::from_min_size(
-            rect.min + egui::vec2(0.0, index as f32 * height),
+            rect.min + egui::vec2(0.0, index as f32 * height - given(index)),
             egui::vec2(rect.width(), height),
         );
         ui.scroll_to_rect(row, align);
@@ -554,13 +566,14 @@ pub(super) fn rows_in_view(
         rect.top(),
         height,
         count,
-        ui.clip_rect().expand2(egui::vec2(0.0, height * 3.0)),
+        ui.clip_rect()
+            .expand2(egui::vec2(0.0, height * 3.0 + all_given)),
     );
     if range.is_empty() {
         return;
     }
     let visible = egui::Rect::from_min_max(
-        rect.min + egui::vec2(0.0, range.start as f32 * height),
+        rect.min + egui::vec2(0.0, range.start as f32 * height - given(range.start)),
         egui::pos2(rect.right().min(ui.clip_rect().right()), rect.bottom()),
     );
     ui.scope_builder(
@@ -591,12 +604,27 @@ fn virtual_aliases(
         app.scroll_chat_into_view = None;
     }
     let reveal = reveal.map(|index| (index, Some(egui::Align::Center)));
-    rows_in_view(ui, height, chats.len(), salt, reveal, |ui, index| {
-        let id = chats[index];
-        if let Some(chat) = app.chat(id).map(|chat| app.beeper_person_preview(chat)) {
-            ui.push_id(id, |ui| draw_row(app, ui, &chat, dim_kept));
-        }
-    });
+    let short: Vec<(usize, f32)> = if app.leaving.is_empty() {
+        Vec::new()
+    } else {
+        let closed = |id: &ChatId| super::row_feedback::closed(app, ui.ctx(), id) * height;
+        let rows = chats.iter().map(|id| closed(id)).enumerate();
+        rows.filter(|(_, given)| *given > 0.0).collect()
+    };
+    rows_in_view(
+        ui,
+        height,
+        chats.len(),
+        salt,
+        reveal,
+        &short,
+        |ui, index| {
+            let id = chats[index];
+            if let Some(chat) = app.chat(id).map(|chat| app.beeper_person_preview(chat)) {
+                ui.push_id(id, |ui| draw_row(app, ui, &chat, dim_kept));
+            }
+        },
+    );
 }
 
 /// Height of a section's Show-all row.
@@ -1026,7 +1054,8 @@ pub fn controls(app: &mut App, ui: &mut egui::Ui) {
 
 /// The listed chats and the sections they fall in.
 fn plan(app: &App) -> (Vec<ChatId>, Vec<Section>) {
-    let rows = app.listed_chats();
+    let rows = app.drawn_chats();
+    let rows: Vec<ListedChat> = rows.iter().map(|chat| app.listed_chat(chat)).collect();
     let sections = plan_sections(app, &rows);
     (
         rows.iter().map(|row| row.chat.id.clone()).collect(),

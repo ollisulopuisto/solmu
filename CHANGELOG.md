@@ -19,6 +19,14 @@ Older releases (`v0.24.21` and before) keep their numbers.
 ## Unreleased
 
 - A busy group opens at the message that mentions you, also when it is further back than the newest messages. If you scroll first, you stay where you are.
+- Pictures of people in a group appear as soon as they are known. They could stay as initials for a quarter of an hour, and in a large group until its info panel was opened.
+- In a group of more than 20 people, everyone can be mentioned soon after the chat opens.
+- In a group, the message under "3 unread messages" or a pin notice shows who sent it, also when the message above is from the same person.
+- An archived chat leaves the list at once. Its place says "Archived" for a moment, and a notice offers Undo.
+- If a chat could not be archived, its row comes back and a notice says so.
+- A chat that leaves the list because its Needs me or favorite mark was cleared says so in its place.
+- A new Needs me or favorite mark in the chat list leaps up large and lands at its own size.
+- "Reduce motion" covers the whole window: menus, switches, scrolling with the keys and the slide in a narrow window. It also follows Reduce motion in the Mac's System Settings.
 
 ## 26.12.13
 

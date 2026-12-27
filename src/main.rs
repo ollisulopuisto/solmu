@@ -890,6 +890,7 @@ impl Shell {
         #[cfg(target_os = "macos")]
         {
             app.reduce_transparency = solmu::macos::reduces_transparency();
+            app.system_reduce_motion = solmu::macos::reduces_motion();
         }
         app.background_frame(ctx);
         app.window_logic(ctx);

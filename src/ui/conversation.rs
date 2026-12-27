@@ -230,7 +230,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.ctx().data_mut(|d| {
         d.insert_temp(
             egui::Id::new("hover-grid-reduce-motion"),
-            app.settings.reduce_motion,
+            app.reduces_motion(),
         )
     });
     bar_pointer(ui.ctx());
@@ -4702,7 +4702,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                         (&timeline, days.as_slice().into()),
                         &mut conversation.width_book,
                         (text_cap, inset),
-                        !app.settings.reduce_motion && view.animate,
+                        !app.reduces_motion() && view.animate,
                         view.mention_names,
                         |ui, message| {
                             let cap = if is_carousel(message) {
@@ -4888,8 +4888,23 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                     }
                                     ui.add_space(4.0);
                                 }
+                                let next = conversation
+                                    .messages
+                                    .get(message_index + album.map_or(1, |items| items.len()));
+                                let separated_after = next.is_some_and(|next| {
+                                    view.pin_notices.iter().any(|notice| {
+                                        notice.pinned_at > message.timestamp
+                                            && notice.pinned_at <= next.timestamp
+                                    }) || divider.as_ref().is_some_and(|(id, _, _)| id == &next.id)
+                                });
+                                // A line above the message, a pin notice or the
+                                // unread one, ends the run: who sent it is said
+                                // again under it.
+                                let separated = here > 0
+                                    || divider.as_ref().is_some_and(|(id, ..)| row_contains(id));
                                 // One tail belongs to the run, never each follower.
                                 let first_in_run = new_day
+                                    || separated
                                     || previous.is_none_or(|previous| !same_run(previous, message));
                                 let show_sender =
                                     shows_sender_pictures(chat) && !message.from_me && first_in_run;
@@ -4897,7 +4912,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                 {
                                     shows_sender_pictures(chat)
                                         && !message.from_me
-                                        && last_of_run(&conversation.messages, index)
+                                        && (separated_after
+                                            || last_of_run(&conversation.messages, index))
                                 } else {
                                     show_sender
                                 };
@@ -4910,7 +4926,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                         && previous.is_some_and(|previous| {
                                             !previous.reactions.is_empty()
                                         }));
-                                if first_in_run && !new_day && previous.is_some() {
+                                if first_in_run && !new_day && !separated && previous.is_some() {
                                     ui.add_space(RUN_GAP);
                                 }
                                 let flash = jump
@@ -4925,15 +4941,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                 // is known.
                                 let band = selection.as_ref().map(|_| {
                                     (ui.painter().add(egui::Shape::Noop), ui.cursor().top())
-                                });
-                                let next = conversation
-                                    .messages
-                                    .get(message_index + album.map_or(1, |items| items.len()));
-                                let separated_after = next.is_some_and(|next| {
-                                    view.pin_notices.iter().any(|notice| {
-                                        notice.pinned_at > message.timestamp
-                                            && notice.pinned_at <= next.timestamp
-                                    }) || divider.as_ref().is_some_and(|(id, _, _)| id == &next.id)
                                 });
                                 let view = View {
                                     neighbour_width: Some(run_width),
@@ -9343,7 +9350,7 @@ pub(crate) fn linked_run_widths<'a>(
         (messages, days_of(messages.iter().copied()).into()),
         book,
         (cap, inset),
-        !app.settings.reduce_motion && app.window_focused,
+        !app.reduces_motion() && app.window_focused,
         |id| app.mention_name(id),
         move |ui, message| {
             let cap = if is_carousel(message) { carousel } else { cap };

@@ -1,3 +1,13 @@
+## 2026-12-27: Pictures of senders in groups
+
+Branch `claude/sender-pictures`. A chat shown at start asks for its senders'
+pictures before the list of chats says who they are; the miss was then kept for
+15 minutes. `MissedAvatars` in `beeper.rs` remembers such ids and fetches them when
+`map_chat` learns a source. The list names only some members of a large group, so
+`App::ask_for_open_members` asks for all of them once when the group opens; that
+also fills the mention list. Not verified against a real Signal account: Beeper may
+have no picture for some people there.
+
 ## 2026-12-27: The way to a mention further back
 
 Branch `claude/mention-far`. `App::seek_mention` asks for older pages, at most
@@ -9,6 +19,25 @@ linked person's joined view does not look further back.
 
 Branch `claude/release-26.12.13`. The version and the CHANGELOG heading only, by
 `bump-version.py`. It carries #860.
+
+## 2026-12-27: The list says at once what happened to a chat
+
+Branch `claude/feedback-in-list`. `App::change_row` wraps the actions that change a
+row (archive, Needs me, favourite) and compares the list before and after. A row
+that left gets a strip in its place (`src/ui/row_feedback.rs`: 540 ms still,
+280 ms out to the left, then the gap closes); a mark that came or went leaps.
+`visible_chats` drops the chat at once, so counts and the keyboard are right from
+the start; only `drawn_chats`, which the two lists draw, still has the row.
+Beeper chats are archived locally before the answer: `Account::archiving` holds
+off lists Beeper read before it, and a refusal takes the change back. Several
+requests for one chat are counted, and the last answer decides.
+"Reduce motion" goes through `App::reduces_motion`, which includes the Mac's own
+setting; `theme::keep_still` turns egui's animations off with it. Not changed: a
+second press of the archive key brings the open chat back instead of moving to the
+next one, since opening the next would mark it read. Batch archiving keeps its
+own results view and has no strips.
+In the open chat, the unread line and a pin notice now end a sender's run, as a
+new day does: the name, picture and tail start again under them.
 
 ## 2026-12-27: Link cards show their picture
 
