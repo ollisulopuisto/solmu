@@ -1766,7 +1766,7 @@ mod idle_tests {
             let chat = app.open_chat.take();
             let ctx = egui::Context::default();
             app.attach(&ctx);
-            let mut sliding = |app: &mut App, time: f64| {
+            let sliding = |app: &mut App, time: f64| {
                 let mut output = ctx.run_ui(
                     egui::RawInput {
                         time: Some(time),
