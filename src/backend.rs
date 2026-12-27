@@ -669,59 +669,6 @@ pub enum Command {
     PickWallpaperImage,
     /// Deletes the copied wallpaper image.
     RemoveWallpaperImage,
-    /// Changes our display name and About text; `None` keeps the current one.
-    SetProfile {
-        name: Option<String>,
-        about: Option<String>,
-    },
-    /// Renames a group on WhatsApp, for everyone in it.
-    SetGroupName {
-        chat: ChatId,
-        name: String,
-    },
-    /// Asks for a picture and makes it the group's photo.
-    PickGroupPicture(ChatId),
-    /// Sets the group's photo to a JPEG, or removes it with `None`.
-    SetGroupPicture {
-        chat: ChatId,
-        jpeg: Option<Vec<u8>>,
-    },
-    /// Asks for a picture for a group being created, and answers with
-    /// `Event::NewGroupPicture`: cropped and encoded as a group photo is.
-    PickNewGroupPicture,
-    /// Creates a group with us as its admin, answered by `Event::GroupCreated`.
-    /// `members` are canonical chat ids; `picture` a staged JPEG from
-    /// `PickNewGroupPicture`, set once the group exists.
-    CreateGroup {
-        request: u64,
-        subject: String,
-        members: Vec<ChatId>,
-        picture: Option<std::path::PathBuf>,
-    },
-    /// Asks for a group's invite link, answered by `Event::GroupInviteLink`;
-    /// `reset` revokes the old link first, for admins.
-    GroupInviteLink {
-        chat: ChatId,
-        reset: bool,
-    },
-    /// Adds people to a group. `members` are canonical chat ids.
-    AddGroupMembers {
-        chat: ChatId,
-        members: Vec<ChatId>,
-    },
-    /// Changes one of a group's permissions, for its admins: `members`
-    /// true lets every member (for approval, turns it on).
-    SetGroupPermission {
-        chat: ChatId,
-        permission: crate::group_admin::Permission,
-        members: bool,
-    },
-    /// Makes a member an admin, dismisses one, or removes them.
-    ChangeGroupMember {
-        chat: ChatId,
-        member: ChatId,
-        change: crate::group_admin::MemberChange,
-    },
     /// The machine woke up from sleep: a link open across it can still look
     /// established while nothing arrives, so reconnect it now.
     Resumed,
@@ -1294,19 +1241,6 @@ pub enum Event {
     NotificationSoundPicked {
         mention: bool,
         path: std::path::PathBuf,
-    },
-    /// A picture picked for a group being created, staged as a JPEG.
-    NewGroupPicture(Result<std::path::PathBuf, String>),
-    /// A group's invite link, or why it could not be had.
-    GroupInviteLink {
-        chat: ChatId,
-        reset: bool,
-        result: Result<crate::group_admin::InviteLink, crate::group_admin::Failure>,
-    },
-    /// `Command::CreateGroup` finished: the group is filed and can open.
-    GroupCreated {
-        request: u64,
-        result: Result<crate::new_group::Created, crate::new_group::CreateFailure>,
     },
     /// Informational toast message.
     Info(String),

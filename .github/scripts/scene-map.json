@@ -356,10 +356,6 @@
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
-    "src/group_admin.rs": {
-      "coverage": "full",
-      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
-    },
     "src/hidden_messages.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
@@ -469,10 +465,6 @@
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
     "src/nav.rs": {
-      "coverage": "full",
-      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
-    },
-    "src/new_group.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
@@ -741,10 +733,6 @@
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
     },
-    "src/ui/new_group.rs": {
-      "coverage": "full",
-      "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
-    },
     "src/ui/new_message.rs": {
       "coverage": "full",
       "reason": "Unreviewed or shared runtime/state/input/layout dependency; retain every scene."
@@ -997,10 +985,10 @@
   },
   "contracts": {
     "src/a11y.rs": "b331f49c22d1b0f453e10a13912457b65f2e9b4f6d939dbbf367168591dca599",
-    "src/account.rs": "5aeb3f449552214a3d9bf45cba68461d0693d6fd31e3bfcf030a9a2ae0787515",
+    "src/account.rs": "87ccb2702d468505d493c542927386dd10e12c0ac02702fd4fd4c08c764afa20",
     "src/animation.rs": "c92c19c75815d73f3cc114376f2ee66711fbe113e7733de79fcefe7be9439fc5",
     "src/announcer.rs": "3469f8de6f6091cebc711d08d8776c77168aec7dea4ba72d86e488f2ed3d82ae",
-    "src/app.rs": "bb461b4e45ae6e3e129a330eb3da3101a87f0709752db0a874b34121d8e0c16d",
+    "src/app.rs": "0a8ac68f3803eb925d83020c27c06ef766f8fe0ec4be16159523821735287452",
     "src/app_lock.rs": "9e3e2307aa8114c31450aa60ae73d908b0fe0d3622e0456fc85346b02778a1d2",
     "src/appearance.rs": "cd41099dffe17762fb8cbd77e1d782ebf74e7ac2a751d4be82d45a33329775f4",
     "src/archive/drafts.rs": "aee6cfa0d2a606ccad14e5133109ef38257a112f8a8f9b7dda168d1359595e82",
@@ -1023,14 +1011,14 @@
     "src/backend/beeper/send_later.rs": "e29779fc3dd6559a4864a87e23d76e4e40b4c07c8d334fe8559a5bcf27680067",
     "src/backend/beeper/shared.rs": "9326aec5bfe886e3261a31f871c61373db3411e232794b5f84ae1a96b957ba34",
     "src/backend/beeper/ws.rs": "dc57e8dcba37a5dc28930caaedf17c5a337e27fd27d9a939a0561363f3dac4fa",
-    "src/backend/beeper.rs": "64d37828a4edf17e3d6e5e4dff632db60cdf040153bd717b3e23b1679a1d0ba2",
+    "src/backend/beeper.rs": "3da6f0229ab0c9c7ff414f13de679d86a0a3590fdfb6d9ec448ad4b3898800b0",
     "src/backend/linked_media.rs": "f959d19d7f38220fc778e0d2077d2eaf10bdea6ae587c1cb3bea0a7d3dfdf144",
     "src/backend/local_ai.rs": "613afcc6926c639022c01eb2b674426cc7cbd4d6c42b08cc45f2dd1bfaf010df",
     "src/backend/local_files.rs": "db9eb812ee0983b6077d511b1757dc4460a402c1a1482b4099a04b875a734f9e",
     "src/backend/picture_edit.rs": "b265083fe8d82fd6647a72bd103287e9aa4149c5203d5371e0cd1196b62cc938",
     "src/backend/sticker_store.rs": "70fda12c9860116b1b129e7c03af5e3ae60a5936e4e6e2a0a549110a6136288f",
     "src/backend/update_commands.rs": "b08fa3d60febfa59a98b818b9d6b63ad57565f390aac5ba1f5b4c51be943ce04",
-    "src/backend.rs": "bfbc22ce14332c4837f98125c76f853ef71d627e5c0ec7508fdc3814817aff37",
+    "src/backend.rs": "a83d53769021f8162c8240dc791bccda7b2085cb8f89e4a7ca273fa40b9de7e7",
     "src/beeper_signin.rs": "623a47026d04847ac9e4239d30d93eed77c6cad83052b8334f39f202d4e6b4be",
     "src/bidi.rs": "16a8df6a4f970060c2b40e24694c1b588a554b15e230c18590250143e140781f",
     "src/biometrics.rs": "3e65c6159b973fcbadacca033a8c178fabbf5a181859676818c1eb20d848b554",
@@ -1043,7 +1031,7 @@
     "src/demo/tour/session.rs": "40a1959aea1c053419d4f5e7b8e66ee14dddb962f110fa6597580c63e5f6cdef",
     "src/demo/tour/whats_new.rs": "c0e9724034e64b7fe62889f28778291255417ccb91eb22e5c0bf437f3a1079ed",
     "src/demo/tour.rs": "263581932fdde4e543651c18bc1fd9583fe58c69f0d904946f37ab1d3ce4e0ba",
-    "src/demo.rs": "87a4d2939852dcd04d82bf27958d037a44dfbe093ff67fbee0e6218d27a9e70c",
+    "src/demo.rs": "ce91e1d6cf3716433462599f6631e9210aaedb366f5f844974921616d04e5997",
     "src/decode_guard.rs": "e004343766eab2da217c0b23d81c4c18ee375c73b8c49dd9ddf7266deeaac2de",
     "src/draft_state.rs": "5c8b27138c13db4c2929edf80bdb4b79680218d923c0409dc7ce4669510411fc",
     "src/emoji.rs": "0ecec302a37a0e812e9fe4c7e90c5d8763e846c8697ff8508d2f3d6cb8d7cdc4",
@@ -1053,13 +1041,12 @@
     "src/forward_results.rs": "9883800d0566ce5ae1181daca1609f7fd2a65fca430fa6f55390a1ef65b11ded",
     "src/geo.rs": "f2884fd8dad9e8ae23ae0bd210c2c04b45b04016d68fb804f399d5d2ca81b4e7",
     "src/ghost_groups.rs": "a9a035b3b45b2fdbdf16c0e2b6620e4396a72bc0312293a2c11b0ba3f395efe9",
-    "src/group_admin.rs": "2fbaf38e31e607b68c88796f60e44d0481e687585f26a0d5b40b2f3c9f4d9ad9",
     "src/hidden_messages.rs": "f298c6cd54a0cbfdd8a8ab7a93cbdc3dc728a3c5d6320f9dfced2555f2d15b99",
     "src/hyphenate.rs": "f8405f8c162f5e918042d29c7adf8d4da9db6b0ea1f4e973420feb6cb5bc2c60",
     "src/i18n.rs": "54cfebed572ee5c26e68f90d8dfe1923c2f7ee51783cba11aa0a894bd3a8fac8",
     "src/image_cache.rs": "16942cf9c16af65e8a49343f2a00aefa649d2b8b17f3fa2f1440ed0c4ce11fc5",
     "src/image_preview.rs": "ad783919bd717645a2fd181e64ba48500451f2de09bf450bc7a5418079a22c69",
-    "src/lib.rs": "2b627839a69d8b7954f34898a11595ee22f689a6178fee750e5c35a28c991ce8",
+    "src/lib.rs": "c52c9e5a9f332e7d8d769b91272de91a1b6c08a53a6f2b29f386c20e8dc8bfd8",
     "src/link_handler.rs": "0cb569602415ffa1d7a3d80bdebcecd5fecf5236be7bbf3c0edfdad3639a04ea",
     "src/link_policy.rs": "6f0a2ebaf914923819dc534f9c43bd309c67b6de7020b76cb489a0e1c44cdc6a",
     "src/link_preview.rs": "884eb437425bff1b292110628b809822b408a07bbca7c3bf9e604b3a6c5fe128",
@@ -1077,11 +1064,10 @@
     "src/media_tools.rs": "b2afc697c99a1ecc5d41303527f5c35ddf215136699f8dd0a57592e71ac2af50",
     "src/mentions.rs": "5fefa558e4e7821a73ec42e7c426ef36a8bed694b012d98158f0bd092bcdb0bf",
     "src/merged.rs": "9dd79609076360e0adadf2340035dba37c9e2b727e786745897f1380d7f36708",
-    "src/model.rs": "608cd3abbbce59b9c1c12a7a62e88520914cd48c00fee9055ee13efd92b55779",
+    "src/model.rs": "5725cbcb4c4e0320cd8433fb32e7612757e365576950a7d1c788199058dadc18",
     "src/model_presence.rs": "3a4b39e7da300de41580c7d597f8cee23fc76745195a47e4ae0957e0e74dff14",
     "src/motion.rs": "66880c466acd750c5f4b082e133a8c3ca3e3b955cfc6c5588e50232ca6e71f20",
     "src/nav.rs": "109c4c5e21fe64f8c6bc3b8f92803814484a22fc04ac59a877cf445265e3b928",
-    "src/new_group.rs": "a07f51e39d8ca0ca382c144fa1e9cbcb483af337aeeacae55f832b081d6ab6c3",
     "src/notify.rs": "2bad4c679884e239c1ef1350a28a2c2ec406ee34ad7c3b4e3a809b3c543fae6e",
     "src/opener.rs": "79eeb2c5dfd21d391dc755c4e5198610eba444eea8edb5804d3f156132f2be12",
     "src/paths.rs": "bfe7ee1ad1d47fe60156cde638cbf91a12622e9ad5bebb97f4ba83723a5e2a81",
@@ -1126,7 +1112,7 @@
     "src/ui/call_log.rs": "55d19b34f4b8478f1345d98a118e740a1400d4aaa7cf2097a14869926cb3badc",
     "src/ui/chats.rs": "e48ce4debe3d9650cb31fd5180d2d72f9b661ab04c0d64b9d21dea59d1e08677",
     "src/ui/conversation.rs": "8031a7a8735f5f773015f3d394e5d81ed0cda69d06dee01652a23b4b02cb4c65",
-    "src/ui/dialogs.rs": "2634cf196cb5061ca13a591dd380b132bb7ae34e04386da0d0779ebddb37b2bf",
+    "src/ui/dialogs.rs": "cd6518db541214e7fe08c9d5eec280de7554199a35f7b459b77633fcf3431133",
     "src/ui/flat_groups.rs": "4788f93e4fbe6e9296134df7cfc24dee9001874c3ad4a501b837144f966dfa74",
     "src/ui/focus.rs": "5023a78aa4ed06eeb8b7b4c1a88b65fe162527789c373b6ffa71aac1c342fa92",
     "src/ui/ghost_groups.rs": "0911f64caae47a08bbf7d6fadeaaaf3e928ccfba643a954983b9eb262840d360",
@@ -1134,8 +1120,8 @@
     "src/ui/hover_actions.rs": "bba17cd38504ed41430f5dd6b4329b1ab461f54fe6a94b5111132763ac854753",
     "src/ui/image_editor.rs": "fefeb08ec40d69dba5dc616af859a944924477f8b90ad649c27f45c438117c2f",
     "src/ui/image_preview.rs": "f0f79f919433a0abab2ce88c19f08aa6fef157339c598aebdfc430433e44198c",
-    "src/ui/info.rs": "fd740be0124e18a9a9e3cc9126fea8530615d61c0acbdca1d2d2becdd5b705f0",
-    "src/ui/keys.rs": "4d99c28c577283d2bfec898d9ed95ff3f9434c23e101ccc9938b151c0f0c4748",
+    "src/ui/info.rs": "3209185077b78c7d8d81b0fc939fedfd5e148e7be91cc49cfefe5e610d2198ff",
+    "src/ui/keys.rs": "732b845dd0694c682ad07b561d9a3cd3e7836136ec6811eb28aff3a76f8c99d1",
     "src/ui/list_nav.rs": "b78d1adbab502e243ecac08ab39a34dcdaeb1796e89bbcbade34a86b1eebc4c4",
     "src/ui/local_avatars.rs": "8c665753ec35524174cfe37913c0c7c55c42f3e999d7d58fd2bbdb87f49c5630",
     "src/ui/locations.rs": "4035b10493b1519636fbd577279775bd363744a3411e1473aa0d25acb8961ea5",
@@ -1145,9 +1131,8 @@
     "src/ui/merged.rs": "bed0dd96632fba08fe5a68dd8ffb8f43537f90b8c2d81e23e56072d55a67257b",
     "src/ui/message_key_menu.rs": "db39e7bd13ea11596e2c66adac8b85a961b06f148e6571a60535cba9177a9f0c",
     "src/ui/message_labels.rs": "36c5f0bc209f1af2d67be3b447eb10496a88774c409f9e9e8d11a33bc8b7a529",
-    "src/ui/mod.rs": "a878003cbfd703e3b43cf1c3d1addfa74cb497927d965c7c66350308f362aaf4",
-    "src/ui/new_group.rs": "c211ef87b13e81912da5b5c9255403c726322c29e2e2c9d5aa2bd14d756bb6c5",
-    "src/ui/new_message.rs": "c155178fc95904662c498c72818269808d998dc44d3451aa323c126e2dd33c6d",
+    "src/ui/mod.rs": "63bf20bba155b039897b15e8df83fc90a6a99903af7cb706be323d8b5c73834d",
+    "src/ui/new_message.rs": "a47140d75e910b0eb9554660f4041aa7475c9e80f03b29a8b386e92ec75f609e",
     "src/ui/palette.rs": "e78b0eee6c6f01921262c0ec34426950dec3aa8329b24a1511fb1270364f2851",
     "src/ui/pane.rs": "ec90bee8b6cc22712010b1d732c111c4f6f5c14ef1eb679f1a18019396b20333",
     "src/ui/pending_picture_preview.rs": "82aed7e93e8aba8ff3b02bec123e89f1312693c5f36571abf231db5ee42995ce",

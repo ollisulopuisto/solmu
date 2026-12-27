@@ -268,21 +268,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         field.request_focus();
     }
 
-    // The Beeper Server API cannot create a group.
-    let starts = !app.on_beeper();
-    let note = app.offers_self("");
     ui.add_space(8.0);
-    if starts || note {
+    if app.offers_self("") {
         ui.horizontal_wrapped(|ui| {
-            if starts
-                && theme::pill_button(ui, &palette, &gettext(locale, "New group"), false).clicked()
-            {
-                app.actions.push(Action::StartNewGroup);
-            }
-            if note
-                && theme::pill_button(ui, &palette, &gettext(locale, "Note to self"), false)
-                    .clicked()
-            {
+            if theme::pill_button(ui, &palette, &gettext(locale, "Note to self"), false).clicked() {
                 app.actions.push(Action::MessageYourself);
             }
         });

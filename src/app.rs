@@ -679,9 +679,6 @@ pub struct App {
     /// Everyone in the large groups that were asked for: a list of chats
     /// names only some of them.
     large_groups: HashMap<ChatId, Vec<String>>,
-    /// The shown group's invite link, asked for when its row is drawn and
-    /// dropped with the panel: it is a secret, never kept longer.
-    pub info_invite: Option<(ChatId, crate::group_admin::LinkState)>,
     /// The panel control that takes the keyboard on the next frame.
     pub(crate) info_focus: Option<InfoFocus>,
     pub new_chat_search: String,
@@ -742,9 +739,6 @@ pub struct App {
     /// Demo/test: keep the open chat's header menu open.
     #[cfg(any(test, feature = "demo"))]
     pub open_header_menu: Option<ChatId>,
-    /// Demo/test: keep this group member's menu open in the info panel.
-    #[cfg(any(test, feature = "demo"))]
-    pub open_member_menu: Option<ChatId>,
     /// Demo/test: keep the selection bar's delete menu open.
     #[cfg(any(test, feature = "demo"))]
     pub open_selection_delete_menu: bool,
@@ -885,8 +879,6 @@ pub struct App {
     /// Whether the forwarding dialog shows its recipients for confirmation.
     pub forward_reviewing: bool,
     pub forward_include_group: bool,
-    /// The group name being typed in the group info dialog.
-    pub group_name_edit: Option<String>,
     pub sidebar_visible: bool,
     /// Demo/test: keep this starred row's context menu open.
     #[cfg(any(test, feature = "demo"))]
@@ -1819,7 +1811,6 @@ impl App {
             info_media_failed: false,
             info_members: None,
             large_groups: HashMap::new(),
-            info_invite: None,
             info_focus: None,
             chat_search: String::new(),
             chat_search_hits: Vec::new(),
@@ -1866,8 +1857,6 @@ impl App {
             open_chat_menu: None,
             #[cfg(any(test, feature = "demo"))]
             open_header_menu: None,
-            #[cfg(any(test, feature = "demo"))]
-            open_member_menu: None,
             #[cfg(any(test, feature = "demo"))]
             open_selection_delete_menu: false,
             emoji_jump: None,
@@ -1933,7 +1922,6 @@ impl App {
             forward_recipients: Vec::new(),
             forward_reviewing: false,
             forward_include_group: false,
-            group_name_edit: None,
             sidebar_visible: true,
             #[cfg(any(test, feature = "demo"))]
             open_list_menu: None,
@@ -7020,24 +7008,6 @@ impl App {
                 self.actions
                     .push(Action::SetNotificationSound { mention, sound });
             }
-            Event::NewGroupPicture(result) => match result {
-                Ok(path) => {
-                    if let Some(draft) = self.new_group.as_mut() {
-                        draft.picture = Some(path);
-                    }
-                }
-                Err(_) if live => {
-                    let said = crate::i18n::gettext(self.locale, "Could not use this picture.");
-                    self.toast_error(said.into_owned());
-                }
-                Err(_) => {}
-            },
-            Event::GroupCreated { request, result } => self.group_created(request, result, live),
-            Event::GroupInviteLink {
-                chat,
-                reset,
-                result,
-            } => self.group_invite_link(chat, reset, result, live),
             Event::Info(message) => {
                 let message = match message.as_str() {
                     crate::backend::beeper::ALREADY_SENT => crate::i18n::gettext(self.locale,
@@ -8087,7 +8057,6 @@ impl App {
         }
         self.close_chat_search();
         self.contact_edit = None;
-        self.group_name_edit = None;
         self.emoji_start = None;
         self.mention_start = None;
         if self.info.as_ref().is_none_or(|info| info.chat != chat) {
@@ -8096,7 +8065,6 @@ impl App {
             // when this chat cannot be asked for yet.
             self.reset_info_media();
             self.info_members = None;
-            self.info_invite = None;
             self.ask_for_members(&chat);
             self.info = Some(InfoPanel {
                 chat,
@@ -8145,10 +8113,8 @@ impl App {
         self.info = None;
         self.reset_info_media();
         self.info_members = None;
-        self.info_invite = None;
         self.info_focus = None;
         self.contact_edit = None;
-        self.group_name_edit = None;
     }
 
     /// Drops the listing and invalidates the request still out for it: an
@@ -13828,7 +13794,6 @@ impl App {
                 }
                 if dialog == Dialog::NewChat {
                     self.new_chat_search.clear();
-                    self.new_group = None;
                 }
                 if dialog == Dialog::Palette {
                     if std::mem::take(&mut self.palette_restore) {
@@ -13843,17 +13808,6 @@ impl App {
                     self.jump_hits.clear();
                     let rows = crate::ui::switcher::entries(self, "");
                     self.jump_selected = crate::ui::switcher::default_selected(self, &rows);
-                }
-                if let Dialog::AddGroupMembers(chat) = &dialog {
-                    let Some(existing) = self
-                        .chat(chat)
-                        .filter(|chat| chat.can_add_members())
-                        .map(|chat| chat.participants.clone())
-                    else {
-                        return;
-                    };
-                    self.new_chat_search.clear();
-                    self.new_group = Some(crate::new_group::Draft::adding(chat.clone(), existing));
                 }
                 self.emoji_start = None;
                 self.mention_start = None;
@@ -13886,7 +13840,6 @@ impl App {
                     });
                 }
                 self.contact_edit = None;
-                self.group_name_edit = None;
                 self.dialog = Some(dialog);
             }
             Action::CloseDialog => {
@@ -13908,9 +13861,6 @@ impl App {
                 self.forward_recipients.clear();
                 self.forward_reviewing = false;
                 self.contact_edit = None;
-                self.group_name_edit = None;
-                // A group on its way still opens once WhatsApp makes it.
-                self.new_group = None;
                 self.refocus_composer(ctx);
             }
             Action::EditContact { id, name } => {
@@ -14352,9 +14302,7 @@ impl App {
                     // The keyboard follows the view: Back after the media row
                     // opened the media view, the row after Back closed it.
                     self.info_focus = match (info.view, view) {
-                        (InfoView::Overview, InfoView::Media(_) | InfoView::Permissions) => {
-                            Some(InfoFocus::Back)
-                        }
+                        (InfoView::Overview, InfoView::Media(_)) => Some(InfoFocus::Back),
                         (InfoView::Media(_), InfoView::Overview) => Some(InfoFocus::MediaRow),
                         _ => None,
                     };
@@ -14563,138 +14511,6 @@ impl App {
                     .send(Command::PickNotificationSound { mention });
             }
             Action::PreviewSound(sound) => crate::notify::play_sound(sound),
-            Action::EditGroupName(name) => self.group_name_edit = Some(name),
-            Action::CloseGroupName => self.group_name_edit = None,
-            Action::SetGroupName { chat, name } => {
-                self.group_name_edit = None;
-                self.backend.send(Command::SetGroupName { chat, name });
-            }
-            Action::StartNewGroup => {
-                self.new_chat_search.clear();
-                self.new_group = Some(Default::default());
-            }
-            Action::ToggleNewGroupMember(id) => {
-                let Some(draft) = self.new_group.as_mut() else {
-                    return;
-                };
-                let adding = !draft.picked(&id);
-                if draft.toggle(&id) == crate::new_group::Step::Leave {
-                    self.new_group = None;
-                } else if adding {
-                    // Ready for the next name, as on the phone.
-                    self.new_chat_search.clear();
-                }
-            }
-            Action::NewGroupNext => {
-                if let Some(draft) = self.new_group.as_mut() {
-                    draft.advance();
-                }
-            }
-            Action::NewGroupBack => {
-                let adding = self
-                    .new_group
-                    .as_ref()
-                    .is_some_and(|draft| draft.adding.is_some());
-                if self
-                    .new_group
-                    .as_mut()
-                    .is_some_and(|draft| draft.back() == crate::new_group::Step::Leave)
-                {
-                    self.new_group = None;
-                    // Add members has no plain list to step back to.
-                    if adding {
-                        self.actions.push(Action::CloseDialog);
-                    }
-                }
-            }
-            Action::PickNewGroupPicture => {
-                if self.new_group.is_some() {
-                    self.backend.send(Command::PickNewGroupPicture);
-                }
-            }
-            Action::RemoveNewGroupPicture => {
-                if let Some(draft) = self.new_group.as_mut() {
-                    draft.picture = None;
-                }
-            }
-            Action::CreateGroup => self.create_group(),
-            Action::FetchInviteLink(chat) => {
-                let asked = self.info_invite.as_ref().is_some_and(|(shown, state)| {
-                    shown == &chat && !matches!(state, crate::group_admin::LinkState::Failed(_))
-                });
-                if !asked && self.chat(&chat).is_some_and(Chat::can_share_invite_link) {
-                    self.info_invite = Some((chat.clone(), crate::group_admin::LinkState::Loading));
-                    self.backend
-                        .send(Command::GroupInviteLink { chat, reset: false });
-                }
-            }
-            Action::CopyInviteLink(chat) => {
-                if let Some((_, crate::group_admin::LinkState::Known(link))) = self
-                    .info_invite
-                    .as_ref()
-                    .filter(|(shown, _)| shown == &chat)
-                {
-                    crate::transcript::copy_literal(ctx, link.as_str().to_owned());
-                    let said = crate::i18n::gettext(self.locale, "Invite link copied");
-                    self.toast(said.into_owned());
-                }
-            }
-            Action::ResetInviteLink(chat) => {
-                if self.dialog == Some(Dialog::ConfirmResetInviteLink(chat.clone())) {
-                    self.dialog = None;
-                }
-                if self.chat(&chat).is_some_and(Chat::can_manage_group) {
-                    self.info_invite = Some((chat.clone(), crate::group_admin::LinkState::Loading));
-                    self.backend
-                        .send(Command::GroupInviteLink { chat, reset: true });
-                }
-            }
-            Action::AddGroupMembers => {
-                let Some(draft) = self.new_group.as_mut().filter(|draft| draft.can_add()) else {
-                    return;
-                };
-                let Some(chat) = draft.adding.clone() else {
-                    return;
-                };
-                draft.creating = true;
-                let members = draft.members.clone();
-                self.backend
-                    .send(Command::AddGroupMembers { chat, members });
-            }
-            Action::SetGroupPermission {
-                chat,
-                permission,
-                members,
-            } => {
-                if self.chat(&chat).is_some_and(Chat::can_manage_group) {
-                    self.backend.send(Command::SetGroupPermission {
-                        chat,
-                        permission,
-                        members,
-                    });
-                }
-            }
-            Action::ChangeGroupMember {
-                chat,
-                member,
-                change,
-            } => {
-                if matches!(&self.dialog, Some(Dialog::ConfirmRemoveMember { .. })) {
-                    self.dialog = None;
-                }
-                if self.chat(&chat).is_some_and(Chat::can_manage_group) {
-                    self.backend.send(Command::ChangeGroupMember {
-                        chat,
-                        member,
-                        change,
-                    });
-                }
-            }
-            Action::PickGroupPicture(chat) => self.backend.send(Command::PickGroupPicture(chat)),
-            Action::RemoveGroupPicture(chat) => {
-                self.backend
-                    .send(Command::SetGroupPicture { chat, jpeg: None });
-            }
             Action::SetChatSound { chat, sound } => {
                 self.choose_for_chat(&chat, |choice| choice.sound = sound.clone());
             }
@@ -14882,119 +14698,6 @@ impl App {
             message,
             parts.next().unwrap_or_default(),
         )
-    }
-
-    /// Sends the group the New chat dialog put together to WhatsApp.
-    fn create_group(&mut self) {
-        let Some(draft) = self.new_group.as_mut() else {
-            return;
-        };
-        if draft.stage != crate::new_group::Stage::Naming || draft.creating {
-            return;
-        }
-        if let Some(problem) = draft.problem() {
-            let said = problem.message(self.locale);
-            self.toast_error(said);
-            return;
-        }
-        draft.creating = true;
-        let subject = draft.subject().to_owned();
-        let members = draft.members.clone();
-        let picture = draft.picture.clone();
-        self.new_group_sequence = self.new_group_sequence.wrapping_add(1);
-        let request = self.new_group_sequence;
-        self.new_group_request = Some(request);
-        self.backend.send(Command::CreateGroup {
-            request,
-            subject,
-            members,
-            picture,
-        });
-    }
-
-    /// WhatsApp answered `CreateGroup`: the new group opens, or the dialog
-    /// says why not and stays for another try. An answer the window no
-    /// longer waits for opens nothing; its group is filed all the same.
-    fn group_created(
-        &mut self,
-        request: u64,
-        result: Result<crate::new_group::Created, crate::new_group::CreateFailure>,
-        live: bool,
-    ) {
-        if self.new_group_request != Some(request) {
-            return;
-        }
-        self.new_group_request = None;
-        match result {
-            Ok(created) => {
-                self.new_group = None;
-                if !live {
-                    return;
-                }
-                if self.dialog == Some(Dialog::NewChat) {
-                    self.dialog = None;
-                }
-                self.actions.push(Action::OpenChat(created.chat));
-                if !created.unadded.is_empty() {
-                    let names: Vec<String> = created
-                        .unadded
-                        .iter()
-                        .map(|id| self.display_name(id))
-                        .collect();
-                    let said = crate::new_group::unadded_message(self.locale, &names);
-                    self.toast(said);
-                }
-            }
-            Err(failure) => {
-                if let Some(draft) = self.new_group.as_mut() {
-                    draft.creating = false;
-                }
-                if live {
-                    let said = failure.message(self.locale);
-                    self.toast_error(said);
-                }
-            }
-        }
-    }
-
-    /// WhatsApp answered for a group's invite link: the panel's row shows
-    /// it, and a reset says so.
-    fn group_invite_link(
-        &mut self,
-        chat: ChatId,
-        reset: bool,
-        result: Result<crate::group_admin::InviteLink, crate::group_admin::Failure>,
-        live: bool,
-    ) {
-        use crate::group_admin::LinkState;
-        // The panel is the window's: another account's answer is not for it.
-        if !live
-            || self
-                .info_invite
-                .as_ref()
-                .is_none_or(|(shown, _)| shown != &chat)
-        {
-            return;
-        }
-        match result {
-            Ok(link) => {
-                self.info_invite = Some((chat, LinkState::Known(link)));
-                if reset {
-                    let said = crate::i18n::gettext(
-                        self.locale,
-                        "The old link no longer works. Here is a new one.",
-                    );
-                    self.toast(said.into_owned());
-                }
-            }
-            Err(failure) => {
-                self.info_invite = Some((chat, LinkState::Failed(failure)));
-                if reset {
-                    let said = failure.message(self.locale);
-                    self.toast_error(said);
-                }
-            }
-        }
     }
 
     pub fn toast(&mut self, message: impl Into<String>) {
@@ -24485,115 +24188,6 @@ mod tests {
             assert_eq!(opened(&ctx), [page], "{link}");
             assert_eq!(app.dialog, None, "{link}");
         }
-    }
-
-    /// Create sends the draft once; WhatsApp's answer opens the group and
-    /// names who could not be added, a failure keeps the dialog for another
-    /// try, and an answer nobody waits for opens nothing.
-    #[test]
-    fn a_created_group_opens_and_names_who_was_left_out() {
-        use crate::new_group::{CreateFailure, Created, Draft, Stage};
-        let mut app = app();
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        let ctx = egui::Context::default();
-        let ada = "15550000001@s.whatsapp.net";
-        let grace = "15550000002@s.whatsapp.net";
-        app.contacts.insert(
-            grace.into(),
-            Contact {
-                id: grace.into(),
-                full_name: Some("Grace Hopper".into()),
-                ..Default::default()
-            },
-        );
-        app.apply(Action::ShowDialog(Dialog::NewChat), &ctx);
-        app.apply(Action::StartNewGroup, &ctx);
-        app.apply(Action::ToggleNewGroupMember(ada.into()), &ctx);
-        app.apply(Action::ToggleNewGroupMember(grace.into()), &ctx);
-        app.apply(Action::CreateGroup, &ctx);
-        assert!(commands.try_recv().is_err(), "not before the name");
-        app.apply(Action::NewGroupNext, &ctx);
-        app.new_group.as_mut().unwrap().name = " Book club ".into();
-        app.apply(Action::CreateGroup, &ctx);
-        app.apply(Action::CreateGroup, &ctx);
-        let request = match commands.try_recv() {
-            Ok(Command::CreateGroup {
-                request,
-                subject,
-                members,
-                picture: None,
-            }) => {
-                assert_eq!(subject, "Book club");
-                assert_eq!(members, [ada, grace]);
-                request
-            }
-            other => panic!("{other:?}"),
-        };
-        assert!(commands.try_recv().is_err(), "sent once");
-
-        // A failure says why in plain words and leaves the name for a retry.
-        app.apply_backend_event(
-            Event::GroupCreated {
-                request,
-                result: Err(CreateFailure::RateLimited),
-            },
-            true,
-        );
-        let draft = app.new_group.as_ref().unwrap();
-        assert!(!draft.creating);
-        assert_eq!(draft.stage, Stage::Naming);
-        assert!(
-            app.toasts
-                .iter()
-                .any(|toast| toast.message.contains("too many groups")),
-        );
-
-        app.apply(Action::CreateGroup, &ctx);
-        let Ok(Command::CreateGroup { request, .. }) = commands.try_recv() else {
-            panic!("retried");
-        };
-        let chat = "120363000000000001@g.us";
-        app.chats.push(Chat::new(chat.into(), "Book club".into()));
-        // An earlier request's answer is not the one the window waits for.
-        app.apply_backend_event(
-            Event::GroupCreated {
-                request: request.wrapping_sub(1),
-                result: Ok(Created {
-                    chat: chat.into(),
-                    unadded: Vec::new(),
-                }),
-            },
-            true,
-        );
-        assert!(app.new_group.is_some());
-        app.apply_backend_event(
-            Event::GroupCreated {
-                request,
-                result: Ok(Created {
-                    chat: chat.into(),
-                    unadded: vec![grace.into()],
-                }),
-            },
-            true,
-        );
-        assert_eq!(app.dialog, None);
-        assert!(app.new_group.is_none());
-        assert!(
-            app.actions
-                .iter()
-                .any(|action| matches!(action, Action::OpenChat(id) if id == chat))
-        );
-        assert!(app.toasts.iter().any(|toast| toast.message
-            == "Grace Hopper could not be added to the group. Their privacy settings may not allow it."));
-
-        // Back out of naming and choosing; letting the last one go leaves too.
-        app.apply(Action::ShowDialog(Dialog::NewChat), &ctx);
-        assert!(app.new_group.is_none(), "a new dialog starts fresh");
-        app.new_group = Some(Draft::default());
-        app.apply(Action::ToggleNewGroupMember(ada.into()), &ctx);
-        app.apply(Action::ToggleNewGroupMember(ada.into()), &ctx);
-        assert!(app.new_group.is_none());
     }
 
     #[test]

@@ -6433,10 +6433,6 @@ pub fn run_timed(
                     }
                 }
                 Command::SendSticker { .. }
-                | Command::CreateGroup { .. }
-                | Command::SetProfile { .. }
-                | Command::SetGroupName { .. }
-                | Command::SetGroupPicture { .. }
                 | Command::Forward { .. }
                 | Command::CreatePoll { .. }
                 | Command::VotePoll { .. }

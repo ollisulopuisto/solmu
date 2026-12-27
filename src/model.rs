@@ -347,14 +347,8 @@ pub struct Chat {
     /// `read_only`, which an announcement group also carries and which a later
     /// metadata refresh rewrites.
     pub left: bool,
-    /// Whether only admins may change the group's name and photo (WhatsApp's
-    /// "Edit group settings"); `None` until the group's metadata has said.
-    pub info_locked: Option<bool>,
     /// Whether we are an admin of this group, as its metadata last said.
     pub admin: bool,
-    /// Who may do what in the group, and who its admins are; `None` until
-    /// the group's metadata has said.
-    pub group_settings: Option<GroupSettings>,
     /// Disappearing-message duration in seconds. `Some(0)` is the timer
     /// WhatsApp turned off, which is not the same as never having heard about
     /// it: `None` means nobody has said.
@@ -385,25 +379,6 @@ pub struct Chat {
     /// The other person's phone numbers and usernames in a direct chat, as the
     /// network reports them. Used only to suggest links on this computer.
     pub handles: Vec<String>,
-}
-
-/// A group's permissions and admins, as its metadata says. Kept in the
-/// archive with the chat; a change made here lands once WhatsApp accepts it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GroupSettings {
-    /// Only admins may send messages (WhatsApp's announcement mode).
-    pub announce: bool,
-    /// Every member may add people, not only admins.
-    pub members_add: bool,
-    /// Admins approve people who join through the link.
-    pub approval: bool,
-    /// Every member may see and share the invite link, not only admins.
-    pub members_share_link: bool,
-    /// The admins under canonical chat ids, the creator included.
-    pub admins: Vec<String>,
-    /// The creator (WhatsApp's super admin), under canonical chat ids.
-    pub super_admins: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -527,9 +502,7 @@ impl Chat {
             group_description: None,
             read_only: false,
             left: false,
-            info_locked: None,
             admin: false,
-            group_settings: None,
             ephemeral_expiration: None,
             notification_sound: None,
             unread_mention: None,
@@ -601,45 +574,6 @@ impl Chat {
             return false;
         }
         ours.is_empty() || self.participants.is_empty() || self.lists_any(ours)
-    }
-
-    /// Whether we may change the group's name and photo: any member while the
-    /// group's info is open to everyone, only admins once it is locked. Until
-    /// the metadata says which, nothing is offered, and a group we left is
-    /// not ours to edit.
-    pub fn can_edit_info(&self) -> bool {
-        self.is_group() && !self.left && (self.admin || self.info_locked == Some(false))
-    }
-
-    /// Whether we may add people to the group: admins always, other members
-    /// only while the group lets every member add (WhatsApp's "Add other
-    /// members"). Nothing is offered until the metadata says.
-    pub fn can_add_members(&self) -> bool {
-        self.is_group()
-            && !self.left
-            && (self.admin
-                || self
-                    .group_settings
-                    .as_ref()
-                    .is_some_and(|settings| settings.members_add))
-    }
-
-    /// Whether the group's invite link is shown: to admins, and to every
-    /// member while the group lets members share it.
-    pub fn can_share_invite_link(&self) -> bool {
-        self.is_group()
-            && !self.left
-            && (self.admin
-                || self
-                    .group_settings
-                    .as_ref()
-                    .is_some_and(|settings| settings.members_share_link))
-    }
-
-    /// Whether we run the group: its permissions, resetting its link, and
-    /// what its members may be made. Only admins do.
-    pub fn can_manage_group(&self) -> bool {
-        self.is_group() && !self.left && self.admin
     }
 
     /// Whether we may mention everyone. A group of at most
@@ -1316,10 +1250,6 @@ impl PollDraft {
         if self.multiple { self.options.len() } else { 1 }
     }
 }
-
-/// The longest group name WhatsApp accepts, in characters.
-/// WhatsApp limits group subjects to 100 characters (wacore GROUP_SUBJECT_MAX_LENGTH).
-pub const GROUP_NAME_LIMIT: usize = 100;
 
 /// WhatsApp's longest live location share, in seconds.
 pub const LIVE_LOCATION_LIMIT: i64 = 8 * 60 * 60;
@@ -2505,8 +2435,6 @@ pub enum MediaTab {
 pub enum InfoView {
     Overview,
     Media(MediaTab),
-    /// A group's permissions, for its admins.
-    Permissions,
 }
 
 /// The info panel beside the conversation. It can show a member of the open
@@ -2602,15 +2530,6 @@ pub enum Dialog {
     MessageInfo {
         chat: ChatId,
         message: String,
-    },
-    /// Picks people to add to a group, with New group's check boxes.
-    AddGroupMembers(ChatId),
-    /// Confirms revoking a group's invite link for a new one.
-    ConfirmResetInviteLink(ChatId),
-    /// Confirms removing someone from a group.
-    ConfirmRemoveMember {
-        chat: ChatId,
-        member: ChatId,
     },
 }
 
@@ -3280,40 +3199,6 @@ pub enum Action {
     ToggleStarred,
     /// Opens or closes the locally saved messages list.
     ToggleSaved,
-    /// Gives the New chat dialog's contacts check boxes, to make a group.
-    StartNewGroup,
-    /// Picks someone for the new group, or lets them go.
-    ToggleNewGroupMember(ChatId),
-    /// From choosing the new group's members to naming it.
-    NewGroupNext,
-    /// One step back: from naming to choosing, from choosing to the list.
-    NewGroupBack,
-    /// Asks for a photo for the new group.
-    PickNewGroupPicture,
-    RemoveNewGroupPicture,
-    /// Creates the group the New chat dialog put together.
-    CreateGroup,
-    /// Asks WhatsApp for a group's invite link, for the info panel.
-    FetchInviteLink(ChatId),
-    /// Copies the group's invite link, once it is known, with a toast.
-    CopyInviteLink(ChatId),
-    /// Revokes the group's invite link; WhatsApp answers with a new one.
-    ResetInviteLink(ChatId),
-    /// Adds the people picked in the Add members dialog to its group.
-    AddGroupMembers,
-    /// Changes one of the group's permissions: `members` true lets every
-    /// member, false only admins (for approval: true turns it on).
-    SetGroupPermission {
-        chat: ChatId,
-        permission: crate::group_admin::Permission,
-        members: bool,
-    },
-    /// Makes a member an admin, dismisses one, or removes them.
-    ChangeGroupMember {
-        chat: ChatId,
-        member: ChatId,
-        change: crate::group_admin::MemberChange,
-    },
     /// A chat opened from the main list, kept there under the Unread filter.
     KeepUnread(ChatId),
     /// Focuses the chat-list search and leaves the open chat alone.
@@ -3408,20 +3293,6 @@ pub enum Action {
         chat: ChatId,
         speed: Option<f32>,
     },
-    /// Opens the group name editor in the group info dialog, starting from
-    /// the current name.
-    EditGroupName(String),
-    /// Closes the group name editor without renaming.
-    CloseGroupName,
-    /// Renames a group on WhatsApp; the editor closes.
-    SetGroupName {
-        chat: ChatId,
-        name: String,
-    },
-    /// Asks for a picture and makes it the group's photo.
-    PickGroupPicture(ChatId),
-    /// Removes the group's photo.
-    RemoveGroupPicture(ChatId),
     /// Saves the proxy setting and reconnects. Empty follows the environment.
     SetProxy(String),
     /// Plays a notification sound once, as a preview.
@@ -3736,25 +3607,6 @@ pub(crate) mod tests {
         chat.left = false;
         chat.participants = vec![me.into()];
         assert!(chat.can_leave(&[me]));
-    }
-
-    #[test]
-    fn group_info_is_editable_when_open_or_by_admins() {
-        let mut chat = super::Chat::new("1-2@g.us".into(), "Rust".into());
-        assert!(!chat.can_edit_info(), "unknown until the metadata says");
-        chat.info_locked = Some(false);
-        assert!(chat.can_edit_info(), "an open group lets every member edit");
-        chat.info_locked = Some(true);
-        assert!(!chat.can_edit_info(), "a locked group is for admins");
-        chat.admin = true;
-        assert!(chat.can_edit_info(), "which we are");
-        chat.left = true;
-        assert!(!chat.can_edit_info(), "a group we left is not ours to edit");
-
-        let mut direct = super::Chat::new("1@s.whatsapp.net".into(), "Ada".into());
-        direct.info_locked = Some(false);
-        direct.admin = true;
-        assert!(!direct.can_edit_info(), "only groups have group info");
     }
 
     #[test]

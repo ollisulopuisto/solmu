@@ -25,7 +25,6 @@ mod media_tools;
 pub mod message_info;
 pub mod message_key_menu;
 pub(crate) mod message_labels;
-pub mod new_group;
 pub mod palette;
 pub mod pane;
 pub(crate) mod pending_picture_preview;
@@ -127,7 +126,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         // The day filter keeps egui's own order among its days.
         && !app.chat_search_calendar
         // A name typed in the info panel keeps Tab between its fields.
-        && !(app.info_visible() && (app.contact_edit.is_some() || app.group_name_edit.is_some()))
+        && !(app.info_visible() && app.contact_edit.is_some())
         && !egui::Popup::is_any_open(ctx);
     focus::begin(ctx, main_navigation);
     // The open chat's composer records its rect again below, if there is one.
