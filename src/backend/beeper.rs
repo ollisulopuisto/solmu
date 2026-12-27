@@ -6432,8 +6432,7 @@ pub fn run_timed(
                         });
                     }
                 }
-                Command::SendSticker { .. }
-                | Command::CreatePoll { .. }
+                Command::CreatePoll { .. }
                 | Command::VotePoll { .. }
                 | Command::RefreshPoll { .. } => {
                     emit(Event::Info("This action is not supported by the Beeper client. Nothing was sent or changed.".into()));

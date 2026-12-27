@@ -617,12 +617,6 @@ pub enum Command {
         sender: String,
         receipts: bool,
     },
-    /// Sends a WebP sticker.
-    SendSticker {
-        chat: ChatId,
-        path: PathBuf,
-        quoting: Option<crate::model::ReplyTarget>,
-    },
     /// Saves a sticker file.
     SaveSticker {
         path: PathBuf,
@@ -712,12 +706,6 @@ pub enum Command {
         path: PathBuf,
         kind: MediaKind,
         caption: Option<String>,
-        quoting: Option<crate::model::ReplyTarget>,
-    },
-    /// Downloads and sends a GIF as a short looping video.
-    SendGif {
-        chat: ChatId,
-        gif: Gif,
         quoting: Option<crate::model::ReplyTarget>,
     },
     /// Searches GIPHY or lists trending results for an empty query.

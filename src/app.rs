@@ -26375,8 +26375,6 @@ mod tests {
                             Command::SendText { .. }
                                 | Command::SendFiles { .. }
                                 | Command::SendImage { .. }
-                                | Command::SendSticker { .. }
-                                | Command::SendGif { .. }
                                 | Command::PrepareGif { .. }
                                 | Command::SendTypedMedia { .. }
                                 | Command::SendVoice { .. }
