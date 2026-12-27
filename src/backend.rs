@@ -1249,6 +1249,102 @@ pub enum Event {
         message: String,
     },
     Error(String),
+    /// Something the user asked for, or relies on, did not happen.
+    Failed(Failure),
+}
+
+/// What did not happen. The app words it; the log has the details.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    MarkRead,
+    MarkUnread,
+    /// Beeper chats have no such action.
+    NotInBeeper,
+    /// The action needs a connection, and there is none yet.
+    NotConnected,
+    /// Beeper took the change, but the changed message did not come.
+    ChangeNotShown,
+    /// The favorites are kept on this computer only.
+    FavoritesNotSaved,
+    FavoritesUnread,
+    DraftNotSaved,
+    DraftsLocked,
+    ClearDownloads,
+    /// A reply written in a notification: no composer holds its text.
+    QuickReply {
+        text: String,
+        why: QuickReplyFailure,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuickReplyFailure {
+    NotConnected,
+    QuoteUnavailable,
+    /// Beeper refused it, or the answer did not come.
+    Unclear,
+}
+
+impl Failure {
+    pub fn text(&self, locale: crate::i18n::Locale) -> String {
+        use crate::i18n::gettext;
+        let said = match self {
+            Self::MarkRead => gettext(
+                locale,
+                "Could not mark this chat as read. It may still be unread on your other devices.",
+            ),
+            Self::MarkUnread => gettext(locale, "Could not mark this chat as unread. Try again."),
+            Self::NotInBeeper => gettext(
+                locale,
+                "This cannot be done in a Beeper chat. Nothing was changed.",
+            ),
+            Self::NotConnected => gettext(
+                locale,
+                "Solmu is not connected yet. Nothing was changed. Try again once it is.",
+            ),
+            Self::ChangeNotShown => gettext(
+                locale,
+                "The change was made, but could not be shown. Open the chat again to see it.",
+            ),
+            Self::FavoritesNotSaved => gettext(
+                locale,
+                "Could not save your favorites. This change lasts until you quit Solmu.",
+            ),
+            Self::FavoritesUnread => gettext(
+                locale,
+                "Could not read your favorites. Quit Solmu and open it again to see them.",
+            ),
+            Self::DraftNotSaved => gettext(
+                locale,
+                "Could not save your draft. Copy it before you quit Solmu.",
+            ),
+            Self::DraftsLocked => gettext(
+                locale,
+                "Could not open your saved drafts. Unlock this computer's password store, then quit Solmu and open it again. The drafts are still there.",
+            ),
+            Self::ClearDownloads => {
+                gettext(locale, "Could not clear all downloaded files. Try again.")
+            }
+            Self::QuickReply { text, why } => {
+                let said = match why {
+                    QuickReplyFailure::NotConnected => gettext(
+                        locale,
+                        "Your reply was not sent, because Solmu is not connected:",
+                    ),
+                    QuickReplyFailure::QuoteUnavailable => gettext(
+                        locale,
+                        "Your reply was not sent, because the message it answers is gone:",
+                    ),
+                    QuickReplyFailure::Unclear => gettext(
+                        locale,
+                        "Your reply may not have been sent. Check the chat before you send it again:",
+                    ),
+                };
+                return format!("{said}\n{text}");
+            }
+        };
+        said.into_owned()
+    }
 }
 
 /// Why message search stopped before the oldest match. The app words it.

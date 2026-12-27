@@ -23,3 +23,10 @@ reason = "zbus_names is unmaintained, with no known fault. It is part of zbus 5 
 id = "RUSTSEC-2026-0372"
 date = 2026-12-25
 reason = "zvariant_derive is unmaintained, with no known fault. It is part of zbus 5 and goes with the move to zbus 6."
+
+# Fixed only in zbus 6.9. A program of the same user can stop Solmu on Linux
+# from getting D-Bus messages: notification clicks, media keys, the tray.
+[[accepted]]
+id = "RUSTSEC-2026-0724"
+date = 2026-12-27
+reason = "The desktop libraries still ask for zbus 5. Linux only: a program of the same user could stop notifications, media keys and the tray until a restart. Goes with the move to zbus 6."

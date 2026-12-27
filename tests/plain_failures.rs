@@ -17,8 +17,8 @@ use solmu::paths::AppDirs;
 /// Words of the server's or of the code's that say nothing to a reader.
 const INTERNAL: [&str; 7] = ["API", "50", "42", "HTTP", "/v1", "source", "identif"];
 
-/// A made-up Beeper with one message, that refuses every reaction, search and
-/// edit.
+/// A made-up Beeper with one message, that refuses every reaction, search,
+/// edit, reply and read mark.
 fn made_up_beeper() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -36,6 +36,13 @@ fn made_up_beeper() -> String {
                 let path = target.split_once('?').map_or(target, |(path, _)| path);
                 let (status, body) = match path {
                     _ if head.starts_with("PUT ") => ("422 Unprocessable", json!({})),
+                    _ if head.starts_with("POST ")
+                        && ["/read", "/unread", "/messages"]
+                            .iter()
+                            .any(|end| path.ends_with(end)) =>
+                    {
+                        ("500 Internal Server Error", json!({}))
+                    }
                     "/v1/ws" => ("404 Not Found", json!({})),
                     "/v1/messages/search" => ("429 Too Many Requests", json!({})),
                     path if path.contains("/reactions") => ("422 Unprocessable", json!({})),
@@ -223,4 +230,70 @@ fn an_edit_that_failed_is_told_of_in_plain_words() {
     for word in ["m1", "Beeper", "refused"].iter().chain(&INTERNAL) {
         assert!(!told.contains(word), "“{word}” in “{told}”");
     }
+}
+
+/// The first toast the window shows when the adapter does `command`.
+fn toast_for(command: Command) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under(dir.path()).as_account();
+    let (event_tx, answers) = channel();
+    let (commands, command_rx) = tokio::sync::mpsc::unbounded_channel();
+    commands.send(command).unwrap();
+    let config = BeeperConfig {
+        base_url: made_up_beeper(),
+        token: "made-up".into(),
+    };
+    let worker = std::thread::spawn(move || {
+        beeper::run(config, dirs, event_tx, command_rx, Waker::default());
+    });
+    let (_root, mut app, events) = window();
+    let start = Instant::now();
+    while app.toasts.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(60), "no toast");
+        if let Ok(event) = answers.recv_timeout(Duration::from_secs(1)) {
+            tell(&mut app, &events, event);
+        }
+    }
+    commands.send(Command::Shutdown).unwrap();
+    worker.join().unwrap();
+    app.toasts[0].message.clone()
+}
+
+#[test]
+fn a_read_or_unread_mark_that_failed_is_told_of_in_plain_words() {
+    let read = toast_for(Command::MarkRead {
+        chat: "team".into(),
+        receipts: true,
+    });
+    let unread = toast_for(Command::MarkUnread("team".into()));
+    for told in [&read, &unread] {
+        assert_plain(told);
+        assert!(!told.contains("Beeper"), "{told}");
+    }
+    assert!(read.contains("as read"), "{read}");
+    assert!(unread.contains("as unread"), "{unread}");
+}
+
+/// A reply written in a notification has no composer to go back to: the
+/// message keeps its text and does not claim that it was put back.
+#[test]
+fn a_quick_reply_that_failed_is_told_of_in_plain_words() {
+    let told = toast_for(Command::SendQuickReply {
+        chat: "team".into(),
+        text: "On my way".into(),
+        quoting: "m1".to_owned().into(),
+    });
+    assert_plain(&told);
+    assert!(told.contains("On my way"), "{told}");
+    assert!(!told.contains("restored"), "{told}");
+}
+
+#[test]
+fn an_action_that_beeper_chats_lack_is_told_of_in_plain_words() {
+    let told = toast_for(Command::SetGroupName {
+        chat: "team".into(),
+        name: "Crew".into(),
+    });
+    assert_plain(&told);
+    assert!(!told.contains("client"), "{told}");
 }

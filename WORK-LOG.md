@@ -1,3 +1,14 @@
+## 2026-12-27: Failures in plain words, and CI on main
+
+Branch `claude/known-defects` (#863). `Event::Failed(Failure)` replaces raw
+English strings from the Beeper adapter: read and unread marks, favorites, pins,
+drafts, clearing downloads, quick replies and actions Beeper chats lack. Details
+go to the log. Failed sends and edits from the composer still carry the server's
+answer. `app_lock_failures` in the settings keeps the count of wrong passwords.
+CI on main was red outside the three required checks: RUSTSEC-2026-0724 (zbus 5,
+accepted until the desktop libraries take zbus 6), a test that ran a program it
+had just written (now a hard link), and one that needed `xattr` on the Nix Mac.
+
 ## 2026-12-27: Pictures of senders in groups
 
 Branch `claude/sender-pictures`. A chat shown at start asks for its senders'

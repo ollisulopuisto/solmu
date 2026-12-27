@@ -455,14 +455,24 @@ mod tests {
         #[cfg(windows)]
         std::fs::write(root.path().join("notes.txt:Zone.Identifier"), "kept").unwrap();
         #[cfg(target_os = "macos")]
-        assert!(
-            std::process::Command::new("xattr")
-                .args(["-w", "com.apple.quarantine", "0081;00000000;Kept;"])
-                .arg(&path)
-                .status()
-                .unwrap()
-                .success()
-        );
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let file = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            let kept = b"0081;00000000;Kept;";
+            // SAFETY: both strings are terminated, and `kept` is readable for
+            // the length passed.
+            let set = unsafe {
+                libc::setxattr(
+                    file.as_ptr(),
+                    c"com.apple.quarantine".as_ptr(),
+                    kept.as_ptr().cast(),
+                    kept.len(),
+                    0,
+                    0,
+                )
+            };
+            assert_eq!(set, 0, "{}", std::io::Error::last_os_error());
+        }
         mark_unmarked(&path);
         assert!(!stored_mark(&path).unwrap().contains(ours));
         mark_written(&path);

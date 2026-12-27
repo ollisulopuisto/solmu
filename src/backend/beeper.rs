@@ -22,7 +22,9 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::{Command, DownloadError, DownloadLimit, Event, LinkStatus, Waker};
+use super::{
+    Command, DownloadError, DownloadLimit, Event, Failure, LinkStatus, QuickReplyFailure, Waker,
+};
 use crate::model::{Chat, ChatId, ChatKind, Content, Delivery, LastMessage, Message};
 use crate::paths::AccountDirs;
 
@@ -919,10 +921,25 @@ fn measure_cache(dirs: &AccountDirs) -> std::io::Result<crate::model::StorageSta
     Ok(stats)
 }
 
+/// What the window hears of the favorites when it starts. `stored` is `None`
+/// when nothing is stored yet.
+fn favorites_at_start<E: std::fmt::Display>(
+    stored: Option<Result<Vec<crate::model::ChatId>, E>>,
+) -> Event {
+    match stored {
+        None => Event::Favorites(Vec::new()),
+        Some(Ok(favorites)) => Event::Favorites(favorites),
+        Some(Err(error)) => {
+            log::warn!("could not read the favorites: {error}");
+            Event::Failed(Failure::FavoritesUnread)
+        }
+    }
+}
+
 fn draft_keyring_warning(shown: &mut bool, emit: &dyn Fn(Event)) {
     if !*shown {
         *shown = true;
-        emit(Event::Error("Draft not saved: OS keyring unavailable. Keep the app open or copy the draft before closing; no plaintext fallback was used.".into()));
+        emit(Event::Failed(Failure::DraftNotSaved));
     }
 }
 
@@ -953,9 +970,7 @@ fn save_local_draft(
             )
             .is_err()
     {
-        emit(Event::Error(
-            "Draft not saved: encrypted local write failed. Keep the draft before closing.".into(),
-        ));
+        emit(Event::Failed(Failure::DraftNotSaved));
     }
 }
 
@@ -1751,7 +1766,7 @@ impl Api {
                 });
             }
         } else {
-            emit(Event::Info("Beeper accepted the change but the updated message could not be fetched; reopen the chat to confirm".into()));
+            emit(Event::Failed(Failure::ChangeNotShown));
         }
     }
 
@@ -4875,7 +4890,7 @@ pub fn run_timed(
     };
 
     if let Err(e) = api.cache.trim(&dirs, cache_budget(&dirs)) {
-        emit(Event::Info(format!("Cache cleanup failed: {e}")));
+        log::warn!("could not trim the media cache: {e}");
     }
 
     let linked_search = linked_search::Worker::new(api.clone(), events.clone(), waker.clone());
@@ -5235,7 +5250,7 @@ pub fn run_timed(
         match crate::archive::Archive::open_drafts(&draft_path) {
             Ok(store) => Some(store),
             Err(_) => {
-                emit(Event::Error("Encrypted Beeper drafts could not be unlocked. Unlock the OS keyring and restart; existing drafts were not changed.".into()));
+                emit(Event::Failed(Failure::DraftsLocked));
                 None
             }
         }
@@ -5353,7 +5368,7 @@ pub fn run_timed(
                     Ok(command @ (Command::CheckForUpdates | Command::InspectUpdate | Command::DownloadUpdate { .. } | Command::InstallUpdate { .. })) => {
                         super::update_commands::spawn(command, &events, &waker);
                     },
-                    Ok(Command::SendQuickReply { text, .. }) => emit(Event::Error(format!("Quick reply not sent: Beeper is not connected. Nothing was queued for retry.\n{text}"))),
+                    Ok(Command::SendQuickReply { text, .. }) => emit(Event::Failed(Failure::QuickReply { text, why: QuickReplyFailure::NotConnected })),
                     Ok(Command::SendText { chat, text, .. }) => emit(Event::BeeperSendUncertain {
                         chat, text, message: "Beeper is not connected yet. Text restored; nothing was sent or queued for automatic retry.".into(),
                     }),
@@ -5379,7 +5394,7 @@ pub fn run_timed(
                     Ok(Command::ListScheduled { quiet: true, .. }) => emit(Event::ScheduledListFailed { quiet: true }),
                     Ok(command) => match refuse_unsupported_payload(command) {
                         Err(event)=>emit(*event),
-                        Ok(_)=>emit(Event::Info("Beeper is not connected yet. Requested action was not performed; retry after connection recovers.".into())),
+                        Ok(_)=>emit(Event::Failed(Failure::NotConnected)),
                     },
                     Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return,
                     Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {},
@@ -5415,17 +5430,10 @@ pub fn run_timed(
     emit(Event::PinLimit(usize::MAX));
     // The favorites bar's order persists beside the drafts: Beeper has no
     // favorites of its own, so the archive is the only copy.
-    let favorites = draft_store
-        .as_ref()
-        .and_then(|store| store.favorites().ok())
-        .map(|favorites| {
-            favorites
-                .into_iter()
-                .map(|favorite| favorite.chat)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    emit(Event::Favorites(favorites));
+    emit(favorites_at_start(draft_store.as_ref().map(|store| {
+        let stored = store.favorites();
+        stored.map(|all| all.into_iter().map(|favorite| favorite.chat).collect())
+    })));
 
     emit(Event::Contacts(Vec::new()));
 
@@ -5530,7 +5538,7 @@ pub fn run_timed(
                         match crate::archive::Archive::open_drafts(&draft_path) {
                             Ok(store) => draft_store = Some(store),
                             Err(_) => {
-                                emit(Event::Error("Favorite not saved: OS keyring unavailable. The mark lasts until restart; unlock the OS keyring to keep it.".into()));
+                                emit(Event::Failed(Failure::FavoritesNotSaved));
                                 continue;
                             }
                         }
@@ -5546,10 +5554,14 @@ pub fn run_timed(
                                     .map(|favorite| favorite.chat)
                                     .collect(),
                             )),
-                            Ok(Err(e)) => emit(Event::Info(format!(
-                                "Favorites could not be read back: {e}"
-                            ))),
-                            Err(e) => emit(Event::Info(format!("Favorite not saved: {e}"))),
+                            Ok(Err(e)) => {
+                                log::warn!("favorites: {e}");
+                                emit(Event::Failed(Failure::FavoritesNotSaved));
+                            }
+                            Err(e) => {
+                                log::warn!("favorites: {e}");
+                                emit(Event::Failed(Failure::FavoritesNotSaved));
+                            }
                         }
                     }
                 }
@@ -5565,7 +5577,10 @@ pub fn run_timed(
                                     .collect(),
                             )),
                             Ok(None) => {}
-                            Err(e) => emit(Event::Info(format!("Favorite reorder not saved: {e}"))),
+                            Err(e) => {
+                                log::warn!("favorites: {e}");
+                                emit(Event::Failed(Failure::FavoritesNotSaved));
+                            }
                         }
                     }
                 }
@@ -5593,7 +5608,7 @@ pub fn run_timed(
                         match crate::archive::Archive::open_drafts(&draft_path) {
                             Ok(store) => draft_store = Some(store),
                             Err(_) => {
-                                emit(Event::Info("Pins not mirrored into favorites: OS keyring unavailable. Unlock it and restart to keep favorites across restarts.".into()));
+                                emit(Event::Failed(Failure::FavoritesNotSaved));
                                 continue;
                             }
                         }
@@ -5604,7 +5619,8 @@ pub fn run_timed(
                             match store.mirror_pin(chat, *pinned) {
                                 Ok(did) => changed |= did,
                                 Err(e) => {
-                                    emit(Event::Info(format!("Pin mirror not saved: {e}")));
+                                    log::warn!("favorites: {e}");
+                                    emit(Event::Failed(Failure::FavoritesNotSaved));
                                     break;
                                 }
                             }
@@ -5617,9 +5633,10 @@ pub fn run_timed(
                                         .map(|favorite| favorite.chat)
                                         .collect(),
                                 )),
-                                Err(e) => emit(Event::Info(format!(
-                                    "Favorites could not be read back: {e}"
-                                ))),
+                                Err(e) => {
+                                    log::warn!("favorites: {e}");
+                                    emit(Event::Failed(Failure::FavoritesNotSaved));
+                                }
                             }
                         }
                     }
@@ -5678,9 +5695,10 @@ pub fn run_timed(
                         .is_some_and(|q| q.source_chat(&chat) != chat)
                     {
                         if quick_reply {
-                            emit(Event::Error(format!(
-                                "Quick reply not sent: the quoted message is unavailable.\n{text}"
-                            )));
+                            emit(Event::Failed(Failure::QuickReply {
+                                text,
+                                why: QuickReplyFailure::QuoteUnavailable,
+                            }));
                             continue;
                         }
                         emit(Event::SendRefused {
@@ -5689,7 +5707,6 @@ pub fn run_timed(
                             unsent: super::Unsent::Text(text),
                             reason: super::Refusal::QuoteUnavailable,
                         });
-                        emit(Event::Info("Beeper cross-chat replies are not implemented yet; message kept in composer".into()));
                         continue;
                     }
                     match api.send_text(
@@ -5711,10 +5728,11 @@ pub fn run_timed(
                                 polls.bury([chat.clone()]);
                             }
                             if quick_reply {
-                                emit(Event::Error(format!(
-                                    "Quick reply: {}\n{text}",
-                                    send_error_copy(&e)
-                                )));
+                                log::warn!("quick reply: {e}");
+                                emit(Event::Failed(Failure::QuickReply {
+                                    text,
+                                    why: QuickReplyFailure::Unclear,
+                                }));
                             } else {
                                 emit(Event::BeeperSendUncertain {
                                     chat: chat.clone(),
@@ -6087,9 +6105,8 @@ pub fn run_timed(
                     }
                     match read_sync.mark(&chat, api.read_only, || api.mark_read(&chat)) {
                         crate::read_sync::Outcome::Failed(error) => {
-                            emit(Event::Info(format!(
-                                "Beeper read-state update failed: {error}"
-                            )));
+                            log::warn!("could not mark a chat as read: {error}");
+                            emit(Event::Failed(Failure::MarkRead));
                         }
                         crate::read_sync::Outcome::Unavailable => {
                             // Do not expose source identifiers or call this a
@@ -6105,7 +6122,8 @@ pub fn run_timed(
                     if let Err(e) = api.mark_unread(&chat)
                         && !api.read_only
                     {
-                        emit(Event::Info(format!("Beeper unread update failed: {e}")));
+                        log::warn!("could not mark a chat as unread: {e}");
+                        emit(Event::Failed(Failure::MarkUnread));
                     }
                 }
                 Command::Composing { chat, composing } => {
@@ -6520,7 +6538,7 @@ pub fn run_timed(
                 Command::CreatePoll { .. }
                 | Command::VotePoll { .. }
                 | Command::RefreshPoll { .. } => {
-                    emit(Event::Info("This action is not supported by the Beeper client. Nothing was sent or changed.".into()));
+                    emit(Event::Failed(Failure::NotInBeeper));
                 }
                 Command::RemoveAccount => emit(Event::AccountRemoved),
                 Command::Resumed => {
@@ -6541,7 +6559,10 @@ pub fn run_timed(
             let budget = if clear { 0 } else { cache_budget(&dirs) };
             let result = api.cache.trim(&dirs, budget);
             if let Err(e) = &result {
-                emit(Event::Info(format!("Cache cleanup failed: {e}")));
+                log::warn!("could not trim the media cache: {e}");
+                if clear {
+                    emit(Event::Failed(Failure::ClearDownloads));
+                }
             }
             emit(Event::StorageStats {
                 stats: measure_cache(&dirs).ok(),
@@ -8939,6 +8960,19 @@ mod tests {
             );
             server.join().unwrap();
         }
+    }
+
+    #[test]
+    fn favorites_that_cannot_be_read_do_not_look_empty() {
+        let read = |stored: Option<Result<Vec<_>, &str>>| favorites_at_start(stored);
+        assert!(matches!(read(None), Event::Favorites(none) if none.is_empty()));
+        assert!(matches!(
+            read(Some(Err("disk I/O error"))),
+            Event::Failed(Failure::FavoritesUnread)
+        ));
+        assert!(
+            matches!(read(Some(Ok(vec!["a".to_owned()]))), Event::Favorites(chats) if chats == ["a"])
+        );
     }
 
     #[test]
@@ -12184,12 +12218,13 @@ mod tests {
             quoting: "original".to_owned().into(),
         })
         .unwrap();
-        let quick = collect_until(
-            &event_rx,
-            Duration::from_secs(2),
-            &|e| matches!(e, Event::Error(message) if message.contains("Quick reply")),
-        );
-        assert!(quick.iter().any(|e| matches!(e, Event::Error(message) if message.contains("quick reply never replaces draft"))));
+        let quick = collect_until(&event_rx, Duration::from_secs(2), &|e| {
+            matches!(e, Event::Failed(Failure::QuickReply { .. }))
+        });
+        assert!(quick.iter().any(
+            |e| matches!(e, Event::Failed(Failure::QuickReply { text, .. })
+            if text == "quick reply never replaces draft")
+        ));
         assert!(!quick.iter().any(|e| matches!(
             e,
             Event::BeeperSendUncertain { .. } | Event::SendRefused { .. }

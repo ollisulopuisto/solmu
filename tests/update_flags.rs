@@ -84,11 +84,14 @@ fn update_receipt_and_error_are_taken_off_the_command_line() {
 #[test]
 fn keep_update_answers_the_helper_without_starting_the_app() {
     let home = tempfile::tempdir().unwrap();
-    let folder = tempfile::tempdir().unwrap();
+    // Linked, not copied: a program another test starts at the same moment
+    // would hold a freshly written copy open, and it could not be run.
+    let built = std::path::Path::new(env!("CARGO_BIN_EXE_solmu"));
+    let folder = tempfile::tempdir_in(built.parent().unwrap()).unwrap();
     let installed = folder
         .path()
         .join(format!("solmu{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(env!("CARGO_BIN_EXE_solmu"), &installed).unwrap();
+    std::fs::hard_link(built, &installed).unwrap();
     let staging = folder.path().join(".solmu-update-0123456789abcdef");
     std::fs::create_dir(&staging).unwrap();
     let job = staging.join("handoff.json");
