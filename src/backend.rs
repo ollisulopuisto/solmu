@@ -403,12 +403,6 @@ pub enum Command {
         longitude: f64,
         quoting: Option<crate::model::ReplyTarget>,
     },
-    ReplyInteractive {
-        chat: ChatId,
-        message: String,
-        button: usize,
-        choice: Option<usize>,
-    },
     /// Forwards archived messages to each chat in `to_chats`, oldest first.
     /// The whole batch is refused when it names more chats than
     /// [`FORWARD_LIMIT`](crate::model::FORWARD_LIMIT) allows.

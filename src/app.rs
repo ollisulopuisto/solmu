@@ -11659,23 +11659,6 @@ impl App {
                 }
                 self.backend.send(Command::RefreshPoll { chat, message });
             }
-            Action::ReplyInteractive {
-                chat,
-                message,
-                button,
-                choice,
-            } => {
-                if self.link.is_connected() && self.chat(&chat).is_some_and(|chat| chat.can_send())
-                {
-                    self.backend.send(Command::ReplyInteractive {
-                        chat,
-                        message,
-                        button,
-                        choice,
-                    });
-                    self.follow_outgoing();
-                }
-            }
             Action::CreatePoll { chat, draft } => {
                 if !self.poll_creating {
                     match draft.validated() {

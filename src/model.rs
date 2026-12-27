@@ -2487,11 +2487,6 @@ pub enum Dialog {
         chat: ChatId,
         message: String,
     },
-    InteractiveList {
-        chat: ChatId,
-        message: String,
-        button: usize,
-    },
     /// The stickers of a pack shared in a chat, with a button to add it.
     StickerPack,
     /// Crops a picture into a sticker.
@@ -2702,12 +2697,6 @@ pub enum Action {
         longitude: f64,
         /// Quoted message, in this chat or, for a private reply, in its group.
         quoting: Option<ReplyTarget>,
-    },
-    ReplyInteractive {
-        chat: ChatId,
-        message: String,
-        button: usize,
-        choice: Option<usize>,
     },
     CreatePoll {
         chat: ChatId,

@@ -1975,62 +1975,6 @@ fn interactive_actions_sample(app: &mut App) {
     }
 }
 
-fn interactive_list_sample(app: &mut App) {
-    interactive_actions_sample(app);
-    let row = &mut app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0];
-    let Content::Interactive {
-        text,
-        card: Some(card),
-    } = &mut row.content
-    else {
-        return;
-    };
-    card.body = "Creative workshops\n\nFind a session that works for you.".into();
-    card.buttons = vec![crate::model::InteractiveButton {
-        label: "Browse sessions".into(),
-        url: None,
-        action: crate::model::InteractiveAction::Select(
-            [
-                (
-                    "Drawing",
-                    "Sketchbook morning ☀️",
-                    "An easy start, materials included",
-                ),
-                (
-                    "Drawing",
-                    "Evening illustration",
-                    "Bring your favourite ideas",
-                ),
-                (
-                    "Photography",
-                    "A walk in the city",
-                    "Discover new ways to see familiar places",
-                ),
-                (
-                    "Photography",
-                    "Studio portraits",
-                    "Light, composition and a little practice",
-                ),
-            ]
-            .into_iter()
-            .map(
-                |(section, title, description)| crate::model::InteractiveOption {
-                    section: section.into(),
-                    title: title.into(),
-                    description: description.into(),
-                },
-            )
-            .collect(),
-        ),
-    }];
-    *text = card.body.clone();
-    app.conversations
-        .get_mut(SAMPLES[0].id)
-        .unwrap()
-        .messages
-        .truncate(1);
-}
-
 fn carousel_sample(app: &mut App, count: usize) {
     interactive_sample(app, true);
     let path = sample_files(app).0;
@@ -4026,15 +3970,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "chat-header-menu" => app.open_header_menu = app.open_chat.clone(),
             "interactive-actions" => interactive_actions_sample(app),
-            "interactive-list" => interactive_list_sample(app),
-            "interactive-list-dialog" => {
-                interactive_list_sample(app);
-                app.dialog = Some(Dialog::InteractiveList {
-                    chat: SAMPLES[0].id.into(),
-                    message: "interactive-card".into(),
-                    button: 0,
-                });
-            }
             "carousel" => carousel_sample(app, 3),
             "carousel-pair" => carousel_sample(app, 2),
             // A carousel card's picture in the viewer, among the chat's album.
@@ -8735,7 +8670,7 @@ mod tests {
     }
 
     #[test]
-    fn interactive_links_and_replies_activate_by_click_and_keyboard() {
+    fn interactive_links_activate_by_click_and_keyboard() {
         let mut app = app();
         apply_flags(&mut app, Some("interactive"));
         let ctx = egui::Context::default();
@@ -8768,7 +8703,6 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        app.backend.record_demo_commands();
         for (id, expected) in [
             ("interactive-card", Vec::new()),
             ("interactive-link", vec!["https://example.com/".to_owned()]),
@@ -8789,25 +8723,6 @@ mod tests {
             assert_eq!(run(&mut app, vec![press(false)]), expected);
             assert_eq!(app.conversations[SAMPLES[0].id].messages.len(), 3);
         }
-        let commands = app.backend.take_demo_commands();
-        assert_eq!(commands.iter().filter(|command| matches!(command, crate::backend::Command::ReplyInteractive { chat, message, button: 0, choice: None } if chat == SAMPLES[0].id && message == "interactive-card")).count(), 1);
-        let reply_button = crate::ui::conversation::bubble_id(SAMPLES[0].id, "interactive-card")
-            .with(("interactive-action", 0usize));
-        ctx.memory_mut(|memory| memory.request_focus(reply_button));
-        run(&mut app, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
-        assert!(
-            app.backend
-                .take_demo_commands()
-                .iter()
-                .any(|command| matches!(
-                    command,
-                    crate::backend::Command::ReplyInteractive {
-                        button: 0,
-                        choice: None,
-                        ..
-                    }
-                ))
-        );
         let button = crate::ui::conversation::bubble_id(SAMPLES[0].id, "interactive-link")
             .with(("interactive-action", 0usize));
         ctx.memory_mut(|memory| memory.request_focus(button));
@@ -8931,7 +8846,7 @@ mod tests {
     }
 
     #[test]
-    fn interactive_lists_copy_codes_and_unavailable_actions_use_the_correct_paths() {
+    fn interactive_codes_copy_and_unavailable_actions_use_the_correct_paths() {
         let mut app = app();
         apply_flags(&mut app, Some("interactive-actions"));
         app.backend.record_demo_commands();
@@ -8958,37 +8873,6 @@ mod tests {
             out.platform_output.commands
         };
         let bubble = crate::ui::conversation::bubble_id(SAMPLES[0].id, "interactive-card");
-        // Keyboard opens the modal; choosing a row sends only its index.
-        ctx.memory_mut(|memory| memory.request_focus(bubble.with(("interactive-action", 1usize))));
-        run(&mut app, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
-        render(&mut app, &ctx);
-        assert!(
-            !app.backend
-                .take_demo_commands()
-                .iter()
-                .any(|c| matches!(c, crate::backend::Command::ReplyInteractive { .. }))
-        );
-        assert!(matches!(
-            app.dialog,
-            Some(Dialog::InteractiveList { button: 1, .. })
-        ));
-        let option = bubble.with(("interactive-option", 1usize, 1usize));
-        assert!(
-            ctx.data(|data| data.get_temp::<egui::Rect>(option))
-                .is_some()
-        );
-        ctx.memory_mut(|memory| memory.request_focus(option));
-        run(&mut app, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
-        assert!(app.backend.take_demo_commands().iter().any(|c| matches!(
-            c,
-            crate::backend::Command::ReplyInteractive {
-                button: 1,
-                choice: Some(1),
-                ..
-            }
-        )));
-        assert!(app.dialog.is_none(), "choosing an item closes the dialog");
-        render(&mut app, &ctx);
         for index in [2usize, 3] {
             let rect = ctx
                 .data(|data| {
@@ -9024,58 +8908,12 @@ mod tests {
                     Vec::new()
                 }
             );
-            assert!(!app.backend.take_demo_commands().iter().any(|c| matches!(
-                c,
-                crate::backend::Command::ReplyInteractive { .. }
-                    | crate::backend::Command::SendText { .. }
-            )));
-        }
-    }
-
-    #[test]
-    fn interactive_replies_disable_only_while_unavailable() {
-        for state in ["offline", "readonly", "own", "available"] {
-            let mut app = app();
-            apply_flags(&mut app, Some("interactive"));
-            app.backend.record_demo_commands();
-            match state {
-                "offline" => app.link = crate::backend::LinkStatus::Connecting,
-                "readonly" => {
-                    app.chats
-                        .iter_mut()
-                        .find(|chat| chat.id == SAMPLES[0].id)
-                        .unwrap()
-                        .read_only = true
-                }
-                "own" => {
-                    app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0].from_me = true
-                }
-                _ => {}
-            }
-            let ctx = egui::Context::default();
-            app.attach(&ctx);
-            render(&mut app, &ctx);
-            let id = crate::ui::conversation::bubble_id(SAMPLES[0].id, "interactive-card")
-                .with(("interactive-button", 0usize));
-            let rect = ctx.data(|data| data.get_temp::<egui::Rect>(id)).unwrap();
-            let press = |pressed| egui::Event::PointerButton {
-                pos: rect.center(),
-                pressed,
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-            };
-            frame_with(
-                &mut app,
-                &ctx,
-                vec![egui::Event::PointerMoved(rect.center()), press(true)],
+            assert!(
+                !app.backend
+                    .take_demo_commands()
+                    .iter()
+                    .any(|c| matches!(c, crate::backend::Command::SendText { .. }))
             );
-            frame_with(&mut app, &ctx, vec![press(false)]);
-            let sent = app
-                .backend
-                .take_demo_commands()
-                .iter()
-                .any(|c| matches!(c, crate::backend::Command::ReplyInteractive { .. }));
-            assert_eq!(sent, state == "available", "{state}");
         }
     }
 
@@ -9373,68 +9211,6 @@ mod tests {
     }
 
     #[test]
-    fn list_dialog_dismissal_and_connection_changes_do_not_send_replies() {
-        for state in ["escape", "disconnected", "edited", "removed"] {
-            let mut app = app();
-            interactive_list_sample(&mut app);
-            app.backend.record_demo_commands();
-            let ctx = egui::Context::default();
-            app.attach(&ctx);
-            render(&mut app, &ctx);
-            app.actions
-                .push(crate::model::Action::ShowDialog(Dialog::InteractiveList {
-                    chat: SAMPLES[0].id.into(),
-                    message: "interactive-card".into(),
-                    button: 0,
-                }));
-            render(&mut app, &ctx);
-            let option = crate::ui::conversation::bubble_id(SAMPLES[0].id, "interactive-card")
-                .with(("interactive-option", 0usize, 0usize));
-            match state {
-                "disconnected" => {
-                    app.link = LinkStatus::Disconnected {
-                        reason: "Offline".into(),
-                    }
-                }
-                "edited" => {
-                    app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0].edited = true
-                }
-                "removed" => app
-                    .conversations
-                    .get_mut(SAMPLES[0].id)
-                    .unwrap()
-                    .messages
-                    .clear(),
-                _ => {}
-            }
-            render(&mut app, &ctx);
-            ctx.memory_mut(|memory| memory.request_focus(option));
-            frame_with(
-                &mut app,
-                &ctx,
-                vec![key(
-                    if state == "escape" {
-                        egui::Key::Escape
-                    } else {
-                        egui::Key::Enter
-                    },
-                    egui::Modifiers::NONE,
-                )],
-            );
-            assert!(
-                !app.backend
-                    .take_demo_commands()
-                    .iter()
-                    .any(|c| matches!(c, crate::backend::Command::ReplyInteractive { .. })),
-                "{state}"
-            );
-            if state == "escape" {
-                assert!(app.dialog.is_none());
-            }
-        }
-    }
-
-    #[test]
     fn poll_results_open_only_with_votes_and_ballots_send_choices() {
         for voted in [false, true] {
             let mut app = app();
@@ -9682,11 +9458,12 @@ mod tests {
                     .iter()
                     .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == "DRAW20"))
             );
-            assert!(!app.backend.take_demo_commands().iter().any(|c| matches!(
-                c,
-                crate::backend::Command::ReplyInteractive { .. }
-                    | crate::backend::Command::SendText { .. }
-            )));
+            assert!(
+                !app.backend
+                    .take_demo_commands()
+                    .iter()
+                    .any(|c| matches!(c, crate::backend::Command::SendText { .. }))
+            );
         }
     }
 
@@ -9848,11 +9625,7 @@ mod tests {
             !app.backend
                 .take_demo_commands()
                 .iter()
-                .any(|command| matches!(
-                    command,
-                    crate::backend::Command::ReplyInteractive { .. }
-                        | crate::backend::Command::SendText { .. }
-                ))
+                .any(|command| matches!(command, crate::backend::Command::SendText { .. }))
         );
     }
 
@@ -12027,8 +11800,6 @@ mod tests {
             "interactive",
             "interactive-actions",
             "interactive-media",
-            "interactive-list",
-            "interactive-list-dialog",
             "carousel",
             "carousel-pair",
             "poll-empty",
@@ -19319,25 +19090,6 @@ mod tests {
         app.chats[group].participants.push(ours);
         assert!(!says(&mut app, "You left this group"), "we are listed");
         assert!(says(&mut app, "can send messages"));
-    }
-
-    #[test]
-    fn an_answered_or_own_list_says_that_it_takes_no_reply() {
-        let (mut app, ctx) = scene("interactive-list");
-        let row = &mut app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0];
-        row.from_me = false;
-        let message = row.id.clone();
-        app.dialog = Some(Dialog::InteractiveList {
-            chat: SAMPLES[0].id.into(),
-            message,
-            button: 0,
-        });
-        const CLOSED: &str = "This list can no longer receive replies.";
-        let open = window_texts(&mut app, &ctx);
-        assert!(!open.iter().any(|text| text == CLOSED), "{open:?}");
-        app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0].from_me = true;
-        let own = window_texts(&mut app, &ctx);
-        assert!(own.iter().any(|text| text == CLOSED), "{own:?}");
     }
 
     /// More results come for one chat. A search across a person's chats

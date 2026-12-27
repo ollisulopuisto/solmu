@@ -13428,18 +13428,8 @@ fn interactive_buttons(
     let spacing = ui.spacing().item_spacing.y;
     ui.spacing_mut().item_spacing.y = 0.0;
     for (index, button) in card.buttons.iter().enumerate() {
-        let sends = matches!(
-            button.action,
-            InteractiveAction::Reply | InteractiveAction::Select(_)
-        );
-        let enabled = button.url.is_some()
-            || match &button.action {
-                InteractiveAction::Copy(_) => true,
-                InteractiveAction::Reply | InteractiveAction::Select(_) => {
-                    view.connected && view.chat.can_send() && !message.from_me && !message.edited
-                }
-                InteractiveAction::Unavailable => false,
-            };
+        // Beeper sends no replies to these: only links and codes work here.
+        let enabled = button.url.is_some() || matches!(button.action, InteractiveAction::Copy(_));
         // Muted/link colours target incoming surfaces; outgoing tinted bubbles
         // need the main foreground to keep small labels readable in both themes.
         let color = if message.from_me {
@@ -13551,23 +13541,11 @@ fn interactive_buttons(
                 color,
             );
         }
-        let reply = |choice| Action::ReplyInteractive {
-            chat: message.chat.clone(),
-            message: message.id.clone(),
-            button: index,
-            choice,
-        };
         if !enabled {
-            let reason = if sends && !view.connected {
-                "Connect to WhatsApp to reply"
-            } else if sends && !view.chat.can_send() {
-                "This conversation is read-only"
-            } else if sends && message.from_me {
-                "Reply options are for the recipient"
-            } else {
-                "Open this option in WhatsApp Web or on your phone"
-            };
-            response.on_hover_text(format!("{}\n{reason}", button.label));
+            response.on_hover_text(format!(
+                "{}\nOpen this option in WhatsApp Web or on your phone",
+                button.label
+            ));
         } else if let Some(url) = &button.url {
             if response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -13576,33 +13554,13 @@ fn interactive_buttons(
             {
                 actions.push(Action::OpenUrl(url.clone()));
             }
-        } else {
-            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            match &button.action {
-                InteractiveAction::Reply => {
-                    if response
-                        .on_hover_text(format!("Send reply: {}", button.label))
-                        .clicked()
-                    {
-                        actions.push(reply(None));
-                    }
-                }
-                InteractiveAction::Copy(code) => {
-                    if response.on_hover_text("Copy code").clicked() {
-                        actions.push(Action::CopyText(code.clone()));
-                    }
-                }
-                InteractiveAction::Select(_) => {
-                    if response.clicked() {
-                        actions.push(Action::ShowDialog(crate::model::Dialog::InteractiveList {
-                            chat: message.chat.clone(),
-                            message: message.id.clone(),
-                            button: index,
-                        }));
-                    }
-                }
-                InteractiveAction::Unavailable => {}
-            }
+        } else if let InteractiveAction::Copy(code) = &button.action
+            && response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Copy code")
+                .clicked()
+        {
+            actions.push(Action::CopyText(code.clone()));
         }
     }
     if card.needs_phone {
