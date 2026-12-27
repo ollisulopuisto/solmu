@@ -1754,6 +1754,41 @@ mod idle_tests {
     }
 
     #[test]
+    fn reduced_motion_opens_a_chat_in_a_narrow_window_without_a_slide() {
+        for reduced in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut app, _) = App::headless(
+                crate::paths::AppDirs::under(root.path()),
+                crate::settings::Settings::default(),
+            );
+            crate::demo::populate(&mut app);
+            app.settings.reduce_motion = reduced;
+            let chat = app.open_chat.take();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let mut sliding = |app: &mut App, time: f64| {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        time: Some(time),
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(480.0, 780.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| show(app, ui),
+                );
+                output.textures_delta.clear();
+                ctx.data(|data| data.get_temp::<f64>(egui::Id::new("narrow-slide-start")))
+                    .is_some()
+            };
+            assert!(!sliding(&mut app, 0.1));
+            app.open_chat = chat;
+            assert_eq!(sliding(&mut app, 1.0), !reduced, "reduced {reduced}");
+        }
+    }
+
+    #[test]
     fn the_list_beneath_a_sliding_chat_ignores_the_keyboard() {
         let root = tempfile::tempdir().unwrap();
         let mut app = App::headless(

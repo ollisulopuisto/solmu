@@ -962,6 +962,10 @@
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
     },
+    "src/demo/row_feedback_tests.rs": {
+      "coverage": [],
+      "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
+    },
     "src/demo/reduce_transparency_tests.rs": {
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
@@ -1043,7 +1047,7 @@
     "src/demo/tour/session.rs": "40a1959aea1c053419d4f5e7b8e66ee14dddb962f110fa6597580c63e5f6cdef",
     "src/demo/tour/whats_new.rs": "c0e9724034e64b7fe62889f28778291255417ccb91eb22e5c0bf437f3a1079ed",
     "src/demo/tour.rs": "263581932fdde4e543651c18bc1fd9583fe58c69f0d904946f37ab1d3ce4e0ba",
-    "src/demo.rs": "87a4d2939852dcd04d82bf27958d037a44dfbe093ff67fbee0e6218d27a9e70c",
+    "src/demo.rs": "b8f00c725ccd1a8785d3d0f0c181d2fa5a67c58639cf48825bca121364239379",
     "src/decode_guard.rs": "e004343766eab2da217c0b23d81c4c18ee375c73b8c49dd9ddf7266deeaac2de",
     "src/draft_state.rs": "5c8b27138c13db4c2929edf80bdb4b79680218d923c0409dc7ce4669510411fc",
     "src/emoji.rs": "0ecec302a37a0e812e9fe4c7e90c5d8763e846c8697ff8508d2f3d6cb8d7cdc4",
@@ -1145,7 +1149,7 @@
     "src/ui/merged.rs": "bed0dd96632fba08fe5a68dd8ffb8f43537f90b8c2d81e23e56072d55a67257b",
     "src/ui/message_key_menu.rs": "db39e7bd13ea11596e2c66adac8b85a961b06f148e6571a60535cba9177a9f0c",
     "src/ui/message_labels.rs": "36c5f0bc209f1af2d67be3b447eb10496a88774c409f9e9e8d11a33bc8b7a529",
-    "src/ui/mod.rs": "a878003cbfd703e3b43cf1c3d1addfa74cb497927d965c7c66350308f362aaf4",
+    "src/ui/mod.rs": "2a8aac82174115882cbfecd25ded81c3ac8dfc9d0b251a7bc7d97b915c805dcd",
     "src/ui/new_group.rs": "c211ef87b13e81912da5b5c9255403c726322c29e2e2c9d5aa2bd14d756bb6c5",
     "src/ui/new_message.rs": "c155178fc95904662c498c72818269808d998dc44d3451aa323c126e2dd33c6d",
     "src/ui/palette.rs": "e78b0eee6c6f01921262c0ec34426950dec3aa8329b24a1511fb1270364f2851",
