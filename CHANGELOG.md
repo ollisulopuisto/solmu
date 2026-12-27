@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- A busy group opens at the message that mentions you, also when it is further back than the newest messages. If you scroll first, you stay where you are.
+
 ## 26.12.13
 
 - A card for a shared link shows the link's picture. It comes from Beeper, so the website is not contacted, and follows "Download files automatically".

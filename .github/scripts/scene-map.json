@@ -1000,7 +1000,7 @@
     "src/account.rs": "5aeb3f449552214a3d9bf45cba68461d0693d6fd31e3bfcf030a9a2ae0787515",
     "src/animation.rs": "c92c19c75815d73f3cc114376f2ee66711fbe113e7733de79fcefe7be9439fc5",
     "src/announcer.rs": "3469f8de6f6091cebc711d08d8776c77168aec7dea4ba72d86e488f2ed3d82ae",
-    "src/app.rs": "4529a1d007c08973246a868e5bbd998b545c3e8a0f022aface9d8afce05456fe",
+    "src/app.rs": "bb461b4e45ae6e3e129a330eb3da3101a87f0709752db0a874b34121d8e0c16d",
     "src/app_lock.rs": "9e3e2307aa8114c31450aa60ae73d908b0fe0d3622e0456fc85346b02778a1d2",
     "src/appearance.rs": "cd41099dffe17762fb8cbd77e1d782ebf74e7ac2a751d4be82d45a33329775f4",
     "src/archive/drafts.rs": "aee6cfa0d2a606ccad14e5133109ef38257a112f8a8f9b7dda168d1359595e82",

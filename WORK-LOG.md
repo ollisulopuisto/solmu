@@ -1,3 +1,10 @@
+## 2026-12-27: The way to a mention further back
+
+Branch `claude/mention-far`. `App::seek_mention` asks for older pages, at most
+`MENTION_PAGES`, until the first unread mention is loaded or every unread
+message is. Beeper says how many mentions are unread, not which messages. A
+linked person's joined view does not look further back.
+
 ## 2026-12-27: Version 26.12.13
 
 Branch `claude/release-26.12.13`. The version and the CHANGELOG heading only, by

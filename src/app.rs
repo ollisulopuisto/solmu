@@ -955,7 +955,7 @@ pub struct App {
     pub jump_highlight: Option<JumpHighlight>,
     /// The opened chat, and how many messages in it were unread, while the
     /// page with the one that mentions us is on its way.
-    mention_wanted: Option<(ChatId, u32)>,
+    mention_wanted: Option<MentionWanted>,
     /// Chats on screen with a message that came while they were read. They
     /// are marked read once it is in view.
     arrived: Vec<ChatId>,
@@ -1071,6 +1071,28 @@ pub struct App {
     announced_offline: bool,
     /// "Connecting" is spoken once per offline episode, not on every retry.
     announced_connecting: bool,
+}
+
+/// The most older pages asked for on the way to an unread mention.
+const MENTION_PAGES: u32 = 20;
+
+/// The chat that opened with an unread mention that is not loaded yet.
+struct MentionWanted {
+    chat: ChatId,
+    /// The unread messages when it opened: the mention is among them.
+    unread: u32,
+    /// Older pages asked for so far.
+    pages: u32,
+}
+
+impl MentionWanted {
+    fn new(chat: ChatId, unread: u32) -> Self {
+        Self {
+            chat,
+            unread,
+            pages: 0,
+        }
+    }
 }
 
 /// A message that flashes after a jump to it, as WhatsApp does.
@@ -2966,6 +2988,50 @@ impl App {
             .filter(|message| self.mentions_us(message))
             .last()
             .map(|message| message.id.clone())
+    }
+
+    /// Takes the reader to the first unread mention once it is loaded, and
+    /// asks for older pages until it is. The chat has just opened, so a reader
+    /// who scrolls or goes elsewhere in the meantime is left in peace.
+    /// `older` when an older page came.
+    fn seek_mention(&mut self, chat: &str, older: bool) {
+        if self.open_chat.as_deref() != Some(chat) {
+            return;
+        }
+        let Some(mut wanted) = self.mention_wanted.take_if(|wanted| wanted.chat == chat) else {
+            return;
+        };
+        // An older page that a short chat asks for by itself sets the anchor.
+        if !self.at_bottom || (!older && self.scroll_anchor.is_some()) {
+            return;
+        }
+        if let Some(mention) = self.first_unread_mention(chat, wanted.unread) {
+            self.actions.push(Action::ScrollTo(mention));
+            return;
+        }
+        let account = &mut self.accounts[self.active];
+        let Some(history) = account.conversations.get_mut(chat) else {
+            return;
+        };
+        let incoming = history.messages.iter().filter(|message| !message.from_me);
+        if history.complete
+            || incoming.count() >= wanted.unread as usize
+            || wanted.pages == MENTION_PAGES
+        {
+            return;
+        }
+        if !history.loading_older
+            && let Some(oldest) = history.messages.first()
+        {
+            wanted.pages += 1;
+            history.loading_older = true;
+            let before = Some((oldest.timestamp, oldest.id.clone()));
+            account.backend.send(Command::LoadChat {
+                chat: chat.to_owned(),
+                before,
+            });
+        }
+        self.mention_wanted = Some(wanted);
     }
 
     /// Whether the newest message of the chat is loaded.
@@ -6308,14 +6374,7 @@ impl App {
                     if !older && self.scroll_anchor.is_none() && (self.at_bottom || was_empty) {
                         self.scroll_to_bottom = true;
                     }
-                    if !older
-                        && let Some((_, unread)) =
-                            self.mention_wanted.take_if(|(wanted, _)| *wanted == chat)
-                        && self.scroll_anchor.is_none()
-                        && let Some(mention) = self.first_unread_mention(&chat, unread)
-                    {
-                        self.actions.push(Action::ScrollTo(mention));
-                    }
+                    self.seek_mention(&chat, older);
                     if bare {
                         self.fetch_older(&chat, false);
                     }
@@ -11609,12 +11668,16 @@ impl App {
                 match unread {
                     Some((unread, true)) => match self.first_unread_mention(&id, unread) {
                         Some(message) => self.apply(Action::OpenMessage { chat: id, message }, ctx),
-                        None => self.open_chat(id),
+                        None => {
+                            self.open_chat(id.clone());
+                            self.mention_wanted = Some(MentionWanted::new(id.clone(), unread));
+                            self.seek_mention(&id, false);
+                        }
                     },
                     // The page that comes tells where the mention is.
                     Some((unread, false)) => {
                         self.open_chat(id.clone());
-                        self.mention_wanted = Some((id, unread));
+                        self.mention_wanted = Some(MentionWanted::new(id, unread));
                     }
                     None => self.open_chat(id),
                 }
@@ -11726,6 +11789,7 @@ impl App {
                 if from_pane || from_list {
                     self.focus_composer = false;
                 }
+                self.mention_wanted = None;
                 // Keep the search result, not the chat end, in view.
                 self.scroll_to_bottom = false;
                 self.at_bottom = false;
@@ -14150,6 +14214,7 @@ impl App {
                 }
             }
             Action::ScrollTo(id) => {
+                self.mention_wanted = None;
                 crate::ui::reply_threads::leave_for_navigation(ctx);
                 self.scroll_to_bottom = false;
                 let Some(chat) = self.open_chat.clone() else {
