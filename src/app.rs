@@ -20629,6 +20629,38 @@ mod tests {
         assert!(recipients.contains(&second.to_owned()));
     }
 
+    /// Beeper's ids begin with the at sign that ends the name in WhatsApp's.
+    #[test]
+    fn a_person_picked_in_a_beeper_chat_is_among_the_mentioned() {
+        let mut app = app();
+        let chat = "!room:synthetic";
+        let ada = "@discord_1001:synthetic";
+        let mut group = Chat::new(chat.into(), "Group".into());
+        group.backend_account = Some("discord".into());
+        group.participants = vec![ada.into()];
+        app.chats.push(group);
+        app.composer_mentions = vec![ComposerMention::new(ada.into(), "Ada".into())];
+        let (text, recipients) = app.encode_composer_mentions(chat, "@Ada look".into());
+        assert_eq!(text, "@Ada look");
+        assert!(format!("{recipients:?}").contains(ada), "{recipients:?}");
+    }
+
+    /// Nobody was told when "@all" was picked in a Beeper chat.
+    #[test]
+    fn a_beeper_chat_does_not_offer_to_mention_everyone() {
+        let mut app = app();
+        app.chats.push(group_chat(3));
+        let offered = |app: &App| {
+            let chat = app.chat("123@g.us").expect("the chat is loaded");
+            app.mention_candidates(chat, "")
+                .iter()
+                .any(|(id, _)| id == crate::mentions::ALL_ID)
+        };
+        assert!(offered(&app));
+        app.chats[0].backend_account = Some("discord".into());
+        assert!(!offered(&app));
+    }
+
     #[test]
     fn mention_encoding_never_rewrites_generated_wire_tokens() {
         let mut app = app();
@@ -36078,6 +36110,38 @@ mod linked_attachment_tests {
         );
         assert!(app.pending.is_empty());
         assert!(app.attachment_retry_sources.is_empty());
+    }
+
+    /// A queued message goes to Beeper as it stands, so the people it
+    /// mentions are named in it. The composer keeps the text as typed.
+    #[test]
+    fn a_scheduled_message_names_the_people_it_mentions() {
+        let (_root, mut app, ctx, mut commands) = fixture();
+        let ada = "@discord_1001:synthetic";
+        app.chat_mut("visible").unwrap().participants = vec![ada.into()];
+        app.composer = "@Ada look".into();
+        app.composer_mentions = vec![ComposerMention::new(ada.into(), "Ada".into())];
+        app.apply(
+            Action::ScheduleSend {
+                chat: "visible".into(),
+                text: app.composer.clone(),
+                due_at: 9999999999,
+                quoting: None,
+                replaces: None,
+                repeat: None,
+            },
+            &ctx,
+        );
+        let command = commands.try_recv().unwrap();
+        let Command::ScheduleSend { text, .. } = command else {
+            panic!("expected a schedule command");
+        };
+        assert_eq!(
+            text,
+            "[Ada](https://matrix.to/#/@discord_1001:synthetic) look"
+        );
+        assert_eq!(app.composer, "@Ada look");
+        assert_eq!(app.composer_mentions.len(), 1);
     }
 
     #[test]

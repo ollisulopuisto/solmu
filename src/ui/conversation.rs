@@ -20047,6 +20047,51 @@ mod tests {
         });
     }
 
+    /// A name in your own bubble was green on green, at a contrast of 2.6.
+    #[test]
+    fn a_mentioned_name_reads_on_every_bubble() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        with_still_view(|still| {
+            for (base, own) in [
+                (Palette::dark(), true),
+                (Palette::dark(), false),
+                (Palette::light(), true),
+                (Palette::light(), false),
+            ] {
+                let view = &View {
+                    palette: base.on_bubble(own),
+                    ..*still
+                };
+                let text = "@Ada look";
+                let mut message = crate::model::tests::message("1@s.whatsapp.net", "named", 0, own);
+                message.content = Content::text(text);
+                message.mentions = vec![crate::model::MentionRef {
+                    user: "Ada".into(),
+                    id: "@ada:synthetic".into(),
+                }];
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let actions = &mut Vec::new();
+                    rich_body(ui, view, &message, text, 600.0, None, None, actions, true);
+                });
+                output.textures_delta.clear();
+                let name = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.job.text.starts_with('@') => {
+                            Some(text.galley.job.sections[0].format.color)
+                        }
+                        _ => None,
+                    })
+                    .expect("the name is painted");
+                let fill = if own { base.bubble_out } else { base.bubble_in };
+                let contrast = theme::contrast(name, fill);
+                assert!(contrast >= 4.5, "{contrast} for own={own}, {name:?}");
+            }
+        });
+    }
+
     /// Links in the columns of a table that scrolls past the body's edge
     /// take clicks only where the body shows them.
     #[test]

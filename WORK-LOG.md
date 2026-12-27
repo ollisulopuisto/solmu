@@ -1,3 +1,11 @@
+## 2026-12-27: A mention reaches the person
+
+Branch `claude/mentions-reach-people`. A person picked after `@` was dropped before
+the send: `encode_composer_mentions` took the part of the id before `@`, and
+Beeper's ids begin with it. A test against a real Beeper on Discord showed that
+the API ignores a `mentions` field, and turns a Markdown link to
+`https://matrix.to/#/<id>` in the text into a mention.
+
 ## 2026-12-26: Version 26.12.11
 
 Branch `claude/release-26.12.11`. The version and the CHANGELOG heading only, by
