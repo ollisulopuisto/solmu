@@ -132,12 +132,6 @@ pub struct Account {
     pub poll_creating: bool,
     pub poll_voting: HashSet<(ChatId, String)>,
     pub contact_edit: Option<(String, String)>,
-    /// The group being put together in the New chat dialog, if any.
-    pub new_group: Option<crate::new_group::Draft>,
-    pub(crate) new_group_sequence: u64,
-    /// The `CreateGroup` the window waits for; an earlier one's answer files
-    /// its group and opens nothing.
-    pub(crate) new_group_request: Option<u64>,
     /// Draft in the per-message transcription language dialog.
     pub transcription_language_draft: String,
     /// Send Later dialog draft: custom date (YYYY-MM-DD) and time (HH:MM),
@@ -199,7 +193,8 @@ pub struct Account {
     pub stars: HashMap<ChatId, HashSet<String>>,
     /// Ids of each chat's pinned messages, for its menu and its bubble mark.
     pub pins: HashMap<ChatId, HashSet<String>>,
-    /// Active pins of each chat, for the line under its header.
+    /// Active pins of each chat, for their notices in the transcript. Only demo
+    /// content has them.
     pub chat_pins: HashMap<ChatId, Vec<crate::archive::Pinned>>,
     /// A starred row asked to reply: the quote starts once the message it
     /// points at is loaded, because the composer drops a quote whose message
@@ -303,9 +298,6 @@ impl Account {
             poll_creating: false,
             poll_voting: HashSet::new(),
             contact_edit: None,
-            new_group: None,
-            new_group_sequence: 0,
-            new_group_request: None,
             transcription_language_draft: String::new(),
             scheduling_draft: None,
             send_later_chat: None,

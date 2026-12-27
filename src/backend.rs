@@ -403,12 +403,6 @@ pub enum Command {
         longitude: f64,
         quoting: Option<crate::model::ReplyTarget>,
     },
-    ReplyInteractive {
-        chat: ChatId,
-        message: String,
-        button: usize,
-        choice: Option<usize>,
-    },
     /// Forwards archived messages to each chat in `to_chats`, oldest first.
     /// The whole batch is refused when it names more chats than
     /// [`FORWARD_LIMIT`](crate::model::FORWARD_LIMIT) allows.
@@ -419,17 +413,6 @@ pub enum Command {
         prepared: bool,
         append_at: usize,
         items: Vec<(usize, crate::composed_forward::Item)>,
-    },
-    Forward {
-        from_chat: ChatId,
-        messages: Vec<String>,
-        to_chats: Vec<ChatId>,
-    },
-    /// Asks how many chats these messages may be forwarded to at once. No
-    /// backend answers, so [`FORWARD_LIMIT`](crate::model::FORWARD_LIMIT) holds.
-    ForwardLimit {
-        from_chat: ChatId,
-        messages: Vec<String>,
     },
     /// Updates our typing state in a chat.
     Composing {
@@ -471,8 +454,6 @@ pub enum Command {
         chat: ChatId,
         token: u64,
     },
-    /// Asks for one chat's active pins, for the line under its header.
-    LoadPins(ChatId),
     /// Requests messages before the archive's earliest message. `explicit`
     /// marks a request the reader made by scrolling to the top: only those
     /// report a phone that did not answer, since automatic requests (short
@@ -569,11 +550,6 @@ pub enum Command {
         chat: ChatId,
         request: u64,
     },
-    /// Creates an archive chat before its first message is sent.
-    EnsureChat {
-        chat: ChatId,
-        name: String,
-    },
     PrepareEdit {
         chat: ChatId,
         id: String,
@@ -641,12 +617,6 @@ pub enum Command {
         sender: String,
         receipts: bool,
     },
-    /// Sends a WebP sticker.
-    SendSticker {
-        chat: ChatId,
-        path: PathBuf,
-        quoting: Option<crate::model::ReplyTarget>,
-    },
     /// Saves a sticker file.
     SaveSticker {
         path: PathBuf,
@@ -669,59 +639,6 @@ pub enum Command {
     PickWallpaperImage,
     /// Deletes the copied wallpaper image.
     RemoveWallpaperImage,
-    /// Changes our display name and About text; `None` keeps the current one.
-    SetProfile {
-        name: Option<String>,
-        about: Option<String>,
-    },
-    /// Renames a group on WhatsApp, for everyone in it.
-    SetGroupName {
-        chat: ChatId,
-        name: String,
-    },
-    /// Asks for a picture and makes it the group's photo.
-    PickGroupPicture(ChatId),
-    /// Sets the group's photo to a JPEG, or removes it with `None`.
-    SetGroupPicture {
-        chat: ChatId,
-        jpeg: Option<Vec<u8>>,
-    },
-    /// Asks for a picture for a group being created, and answers with
-    /// `Event::NewGroupPicture`: cropped and encoded as a group photo is.
-    PickNewGroupPicture,
-    /// Creates a group with us as its admin, answered by `Event::GroupCreated`.
-    /// `members` are canonical chat ids; `picture` a staged JPEG from
-    /// `PickNewGroupPicture`, set once the group exists.
-    CreateGroup {
-        request: u64,
-        subject: String,
-        members: Vec<ChatId>,
-        picture: Option<std::path::PathBuf>,
-    },
-    /// Asks for a group's invite link, answered by `Event::GroupInviteLink`;
-    /// `reset` revokes the old link first, for admins.
-    GroupInviteLink {
-        chat: ChatId,
-        reset: bool,
-    },
-    /// Adds people to a group. `members` are canonical chat ids.
-    AddGroupMembers {
-        chat: ChatId,
-        members: Vec<ChatId>,
-    },
-    /// Changes one of a group's permissions, for its admins: `members`
-    /// true lets every member (for approval, turns it on).
-    SetGroupPermission {
-        chat: ChatId,
-        permission: crate::group_admin::Permission,
-        members: bool,
-    },
-    /// Makes a member an admin, dismisses one, or removes them.
-    ChangeGroupMember {
-        chat: ChatId,
-        member: ChatId,
-        change: crate::group_admin::MemberChange,
-    },
     /// The machine woke up from sleep: a link open across it can still look
     /// established while nothing arrives, so reconnect it now.
     Resumed,
@@ -743,30 +660,10 @@ pub enum Command {
     DeleteStickerPack {
         dir: PathBuf,
     },
-    /// Downloads a sticker pack shared in a chat so it can be viewed.
-    ViewStickerPack {
-        chat: ChatId,
-        message: String,
-    },
-    /// Copies a viewed pack into the packs here.
-    AddStickerPack {
-        dir: PathBuf,
-        name: String,
-    },
     /// Sends a pack as a WhatsApp sticker pack message.
     SendStickerPack {
         chat: ChatId,
         dir: PathBuf,
-    },
-    /// Makes a sticker from a picture, then adds it to favorites or, with a
-    /// chat, sends it there.
-    MakeSticker {
-        source: PathBuf,
-        crop: crate::model::StickerCrop,
-        transparent: bool,
-        emojis: Vec<String>,
-        chat: Option<ChatId>,
-        quoting: Option<crate::model::ReplyTarget>,
     },
     /// Reads a staged picture's size, so the cropper can open on it.
     InspectPicture {
@@ -798,13 +695,6 @@ pub enum Command {
         first_name: Option<String>,
         to_phone: bool,
     },
-    /// Prepare a sticker locally before it joins the owning linked draft.
-    PrepareSticker {
-        owner: ChatId,
-        source: PathBuf,
-        crop: crate::model::StickerCrop,
-        transparent: bool,
-    },
     /// Retrieve a public GIF without using the authenticated Beeper client.
     PrepareGif {
         owner: ChatId,
@@ -816,12 +706,6 @@ pub enum Command {
         path: PathBuf,
         kind: MediaKind,
         caption: Option<String>,
-        quoting: Option<crate::model::ReplyTarget>,
-    },
-    /// Downloads and sends a GIF as a short looping video.
-    SendGif {
-        chat: ChatId,
-        gif: Gif,
         quoting: Option<crate::model::ReplyTarget>,
     },
     /// Searches GIPHY or lists trending results for an empty query.
@@ -890,23 +774,7 @@ pub enum Command {
         replaces: Option<String>,
         repeat: Option<crate::recurrence::Repeat>,
     },
-    /// Leaves a group or channel. `archive` also hides the chat in Archived.
-    LeaveGroup {
-        chat: ChatId,
-        archive: bool,
-    },
-    /// Deletes a chat on the phone, then here once the phone agreed.
-    DeleteChat(ChatId),
-    /// Clears a chat's messages on the phone, then here once the phone
-    /// agreed. The chat itself stays.
-    ClearChat(ChatId),
     SetPinned(ChatId, bool),
-    /// Pins or unpins one message for everyone in the chat.
-    SetMessagePinned {
-        chat: ChatId,
-        message: String,
-        pinned: bool,
-    },
     /// Marks a chat as a favorite, or removes the mark. Persisted locally;
     /// Beeper has no favorites of its own to sync with.
     SetFavorite(ChatId, bool),
@@ -1117,17 +985,6 @@ pub enum Event {
         around: Option<String>,
         result: Result<(Vec<crate::model::MediaItem>, bool), String>,
     },
-    /// Active pins of one chat, for the line under its header.
-    Pins {
-        chat: ChatId,
-        items: Vec<crate::archive::Pinned>,
-    },
-    /// A pin the server accepted, or refused, for one message.
-    PinChanged {
-        chat: ChatId,
-        message: String,
-        pinned: bool,
-    },
     /// Chat messages in ascending order. `older` prepends them; `complete`
     /// means the archive has no earlier rows.
     Messages {
@@ -1193,15 +1050,6 @@ pub enum Event {
         chat: ChatId,
         id: String,
     },
-    /// A chat was deleted here or on a linked device.
-    ChatRemoved {
-        chat: ChatId,
-    },
-    /// A chat's messages were cleared while the chat itself stays.
-    ChatCleared {
-        chat: ChatId,
-        through: i64,
-    },
     PreparedMedia {
         owner: ChatId,
         kind: MediaKind,
@@ -1220,14 +1068,6 @@ pub enum Event {
         query: String,
         results: Result<Vec<Gif>, GifError>,
     },
-    /// A picture chosen for the sticker maker: its file, size, and whether it
-    /// has see-through pixels.
-    StickerPicture {
-        path: PathBuf,
-        width: u32,
-        height: u32,
-        transparent: bool,
-    },
     /// A staged picture's size, so the cropper can open on it.
     PictureInspected {
         target: crate::app::AttachmentId,
@@ -1239,9 +1079,6 @@ pub enum Event {
         target: crate::app::AttachmentId,
         result: Result<PathBuf, String>,
     },
-    /// A shared sticker pack, ready to view, with its publisher; or why it
-    /// could not be opened.
-    StickerPackPreview(Result<(StickerPack, String), String>),
     /// The favorite stickers after one was added or removed, or why it was not.
     FavoriteStickers {
         added: bool,
@@ -1294,19 +1131,6 @@ pub enum Event {
     NotificationSoundPicked {
         mention: bool,
         path: std::path::PathBuf,
-    },
-    /// A picture picked for a group being created, staged as a JPEG.
-    NewGroupPicture(Result<std::path::PathBuf, String>),
-    /// A group's invite link, or why it could not be had.
-    GroupInviteLink {
-        chat: ChatId,
-        reset: bool,
-        result: Result<crate::group_admin::InviteLink, crate::group_admin::Failure>,
-    },
-    /// `Command::CreateGroup` finished: the group is filed and can open.
-    GroupCreated {
-        request: u64,
-        result: Result<crate::new_group::Created, crate::new_group::CreateFailure>,
     },
     /// Informational toast message.
     Info(String),

@@ -9,6 +9,18 @@ CI on main was red outside the three required checks: RUSTSEC-2026-0724 (zbus 5,
 accepted until the desktop libraries take zbus 6), a test that ran a program it
 had just written (now a hard link), and one that needed `xattr` on the Nix Mac.
 
+## 2026-12-27: Code for WhatsApp-only features removed
+
+Branch `claude/mention-far`. Every live chat has `backend_origin` and
+`backend_account`, so what needed either to be missing ran only in demo content:
+group administration, New group, contacts in search, the native forward, leaving,
+clearing and deleting chats, answering interactive messages, pinning messages, the
+sticker maker and shared packs. They are gone, with their commands, events and demo
+pages. Still here because demo content shows them: polls, sending a location,
+starring, pin notices. Known and not changed: `MarkPlayed` and
+`FetchAccountPrivacy` are sent but nothing handles them, and an account without
+chats is told to message a contact, which Beeper cannot start.
+
 ## 2026-12-27: GIFs play smoothly and by themselves
 
 Branch `claude/gifs-play`. `animation::decode_mp4_from` used a decoder that flushed
@@ -22,6 +34,36 @@ play under the pointer only. The bubble's planned width and the drawn picture no
 both come from `video_size`; replies no longer get a card's width, which was for
 the quote block that left the bubble earlier. `list_line` in `beeper.rs` gives the
 chat list the labels quotes use. `upload_name` gives files Solmu made a plain name.
+
+
+
+## 2026-12-27: Failures in plain words, and CI on main
+
+Branch `claude/known-defects` (#863). `Event::Failed(Failure)` replaces raw
+English strings from the Beeper adapter: read and unread marks, favorites, pins,
+drafts, clearing downloads, quick replies and actions Beeper chats lack. Details
+go to the log. Failed sends and edits from the composer still carry the server's
+answer. `app_lock_failures` in the settings keeps the count of wrong passwords.
+CI on main was red outside the three required checks: RUSTSEC-2026-0724 (zbus 5,
+accepted until the desktop libraries take zbus 6), a test that ran a program it
+had just written (now a hard link), and one that needed `xattr` on the Nix Mac.
+
+## 2026-12-27: Pictures of senders in groups
+
+Branch `claude/sender-pictures`. A chat shown at start asks for its senders'
+pictures before the list of chats says who they are; the miss was then kept for
+15 minutes. `MissedAvatars` in `beeper.rs` remembers such ids and fetches them when
+`map_chat` learns a source. The list names only some members of a large group, so
+`App::ask_for_open_members` asks for all of them once when the group opens; that
+also fills the mention list. Not verified against a real Signal account: Beeper may
+have no picture for some people there.
+
+## 2026-12-27: The way to a mention further back
+
+Branch `claude/mention-far`. `App::seek_mention` asks for older pages, at most
+`MENTION_PAGES`, until the first unread mention is loaded or every unread
+message is. Beeper says how many mentions are unread, not which messages. A
+linked person's joined view does not look further back.
 
 ## 2026-12-27: Version 26.12.13
 

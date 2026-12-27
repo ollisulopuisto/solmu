@@ -202,8 +202,6 @@ const FAMILY: &str = "120363098765432109@g.us";
 const JONAS: &str = "491701111111@s.whatsapp.net";
 /// A contact in no group, offered by Add members.
 const DOROTHY: &str = "12025550137@s.whatsapp.net";
-/// A made-up invite link for the sample group.
-const DEMO_INVITE_LINK: &str = "https://chat.whatsapp.com/DemoFamilyInvite2026";
 
 struct Sample {
     id: &'static str,
@@ -797,34 +795,6 @@ pub fn populate(app: &mut App) {
                 .chain(std::iter::once(ME.to_owned()))
                 .collect();
             chat.read_only = sample.name == "Section 8 Berlin";
-            // Rust Berlin lets every member edit its info, Family is locked
-            // but we are an admin, and Section 8 Berlin is locked for us.
-            chat.info_locked = Some(sample.name != "Rust Berlin");
-            chat.admin = sample.name == "Family";
-            // Family is ours to run, with Mira as a second admin; Rust Berlin
-            // lets its members add people and share its link; Section 8
-            // Berlin is Tom's announcement group.
-            chat.group_settings = Some(match sample.name {
-                "Family" => crate::model::GroupSettings {
-                    approval: true,
-                    admins: vec![ME.to_owned(), group_members[1].0.to_owned()],
-                    super_admins: vec![ME.to_owned()],
-                    ..Default::default()
-                },
-                "Rust Berlin" => crate::model::GroupSettings {
-                    members_add: true,
-                    members_share_link: true,
-                    admins: vec![group_members[0].0.to_owned()],
-                    super_admins: vec![group_members[0].0.to_owned()],
-                    ..Default::default()
-                },
-                _ => crate::model::GroupSettings {
-                    announce: true,
-                    admins: vec![group_members[2].0.to_owned()],
-                    super_admins: vec![group_members[2].0.to_owned()],
-                    ..Default::default()
-                },
-            });
             chat.group_description = Some(if sample.name == "Rust Berlin" {
                 "Rust meetups in Berlin 🦀\nShare projects, ask questions, and help each other learn.\nNext meetup: Thursday at 19:00.".to_owned()
             } else {
@@ -1289,9 +1259,8 @@ pub fn populate(app: &mut App) {
     app.focus_composer = false;
 }
 
-/// A WhatsApp sticker pack shared by Ada, and with `open`, its stickers in
-/// the dialog that adds it.
-fn shared_pack_sample(app: &mut App, open: bool) {
+/// A WhatsApp sticker pack shared by Ada.
+fn shared_pack_sample(app: &mut App) {
     let id = SAMPLES[0].id;
     let Some(conversation) = app.conversations.get_mut(id) else {
         return;
@@ -1312,13 +1281,6 @@ fn shared_pack_sample(app: &mut App, open: bool) {
     };
     conversation.messages.push(row);
     app.scroll_to_bottom = true;
-    if open {
-        sticker_sample(app, crate::model::StickerShelf::Recent, "");
-        app.picker = None;
-        let ducks = app.sticker_packs.first().cloned();
-        app.sticker_preview = ducks.map(|pack| (pack, "Ada Lovelace".to_owned()));
-        app.dialog = Some(Dialog::StickerPack);
-    }
 }
 
 /// Opens the sticker tab on `shelf` with stock and emoji stickers tagged the
@@ -2007,62 +1969,6 @@ fn interactive_actions_sample(app: &mut App) {
     if let Some(quote) = &mut app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[1].quoted {
         quote.summary = body.lines().next().unwrap().into();
     }
-}
-
-fn interactive_list_sample(app: &mut App) {
-    interactive_actions_sample(app);
-    let row = &mut app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0];
-    let Content::Interactive {
-        text,
-        card: Some(card),
-    } = &mut row.content
-    else {
-        return;
-    };
-    card.body = "Creative workshops\n\nFind a session that works for you.".into();
-    card.buttons = vec![crate::model::InteractiveButton {
-        label: "Browse sessions".into(),
-        url: None,
-        action: crate::model::InteractiveAction::Select(
-            [
-                (
-                    "Drawing",
-                    "Sketchbook morning ☀️",
-                    "An easy start, materials included",
-                ),
-                (
-                    "Drawing",
-                    "Evening illustration",
-                    "Bring your favourite ideas",
-                ),
-                (
-                    "Photography",
-                    "A walk in the city",
-                    "Discover new ways to see familiar places",
-                ),
-                (
-                    "Photography",
-                    "Studio portraits",
-                    "Light, composition and a little practice",
-                ),
-            ]
-            .into_iter()
-            .map(
-                |(section, title, description)| crate::model::InteractiveOption {
-                    section: section.into(),
-                    title: title.into(),
-                    description: description.into(),
-                },
-            )
-            .collect(),
-        ),
-    }];
-    *text = card.body.clone();
-    app.conversations
-        .get_mut(SAMPLES[0].id)
-        .unwrap()
-        .messages
-        .truncate(1);
 }
 
 fn carousel_sample(app: &mut App, count: usize) {
@@ -4060,15 +3966,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "chat-header-menu" => app.open_header_menu = app.open_chat.clone(),
             "interactive-actions" => interactive_actions_sample(app),
-            "interactive-list" => interactive_list_sample(app),
-            "interactive-list-dialog" => {
-                interactive_list_sample(app);
-                app.dialog = Some(Dialog::InteractiveList {
-                    chat: SAMPLES[0].id.into(),
-                    message: "interactive-card".into(),
-                    button: 0,
-                });
-            }
             "carousel" => carousel_sample(app, 3),
             "carousel-pair" => carousel_sample(app, 2),
             // A carousel card's picture in the viewer, among the chat's album.
@@ -4463,25 +4360,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         .collect();
                     app.new_message.text = "Meet by the entrance at 18:00?".into();
                 }
-            }
-            // New group: two people picked and a third being looked for,
-            // then the group being named.
-            "new-group" | "new-group-name" | "new-group-creating" => {
-                app.dialog = Some(crate::model::Dialog::NewChat);
-                // Opened from the chat list, with no chat behind the dialog.
-                app.open_chat = None;
-                let mut draft = crate::new_group::Draft {
-                    members: vec![SAMPLES[0].id.to_owned(), SAMPLES[3].id.to_owned()],
-                    ..Default::default()
-                };
-                if part == "new-group" {
-                    app.new_chat_search = "gr".into();
-                } else {
-                    draft.stage = crate::new_group::Stage::Naming;
-                    draft.name = "Weekend in Lisbon".into();
-                    draft.creating = part == "new-group-creating";
-                }
-                app.new_group = Some(draft);
             }
             "unnamed-group" => {
                 app.typing.clear();
@@ -4964,56 +4842,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     info_sample(app, &chat, view);
                 }
             }
-            "group-admin"
-            | "group-admin-menu"
-            | "group-permissions"
-            | "group-add-members"
-            | "group-reset-link"
-            | "group-remove-member" => {
-                // Family, which we run: its invite link, its permissions, a
-                // member's menu, and the dialogs its actions open.
-                let group = FAMILY;
-                app.open_chat = Some(group.to_owned());
-                let view = if part == "group-permissions" {
-                    InfoView::Permissions
-                } else {
-                    InfoView::Overview
-                };
-                info_sample(app, group, view);
-                app.info_invite = Some((
-                    group.to_owned(),
-                    crate::group_admin::LinkState::Known(
-                        crate::group_admin::InviteLink::new(DEMO_INVITE_LINK.to_owned())
-                            .expect("a WhatsApp link"),
-                    ),
-                ));
-                match part {
-                    "group-admin-menu" => app.open_member_menu = Some(JONAS.to_owned()),
-                    "group-add-members" => {
-                        let existing = app
-                            .chat(group)
-                            .map(|chat| chat.participants.clone())
-                            .unwrap_or_default();
-                        let mut draft = crate::new_group::Draft::adding(group.to_owned(), existing);
-                        draft.toggle(DOROTHY);
-                        app.new_group = Some(draft);
-                        app.dialog = Some(Dialog::AddGroupMembers(group.to_owned()));
-                    }
-                    "group-reset-link" => {
-                        app.dialog = Some(Dialog::ConfirmResetInviteLink(group.to_owned()))
-                    }
-                    "group-remove-member" => {
-                        app.dialog = Some(Dialog::ConfirmRemoveMember {
-                            chat: group.to_owned(),
-                            member: JONAS.to_owned(),
-                        })
-                    }
-                    _ => {}
-                }
-            }
-            "group-info" | "group-info-rename" | "group-info-locked" => {
-                // A group whose name and photo we may change, the same with its
-                // name being typed, and one locked for us.
+            "group-info" | "group-info-locked" => {
                 let group = if part == "group-info-locked" {
                     "120363011122233344@g.us"
                 } else {
@@ -5021,9 +4850,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 };
                 app.open_chat = Some(group.to_owned());
                 info_sample(app, group, InfoView::Overview);
-                if part == "group-info-rename" {
-                    app.group_name_edit = Some("Rust Berlin 🦀".to_owned());
-                }
             }
             "pending-media" | "pending-media-failed" | "pending-media-unknown" => {
                 let target = SAMPLES[0].id;
@@ -5180,11 +5006,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "clear-media" => {
                 app.dialog = Some(Dialog::ConfirmClearMediaCache(app.account().id.clone()));
             }
-            "leave-group" => {
-                let group = SAMPLES[1].id.to_owned();
-                app.open_chat = Some(group.clone());
-                app.dialog = Some(Dialog::ConfirmLeaveGroup(group));
-            }
             "left-group" => {
                 // The chat after the phone confirmed the leave.
                 let group = SAMPLES[1].id.to_owned();
@@ -5196,27 +5017,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 }
                 app.open_chat = Some(group);
             }
-            "leave-channel" => {
-                let channel = SAMPLES
-                    .iter()
-                    .find(|sample| sample.id.ends_with("@newsletter"))
-                    .expect("channel sample")
-                    .id
-                    .to_owned();
-                app.open_chat = Some(channel.clone());
-                app.dialog = Some(Dialog::ConfirmLeaveGroup(channel));
-            }
             "toasts" => {
                 app.toast("History loaded");
                 app.toast_error(
                     "Could not open the attachment: No application knows how to open \"Notes on the Engine.pdf\" (error -10814)",
                 );
-            }
-            "delete-chat" => {
-                app.dialog = app.open_chat.clone().map(Dialog::ConfirmDeleteChat);
-            }
-            "clear-chat" => {
-                app.dialog = app.open_chat.clone().map(Dialog::ConfirmClearChat);
             }
             "select" => {
                 if let Some(chat) = app.open_chat.clone() {
@@ -6273,23 +6078,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     .first()
                     .map(|path| crate::image_preview::StickerPreview::new(path.clone()));
             }
-            "sticker-maker" => {
-                let (photo, _) = sample_files(app);
-                let crop = crate::model::StickerCrop::centered(900, 1200).resized(620, 900, 1200);
-                app.sticker_draft = Some(crate::model::StickerDraft {
-                    source: photo,
-                    width: 900,
-                    height: 1200,
-                    transparent: false,
-                    crop: crop.moved(0, 130, 900, 1200),
-                    keep_transparent: false,
-                    emojis: "🌅 🌊".into(),
-                });
-                app.dialog = Some(Dialog::StickerMaker);
-            }
-            "sticker-pack-message" | "sticker-pack-view" => {
-                shared_pack_sample(app, part == "sticker-pack-view")
-            }
+            "sticker-pack-message" => shared_pack_sample(app),
             "gifs" => {
                 app.picker = Some(crate::model::PickerTab::Gifs);
                 app.settings.giphy_key = "demo".into();
@@ -6440,9 +6229,8 @@ pub fn phone_menu_popup_id() -> egui::Id {
         .with("popup")
 }
 
-/// Three pinned messages in the first sample chat: their lines under the
-/// header, their marks on the bubbles, and the notice each pin leaves in the
-/// transcript. Plain text, a long line that gets cut, and emoji, so one
+/// Three pinned messages in the first sample chat: their marks on the
+/// bubbles, and the notice each pin leaves in the transcript. Plain text, a long line that gets cut, and emoji, so one
 /// capture covers all three.
 fn pin_sample(app: &mut App) {
     let chat = SAMPLES[0].id;
@@ -8861,7 +8649,7 @@ mod tests {
     }
 
     #[test]
-    fn interactive_links_and_replies_activate_by_click_and_keyboard() {
+    fn interactive_links_activate_by_click_and_keyboard() {
         let mut app = app();
         apply_flags(&mut app, Some("interactive"));
         let ctx = egui::Context::default();
@@ -8894,7 +8682,6 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        app.backend.record_demo_commands();
         for (id, expected) in [
             ("interactive-card", Vec::new()),
             ("interactive-link", vec!["https://example.com/".to_owned()]),
@@ -8915,25 +8702,6 @@ mod tests {
             assert_eq!(run(&mut app, vec![press(false)]), expected);
             assert_eq!(app.conversations[SAMPLES[0].id].messages.len(), 3);
         }
-        let commands = app.backend.take_demo_commands();
-        assert_eq!(commands.iter().filter(|command| matches!(command, crate::backend::Command::ReplyInteractive { chat, message, button: 0, choice: None } if chat == SAMPLES[0].id && message == "interactive-card")).count(), 1);
-        let reply_button = crate::ui::conversation::bubble_id(SAMPLES[0].id, "interactive-card")
-            .with(("interactive-action", 0usize));
-        ctx.memory_mut(|memory| memory.request_focus(reply_button));
-        run(&mut app, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
-        assert!(
-            app.backend
-                .take_demo_commands()
-                .iter()
-                .any(|command| matches!(
-                    command,
-                    crate::backend::Command::ReplyInteractive {
-                        button: 0,
-                        choice: None,
-                        ..
-                    }
-                ))
-        );
         let button = crate::ui::conversation::bubble_id(SAMPLES[0].id, "interactive-link")
             .with(("interactive-action", 0usize));
         ctx.memory_mut(|memory| memory.request_focus(button));
@@ -9057,7 +8825,7 @@ mod tests {
     }
 
     #[test]
-    fn interactive_lists_copy_codes_and_unavailable_actions_use_the_correct_paths() {
+    fn interactive_codes_copy_and_unavailable_actions_use_the_correct_paths() {
         let mut app = app();
         apply_flags(&mut app, Some("interactive-actions"));
         app.backend.record_demo_commands();
@@ -9084,37 +8852,6 @@ mod tests {
             out.platform_output.commands
         };
         let bubble = crate::ui::conversation::bubble_id(SAMPLES[0].id, "interactive-card");
-        // Keyboard opens the modal; choosing a row sends only its index.
-        ctx.memory_mut(|memory| memory.request_focus(bubble.with(("interactive-action", 1usize))));
-        run(&mut app, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
-        render(&mut app, &ctx);
-        assert!(
-            !app.backend
-                .take_demo_commands()
-                .iter()
-                .any(|c| matches!(c, crate::backend::Command::ReplyInteractive { .. }))
-        );
-        assert!(matches!(
-            app.dialog,
-            Some(Dialog::InteractiveList { button: 1, .. })
-        ));
-        let option = bubble.with(("interactive-option", 1usize, 1usize));
-        assert!(
-            ctx.data(|data| data.get_temp::<egui::Rect>(option))
-                .is_some()
-        );
-        ctx.memory_mut(|memory| memory.request_focus(option));
-        run(&mut app, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
-        assert!(app.backend.take_demo_commands().iter().any(|c| matches!(
-            c,
-            crate::backend::Command::ReplyInteractive {
-                button: 1,
-                choice: Some(1),
-                ..
-            }
-        )));
-        assert!(app.dialog.is_none(), "choosing an item closes the dialog");
-        render(&mut app, &ctx);
         for index in [2usize, 3] {
             let rect = ctx
                 .data(|data| {
@@ -9150,58 +8887,12 @@ mod tests {
                     Vec::new()
                 }
             );
-            assert!(!app.backend.take_demo_commands().iter().any(|c| matches!(
-                c,
-                crate::backend::Command::ReplyInteractive { .. }
-                    | crate::backend::Command::SendText { .. }
-            )));
-        }
-    }
-
-    #[test]
-    fn interactive_replies_disable_only_while_unavailable() {
-        for state in ["offline", "readonly", "own", "available"] {
-            let mut app = app();
-            apply_flags(&mut app, Some("interactive"));
-            app.backend.record_demo_commands();
-            match state {
-                "offline" => app.link = crate::backend::LinkStatus::Connecting,
-                "readonly" => {
-                    app.chats
-                        .iter_mut()
-                        .find(|chat| chat.id == SAMPLES[0].id)
-                        .unwrap()
-                        .read_only = true
-                }
-                "own" => {
-                    app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0].from_me = true
-                }
-                _ => {}
-            }
-            let ctx = egui::Context::default();
-            app.attach(&ctx);
-            render(&mut app, &ctx);
-            let id = crate::ui::conversation::bubble_id(SAMPLES[0].id, "interactive-card")
-                .with(("interactive-button", 0usize));
-            let rect = ctx.data(|data| data.get_temp::<egui::Rect>(id)).unwrap();
-            let press = |pressed| egui::Event::PointerButton {
-                pos: rect.center(),
-                pressed,
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::NONE,
-            };
-            frame_with(
-                &mut app,
-                &ctx,
-                vec![egui::Event::PointerMoved(rect.center()), press(true)],
+            assert!(
+                !app.backend
+                    .take_demo_commands()
+                    .iter()
+                    .any(|c| matches!(c, crate::backend::Command::SendText { .. }))
             );
-            frame_with(&mut app, &ctx, vec![press(false)]);
-            let sent = app
-                .backend
-                .take_demo_commands()
-                .iter()
-                .any(|c| matches!(c, crate::backend::Command::ReplyInteractive { .. }));
-            assert_eq!(sent, state == "available", "{state}");
         }
     }
 
@@ -9499,68 +9190,6 @@ mod tests {
     }
 
     #[test]
-    fn list_dialog_dismissal_and_connection_changes_do_not_send_replies() {
-        for state in ["escape", "disconnected", "edited", "removed"] {
-            let mut app = app();
-            interactive_list_sample(&mut app);
-            app.backend.record_demo_commands();
-            let ctx = egui::Context::default();
-            app.attach(&ctx);
-            render(&mut app, &ctx);
-            app.actions
-                .push(crate::model::Action::ShowDialog(Dialog::InteractiveList {
-                    chat: SAMPLES[0].id.into(),
-                    message: "interactive-card".into(),
-                    button: 0,
-                }));
-            render(&mut app, &ctx);
-            let option = crate::ui::conversation::bubble_id(SAMPLES[0].id, "interactive-card")
-                .with(("interactive-option", 0usize, 0usize));
-            match state {
-                "disconnected" => {
-                    app.link = LinkStatus::Disconnected {
-                        reason: "Offline".into(),
-                    }
-                }
-                "edited" => {
-                    app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0].edited = true
-                }
-                "removed" => app
-                    .conversations
-                    .get_mut(SAMPLES[0].id)
-                    .unwrap()
-                    .messages
-                    .clear(),
-                _ => {}
-            }
-            render(&mut app, &ctx);
-            ctx.memory_mut(|memory| memory.request_focus(option));
-            frame_with(
-                &mut app,
-                &ctx,
-                vec![key(
-                    if state == "escape" {
-                        egui::Key::Escape
-                    } else {
-                        egui::Key::Enter
-                    },
-                    egui::Modifiers::NONE,
-                )],
-            );
-            assert!(
-                !app.backend
-                    .take_demo_commands()
-                    .iter()
-                    .any(|c| matches!(c, crate::backend::Command::ReplyInteractive { .. })),
-                "{state}"
-            );
-            if state == "escape" {
-                assert!(app.dialog.is_none());
-            }
-        }
-    }
-
-    #[test]
     fn poll_results_open_only_with_votes_and_ballots_send_choices() {
         for voted in [false, true] {
             let mut app = app();
@@ -9808,11 +9437,12 @@ mod tests {
                     .iter()
                     .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == "DRAW20"))
             );
-            assert!(!app.backend.take_demo_commands().iter().any(|c| matches!(
-                c,
-                crate::backend::Command::ReplyInteractive { .. }
-                    | crate::backend::Command::SendText { .. }
-            )));
+            assert!(
+                !app.backend
+                    .take_demo_commands()
+                    .iter()
+                    .any(|c| matches!(c, crate::backend::Command::SendText { .. }))
+            );
         }
     }
 
@@ -9974,11 +9604,7 @@ mod tests {
             !app.backend
                 .take_demo_commands()
                 .iter()
-                .any(|command| matches!(
-                    command,
-                    crate::backend::Command::ReplyInteractive { .. }
-                        | crate::backend::Command::SendText { .. }
-                ))
+                .any(|command| matches!(command, crate::backend::Command::SendText { .. }))
         );
     }
 
@@ -12135,9 +11761,6 @@ mod tests {
             "new-message",
             "new-message-several",
             "ghost-compose",
-            "new-group",
-            "new-group-name",
-            "new-group-creating",
             "carousel-viewer",
             "media-album",
             "media-album-before",
@@ -12156,8 +11779,6 @@ mod tests {
             "interactive",
             "interactive-actions",
             "interactive-media",
-            "interactive-list",
-            "interactive-list-dialog",
             "carousel",
             "carousel-pair",
             "poll-empty",
@@ -12223,24 +11844,13 @@ mod tests {
             "info-docs",
             "info-links",
             "group-info",
-            "group-info-rename",
             "group-info-locked",
-            "group-admin",
-            "group-admin-menu",
-            "group-permissions",
-            "group-add-members",
-            "group-reset-link",
-            "group-remove-member",
             "forward",
             "forward-selected",
             "forward-review",
             "forward-full",
-            "leave-group",
             "left-group",
-            "leave-channel",
             "toasts",
-            "delete-chat",
-            "clear-chat",
             "unread-divider",
             "quotes",
             "quote-jump",
@@ -12277,8 +11887,6 @@ mod tests {
             "sticker-animated",
             "sticker-view",
             "sticker-pack-message",
-            "sticker-maker",
-            "sticker-pack-view",
             "typing",
             "composer-tools",
             "mention",
@@ -13211,7 +12819,10 @@ mod tests {
                     !app.backend
                         .take_demo_commands()
                         .iter()
-                        .any(|command| matches!(command, crate::backend::Command::Forward { .. }))
+                        .any(|command| matches!(
+                            command,
+                            crate::backend::Command::BeeperForward { .. }
+                        ))
                 );
             }
         }
@@ -13280,7 +12891,7 @@ mod tests {
                     );
                     assert_eq!(app.forward_recipients, selected);
                     assert!(!app.backend.take_demo_commands().iter().any(|command| {
-                        matches!(command, crate::backend::Command::Forward { .. })
+                        matches!(command, crate::backend::Command::BeeperForward { .. })
                     }));
                 }
             }
@@ -13336,7 +12947,10 @@ mod tests {
                     !app.backend
                         .take_demo_commands()
                         .iter()
-                        .any(|command| matches!(command, crate::backend::Command::Forward { .. }))
+                        .any(|command| matches!(
+                            command,
+                            crate::backend::Command::BeeperForward { .. }
+                        ))
                 );
                 if pos == rect.center() {
                     assert_eq!(app.forward_recipients, [SAMPLES[0].id]);
@@ -13535,182 +13149,6 @@ mod tests {
             let bounds = button.1.bounds().unwrap();
             assert!(bounds.y1 <= size.y as f64 && bounds.y0 >= 0.0, "{bounds:?}");
         }
-    }
-
-    fn new_group_dialog() -> (App, egui::Context) {
-        let mut app = app();
-        app.backend.record_demo_commands();
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        app.attach(&ctx);
-        apply_flags(&mut app, Some("new-chat"));
-        // Let the dialog's opening animation finish.
-        for _ in 0..8 {
-            render(&mut app, &ctx);
-        }
-        (app, ctx)
-    }
-
-    fn press_member(app: &mut App, ctx: &egui::Context, id: &str) {
-        // Only this frame's rows: one scrolled away keeps an old rect.
-        let ids: Vec<_> = SAMPLES
-            .iter()
-            .map(|sample| crate::ui::new_group::member_row_id(sample.id))
-            .collect();
-        ctx.data_mut(|data| {
-            for row in &ids {
-                data.remove::<egui::Rect>(*row);
-            }
-        });
-        // The dialog re-centres over a few frames when its height changes.
-        for _ in 0..4 {
-            frame_with(app, ctx, Vec::new());
-        }
-        let rect = ctx
-            .data(|data| data.get_temp::<egui::Rect>(crate::ui::new_group::member_row_id(id)))
-            .unwrap_or_else(|| panic!("{id} has no row"));
-        press_at(app, ctx, rect.center());
-    }
-
-    /// New chat's New group row gives the contacts check boxes; picked people
-    /// become chips, Next asks for the name, and Create sends the group.
-    #[test]
-    fn a_group_is_chosen_named_and_created_from_new_chat() {
-        use crate::new_group::Stage;
-        use egui::accesskit::Role;
-        let (mut app, ctx) = new_group_dialog();
-        let labels = accessible_labels(&mut app, &ctx);
-        for row in ["New message", "New group"] {
-            assert!(labels.iter().any(|label| label == row), "{labels:?}");
-        }
-        press_labelled(&mut app, &ctx, "New group", Role::Button);
-        assert_eq!(
-            app.new_group.as_ref().map(|draft| draft.stage),
-            Some(Stage::Choosing)
-        );
-        assert_eq!(app.dialog, Some(Dialog::NewChat), "the same dialog");
-
-        press_member(&mut app, &ctx, SAMPLES[0].id);
-        press_member(&mut app, &ctx, SAMPLES[3].id);
-        assert_eq!(
-            app.new_group.as_ref().unwrap().members,
-            [SAMPLES[0].id, SAMPLES[3].id]
-        );
-        // The chip lets its person go again.
-        let chip = format!("Remove {}", SAMPLES[3].name);
-        press_labelled(&mut app, &ctx, &chip, Role::Button);
-        assert_eq!(app.new_group.as_ref().unwrap().members, [SAMPLES[0].id]);
-
-        press_labelled(&mut app, &ctx, "Next", Role::Button);
-        assert_eq!(app.new_group.as_ref().unwrap().stage, Stage::Naming);
-        render(&mut app, &ctx);
-        assert_eq!(
-            ctx.memory(|memory| memory.focused()),
-            Some(crate::ui::new_group::name_field_id()),
-            "the name field takes the keyboard"
-        );
-        frame_with(&mut app, &ctx, vec![egui::Event::Text("Book club".into())]);
-        assert_eq!(app.new_group.as_ref().unwrap().name, "Book club");
-        app.backend.take_demo_commands();
-        press_labelled(&mut app, &ctx, "Create", Role::Button);
-        let sent: Vec<_> = app
-            .backend
-            .take_demo_commands()
-            .into_iter()
-            .filter_map(|command| match command {
-                crate::backend::Command::CreateGroup {
-                    subject, members, ..
-                } => Some((subject, members)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            sent,
-            [("Book club".to_owned(), vec![SAMPLES[0].id.to_owned()])]
-        );
-        assert!(app.new_group.as_ref().unwrap().creating);
-    }
-
-    /// Back steps out one stage at a time, unchecking everyone leaves the
-    /// choice, and Escape closes the dialog as before.
-    #[test]
-    fn back_unchecking_and_escape_leave_the_new_group() {
-        use crate::new_group::Stage;
-        use egui::accesskit::Role;
-        let (mut app, ctx) = new_group_dialog();
-        press_labelled(&mut app, &ctx, "New group", Role::Button);
-        press_member(&mut app, &ctx, SAMPLES[0].id);
-        press_member(&mut app, &ctx, SAMPLES[0].id);
-        assert!(app.new_group.is_none(), "nobody picked: the plain list");
-        assert_eq!(app.dialog, Some(Dialog::NewChat));
-
-        press_labelled(&mut app, &ctx, "New group", Role::Button);
-        press_member(&mut app, &ctx, SAMPLES[0].id);
-        press_labelled(&mut app, &ctx, "Next", Role::Button);
-        // The pill, not the header's arrow: both say Back.
-        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
-        let back = nodes
-            .iter()
-            .filter(|(label, role, _)| label == "Back" && *role == Role::Button)
-            .map(|(_, _, pos)| *pos)
-            .max_by(|a, b| a.y.total_cmp(&b.y))
-            .unwrap();
-        press_at(&mut app, &ctx, back);
-        assert_eq!(app.new_group.as_ref().unwrap().stage, Stage::Choosing);
-        assert_eq!(app.new_group.as_ref().unwrap().members, [SAMPLES[0].id]);
-        // The header's arrow, beside the heading.
-        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
-        let heading = nodes
-            .iter()
-            .find(|(label, _, _)| label == "Add group members")
-            .map(|(_, _, pos)| *pos)
-            .unwrap();
-        let arrow = nodes
-            .iter()
-            .filter(|(label, role, _)| label == "Back" && *role == Role::Button)
-            .map(|(_, _, pos)| *pos)
-            .min_by(|a, b| a.distance(heading).total_cmp(&b.distance(heading)))
-            .unwrap();
-        press_at(&mut app, &ctx, arrow);
-        assert!(app.new_group.is_none());
-
-        press_labelled(&mut app, &ctx, "New group", Role::Button);
-        frame_with(
-            &mut app,
-            &ctx,
-            vec![egui::Event::Key {
-                key: egui::Key::Escape,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
-        render(&mut app, &ctx);
-        assert_eq!(app.dialog, None);
-        assert!(app.new_group.is_none());
-    }
-
-    /// The choosing step's search narrows the list, and checking someone
-    /// clears it for the next name.
-    #[test]
-    fn checking_someone_clears_the_search_for_the_next_name() {
-        let (mut app, ctx) = new_group_dialog();
-        press_labelled(&mut app, &ctx, "New group", egui::accesskit::Role::Button);
-        frame_with(&mut app, &ctx, vec![egui::Event::Text("katherine".into())]);
-        render(&mut app, &ctx);
-        assert_eq!(app.new_chat_search, "katherine");
-        let listed = |ctx: &egui::Context, id: &str| {
-            ctx.data(|data| data.get_temp::<egui::Rect>(crate::ui::new_group::member_row_id(id)))
-        };
-        ctx.data_mut(|data| {
-            data.remove::<egui::Rect>(crate::ui::new_group::member_row_id(SAMPLES[0].id))
-        });
-        render(&mut app, &ctx);
-        assert!(listed(&ctx, SAMPLES[0].id).is_none(), "Ada is not a match");
-        press_member(&mut app, &ctx, SAMPLES[3].id);
-        assert!(app.new_chat_search.is_empty());
-        assert_eq!(app.new_group.as_ref().unwrap().members, [SAMPLES[3].id]);
     }
 
     /// Lets an eased key scroll's animation settle: tests advance time by the
@@ -14429,347 +13867,6 @@ mod tests {
         );
     }
 
-    /// The group dialog offers the pencil and the photo menu only when we may
-    /// change the group's info.
-    #[test]
-    fn group_info_offers_editing_only_when_allowed() {
-        use crate::ui::info::{group_name_button_id, group_photo_id};
-        for (page, offered) in [("group-info", true), ("group-info-locked", false)] {
-            let mut app = app();
-            let ctx = egui::Context::default();
-            app.attach(&ctx);
-            apply_flags(&mut app, Some(page));
-            render(&mut app, &ctx);
-            let drawn = |id| ctx.data(|data| data.get_temp::<egui::Rect>(id)).is_some();
-            assert_eq!(drawn(group_name_button_id()), offered, "{page}: the pencil");
-            assert_eq!(drawn(group_photo_id()), offered, "{page}: the photo menu");
-        }
-    }
-
-    /// The panel offers each part of running a group to whoever may use it:
-    /// everything to an admin, adding and the link to members of a group
-    /// that lets them, and nothing to members of one that does not.
-    #[test]
-    fn group_management_is_offered_by_role() {
-        use crate::ui::info::{
-            add_members_row_id, invite_link_id, member_menu_id, permissions_row_id, reset_link_id,
-        };
-        for (page, permissions, add, link, reset, menus) in [
-            ("group-admin", true, true, true, true, true),
-            ("group-info", false, true, true, false, false),
-            ("group-info-locked", false, false, false, false, false),
-        ] {
-            let mut app = app();
-            let ctx = egui::Context::default();
-            app.attach(&ctx);
-            apply_flags(&mut app, Some(page));
-            if page != "group-admin" {
-                // The link the member's panel asks for, as WhatsApp answers.
-                let chat = app.open_chat.clone().unwrap();
-                app.info_invite = Some((
-                    chat,
-                    crate::group_admin::LinkState::Known(
-                        crate::group_admin::InviteLink::new(DEMO_INVITE_LINK.into()).unwrap(),
-                    ),
-                ));
-            }
-            render(&mut app, &ctx);
-            let drawn = |id| ctx.data(|data| data.get_temp::<egui::Rect>(id)).is_some();
-            assert_eq!(
-                drawn(permissions_row_id()),
-                permissions,
-                "{page}: permissions"
-            );
-            assert_eq!(drawn(add_members_row_id()), add, "{page}: add members");
-            assert_eq!(drawn(invite_link_id()), link, "{page}: the link");
-            assert_eq!(drawn(reset_link_id()), reset, "{page}: reset");
-            assert_eq!(drawn(member_menu_id(JONAS)), menus, "{page}: member menus");
-            assert!(
-                !drawn(member_menu_id(ME)),
-                "{page}: never a menu for ourselves"
-            );
-        }
-    }
-
-    /// The panel asks for the link once, and a member of a group that keeps
-    /// it for admins never asks.
-    #[test]
-    fn the_invite_link_is_asked_for_once_and_only_when_shared() {
-        use crate::backend::Command;
-        let mut app = app();
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        app.backend.record_demo_commands();
-        apply_flags(&mut app, Some("group-admin"));
-        app.info_invite = None;
-        render(&mut app, &ctx);
-        render(&mut app, &ctx);
-        let asked = app
-            .backend
-            .take_demo_commands()
-            .into_iter()
-            .filter(|command| {
-                matches!(command, Command::GroupInviteLink { chat, reset: false } if chat == FAMILY)
-            })
-            .count();
-        assert_eq!(asked, 1);
-        assert_eq!(
-            app.info_invite,
-            Some((FAMILY.to_owned(), crate::group_admin::LinkState::Loading))
-        );
-
-        let mut app = self::app();
-        app.backend.record_demo_commands();
-        apply_flags(&mut app, Some("group-info-locked"));
-        app.attach(&ctx);
-        let chat = app.open_chat.clone().unwrap();
-        app.actions
-            .push(crate::model::Action::FetchInviteLink(chat));
-        render(&mut app, &ctx);
-        assert!(
-            !app.backend
-                .take_demo_commands()
-                .iter()
-                .any(|command| matches!(command, Command::GroupInviteLink { .. })),
-            "the group keeps its link for admins"
-        );
-    }
-
-    /// Copy link puts the link on the clipboard and says so; Reset link asks
-    /// first, then revokes it.
-    #[test]
-    fn the_invite_link_is_copied_and_reset_from_the_panel() {
-        use crate::backend::Command;
-        use crate::ui::info::{copy_link_id, reset_link_id};
-        let mut app = app();
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        app.backend.record_demo_commands();
-        apply_flags(&mut app, Some("group-admin"));
-        // Tall enough for the invite link under the chat's names (#688),
-        // which sit above the members.
-        const HEIGHT: f32 = 1000.0;
-        for _ in 0..3 {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1180.0, HEIGHT),
-                    )),
-                    ..Default::default()
-                },
-                |ui| {
-                    let ctx = ui.ctx().clone();
-                    app.background_frame(&ctx);
-                    app.frame_ui(ui);
-                },
-            );
-            output.textures_delta.clear();
-        }
-        let mut copied = Vec::new();
-        let mut click =
-            |app: &mut App, id: egui::Id| {
-                let pos = ctx
-                    .data(|data| data.get_temp::<egui::Rect>(id))
-                    .expect("the control is on screen")
-                    .center();
-                let press = |pressed| egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed,
-                    modifiers: egui::Modifiers::NONE,
-                };
-                for events in [
-                    vec![egui::Event::PointerMoved(pos), press(true)],
-                    vec![press(false)],
-                    Vec::new(),
-                ] {
-                    let mut output = ctx.run_ui(
-                        egui::RawInput {
-                            screen_rect: Some(egui::Rect::from_min_size(
-                                egui::Pos2::ZERO,
-                                egui::vec2(1180.0, HEIGHT),
-                            )),
-                            events,
-                            ..Default::default()
-                        },
-                        |ui| {
-                            let ctx = ui.ctx().clone();
-                            app.background_frame(&ctx);
-                            app.frame_ui(ui);
-                        },
-                    );
-                    output.textures_delta.clear();
-                    copied.extend(output.platform_output.commands.into_iter().filter_map(
-                        |command| match command {
-                            egui::OutputCommand::CopyText(text) => Some(text),
-                            _ => None,
-                        },
-                    ));
-                }
-            };
-        click(&mut app, copy_link_id());
-        click(&mut app, reset_link_id());
-        assert_eq!(copied, [DEMO_INVITE_LINK]);
-        assert!(
-            app.toasts
-                .iter()
-                .any(|toast| toast.message == "Invite link copied"),
-            "the copy is announced"
-        );
-        assert_eq!(
-            app.dialog,
-            Some(Dialog::ConfirmResetInviteLink(FAMILY.to_owned())),
-            "a reset asks first"
-        );
-        assert!(
-            !app.backend
-                .take_demo_commands()
-                .iter()
-                .any(|command| matches!(command, Command::GroupInviteLink { reset: true, .. })),
-            "nothing is revoked before the answer"
-        );
-        app.actions
-            .push(crate::model::Action::ResetInviteLink(FAMILY.to_owned()));
-        render(&mut app, &ctx);
-        assert!(app.dialog.is_none());
-        assert!(
-            app.backend
-                .take_demo_commands()
-                .iter()
-                .any(|command| matches!(
-                    command,
-                    Command::GroupInviteLink { chat, reset: true } if chat == FAMILY
-                ))
-        );
-    }
-
-    /// Turning a permission's switch asks WhatsApp; the switch itself waits
-    /// for the answer. Every one of WhatsApp's four is there.
-    #[test]
-    fn a_permission_switch_sends_the_change() {
-        use crate::backend::Command;
-        use crate::group_admin::Permission;
-        use crate::ui::info::permission_switch_id;
-        let mut app = app();
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        app.backend.record_demo_commands();
-        apply_flags(&mut app, Some("group-permissions"));
-        render(&mut app, &ctx);
-        for permission in Permission::ALL {
-            assert!(
-                ctx.data(|data| data.get_temp::<egui::Rect>(permission_switch_id(permission)))
-                    .is_some(),
-                "{permission:?} is drawn"
-            );
-        }
-        let pos = ctx
-            .data(|data| {
-                data.get_temp::<egui::Rect>(permission_switch_id(Permission::SendMessages))
-            })
-            .unwrap()
-            .center();
-        let press = |pressed| egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        frame_with(
-            &mut app,
-            &ctx,
-            vec![egui::Event::PointerMoved(pos), press(true)],
-        );
-        frame_with(&mut app, &ctx, vec![press(false)]);
-        render(&mut app, &ctx);
-        let sent = app.backend.take_demo_commands();
-        assert!(
-            sent.iter().any(|command| matches!(
-                command,
-                Command::SetGroupPermission {
-                    chat,
-                    permission: Permission::SendMessages,
-                    members: false,
-                } if chat == FAMILY
-            )),
-            "only admins may send now: {sent:?}"
-        );
-        assert_eq!(
-            Permission::SendMessages.value(app.chat(FAMILY).unwrap()),
-            Some(true),
-            "nothing changes before WhatsApp accepts it"
-        );
-    }
-
-    /// Add members offers only people outside the group, and Add sends the
-    /// picked ones.
-    #[test]
-    fn add_members_offers_outsiders_and_sends_the_picked() {
-        use crate::backend::Command;
-        use crate::ui::new_group::member_row_id;
-        let mut app = app();
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        app.backend.record_demo_commands();
-        apply_flags(&mut app, Some("group-add-members"));
-        render(&mut app, &ctx);
-        let drawn = |id: &str| {
-            ctx.data(|data| data.get_temp::<egui::Rect>(member_row_id(id)))
-                .is_some()
-        };
-        assert!(drawn(DOROTHY), "someone outside the group");
-        assert!(!drawn(JONAS), "a member is not offered");
-        app.actions.push(crate::model::Action::AddGroupMembers);
-        render(&mut app, &ctx);
-        assert!(app.backend.take_demo_commands().iter().any(|command| matches!(
-            command,
-            Command::AddGroupMembers { chat, members } if chat == FAMILY && members == &[DOROTHY.to_owned()]
-        )));
-        assert!(app.new_group.as_ref().is_some_and(|draft| draft.creating));
-    }
-
-    /// The member menu offers what the member may be made: Mira is an admin,
-    /// Jonas is not. Remove asks first.
-    #[test]
-    fn the_member_menu_follows_each_members_role() {
-        use crate::group_admin::{MemberChange, Roles};
-        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
-            match shape {
-                egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
-                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
-                _ => {}
-            }
-        }
-        let mut app = app();
-        apply_flags(&mut app, Some("group-admin-menu"));
-        let chat = app.chat(FAMILY).unwrap().clone();
-        let mira = "491702222222@s.whatsapp.net";
-        assert_eq!(
-            Roles::of(&chat).changes(JONAS, &[ME]),
-            [MemberChange::Promote, MemberChange::Remove]
-        );
-        assert_eq!(
-            Roles::of(&chat).changes(mira, &[ME]),
-            [MemberChange::Demote, MemberChange::Remove]
-        );
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        // Tall enough for the member rows under the chat's names (#688),
-        // which sit above the members.
-        let shapes = (0..3)
-            .map(|_| frame_sized(&mut app, &ctx, 1000.0, Vec::new()))
-            .last()
-            .unwrap();
-        let mut drawn = Vec::new();
-        for clipped in &shapes {
-            texts(&clipped.shape, &mut drawn);
-        }
-        for label in ["Make group admin", "Remove from group", "Group admin"] {
-            assert!(drawn.iter().any(|text| text == label), "{label}: {drawn:?}");
-        }
-    }
-
     /// The timer line says what WhatsApp says: a duration for a chat with one,
     /// "Off" for a chat the phone turned it off for, and nothing at all for a
     /// chat nobody has mentioned a timer for, which includes a frame where the
@@ -15065,102 +14162,6 @@ mod tests {
         assert!(copied.platform_output.commands.iter().any(
             |command| matches!(command, egui::OutputCommand::CopyText(text) if text == description)
         ));
-    }
-
-    /// The pencil opens the name editor; Enter renames the group on WhatsApp,
-    /// an unchanged name sends nothing, and Escape cancels without closing the
-    /// dialog. The photo opens its menu.
-    #[test]
-    fn a_group_is_renamed_from_its_info_dialog() {
-        use crate::backend::Command;
-        use crate::ui::info::{group_name_button_id, group_photo_id};
-        let mut app = app();
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        app.backend.record_demo_commands();
-        apply_flags(&mut app, Some("group-info"));
-        render(&mut app, &ctx);
-        let group = SAMPLES[1].id;
-        let click = |app: &mut App, id: egui::Id| {
-            let pos = ctx
-                .data(|data| data.get_temp::<egui::Rect>(id))
-                .expect("the control is on screen")
-                .center();
-            let press = |pressed| egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            frame_with(app, &ctx, vec![egui::Event::PointerMoved(pos), press(true)]);
-            frame_with(app, &ctx, vec![press(false)]);
-            render(app, &ctx);
-        };
-        let enter = |app: &mut App| {
-            frame_with(
-                app,
-                &ctx,
-                vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
-            );
-            render(app, &ctx);
-            app.backend.take_demo_commands()
-        };
-
-        click(&mut app, group_name_button_id());
-        assert_eq!(app.group_name_edit.as_deref(), Some("Rust Berlin"));
-        // Unchanged: the editor closes and nothing is sent.
-        let sent = enter(&mut app);
-        assert!(app.group_name_edit.is_none());
-        assert!(
-            !sent
-                .iter()
-                .any(|command| matches!(command, Command::SetGroupName { .. })),
-            "an unchanged name is not sent"
-        );
-
-        click(&mut app, group_name_button_id());
-        app.group_name_edit = Some("  Rust Berlin meetups ".into());
-        render(&mut app, &ctx);
-        let sent = enter(&mut app);
-        assert!(
-            sent.iter().any(|command| matches!(command,
-                Command::SetGroupName { chat, name }
-                    if chat == group && name == "Rust Berlin meetups")),
-            "Enter renames the group, trimmed"
-        );
-        assert!(app.group_name_edit.is_none());
-        assert_eq!(
-            app.chat(group).map(|chat| chat.name.as_str()),
-            Some("Rust Berlin"),
-            "the name waits for WhatsApp to accept it"
-        );
-
-        click(&mut app, group_name_button_id());
-        assert!(app.group_name_edit.is_some());
-        frame_with(
-            &mut app,
-            &ctx,
-            vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
-        );
-        render(&mut app, &ctx);
-        assert!(app.group_name_edit.is_none(), "Escape cancels the rename");
-        assert!(app.info.is_some(), "and keeps the panel");
-
-        click(&mut app, group_photo_id());
-        assert!(egui::Popup::is_any_open(&ctx), "the photo opens its menu");
-        app.actions
-            .push(crate::model::Action::RemoveGroupPicture(group.into()));
-        render(&mut app, &ctx);
-        assert!(
-            app.backend
-                .take_demo_commands()
-                .iter()
-                .any(|command| matches!(
-                    command,
-                    Command::SetGroupPicture { chat, jpeg: None } if chat == group
-                )),
-            "Remove photo asks WhatsApp to remove it"
-        );
     }
 
     #[test]
@@ -20068,25 +19069,6 @@ mod tests {
         assert!(says(&mut app, "can send messages"));
     }
 
-    #[test]
-    fn an_answered_or_own_list_says_that_it_takes_no_reply() {
-        let (mut app, ctx) = scene("interactive-list");
-        let row = &mut app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0];
-        row.from_me = false;
-        let message = row.id.clone();
-        app.dialog = Some(Dialog::InteractiveList {
-            chat: SAMPLES[0].id.into(),
-            message,
-            button: 0,
-        });
-        const CLOSED: &str = "This list can no longer receive replies.";
-        let open = window_texts(&mut app, &ctx);
-        assert!(!open.iter().any(|text| text == CLOSED), "{open:?}");
-        app.conversations.get_mut(SAMPLES[0].id).unwrap().messages[0].from_me = true;
-        let own = window_texts(&mut app, &ctx);
-        assert!(own.iter().any(|text| text == CLOSED), "{own:?}");
-    }
-
     /// More results come for one chat. A search across a person's chats
     /// reads every page itself.
     #[test]
@@ -24269,9 +23251,7 @@ mod tests {
         );
     }
 
-    /// Every control the line under the header draws is reachable without a
-    /// pointer: the row opens its message and the pin beside it steps to the
-    /// next pin, and both are labelled buttons.
+    /// Beeper has no pinned messages, so no line under the header shows them.
     #[test]
     fn unsupported_pinned_header_is_not_offered() {
         let mut app = app();
@@ -29907,13 +28887,7 @@ mod tests {
 
     #[test]
     fn dialogs_keep_local_navigation_and_single_focus_borders() {
-        for page in [
-            "poll-create",
-            "new-chat",
-            "new-group",
-            "new-group-name",
-            "location",
-        ] {
+        for page in ["poll-create", "new-chat", "location"] {
             let mut app = app();
             apply_flags(&mut app, Some(page));
             let ctx = egui::Context::default();

@@ -4,7 +4,7 @@ use egui::{Align, Frame, Key, Layout, Margin, Rect, Sense, Stroke, Vec2, pos2, v
 
 use crate::app::App;
 use crate::backend::SearchStop;
-use crate::model::{Action, Chat, ChatFilter, ChatId, Contact, Dialog, Message};
+use crate::model::{Action, Chat, ChatFilter, ChatId, Dialog, Message};
 use crate::theme::{self, Icon, Palette};
 
 use super::conversation;
@@ -2309,23 +2309,12 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
                 );
             });
     }
-    let contacts: Vec<Contact> = if app.search_scope_active() {
-        Vec::new()
-    } else {
-        app.matching_contacts().into_iter().cloned().collect()
-    };
     let needle = crate::util::search_key(app.search.trim());
     let offer_self = !app.search_scope_active()
         && !needle.is_empty()
         && app.offers_self(&needle)
         && !chats.iter().any(|id| app.me.as_ref() == Some(id));
-    if chats.is_empty()
-        && hits.is_empty()
-        && contacts.is_empty()
-        && !offer_self
-        && !more_messages
-        && !limited
-    {
+    if chats.is_empty() && hits.is_empty() && !offer_self && !more_messages && !limited {
         if app.search_running() {
             ui.add_space(32.0);
             ui.vertical_centered(|ui| theme::spinner(ui, 22.0, palette.secondary));
@@ -2390,14 +2379,9 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
                     page_limit(app, ui);
                 }
             }
-            if !contacts.is_empty() || offer_self {
+            if offer_self {
                 section(ui, &palette, &crate::i18n::gettext(app.locale, "Contacts"));
-                if offer_self {
-                    ui.push_id("self", |ui| self_row(app, ui));
-                }
-                for contact in &contacts {
-                    ui.push_id(("contact", &contact.id), |ui| contact_row(app, ui, contact));
-                }
+                ui.push_id("self", |ui| self_row(app, ui));
             }
             ui.add_space(8.0);
         });
@@ -2595,19 +2579,6 @@ fn hit_row(app: &mut App, ui: &mut egui::Ui, hit: &Message) {
         app.actions.push(Action::OpenMessage {
             chat: hit.chat.clone(),
             message: hit.id.clone(),
-        });
-    }
-}
-
-/// A contact without a chat. Clicking starts one.
-pub(super) fn contact_row(app: &mut App, ui: &mut egui::Ui, contact: &Contact) {
-    let name = app.display_name(&contact.id);
-    let detail = crate::model::phone_of(&contact.id).map(crate::util::phone);
-    if person_row(app, ui, &contact.id, &name, detail.as_deref()).clicked() {
-        app.actions.push(Action::StartChat {
-            id: contact.id.clone(),
-            name,
-            dismiss_dialog: true,
         });
     }
 }
@@ -3489,53 +3460,6 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     ) {
         super::batch_actions::toggle_chat(app, &chat.id);
     }
-    // Third group: what leaves or empties a chat. Unsupported WhatsApp-only
-    // actions are not offered as working Beeper controls.
-    let can_leave = chat.can_leave(&app.our_ids());
-    if can_leave || !beeper {
-        widgets::menu_separator(ui, palette);
-    }
-    // Bound before the call so the translated text outlives the borrow.
-    let leave_label = if chat.is_channel() {
-        crate::i18n::gettext(locale, "Leave channel")
-    } else {
-        crate::i18n::gettext(locale, "Leave group")
-    };
-    if can_leave && widgets::menu_item(ui, palette, Some(Icon::LogOut), leave_label.as_ref()) {
-        app.actions
-            .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(
-                chat.id.clone(),
-            )));
-    }
-    if beeper {
-        return;
-    }
-    // Clearing and deleting reach the phone, so both wait for a connection.
-    let connected = app.is_connected();
-    if widgets::menu_item_enabled(
-        ui,
-        palette,
-        Some(Icon::Eraser),
-        &crate::i18n::gettext(locale, "Clear chat"),
-        connected,
-    ) {
-        app.actions
-            .push(Action::ShowDialog(Dialog::ConfirmClearChat(
-                chat.id.clone(),
-            )));
-    }
-    if widgets::menu_item_enabled(
-        ui,
-        palette,
-        Some(Icon::Trash),
-        &crate::i18n::gettext(locale, "Delete chat"),
-        connected,
-    ) {
-        app.actions
-            .push(Action::ShowDialog(Dialog::ConfirmDeleteChat(
-                chat.id.clone(),
-            )));
-    }
 }
 
 /// What a screen reader reads out for a chat's unread state. A chat marked
@@ -4133,11 +4057,6 @@ mod tests {
         }
     }
 
-    fn click_clear_chat_in_the_list_menu(app: &mut App, chat: &Chat) {
-        let label = crate::i18n::gettext(app.locale, "Clear chat");
-        click_item_in_the_list_menu(app, chat, label.as_ref());
-    }
-
     /// Clicks the chat context menu item carrying this exact translated label.
     fn click_item_in_the_list_menu(app: &mut App, chat: &Chat, label: &str) {
         let ctx = egui::Context::default();
@@ -4199,47 +4118,6 @@ mod tests {
                 },
             ]);
         }
-    }
-
-    #[test]
-    fn clear_chat_in_the_list_menu_confirms_for_the_clicked_chat_when_connected() {
-        for locale in [crate::i18n::Locale::English, crate::i18n::Locale::German] {
-            let directory = tempfile::tempdir().unwrap();
-            let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
-            let clicked = Chat::new("clicked@g.us".into(), "Clicked group".into());
-            let open = Chat::new("open@s.whatsapp.net".into(), "Open chat".into());
-            app.open_chat = Some(open.id.clone());
-            app.link = crate::backend::LinkStatus::Connected;
-            app.locale = locale;
-
-            click_clear_chat_in_the_list_menu(&mut app, &clicked);
-
-            // Only request confirmation for the clicked row: no clearing or navigation.
-            assert_eq!(
-                app.actions,
-                [Action::ShowDialog(Dialog::ConfirmClearChat(
-                    clicked.id.clone()
-                ))],
-                "{locale:?}"
-            );
-            assert_eq!(app.open_chat.as_deref(), Some(open.id.as_str()));
-        }
-    }
-
-    #[test]
-    fn clear_chat_in_the_list_menu_is_disabled_while_disconnected() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
-        let clicked = Chat::new("clicked@g.us".into(), "Clicked group".into());
-        let open = Chat::new("open@s.whatsapp.net".into(), "Open chat".into());
-        app.open_chat = Some(open.id.clone());
-        app.link = crate::backend::LinkStatus::Disconnected {
-            reason: "fixture".into(),
-        };
-        click_clear_chat_in_the_list_menu(&mut app, &clicked);
-
-        assert!(app.actions.is_empty(), "{:?}", app.actions);
-        assert_eq!(app.open_chat.as_deref(), Some(open.id.as_str()));
     }
 
     #[test]
@@ -6184,7 +6062,7 @@ mod context_menu_key_tests {
     }
 
     #[test]
-    fn context_menu_orders_sections_first_and_destructive_actions_last() {
+    fn context_menu_orders_sections_first_and_selecting_last() {
         let root = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(
             crate::paths::AppDirs::under(root.path()),
@@ -6221,14 +6099,10 @@ mod context_menu_key_tests {
             at("Hide and mute indefinitely") < at("Select for archive"),
             "Select for archive sits in the second group: {texts:?}"
         );
-        assert!(
-            at("Select for archive") < at("Clear chat") && at("Clear chat") < at("Delete chat"),
-            "destructive actions come last: {texts:?}"
-        );
         assert_eq!(
-            at("Delete chat"),
+            at("Select for archive"),
             texts.len() - 1,
-            "Delete chat is the last item: {texts:?}"
+            "Select for archive is the last item: {texts:?}"
         );
     }
 
@@ -6273,14 +6147,6 @@ mod context_menu_key_tests {
             at("Archive") < at("Mute"),
             "the second group carries Mute as in the row menu: {texts:?}"
         );
-        assert!(
-            at("Mute") < at("Close chat") && at("Close chat") < at("Clear chat"),
-            "Close chat sits before the destructive group: {texts:?}"
-        );
-        assert_eq!(
-            at("Clear chat"),
-            texts.len() - 1,
-            "Clear chat is the last item: {texts:?}"
-        );
+        assert!(at("Mute") < at("Close chat"), "{texts:?}");
     }
 }

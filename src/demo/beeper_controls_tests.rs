@@ -175,30 +175,6 @@ fn no_menu_page_or_shortcut_offers_what_does_nothing() {
     assert!(dead.is_empty(), "these do nothing: {dead:#?}");
 }
 
-/// Leaving marked the group as left at once, and the next chat list undid it.
-#[test]
-fn a_group_that_cannot_be_left_here_stays_as_it_is() {
-    let group = sample("@g.us");
-    let (mut app, ctx) = at(group);
-    let before = app.chat(group).expect("the group").clone();
-    app.actions.push(Action::LeaveGroup {
-        chat: group.to_owned(),
-        archive: true,
-    });
-    render(&mut app, &ctx);
-    let after = app.chat(group).expect("the group");
-    assert!(!after.left, "the group is not marked as left");
-    assert_eq!(after.read_only, before.read_only);
-    assert_eq!(after.participants, before.participants);
-    assert!(
-        !app.backend
-            .take_demo_commands()
-            .iter()
-            .any(|command| matches!(command, Command::LeaveGroup { .. })),
-        "nothing is asked for that cannot be done"
-    );
-}
-
 /// Asking for earlier messages from a message's menu waited for an answer
 /// that never came, and the chat then loaded no older history at all.
 #[test]

@@ -524,9 +524,6 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::CancelEdit);
         } else if app.reply_to.is_some() {
             actions.push(Action::CancelReply);
-        } else if app.info_visible() && app.group_name_edit.is_some() {
-            // Cancels the group rename and keeps the panel open.
-            actions.push(Action::CloseGroupName);
         } else if app.info_visible() && app.contact_edit.is_some() {
             actions.push(Action::CloseContactEdit);
         } else if app.info_visible() {
@@ -2967,12 +2964,6 @@ mod tests {
         ));
         app.actions.clear();
         app.info.as_mut().unwrap().view = InfoView::Overview;
-        // A group rename in the panel is cancelled before the panel closes.
-        app.group_name_edit = Some("Rust".into());
-        escape(&mut app, &ctx);
-        assert!(matches!(app.actions.as_slice(), [Action::CloseGroupName]));
-        app.actions.clear();
-        app.group_name_edit = None;
         escape(&mut app, &ctx);
         assert!(matches!(app.actions.as_slice(), [Action::CloseInfo]));
     }

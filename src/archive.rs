@@ -102,13 +102,13 @@ pub struct Pinner {
     pub sender: String,
 }
 
-/// One pinned message, as the line under the chat header shows it.
+/// One pinned message, as its notice in the chat shows it.
 #[derive(Clone, Debug)]
 pub struct Pinned {
     pub id: String,
     pub pinned_at: i64,
     pub expires_at: i64,
-    /// The message's own words, whole, for the line under the header.
+    /// The message's own words, whole.
     pub text: String,
     /// Who made the pin, for the notice in the chat.
     pub pinner: Pinner,

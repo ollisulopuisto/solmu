@@ -543,6 +543,7 @@ struct Api {
     /// direct chat, not the chat's own. Only these may be dropped when the
     /// participant's picture goes away.
     borrowed_avatar_chats: std::sync::Arc<std::sync::Mutex<HashSet<String>>>,
+    missed_avatars: std::sync::Arc<std::sync::Mutex<MissedAvatars>>,
     /// How many requests that change something have been answered, on any
     /// thread, and how often the push feed told of new messages.
     changes: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -1495,6 +1496,7 @@ impl Api {
             preview_fallbacks: Default::default(),
             avatar_sources: Default::default(),
             borrowed_avatar_chats: Default::default(),
+            missed_avatars: Default::default(),
             changes: Default::default(),
             read_only: std::env::var("BEEPER_READONLY")
                 .is_ok_and(|v| matches!(v.as_str(), "1" | "true" | "yes")),
@@ -1852,6 +1854,7 @@ impl Api {
                 None => {}
             }
         }
+        self.fetch_missed_avatars();
         let mut chat = map_chat_for(wire, label, own.as_deref());
         chat.backend_origin = Some(self.base_url.clone());
         if chat.last.is_none()
@@ -2060,6 +2063,53 @@ impl Api {
             return Err("Message response did not match the requested conversation".into());
         }
         Ok(message)
+    }
+
+    fn knows_avatar(&self, id: &str) -> bool {
+        self.avatar_sources
+            .lock()
+            .is_ok_and(|sources| sources.contains_key(id))
+    }
+
+    /// Remembers that `id` has no picture Beeper named, to fetch it once it is.
+    fn avatar_missed(&self, id: &str, full: bool) {
+        if let Ok(mut waiting) = self.missed_avatars.lock()
+            && waiting.missed.len() < MOST_MISSED_AVATARS
+        {
+            waiting.missed.insert((id.to_owned(), full));
+        }
+        // It may have been named since it was looked for.
+        if self.knows_avatar(id) {
+            self.fetch_missed_avatars();
+        }
+    }
+
+    /// Fetches the pictures missed earlier that Beeper has named by now.
+    fn fetch_missed_avatars(&self) {
+        let mut waiting = self
+            .missed_avatars
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if waiting.missed.is_empty() {
+            return;
+        }
+        let found: Vec<(String, bool)> = {
+            let Ok(sources) = self.avatar_sources.lock() else {
+                return;
+            };
+            waiting
+                .missed
+                .iter()
+                .filter(|(id, _)| sources.contains_key(id))
+                .cloned()
+                .collect()
+        };
+        for wanted in found {
+            waiting.missed.remove(&wanted);
+            if let Some(queue) = &waiting.queue {
+                let _ = queue.send(wanted);
+            }
+        }
     }
 
     fn download_avatar(&self, id: &str, dirs: &AccountDirs) -> Result<std::path::PathBuf, String> {
@@ -2944,6 +2994,31 @@ fn direct_chat_avatar<'a>(wire: &'a BeeperChat, own: Option<&str>) -> Option<&'a
         return None;
     }
     other.image_url.as_deref().filter(|url| !url.is_empty())
+}
+
+/// The most pictures waited for.
+const MOST_MISSED_AVATARS: usize = 4096;
+
+/// Pictures the window asked for before Beeper had named one: a chat shown at
+/// start is drawn before the list that says who is in it. They are fetched as
+/// soon as it does, not at the window's next look a quarter of an hour later.
+#[derive(Default)]
+struct MissedAvatars {
+    /// The worker that fetches pictures, while it runs.
+    queue: Option<std::sync::mpsc::Sender<(String, bool)>>,
+    missed: HashSet<(String, bool)>,
+}
+
+/// Lets the picture worker end with the session: it waits for as long as
+/// anything can still send it work.
+struct AvatarsUntilDropped(std::sync::Arc<std::sync::Mutex<MissedAvatars>>);
+
+impl Drop for AvatarsUntilDropped {
+    fn drop(&mut self) {
+        let mut waiting = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        waiting.queue = None;
+        waiting.missed.clear();
+    }
 }
 
 // Source hints are disposable, not an unlimited participant directory.
@@ -4890,6 +4965,10 @@ pub fn run_timed(
     // The window asks for each picture once, so the queue is no longer than
     // two for each chat and person.
     let (avatar_tx, avatar_rx) = std::sync::mpsc::channel::<(String, bool)>();
+    if let Ok(mut waiting) = api.missed_avatars.lock() {
+        waiting.queue = Some(avatar_tx.clone());
+    }
+    let _avatars = AvatarsUntilDropped(api.missed_avatars.clone());
     let avatar_api = api.clone();
     let avatar_dirs = dirs.clone();
     let avatar_events = events.clone();
@@ -4898,7 +4977,9 @@ pub fn run_timed(
         .name("beeper-avatar".into())
         .spawn(move || {
             while let Ok((id, full)) = avatar_rx.recv() {
+                let named = avatar_api.knows_avatar(&id);
                 let path = avatar_api.download_avatar(&id, &avatar_dirs).ok();
+                let missed = (!named).then(|| id.clone());
                 let pixels = path
                     .as_deref()
                     .and_then(|path| image::image_dimensions(path).ok())
@@ -4915,6 +4996,10 @@ pub fn run_timed(
                     break;
                 }
                 avatar_waker.wake();
+                // After the answer, so that the picture comes later than it.
+                if let Some(id) = missed {
+                    avatar_api.avatar_missed(&id, full);
+                }
             }
         })
         .expect("Beeper avatar worker");
@@ -6509,13 +6594,7 @@ pub fn run_timed(
                         });
                     }
                 }
-                Command::SendSticker { .. }
-                | Command::CreateGroup { .. }
-                | Command::SetProfile { .. }
-                | Command::SetGroupName { .. }
-                | Command::SetGroupPicture { .. }
-                | Command::Forward { .. }
-                | Command::CreatePoll { .. }
+                Command::CreatePoll { .. }
                 | Command::VotePoll { .. }
                 | Command::RefreshPoll { .. } => {
                     emit(Event::Failed(Failure::NotInBeeper));
@@ -7939,6 +8018,34 @@ mod tests {
                 .get("chat-1")
                 .map(String::as_str),
             Some("file:///tea.png")
+        );
+    }
+
+    #[test]
+    fn a_picture_asked_for_too_early_is_fetched_once_it_is_named() {
+        let api = Api::new(&BeeperConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "fixture".into(),
+        })
+        .unwrap();
+        let (queue, wanted) = std::sync::mpsc::channel();
+        api.missed_avatars.lock().unwrap().queue = Some(queue);
+        let session = AvatarsUntilDropped(api.missed_avatars.clone());
+        // The chat shown at start asks before the list of chats arrives.
+        assert!(!api.knows_avatar("tea"));
+        api.avatar_missed("tea", false);
+        api.avatar_missed("nobody", false);
+        assert!(wanted.try_recv().is_err());
+        let label = |c: &BeeperChat| c.network.clone();
+        api.map_chat(&avatar_chat("group", None), &label);
+        assert_eq!(wanted.try_recv(), Ok(("tea".to_owned(), false)));
+        api.map_chat(&avatar_chat("group", None), &label);
+        assert!(wanted.try_recv().is_err(), "it is fetched once");
+        drop(session);
+        assert_eq!(
+            wanted.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected),
+            "the worker can end"
         );
     }
 

@@ -18,6 +18,15 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- A busy group opens at the message that mentions you, also when it is further back than the newest messages. If you scroll first, you stay where you are.
+- Pictures of people in a group appear as soon as they are known. They could stay as initials for a quarter of an hour, and in a large group until its info panel was opened.
+- In a group of more than 20 people, everyone can be mentioned soon after the chat opens.
+- Wrong app lock passwords count across a restart, so quitting Solmu does not give more tries without a wait.
+- When a chat cannot be marked as read, or a favorite, a draft or a quick reply is not saved or sent, a notice says so in plain words. It used to show the server's answer.
+- If your favorites cannot be read at start, Solmu says so. The list used to look empty.
+- GIFs play smoothly and by themselves while they are in view. With Reduce motion on, they wait for the pointer.
+- The bubble around a GIF or video fits the picture, and a short reply's bubble fits its words.
+- The chat list says "GIF", "Video" or "Photo" for a message without words, not a file name.
 - GIFs play smoothly and by themselves while they are in view. With Reduce motion on, they wait for the pointer.
 - The bubble around a GIF or video fits the picture, and a short reply's bubble fits its words.
 - The chat list says "GIF", "Video" or "Photo" for a message without words, not a file name.

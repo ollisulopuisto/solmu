@@ -38,7 +38,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::ConfirmRemoveAccount(_) => 380.0,
                 Dialog::ConfirmClearMediaCache(_) => 380.0,
-                Dialog::ConfirmLeaveGroup(_) => 380.0,
                 Dialog::NewChat => 500.0,
                 Dialog::Palette => 480.0,
                 Dialog::JumpToChat => 480.0,
@@ -50,14 +49,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     620.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(240.0))
                 }
                 Dialog::TranscriptionLanguage { .. } => 380.0,
-                Dialog::ConfirmDeleteChat(_) => 380.0,
-                Dialog::ConfirmClearChat(_) => 380.0,
                 Dialog::ConfirmDeleteMessage { .. } | Dialog::ConfirmDeleteSelection { .. } => {
                     380.0
                 }
                 Dialog::ConfirmRemoveStickerPack { .. } => 380.0,
-                Dialog::StickerPack => 420.0,
-                Dialog::StickerMaker => 400.0,
                 Dialog::Forward { .. } => {
                     let width = ui.ctx().content_rect().width();
                     (width * 0.6)
@@ -66,13 +61,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::CreatePoll(_) => 420.0,
                 Dialog::SendLocation(_) => 420.0,
-                Dialog::PollResults { .. }
-                | Dialog::InteractiveList { .. }
-                | Dialog::MessageInfo { .. } => {
+                Dialog::PollResults { .. } | Dialog::MessageInfo { .. } => {
                     420.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(180.0))
                 }
-                Dialog::AddGroupMembers(_) => 420.0,
-                Dialog::ConfirmResetInviteLink(_) | Dialog::ConfirmRemoveMember { .. } => 380.0,
             });
             ui.spacing_mut().item_spacing.y = 8.0;
             match dialog {
@@ -82,11 +73,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::PollResults { chat, message } => {
                     super::polls::results(app, ui, &chat, &message)
                 }
-                Dialog::InteractiveList {
-                    chat,
-                    message,
-                    button,
-                } => interactive_list(app, ui, &chat, &message, button),
                 Dialog::Shortcuts => shortcuts(app, ui),
                 Dialog::About => about(app, ui),
                 Dialog::Translation => {
@@ -95,8 +81,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::ConfirmRemoveAccount(id) => confirm_remove(app, ui, id),
                 Dialog::ConfirmClearMediaCache(id) => confirm_clear_media(app, ui, id),
-                Dialog::ConfirmLeaveGroup(id) => confirm_leave_group(app, ui, &id),
-                Dialog::NewChat => new_chat(app, ui),
+                Dialog::NewChat => super::new_message::show(app, ui),
                 Dialog::Palette => super::palette::show(app, ui),
                 Dialog::JumpToChat => super::switcher::show(app, ui),
                 Dialog::WhatsNew => whats_new(app, ui),
@@ -111,8 +96,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::TranscriptionLanguage { chat, message } => {
                     transcription_language(app, ui, &chat, &message)
                 }
-                Dialog::ConfirmDeleteChat(id) => confirm_delete_chat(app, ui, &id),
-                Dialog::ConfirmClearChat(id) => confirm_clear_chat(app, ui, &id),
                 Dialog::ConfirmDeleteMessage {
                     chat,
                     message,
@@ -129,21 +112,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     confirm_delete_messages(app, ui, &chat, &messages, for_everyone, true);
                 }
                 Dialog::Forward { messages, .. } => forward(app, ui, &messages),
-                Dialog::StickerPack => sticker_pack(app, ui),
-                Dialog::StickerMaker => sticker_maker(app, ui),
                 Dialog::MessageInfo { chat, message } => {
                     super::message_info::show(app, ui, &chat, &message)
-                }
-                Dialog::AddGroupMembers(_) => {
-                    if app.new_group.is_some() {
-                        super::new_group::show(app, ui);
-                    } else {
-                        app.actions.push(Action::CloseDialog);
-                    }
-                }
-                Dialog::ConfirmResetInviteLink(chat) => confirm_reset_invite_link(app, ui, &chat),
-                Dialog::ConfirmRemoveMember { chat, member } => {
-                    confirm_remove_member(app, ui, &chat, &member)
                 }
             }
         });
@@ -159,194 +129,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if response.should_close() {
         app.actions.push(Action::CloseDialog);
     }
-}
-
-fn interactive_list(app: &mut App, ui: &mut egui::Ui, chat: &str, message: &str, button: usize) {
-    use super::widgets;
-    use crate::model::{Content, InteractiveAction};
-
-    let palette = app.palette;
-    let row = app
-        .conversations
-        .get(chat)
-        .and_then(|c| c.message(message))
-        .cloned();
-    let selected = row.as_ref().and_then(|row| match &row.content {
-        Content::Interactive {
-            card: Some(card), ..
-        } => card.buttons.get(button),
-        _ => None,
-    });
-    ui.horizontal(|ui| {
-        let default_label = crate::i18n::gettext(app.locale, "Choose an option");
-        let label = selected.map_or(default_label.as_ref(), |button| button.label.as_str());
-        let heading = widgets::line(
-            ui,
-            label,
-            theme::semibold(18.0),
-            palette.text,
-            (ui.available_width() - 36.0).max(1.0),
-            2,
-        );
-        let (rect, _) = ui.allocate_exact_size(heading.size(), Sense::hover());
-        heading.paint(ui, rect.min, palette.text);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if theme::icon_button(
-                ui,
-                Icon::X,
-                16.0,
-                palette.secondary,
-                palette.text,
-                &crate::i18n::gettext(app.locale, "Close"),
-            )
-            .clicked()
-            {
-                app.actions.push(Action::CloseDialog);
-            }
-        });
-    });
-    let Some(InteractiveAction::Select(options)) = selected.map(|button| &button.action) else {
-        widgets::rich_text(
-            ui,
-            &crate::i18n::gettext(app.locale, "This list is no longer available."),
-            theme::regular(14.0),
-            palette.secondary,
-        );
-        return;
-    };
-    let available = row.as_ref().is_some_and(|row| !row.from_me && !row.edited)
-        && app.chat(chat).is_some_and(|chat| chat.can_send());
-    let enabled = available && app.link.is_connected();
-    if !enabled {
-        let reason = if !available {
-            crate::i18n::gettext(app.locale, "This list can no longer receive replies.")
-        } else {
-            crate::i18n::gettext(app.locale, "Connect to WhatsApp to reply")
-        };
-        widgets::rich_text(ui, &reason, theme::regular(13.0), palette.secondary);
-    }
-    ui.add_space(8.0);
-    let height = (ui.ctx().content_rect().height() - 200.0).clamp(100.0, 420.0);
-    egui::ScrollArea::vertical()
-        .id_salt(("interactive-list", chat, message, button))
-        .max_height(height)
-        .min_scrolled_height(height)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.add_enabled_ui(enabled, |ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                let mut section = "";
-                for (choice, option) in options.iter().enumerate() {
-                    if section != option.section {
-                        section = &option.section;
-                        if !section.is_empty() {
-                            ui.add_space(8.0);
-                            widgets::rich_text(
-                                ui,
-                                section,
-                                theme::semibold(12.5),
-                                palette.secondary,
-                            );
-                            ui.add_space(4.0);
-                        }
-                    }
-                    let id = super::conversation::bubble_id(chat, message).with((
-                        "interactive-option",
-                        button,
-                        choice,
-                    ));
-                    if interactive_option(ui, &palette, option, id).clicked() {
-                        app.actions.push(Action::ReplyInteractive {
-                            chat: chat.to_owned(),
-                            message: message.to_owned(),
-                            button,
-                            choice: Some(choice),
-                        });
-                        app.actions.push(Action::CloseDialog);
-                    }
-                }
-            });
-        });
-}
-
-/// List choices preserve emoji and wrap their descriptions without clipping.
-fn interactive_option(
-    ui: &mut egui::Ui,
-    palette: &crate::theme::Palette,
-    option: &crate::model::InteractiveOption,
-    id: egui::Id,
-) -> egui::Response {
-    let width = ui.available_width().max(1.0);
-    let title = super::widgets::line(
-        ui,
-        &option.title,
-        theme::medium(14.0),
-        palette.text,
-        (width - 52.0).max(1.0),
-        2,
-    );
-    let description = (!option.description.is_empty()).then(|| {
-        super::widgets::line(
-            ui,
-            &option.description,
-            theme::regular(12.5),
-            palette.secondary,
-            (width - 52.0).max(1.0),
-            3,
-        )
-    });
-    let height =
-        (title.size().y + description.as_ref().map_or(0.0, |line| line.size().y + 4.0) + 20.0)
-            .max(60.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let sense = if ui.is_enabled() {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let response = ui.interact(rect, id, sense);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &option.title)
-    });
-    ui.ctx().data_mut(|data| data.insert_temp(id, rect));
-    if ui.is_enabled() && (response.hovered() || response.has_focus()) {
-        ui.painter().rect_filled(
-            rect,
-            8.0,
-            palette
-                .text
-                .gamma_multiply(if response.is_pointer_button_down_on() {
-                    0.10
-                } else {
-                    0.06
-                }),
-        );
-    }
-    ui.painter().circle_stroke(
-        egui::pos2(rect.right() - 18.0, rect.center().y),
-        7.0,
-        Stroke::new(1.5, palette.secondary),
-    );
-    theme::reveal_focus(&response);
-    let pos = rect.min + vec2(10.0, 10.0);
-    title.paint(ui, pos, palette.text);
-    if let Some(description) = description {
-        description.paint(ui, pos + vec2(0.0, title.size().y + 4.0), palette.secondary);
-    }
-    if ui.is_enabled() {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        response
-    }
-}
-
-fn new_chat(app: &mut App, ui: &mut egui::Ui) {
-    // Making a group turns the same dialog into its steps.
-    if app.new_group.is_some() {
-        super::new_group::show(app, ui);
-        return;
-    }
-    super::new_message::show(app, ui);
 }
 
 /// The people New chat and New call offer, by name: the contacts and the
@@ -1043,262 +825,6 @@ fn selected_message_count(locale: crate::i18n::Locale, count: usize) -> String {
     .replace("{count}", &count.to_string())
 }
 
-fn confirm_delete_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {
-    let locale = app.locale;
-    let name = app.chat(id).map_or_else(
-        || crate::i18n::gettext(locale, "this chat").into_owned(),
-        |chat| app.chat_title(chat),
-    );
-    let body = crate::i18n::gettext(
-        locale,
-        "This deletes your chat with {name}, including all messages, on this computer and on your phone. It cannot be undone.",
-    )
-    .replace("{name}", &name);
-    confirm_destructive(
-        app,
-        ui,
-        &crate::i18n::gettext(locale, "Delete chat?"),
-        &[&body],
-        &crate::i18n::gettext(locale, "Delete"),
-        [Action::DeleteChat(id.to_owned())],
-    );
-}
-
-fn confirm_clear_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {
-    let locale = app.locale;
-    let name = app.chat(id).map_or_else(
-        || crate::i18n::gettext(locale, "this chat").into_owned(),
-        |chat| app.chat_title(chat),
-    );
-    let body = crate::i18n::gettext(
-        locale,
-        "This clears every message in your chat with {name}, including downloaded media, on this computer and on your phone. The chat itself stays. It cannot be undone.",
-    )
-    .replace("{name}", &name);
-    confirm_destructive(
-        app,
-        ui,
-        &crate::i18n::gettext(locale, "Clear chat?"),
-        &[&body],
-        &crate::i18n::gettext(locale, "Clear chat"),
-        [Action::ClearChat(id.to_owned())],
-    );
-}
-
-fn cancel_row(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if theme::pill_button(
-                ui,
-                &palette,
-                &crate::i18n::gettext(app.locale, "Close"),
-                false,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::CloseDialog);
-            }
-        });
-    });
-}
-
-/// A sticker pack shared in a chat: its stickers, and a button to add it.
-fn sticker_pack(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    let locale = app.locale;
-    let Some((pack, publisher)) = app.sticker_preview.clone() else {
-        title(ui, app, &crate::i18n::gettext(locale, "Sticker pack"));
-        ui.horizontal(|ui| {
-            theme::spinner(ui, 16.0, palette.accent);
-            theme::text(
-                ui,
-                crate::i18n::gettext(locale, "Downloading the pack…"),
-                theme::regular(13.0),
-                palette.secondary,
-            );
-        });
-        cancel_row(app, ui);
-        return;
-    };
-    title(ui, app, &pack.name);
-    if !publisher.trim().is_empty() {
-        theme::text(ui, &publisher, theme::regular(13.0), palette.secondary);
-    }
-    egui::ScrollArea::vertical()
-        .max_height(320.0)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            super::picker::sticker_preview_grid(ui, &palette, &pack.stickers, app.window_focused);
-        });
-    ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if theme::pill_button(
-                ui,
-                &palette,
-                &crate::i18n::gettext(locale, "Add to my stickers"),
-                true,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::AddStickerPack);
-            }
-            if theme::pill_button(ui, &palette, &crate::i18n::gettext(locale, "Close"), false)
-                .clicked()
-            {
-                app.actions.push(Action::CloseDialog);
-            }
-        });
-    });
-}
-
-/// Height of the sticker maker's picture area.
-const MAKER_VIEW: f32 = 300.0;
-
-/// Crops a chosen picture into a sticker: drag the square to move it, use the
-/// slider to size it, and tag it with emojis before adding or sending it.
-fn sticker_maker(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    let locale = app.locale;
-    title(ui, app, &crate::i18n::gettext(locale, "Make a sticker"));
-    let Some(mut draft) = app.sticker_draft.clone() else {
-        cancel_row(app, ui);
-        return;
-    };
-    let (area, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), MAKER_VIEW), Sense::drag());
-    let scale = (area.width() / draft.width as f32).min(area.height() / draft.height as f32);
-    let picture = egui::Rect::from_center_size(
-        area.center(),
-        vec2(draft.width as f32 * scale, draft.height as f32 * scale),
-    );
-    if response.dragged() && scale > 0.0 {
-        let delta = response.drag_delta() / scale;
-        draft.crop = draft.crop.moved(
-            delta.x.round() as i64,
-            delta.y.round() as i64,
-            draft.width,
-            draft.height,
-        );
-    }
-    if ui.is_rect_visible(area) {
-        ui.painter()
-            .rect_filled(area, CornerRadius::same(theme::RADIUS), palette.surface);
-        super::widgets::file_image(ui, &draft.source)
-            .fit_to_exact_size(picture.size())
-            .paint_at(ui, picture);
-        let crop = egui::Rect::from_min_size(
-            picture.min + vec2(draft.crop.x as f32, draft.crop.y as f32) * scale,
-            egui::Vec2::splat(draft.crop.side as f32 * scale),
-        );
-        // Dim what the sticker leaves out.
-        let shade = palette.shadow.gamma_multiply(1.6);
-        for outside in [
-            egui::Rect::from_min_max(picture.min, pos2(picture.max.x, crop.min.y)),
-            egui::Rect::from_min_max(pos2(picture.min.x, crop.max.y), picture.max),
-            egui::Rect::from_min_max(
-                pos2(picture.min.x, crop.min.y),
-                pos2(crop.min.x, crop.max.y),
-            ),
-            egui::Rect::from_min_max(
-                pos2(crop.max.x, crop.min.y),
-                pos2(picture.max.x, crop.max.y),
-            ),
-        ] {
-            if outside.is_positive() {
-                ui.painter().rect_filled(outside, 0.0, shade);
-            }
-        }
-        ui.painter().rect_stroke(
-            crop,
-            0.0,
-            Stroke::new(2.0, egui::Color32::WHITE),
-            egui::StrokeKind::Inside,
-        );
-    }
-    let response = response.on_hover_cursor(egui::CursorIcon::Grab);
-    let _ = response;
-    let largest = draft.width.min(draft.height).max(1);
-    let smallest = (largest / 8).max(1);
-    let mut side = draft.crop.side;
-    ui.horizontal(|ui| {
-        theme::text(
-            ui,
-            crate::i18n::gettext(locale, "Size"),
-            theme::regular(13.0),
-            palette.secondary,
-        );
-        ui.spacing_mut().slider_width = ui.available_width() - 8.0;
-        ui.add(egui::Slider::new(&mut side, smallest..=largest).show_value(false));
-    });
-    if side != draft.crop.side {
-        draft.crop = draft.crop.resized(side, draft.width, draft.height);
-    }
-    if draft.transparent {
-        ui.horizontal(|ui| {
-            super::widgets::switch(ui, &palette, &mut draft.keep_transparent);
-            theme::text(
-                ui,
-                crate::i18n::gettext(locale, "Keep the transparent background"),
-                theme::regular(13.0),
-                palette.text,
-            );
-        });
-    }
-    Frame::new()
-        .fill(palette.surface)
-        .corner_radius(CornerRadius::same(theme::RADIUS))
-        .inner_margin(Margin::symmetric(10, 6))
-        .show(ui, |ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut draft.emojis)
-                    .id(egui::Id::new("sticker-maker-emojis"))
-                    .hint_text(
-                        egui::RichText::new(crate::i18n::gettext(
-                            locale,
-                            "Emojis that describe it, like 😂 or ❤️",
-                        ))
-                        .color(palette.dim)
-                        .font(theme::regular(13.0)),
-                    )
-                    .font(theme::regular(13.0))
-                    .text_color(palette.text)
-                    .frame(Frame::NONE)
-                    .desired_width(f32::INFINITY),
-            );
-        });
-    app.sticker_draft = Some(draft);
-    ui.add_space(10.0);
-    let can_send = app.open_chat.is_some();
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if can_send
-                && theme::pill_button(ui, &palette, &crate::i18n::gettext(locale, "Send"), true)
-                    .clicked()
-            {
-                app.actions.push(Action::MakeSticker { send: true });
-            }
-            if theme::pill_button(
-                ui,
-                &palette,
-                &crate::i18n::gettext(locale, "Add to favorites"),
-                !can_send,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::MakeSticker { send: false });
-            }
-            if theme::pill_button(ui, &palette, &crate::i18n::gettext(locale, "Cancel"), false)
-                .clicked()
-            {
-                app.actions.push(Action::CloseDialog);
-            }
-        });
-    });
-}
-
 /// Formats localized deletion guidance for direct or selected messages and the chosen scope.
 fn deletion_body(locale: crate::i18n::Locale, for_everyone: bool, count: Option<usize>) -> String {
     match (for_everyone, count) {
@@ -1635,152 +1161,6 @@ fn confirm_destructive(
                 app.actions.push(Action::CloseDialog);
             }
             if theme::pill_button(ui, &palette, &cancel, false).clicked() {
-                app.actions.push(Action::CloseDialog);
-            }
-        });
-    });
-}
-
-/// Asks before revoking a group's invite link: everyone holding the old
-/// one loses the way in.
-fn confirm_reset_invite_link(app: &mut App, ui: &mut egui::Ui, chat: &str) {
-    let palette = app.palette;
-    let locale = app.locale;
-    title(
-        ui,
-        app,
-        crate::i18n::gettext(locale, "Reset the invite link?").as_ref(),
-    );
-    theme::paragraph(
-        ui,
-        crate::i18n::gettext(
-            locale,
-            "The current link will stop working, and nobody can join with it any more. A new link replaces it.",
-        ),
-        theme::regular(13.5),
-        palette.text,
-    );
-    ui.add_space(10.0);
-    confirm_buttons(
-        app,
-        ui,
-        crate::i18n::gettext(locale, "Reset link").as_ref(),
-        Action::ResetInviteLink(chat.to_owned()),
-    );
-}
-
-/// Asks before removing someone from a group.
-fn confirm_remove_member(app: &mut App, ui: &mut egui::Ui, chat: &str, member: &str) {
-    let palette = app.palette;
-    let locale = app.locale;
-    let name = app.display_name(member);
-    let group = app
-        .chat(chat)
-        .map(|chat| app.chat_title(chat))
-        .unwrap_or_default();
-    title(
-        ui,
-        app,
-        crate::i18n::gettext(locale, "Remove from the group?").as_ref(),
-    );
-    theme::paragraph(
-        ui,
-        crate::i18n::gettext(
-            locale,
-            "{name} will no longer receive messages from {group}. You can add them again later.",
-        )
-        .replace("{name}", &name)
-        .replace("{group}", &group),
-        theme::regular(13.5),
-        palette.text,
-    );
-    ui.add_space(10.0);
-    confirm_buttons(
-        app,
-        ui,
-        crate::i18n::gettext(locale, "Remove").as_ref(),
-        Action::ChangeGroupMember {
-            chat: chat.to_owned(),
-            member: member.to_owned(),
-            change: crate::group_admin::MemberChange::Remove,
-        },
-    );
-}
-
-/// A destructive button and Cancel, at the right.
-fn confirm_buttons(app: &mut App, ui: &mut egui::Ui, label: &str, action: Action) {
-    let palette = app.palette;
-    let cancel = crate::i18n::gettext(app.locale, "Cancel");
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if danger_button(ui, app, label).clicked() {
-                app.actions.push(action);
-            }
-            if theme::pill_button(ui, &palette, cancel.as_ref(), false).clicked() {
-                app.actions.push(Action::CloseDialog);
-            }
-        });
-    });
-}
-
-fn confirm_leave_group(app: &mut App, ui: &mut egui::Ui, id: &str) {
-    let palette = app.palette;
-    let chat = app.chat(id);
-    let archived = chat.is_some_and(|chat| chat.archived);
-    let channel = chat.is_some_and(crate::model::Chat::is_channel);
-    let locale = app.locale;
-    let question = if channel {
-        crate::i18n::gettext(locale, "Leave this channel?")
-    } else {
-        crate::i18n::gettext(locale, "Leave this group?")
-    };
-    title(ui, app, question.as_ref());
-    theme::paragraph(
-        ui,
-        crate::i18n::gettext(
-            locale,
-            "You will not receive new messages. The local history stays on this computer.",
-        ),
-        theme::regular(13.5),
-        palette.text,
-    );
-    ui.add_space(10.0);
-    let leave_label = if channel {
-        crate::i18n::gettext(locale, "Leave channel")
-    } else {
-        crate::i18n::gettext(locale, "Leave group")
-    };
-    if danger_button(ui, app, leave_label.as_ref()).clicked() {
-        app.actions.push(Action::LeaveGroup {
-            chat: id.to_owned(),
-            archive: false,
-        });
-    }
-    if !archived {
-        ui.add_space(4.0);
-        let archive_label = if channel {
-            crate::i18n::gettext(locale, "Leave channel and archive")
-        } else {
-            crate::i18n::gettext(locale, "Leave group and archive")
-        };
-        if theme::pill_button(ui, &palette, archive_label.as_ref(), false).clicked() {
-            app.actions.push(Action::LeaveGroup {
-                chat: id.to_owned(),
-                archive: true,
-            });
-        }
-    }
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if theme::pill_button(
-                ui,
-                &palette,
-                crate::i18n::gettext(locale, "Cancel").as_ref(),
-                false,
-            )
-            .clicked()
-            {
                 app.actions.push(Action::CloseDialog);
             }
         });

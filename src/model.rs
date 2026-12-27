@@ -347,14 +347,8 @@ pub struct Chat {
     /// `read_only`, which an announcement group also carries and which a later
     /// metadata refresh rewrites.
     pub left: bool,
-    /// Whether only admins may change the group's name and photo (WhatsApp's
-    /// "Edit group settings"); `None` until the group's metadata has said.
-    pub info_locked: Option<bool>,
     /// Whether we are an admin of this group, as its metadata last said.
     pub admin: bool,
-    /// Who may do what in the group, and who its admins are; `None` until
-    /// the group's metadata has said.
-    pub group_settings: Option<GroupSettings>,
     /// Disappearing-message duration in seconds. `Some(0)` is the timer
     /// WhatsApp turned off, which is not the same as never having heard about
     /// it: `None` means nobody has said.
@@ -385,25 +379,6 @@ pub struct Chat {
     /// The other person's phone numbers and usernames in a direct chat, as the
     /// network reports them. Used only to suggest links on this computer.
     pub handles: Vec<String>,
-}
-
-/// A group's permissions and admins, as its metadata says. Kept in the
-/// archive with the chat; a change made here lands once WhatsApp accepts it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GroupSettings {
-    /// Only admins may send messages (WhatsApp's announcement mode).
-    pub announce: bool,
-    /// Every member may add people, not only admins.
-    pub members_add: bool,
-    /// Admins approve people who join through the link.
-    pub approval: bool,
-    /// Every member may see and share the invite link, not only admins.
-    pub members_share_link: bool,
-    /// The admins under canonical chat ids, the creator included.
-    pub admins: Vec<String>,
-    /// The creator (WhatsApp's super admin), under canonical chat ids.
-    pub super_admins: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -527,9 +502,7 @@ impl Chat {
             group_description: None,
             read_only: false,
             left: false,
-            info_locked: None,
             admin: false,
-            group_settings: None,
             ephemeral_expiration: None,
             notification_sound: None,
             unread_mention: None,
@@ -577,69 +550,6 @@ impl Chat {
     /// listed.
     pub fn counts_unread(&self) -> bool {
         self.looks_unread() && !self.is_channel()
-    }
-
-    /// Whether Leave is offered. `ours` holds every id we may be listed
-    /// under (phone number and privacy id). An empty group member list, or no
-    /// known id of ours, means the membership is not known yet, so the group
-    /// still offers it. A channel stays leaveable until leaving marks it.
-    pub fn can_leave(&self, ours: &[&str]) -> bool {
-        // Leaving has no endpoint in the Beeper Server API.
-        if self.backend_origin.is_some() {
-            return false;
-        }
-        // A chat we already left has nothing to leave, even when the phone
-        // never told us who was in it. `read_only` cannot say this on its own:
-        // an announcement group we are still in carries it too.
-        if self.left {
-            return false;
-        }
-        if self.is_channel() {
-            return !self.read_only;
-        }
-        if !self.is_group() {
-            return false;
-        }
-        ours.is_empty() || self.participants.is_empty() || self.lists_any(ours)
-    }
-
-    /// Whether we may change the group's name and photo: any member while the
-    /// group's info is open to everyone, only admins once it is locked. Until
-    /// the metadata says which, nothing is offered, and a group we left is
-    /// not ours to edit.
-    pub fn can_edit_info(&self) -> bool {
-        self.is_group() && !self.left && (self.admin || self.info_locked == Some(false))
-    }
-
-    /// Whether we may add people to the group: admins always, other members
-    /// only while the group lets every member add (WhatsApp's "Add other
-    /// members"). Nothing is offered until the metadata says.
-    pub fn can_add_members(&self) -> bool {
-        self.is_group()
-            && !self.left
-            && (self.admin
-                || self
-                    .group_settings
-                    .as_ref()
-                    .is_some_and(|settings| settings.members_add))
-    }
-
-    /// Whether the group's invite link is shown: to admins, and to every
-    /// member while the group lets members share it.
-    pub fn can_share_invite_link(&self) -> bool {
-        self.is_group()
-            && !self.left
-            && (self.admin
-                || self
-                    .group_settings
-                    .as_ref()
-                    .is_some_and(|settings| settings.members_share_link))
-    }
-
-    /// Whether we run the group: its permissions, resetting its link, and
-    /// what its members may be made. Only admins do.
-    pub fn can_manage_group(&self) -> bool {
-        self.is_group() && !self.left && self.admin
     }
 
     /// Whether we may mention everyone. A group of at most
@@ -1316,10 +1226,6 @@ impl PollDraft {
         if self.multiple { self.options.len() } else { 1 }
     }
 }
-
-/// The longest group name WhatsApp accepts, in characters.
-/// WhatsApp limits group subjects to 100 characters (wacore GROUP_SUBJECT_MAX_LENGTH).
-pub const GROUP_NAME_LIMIT: usize = 100;
 
 /// WhatsApp's longest live location share, in seconds.
 pub const LIVE_LOCATION_LIMIT: i64 = 8 * 60 * 60;
@@ -2145,59 +2051,6 @@ pub enum StickerShelf {
     Pack(PathBuf),
 }
 
-/// A square region of a picture, in its pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StickerCrop {
-    pub x: u32,
-    pub y: u32,
-    pub side: u32,
-}
-
-impl StickerCrop {
-    /// The largest square in the middle of the picture.
-    pub fn centered(width: u32, height: u32) -> Self {
-        let side = width.min(height).max(1);
-        Self {
-            x: width.saturating_sub(side) / 2,
-            y: height.saturating_sub(side) / 2,
-            side,
-        }
-    }
-
-    /// The same square kept inside a picture of this size.
-    pub fn clamped(self, width: u32, height: u32) -> Self {
-        let side = self.side.clamp(1, width.min(height).max(1));
-        Self {
-            x: self.x.min(width.saturating_sub(side)),
-            y: self.y.min(height.saturating_sub(side)),
-            side,
-        }
-    }
-
-    /// The square moved by whole pixels, staying inside the picture.
-    pub fn moved(self, dx: i64, dy: i64, width: u32, height: u32) -> Self {
-        let shift = |at: u32, by: i64| (i64::from(at) + by).max(0) as u32;
-        Self {
-            x: shift(self.x, dx),
-            y: shift(self.y, dy),
-            ..self
-        }
-        .clamped(width, height)
-    }
-
-    /// The square resized around its center, staying inside the picture.
-    pub fn resized(self, side: u32, width: u32, height: u32) -> Self {
-        let center = |at: u32| i64::from(at) + i64::from(self.side) / 2;
-        let half = i64::from(side) / 2;
-        Self {
-            x: (center(self.x) - half).max(0) as u32,
-            y: (center(self.y) - half).max(0) as u32,
-            side,
-        }
-        .clamped(width, height)
-    }
-}
-
 /// Which part of a crop is being dragged. The edges move one side, a corner
 /// moves two, and `Inside` moves the whole region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2445,21 +2298,6 @@ pub struct PictureOrigin {
     pub turns: u8,
 }
 
-/// A picture on its way to becoming a sticker.
-#[derive(Clone, Debug, PartialEq)]
-pub struct StickerDraft {
-    pub source: PathBuf,
-    pub width: u32,
-    pub height: u32,
-    /// The picture has see-through pixels.
-    pub transparent: bool,
-    pub crop: StickerCrop,
-    /// Keep see-through pixels instead of filling them with white.
-    pub keep_transparent: bool,
-    /// Emojis typed for search, WhatsApp's suggestions, or both.
-    pub emojis: String,
-}
-
 /// Sticker pack stored as a folder of WebP files, imported or made here.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StickerPack {
@@ -2505,8 +2343,6 @@ pub enum MediaTab {
 pub enum InfoView {
     Overview,
     Media(MediaTab),
-    /// A group's permissions, for its admins.
-    Permissions,
 }
 
 /// The info panel beside the conversation. It can show a member of the open
@@ -2551,12 +2387,6 @@ pub enum Dialog {
         chat: ChatId,
         message: String,
     },
-    /// Confirms deleting a chat, which cannot be undone.
-    ConfirmDeleteChat(ChatId),
-    /// Confirms clearing a chat's messages, which cannot be undone.
-    ConfirmClearChat(ChatId),
-    /// Leaves a group or channel, optionally archiving the chat.
-    ConfirmLeaveGroup(ChatId),
     /// Confirms deleting one message. The archive is the only copy, so a
     /// local delete cannot be undone either.
     ConfirmDeleteMessage {
@@ -2589,28 +2419,10 @@ pub enum Dialog {
         chat: ChatId,
         message: String,
     },
-    InteractiveList {
-        chat: ChatId,
-        message: String,
-        button: usize,
-    },
-    /// The stickers of a pack shared in a chat, with a button to add it.
-    StickerPack,
-    /// Crops a picture into a sticker.
-    StickerMaker,
     /// Who has received and read one of our messages.
     MessageInfo {
         chat: ChatId,
         message: String,
-    },
-    /// Picks people to add to a group, with New group's check boxes.
-    AddGroupMembers(ChatId),
-    /// Confirms revoking a group's invite link for a new one.
-    ConfirmResetInviteLink(ChatId),
-    /// Confirms removing someone from a group.
-    ConfirmRemoveMember {
-        chat: ChatId,
-        member: ChatId,
     },
 }
 
@@ -2738,10 +2550,9 @@ pub enum Action {
     /// Steps forward again after a back step.
     NavigateForward,
     OpenChat(ChatId),
-    /// Creates and opens a chat for a contact without one.
+    /// Opens a listed chat, closing the dialog it was picked in.
     StartChat {
         id: ChatId,
-        name: String,
         dismiss_dialog: bool,
     },
     /// Puts a template in the named chat's composer without sending it, the
@@ -2820,12 +2631,6 @@ pub enum Action {
         longitude: f64,
         /// Quoted message, in this chat or, for a private reply, in its group.
         quoting: Option<ReplyTarget>,
-    },
-    ReplyInteractive {
-        chat: ChatId,
-        message: String,
-        button: usize,
-        choice: Option<usize>,
     },
     CreatePoll {
         chat: ChatId,
@@ -3162,17 +2967,8 @@ pub enum Action {
     DeleteStickerPack(PathBuf),
     /// Shows one list in the sticker tab.
     SelectStickerShelf(StickerShelf),
-    /// Opens a sticker pack shared in the open chat.
-    ViewStickerPack(String),
-    /// Adds the sticker pack being viewed to the packs here.
-    AddStickerPack,
     /// Sends a pack to the open chat as a WhatsApp sticker pack.
     ShareStickerPack(PathBuf),
-    /// Makes the drafted sticker, then sends it to the open chat or adds it
-    /// to favorites.
-    MakeSticker {
-        send: bool,
-    },
     /// Files a sticker into a local pack, or takes it out of it.
     SetStickerPack {
         pack: PathBuf,
@@ -3212,21 +3008,6 @@ pub enum Action {
         at: Option<String>,
         /// The reminder goes away if someone writes in the chat first.
         unless_reply: bool,
-    },
-    /// Leaves a group or a channel. `archive` also hides the chat in Archived.
-    LeaveGroup {
-        chat: ChatId,
-        archive: bool,
-    },
-    /// Deletes a chat here and on the phone.
-    DeleteChat(ChatId),
-    /// Clears a chat's messages here and on the phone, keeping the chat.
-    ClearChat(ChatId),
-    /// Pins or unpins one message for everyone in the chat.
-    SetMessagePinned {
-        chat: ChatId,
-        message: String,
-        pinned: bool,
     },
     /// Marks a chat as a favorite, or removes the mark, here and on the phone.
     SetFavorite(ChatId, bool),
@@ -3291,40 +3072,6 @@ pub enum Action {
     ToggleStarred,
     /// Opens or closes the locally saved messages list.
     ToggleSaved,
-    /// Gives the New chat dialog's contacts check boxes, to make a group.
-    StartNewGroup,
-    /// Picks someone for the new group, or lets them go.
-    ToggleNewGroupMember(ChatId),
-    /// From choosing the new group's members to naming it.
-    NewGroupNext,
-    /// One step back: from naming to choosing, from choosing to the list.
-    NewGroupBack,
-    /// Asks for a photo for the new group.
-    PickNewGroupPicture,
-    RemoveNewGroupPicture,
-    /// Creates the group the New chat dialog put together.
-    CreateGroup,
-    /// Asks WhatsApp for a group's invite link, for the info panel.
-    FetchInviteLink(ChatId),
-    /// Copies the group's invite link, once it is known, with a toast.
-    CopyInviteLink(ChatId),
-    /// Revokes the group's invite link; WhatsApp answers with a new one.
-    ResetInviteLink(ChatId),
-    /// Adds the people picked in the Add members dialog to its group.
-    AddGroupMembers,
-    /// Changes one of the group's permissions: `members` true lets every
-    /// member, false only admins (for approval: true turns it on).
-    SetGroupPermission {
-        chat: ChatId,
-        permission: crate::group_admin::Permission,
-        members: bool,
-    },
-    /// Makes a member an admin, dismisses one, or removes them.
-    ChangeGroupMember {
-        chat: ChatId,
-        member: ChatId,
-        change: crate::group_admin::MemberChange,
-    },
     /// A chat opened from the main list, kept there under the Unread filter.
     KeepUnread(ChatId),
     /// Focuses the chat-list search and leaves the open chat alone.
@@ -3419,20 +3166,6 @@ pub enum Action {
         chat: ChatId,
         speed: Option<f32>,
     },
-    /// Opens the group name editor in the group info dialog, starting from
-    /// the current name.
-    EditGroupName(String),
-    /// Closes the group name editor without renaming.
-    CloseGroupName,
-    /// Renames a group on WhatsApp; the editor closes.
-    SetGroupName {
-        chat: ChatId,
-        name: String,
-    },
-    /// Asks for a picture and makes it the group's photo.
-    PickGroupPicture(ChatId),
-    /// Removes the group's photo.
-    RemoveGroupPicture(ChatId),
     /// Saves the proxy setting and reconnects. Empty follows the environment.
     SetProxy(String),
     /// Plays a notification sound once, as a preview.
@@ -3648,8 +3381,6 @@ pub(crate) mod tests {
         );
     }
 
-    use super::StickerCrop;
-
     #[test]
     fn a_preview_comes_from_the_line_the_query_matched() {
         let text = super::Content::Text {
@@ -3734,38 +3465,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_left_chat_stops_offering_leave_even_without_members() {
-        let me = "me@s.whatsapp.net";
+    fn a_left_chat_takes_no_messages() {
         let mut chat = super::Chat::new("1-2@g.us".into(), "Rust".into());
-        // An empty member list means the phone never told us who is in, which
-        // is exactly when the old check kept offering Leave after a leave.
-        assert!(chat.can_leave(&[me]));
+        assert!(chat.can_send());
         chat.left = true;
-        assert!(!chat.can_leave(&[me]), "we already left");
-        assert!(!chat.can_send(), "and we cannot post in it");
-        // Being a member again clears it, so a rejoin is leaveable once more.
-        chat.left = false;
-        chat.participants = vec![me.into()];
-        assert!(chat.can_leave(&[me]));
-    }
-
-    #[test]
-    fn group_info_is_editable_when_open_or_by_admins() {
-        let mut chat = super::Chat::new("1-2@g.us".into(), "Rust".into());
-        assert!(!chat.can_edit_info(), "unknown until the metadata says");
-        chat.info_locked = Some(false);
-        assert!(chat.can_edit_info(), "an open group lets every member edit");
-        chat.info_locked = Some(true);
-        assert!(!chat.can_edit_info(), "a locked group is for admins");
-        chat.admin = true;
-        assert!(chat.can_edit_info(), "which we are");
-        chat.left = true;
-        assert!(!chat.can_edit_info(), "a group we left is not ours to edit");
-
-        let mut direct = super::Chat::new("1@s.whatsapp.net".into(), "Ada".into());
-        direct.info_locked = Some(false);
-        direct.admin = true;
-        assert!(!direct.can_edit_info(), "only groups have group info");
+        assert!(!chat.can_send());
     }
 
     #[test]
@@ -3807,48 +3511,6 @@ pub(crate) mod tests {
         chat.marked_unread = false;
         chat.unread = 2;
         assert!(chat.looks_unread());
-    }
-
-    #[test]
-    fn a_sticker_crop_stays_square_and_inside_the_picture() {
-        let crop = StickerCrop::centered(800, 600);
-        assert_eq!(
-            crop,
-            StickerCrop {
-                x: 100,
-                y: 0,
-                side: 600
-            }
-        );
-        // Dragging past an edge stops at it.
-        assert_eq!(
-            crop.moved(-500, 40, 800, 600),
-            StickerCrop {
-                x: 0,
-                y: 0,
-                side: 600
-            }
-        );
-        // Shrinking keeps the center; growing past the picture stops at it.
-        let small = crop.resized(200, 800, 600);
-        assert_eq!(
-            small,
-            StickerCrop {
-                x: 300,
-                y: 200,
-                side: 200
-            }
-        );
-        assert_eq!(
-            small.moved(1000, 1000, 800, 600),
-            StickerCrop {
-                x: 600,
-                y: 400,
-                side: 200
-            }
-        );
-        assert_eq!(small.resized(5000, 800, 600).side, 600);
-        assert_eq!(StickerCrop::centered(0, 0).side, 1);
     }
 
     use super::{CropEdge, PictureCrop, PictureEdit, PictureSource};
@@ -4233,36 +3895,6 @@ pub(crate) mod tests {
         assert_eq!(ChatKind::from_id("1@lid"), ChatKind::Direct);
         assert_eq!(ChatKind::from_id("1-2@g.us"), ChatKind::Group);
         assert_eq!(ChatKind::from_id("1@newsletter"), ChatKind::Broadcast);
-    }
-
-    #[test]
-    fn a_group_can_be_left_until_we_are_no_longer_a_member() {
-        let me = "me@s.whatsapp.net";
-        let mut chat = Chat::new("1-2@g.us".into(), "Rust".into());
-        assert!(
-            chat.can_leave(&[me]),
-            "unknown membership still offers leave"
-        );
-        chat.participants = vec![me.into(), "other@s.whatsapp.net".into()];
-        assert!(chat.can_leave(&[me]));
-        chat.participants.retain(|id| id != me);
-        assert!(!chat.can_leave(&[me]));
-        // Before the worker knows our own pair, the list may name our privacy id.
-        chat.participants.push("98765@lid".into());
-        assert!(chat.can_leave(&[me, "98765@lid"]));
-        assert!(!chat.can_leave(&[me]));
-        assert!(!Chat::new("1@s.whatsapp.net".into(), "Ada".into()).can_leave(&[me]));
-        assert!(!Chat::new("1@broadcast".into(), "List".into()).can_leave(&[me]));
-    }
-
-    #[test]
-    fn a_channel_can_be_left_until_it_is_read_only() {
-        let me = "me@s.whatsapp.net";
-        let mut chat = Chat::new("1@newsletter".into(), "News".into());
-        assert!(chat.is_channel());
-        assert!(chat.can_leave(&[me]));
-        chat.read_only = true;
-        assert!(!chat.can_leave(&[me]));
     }
 
     #[test]

@@ -169,6 +169,83 @@ fn a_chat_opens_at_its_mention_once() {
     assert_eq!(bench.app.scroll_anchor, None);
 }
 
+/// A busy group with 6 unread messages, opened: a mention is among them, and
+/// the first page holds the newest two.
+fn busy_group() -> Bench {
+    let mut bench = Bench::new();
+    bench.app.conversations.clear();
+    let mut group = listed(6);
+    group.kind = crate::model::ChatKind::Group;
+    group.unread_mention = std::num::NonZeroU32::new(1);
+    bench.app.chats = vec![group];
+    let ctx = bench.ctx.clone();
+    bench.app.apply(Action::OpenChat(CHAT.into()), &ctx);
+    bench.sent();
+    bench.page(vec![message("u5", 20), message("u6", 10)]);
+    bench.app.apply_actions(&ctx);
+    bench
+}
+
+/// The messages that older pages were asked from.
+fn older_asked(bench: &mut Bench) -> Vec<String> {
+    let sent = bench.sent().into_iter();
+    sent.filter_map(|command| match command {
+        Command::LoadChat {
+            before: Some((_, id)),
+            ..
+        } => Some(id),
+        _ => None,
+    })
+    .collect()
+}
+
+fn older_page(bench: &mut Bench, messages: Vec<Message>) {
+    bench.tell(Event::Messages {
+        chat: CHAT.into(),
+        messages,
+        older: true,
+        complete: false,
+    });
+    let ctx = bench.ctx.clone();
+    bench.app.apply_actions(&ctx);
+}
+
+/// Someone mentioned the reader before the newest page began: the chat opened
+/// at its end, and the mention was marked as read unseen.
+#[test]
+fn a_chat_opens_at_a_mention_further_back_than_its_first_page() {
+    let mut bench = busy_group();
+    assert_eq!(older_asked(&mut bench), ["u5"], "the mention is not here");
+    older_page(&mut bench, vec![message("u3", 40), message("u4", 30)]);
+    assert_eq!(older_asked(&mut bench), ["u3"], "nor here");
+    let mut to_us = message("u2", 50);
+    to_us.mentions = vec![crate::mentions::everyone_ref()];
+    older_page(&mut bench, vec![message("u1", 60), to_us]);
+    assert_eq!(bench.app.scroll_anchor.as_deref(), Some("u2"));
+    assert_eq!(older_asked(&mut bench), Vec::<String>::new());
+}
+
+/// The way to a mention further back does not take the chat from a reader who
+/// has begun to read, and it ends with the unread messages.
+#[test]
+fn the_way_to_a_mention_ends_at_the_unread_messages_or_the_reader() {
+    let mut bench = busy_group();
+    assert_eq!(older_asked(&mut bench).len(), 1);
+    bench.app.at_bottom = false;
+    let mut to_us = message("u4", 30);
+    to_us.mentions = vec![crate::mentions::everyone_ref()];
+    older_page(&mut bench, vec![message("u3", 40), to_us]);
+    assert_eq!(bench.app.scroll_anchor, None, "the reader scrolls");
+    assert_eq!(older_asked(&mut bench), Vec::<String>::new());
+
+    let mut bench = busy_group();
+    assert_eq!(older_asked(&mut bench).len(), 1);
+    let read = (1..=4).map(|n| message(&format!("u{n}"), 70 - n * 10));
+    older_page(&mut bench, read.collect());
+    assert_eq!(bench.app.scroll_anchor, None);
+    assert_eq!(older_asked(&mut bench), Vec::<String>::new());
+}
+
 /// The open chat has nothing unread, and a chat with nothing unread did not
 /// notify, so "Notify while the chat is open" did nothing.
 #[test]

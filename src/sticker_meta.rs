@@ -229,18 +229,6 @@ pub fn write(bytes: &[u8], info: &StickerInfo) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Keeps emojis only, one per entry, dropping text and repeats.
-pub fn clean_emojis(text: &str) -> Vec<String> {
-    use unicode_segmentation::UnicodeSegmentation;
-    let mut found: Vec<String> = Vec::new();
-    for grapheme in text.graphemes(true) {
-        if emojis::get(grapheme).is_some() && !found.iter().any(|seen| seen == grapheme) {
-            found.push(grapheme.to_owned());
-        }
-    }
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,10 +293,5 @@ mod tests {
         file.extend(body);
         assert_eq!(emojis(&file), vec!["❤"]);
         assert!(read(b"not a webp").is_none());
-    }
-
-    #[test]
-    fn typed_emojis_are_kept_once_and_text_is_dropped() {
-        assert_eq!(clean_emojis("😂 lol 😂🐸 ❤️"), vec!["😂", "🐸", "❤️"]);
     }
 }

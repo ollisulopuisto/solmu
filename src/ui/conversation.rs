@@ -385,9 +385,6 @@ fn show_inner(app: &mut App, ui: &mut egui::Ui) {
         super::banner(app, ui);
     }
     network_notice(app, ui, &[&chat]);
-    if message_pins_supported() {
-        pin_banner(app, ui, &chat);
-    }
     // From below the banners to the window's edge: the dim veil also
     // covers the composer, which stays outside the thread and inert under it.
     let backdrop = ui.available_rect_before_wrap();
@@ -425,153 +422,6 @@ fn show_inner(app: &mut App, ui: &mut egui::Ui) {
 /// bubbles and day labels never touch the window or the chat list's edge.
 /// Ordinary conversations keep their own side margins.
 pub(crate) const TIMELINE_SIDE: f32 = 16.0;
-
-/// Height of the pinned-message line under the header. It is one line
-/// whatever the number of pins, as on WhatsApp: it shows one pin at a time.
-const PIN_ROW_HEIGHT: f32 = 44.0;
-/// Gap between the banner edge and the pin count bar, and the icon's own box.
-const PIN_ROW_INSET: f32 = 12.0;
-const PIN_ICON: f32 = 16.0;
-/// The bar at the line's left edge: one segment per pin, the shown one lit.
-const PIN_BAR_WIDTH: f32 = 3.0;
-const PIN_BAR_GAP: f32 = 2.0;
-
-/// Which pin the line shows: the one it showed last, or the newest pin when
-/// that one is gone. `rows` is newest first.
-fn shown_pin(rows: &[crate::archive::Pinned], cursor: Option<&str>) -> usize {
-    cursor
-        .and_then(|id| rows.iter().position(|row| row.id == id))
-        .unwrap_or(0)
-}
-
-/// The pin a click leaves on the line: the next older one, back to the
-/// newest after the oldest, so repeated clicks walk every pin.
-fn next_pin(rows: usize, shown: usize) -> usize {
-    if rows == 0 { 0 } else { (shown + 1) % rows }
-}
-
-/// Where each segment of the pin count bar goes, top to bottom, for `count`
-/// pins in a bar `height` tall. The newest pin is the bottom segment, as on
-/// WhatsApp.
-fn pin_bar_segments(top: f32, height: f32, count: usize) -> Vec<(f32, f32)> {
-    let count = count.max(1);
-    let gaps = PIN_BAR_GAP * (count - 1) as f32;
-    let segment = ((height - gaps) / count as f32).max(1.0);
-    (0..count)
-        .map(|index| {
-            let start = top + (segment + PIN_BAR_GAP) * index as f32;
-            (start, start + segment)
-        })
-        .collect()
-}
-
-/// The chat's pinned messages under its header, one line like WhatsApp's: it
-/// shows one pin, the newest first, with the message's own words cut off with
-/// an ellipsis when they do not fit. Clicking it opens that message and moves
-/// the line on to the next pin, so repeated clicks walk the chat's pins. A bar
-/// at its left has a segment per pin and lights the one shown.
-// The sole production backend has neither LoadPins nor SetMessagePinned support.
-// Do not advertise the old WhatsApp controls as working Beeper features.
-fn message_pins_supported() -> bool {
-    false
-}
-
-fn pin_banner(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
-    let now = crate::util::now();
-    if let Some(wait) = app.chat_pins.get(&chat.id).and_then(|rows| {
-        rows.iter()
-            .filter(|row| row.expires_at > now)
-            .map(|row| row.expires_at)
-            .min()
-    }) {
-        let left = wait.saturating_sub(now).clamp(0, 86_400) as u64;
-        ui.ctx()
-            .request_repaint_after(Duration::from_secs(left.saturating_add(1)));
-    }
-    let rows = live_pins(
-        app.chat_pins.get(&chat.id).map_or(&[][..], Vec::as_slice),
-        now,
-    );
-    if rows.is_empty() {
-        return;
-    }
-    // Which pin is shown is the view's own state, kept per chat.
-    let cursor_id = pin_cursor_id(&chat.id);
-    let cursor = ui.ctx().data(|data| data.get_temp::<String>(cursor_id));
-    let shown = shown_pin(&rows, cursor.as_deref());
-    let row = &rows[shown];
-    let palette = app.conversation_palette();
-    let (bar, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), PIN_ROW_HEIGHT), Sense::click());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    ui.painter().rect_filled(
-        bar,
-        0.0,
-        if response.hovered() {
-            palette.surface_hover
-        } else {
-            palette.panel
-        },
-    );
-    // Newest pin at the bottom, so the bar fills upward as pins are added.
-    let segments = pin_bar_segments(bar.top() + 8.0, bar.height() - 16.0, rows.len());
-    let left = bar.left() + PIN_ROW_INSET;
-    for (index, (top, bottom)) in segments.iter().enumerate() {
-        let pin = rows.len() - 1 - index;
-        let colour = if pin == shown {
-            palette.accent
-        } else {
-            palette.dim
-        };
-        ui.painter().rect_filled(
-            Rect::from_x_y_ranges(left..=left + PIN_BAR_WIDTH, *top..=*bottom),
-            PIN_BAR_WIDTH / 2.0,
-            colour,
-        );
-    }
-    let icon_left = left + PIN_BAR_WIDTH + 10.0;
-    let icon = Rect::from_center_size(
-        pos2(icon_left + PIN_ICON / 2.0, bar.center().y),
-        Vec2::splat(PIN_ICON),
-    );
-    theme::paint_icon(ui, Icon::Pin, icon, 14.0, palette.accent);
-    let text_left = icon_left + PIN_ICON + 8.0;
-    let text_width = (bar.right() - PIN_ROW_INSET - text_left).max(1.0);
-    let label = widgets::line(
-        ui,
-        &crate::markup::plain(&app.resolve_mention_tokens(&row.text), &[]),
-        theme::regular(13.0),
-        palette.text,
-        text_width,
-        1,
-    );
-    label.paint(
-        ui,
-        pos2(text_left, bar.center().y - label.size().y / 2.0),
-        palette.text,
-    );
-    theme::reveal_focus(&response);
-    let described = crate::i18n::gettext(app.locale, "Pinned message {index} of {count}: {text}")
-        .replace("{index}", &(shown + 1).to_string())
-        .replace("{count}", &rows.len().to_string())
-        .replace("{text}", &row.text);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &described)
-    });
-    if response.clicked() {
-        app.actions.push(Action::OpenMessage {
-            chat: chat.id.clone(),
-            message: row.id.clone(),
-        });
-        let next = rows[next_pin(rows.len(), shown)].id.clone();
-        ui.ctx().data_mut(|data| data.insert_temp(cursor_id, next));
-    }
-}
-
-/// Where the pin line keeps the id of the pin it shows, per chat.
-fn pin_cursor_id(chat: &str) -> egui::Id {
-    egui::Id::new(("pin-cursor", chat))
-}
 
 fn empty(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.conversation_palette();
@@ -1282,14 +1132,6 @@ pub(crate) fn view_group(app: &mut App, ui: &mut egui::Ui, palette: &Palette, ch
 /// The width of the chat header's menu.
 fn header_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
     let info_label = crate::i18n::gettext(app.locale, "Info");
-    // The item and the width that has to hold it are measured from the same
-    // localized label: a translation wider than the English one would
-    // otherwise be clipped.
-    let leave_label = if chat.is_channel() {
-        crate::i18n::gettext(app.locale, "Leave channel")
-    } else {
-        crate::i18n::gettext(app.locale, "Leave group")
-    };
     let select_messages_label = crate::i18n::gettext(app.locale, "Select messages");
     let favorite_label = if chat.favorite {
         crate::i18n::gettext(app.locale, "Remove from favorites")
@@ -1301,7 +1143,6 @@ fn header_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
     } else {
         crate::i18n::gettext(app.locale, "Archive")
     };
-    let clear_label = crate::i18n::gettext(app.locale, "Clear chat");
     let close_label = crate::i18n::gettext(app.locale, "Close chat");
     let info_hint = super::keys::hint("info-sidebar");
     let archive_hint = super::keys::hint("archive");
@@ -1322,8 +1163,6 @@ fn header_menu_width(app: &App, ui: &egui::Ui, chat: &Chat) -> f32 {
             favorite_label.as_ref(),
             archive_row.as_str(),
             "Mute",
-            clear_label.as_ref(),
-            leave_label.as_ref(),
             close_row.as_str(),
         ],
         true,
@@ -4217,15 +4056,6 @@ fn pin_notice_label(
     }
     crate::i18n::gettext(locale, "{} pinned a message")
         .replace("{}", &names(&row.pinner.sender, None))
-}
-
-/// The pins the line under the header shows: one that has run out its seven
-/// days leaves, whether or not a refresh has reached this window yet.
-fn live_pins(rows: &[crate::archive::Pinned], now: i64) -> Vec<crate::archive::Pinned> {
-    rows.iter()
-        .filter(|row| row.expires_at > now)
-        .cloned()
-        .collect()
 }
 
 /// What one pin notice takes in the transcript: the chip and its spacing.
@@ -8019,18 +7849,11 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
     } else {
         crate::i18n::gettext(app.locale, "Archive")
     };
-    let clear_label = crate::i18n::gettext(app.locale, "Clear chat");
-    let leave_label = if chat.is_channel() {
-        crate::i18n::gettext(app.locale, "Leave channel")
-    } else {
-        crate::i18n::gettext(app.locale, "Leave group")
-    };
     let close_label = crate::i18n::gettext(app.locale, "Close chat");
     let archive_hint = super::keys::hint("archive");
     let close_hint = cfg!(target_os = "macos").then(|| super::keys::label("Control+W"));
     // A linked chat's header shows this menu for its open chat. Its
-    // timeline has no message selection, and its chats are Beeper chats,
-    // which cannot be cleared (the chat list does not offer it either).
+    // timeline has no message selection.
     let linked = super::merged::person_for_view(app, chat).is_some();
     if widgets::menu_item_hinted(
         ui,
@@ -8092,34 +7915,6 @@ pub(crate) fn header_menu_items(app: &mut App, ui: &mut egui::Ui, chat: &Chat, p
         close_hint.as_deref(),
     ) {
         app.actions.push(Action::CloseChat);
-    }
-    let can_leave = chat.can_leave(&app.our_ids());
-    // Clearing has no endpoint in the Beeper Server API either.
-    let can_clear = !linked && chat.backend_origin.is_none();
-    if can_leave || can_clear {
-        widgets::menu_separator(ui, palette);
-    }
-    if can_leave && widgets::menu_item(ui, palette, Some(Icon::LogOut), leave_label.as_ref()) {
-        app.actions
-            .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(
-                chat.id.clone(),
-            )));
-    }
-    // Clearing reaches the phone, so it waits for a
-    // connection, as deleting does in the chat list.
-    if can_clear
-        && widgets::menu_item_enabled(
-            ui,
-            palette,
-            Some(Icon::Eraser),
-            clear_label.as_ref(),
-            app.is_connected(),
-        )
-    {
-        app.actions
-            .push(Action::ShowDialog(Dialog::ConfirmClearChat(
-                chat.id.clone(),
-            )));
     }
 }
 
@@ -11649,22 +11444,6 @@ fn context_menu(
         });
         ui.close();
     }
-    let pinned = view.pins.is_some_and(|ids| ids.contains(&message.id));
-    let pin_label = if pinned {
-        crate::i18n::gettext(view.locale, "Unpin message")
-    } else {
-        crate::i18n::gettext(view.locale, "Pin message")
-    };
-    if message_pins_supported()
-        && !matches!(message.content, Content::Revoked)
-        && widgets::menu_item_bound(ui, &palette, Some(Icon::Pin), &pin_label, "message-pin")
-    {
-        actions.push(Action::SetMessagePinned {
-            chat: chat.clone(),
-            message: message.id.clone(),
-            pinned: !pinned,
-        });
-    }
     widgets::menu_separator(ui, &palette);
     // The full picker; the quick six react from the hover bar and the grid.
     if !matches!(message.content, Content::Revoked)
@@ -12412,16 +12191,6 @@ fn content(
                     widgets::rich_text(ui, &detail, theme::regular(12.5), palette.secondary);
                     if let Some(caption) = caption {
                         widgets::rich_text(ui, caption, theme::regular(13.5), palette.text);
-                    }
-                    if theme::link(
-                        ui,
-                        crate::i18n::gettext(view.locale, "View stickers"),
-                        theme::regular(12.5),
-                        palette.link,
-                    )
-                    .clicked()
-                    {
-                        actions.push(Action::ViewStickerPack(message.id.clone()));
                     }
                 });
             });
@@ -13478,18 +13247,8 @@ fn interactive_buttons(
     let spacing = ui.spacing().item_spacing.y;
     ui.spacing_mut().item_spacing.y = 0.0;
     for (index, button) in card.buttons.iter().enumerate() {
-        let sends = matches!(
-            button.action,
-            InteractiveAction::Reply | InteractiveAction::Select(_)
-        );
-        let enabled = button.url.is_some()
-            || match &button.action {
-                InteractiveAction::Copy(_) => true,
-                InteractiveAction::Reply | InteractiveAction::Select(_) => {
-                    view.connected && view.chat.can_send() && !message.from_me && !message.edited
-                }
-                InteractiveAction::Unavailable => false,
-            };
+        // Beeper sends no replies to these: only links and codes work here.
+        let enabled = button.url.is_some() || matches!(button.action, InteractiveAction::Copy(_));
         // Muted/link colours target incoming surfaces; outgoing tinted bubbles
         // need the main foreground to keep small labels readable in both themes.
         let color = if message.from_me {
@@ -13601,23 +13360,11 @@ fn interactive_buttons(
                 color,
             );
         }
-        let reply = |choice| Action::ReplyInteractive {
-            chat: message.chat.clone(),
-            message: message.id.clone(),
-            button: index,
-            choice,
-        };
         if !enabled {
-            let reason = if sends && !view.connected {
-                "Connect to WhatsApp to reply"
-            } else if sends && !view.chat.can_send() {
-                "This conversation is read-only"
-            } else if sends && message.from_me {
-                "Reply options are for the recipient"
-            } else {
-                "Open this option in WhatsApp Web or on your phone"
-            };
-            response.on_hover_text(format!("{}\n{reason}", button.label));
+            response.on_hover_text(format!(
+                "{}\nOpen this option in WhatsApp Web or on your phone",
+                button.label
+            ));
         } else if let Some(url) = &button.url {
             if response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -13626,33 +13373,13 @@ fn interactive_buttons(
             {
                 actions.push(Action::OpenUrl(url.clone()));
             }
-        } else {
-            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            match &button.action {
-                InteractiveAction::Reply => {
-                    if response
-                        .on_hover_text(format!("Send reply: {}", button.label))
-                        .clicked()
-                    {
-                        actions.push(reply(None));
-                    }
-                }
-                InteractiveAction::Copy(code) => {
-                    if response.on_hover_text("Copy code").clicked() {
-                        actions.push(Action::CopyText(code.clone()));
-                    }
-                }
-                InteractiveAction::Select(_) => {
-                    if response.clicked() {
-                        actions.push(Action::ShowDialog(crate::model::Dialog::InteractiveList {
-                            chat: message.chat.clone(),
-                            message: message.id.clone(),
-                            button: index,
-                        }));
-                    }
-                }
-                InteractiveAction::Unavailable => {}
-            }
+        } else if let InteractiveAction::Copy(code) = &button.action
+            && response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Copy code")
+                .clicked()
+        {
+            actions.push(Action::CopyText(code.clone()));
         }
     }
     if card.needs_phone {
@@ -19406,50 +19133,6 @@ mod tests {
     }
 
     #[test]
-    fn an_expired_pin_leaves_the_line_under_the_header() {
-        let mut gone = pinned("m2");
-        gone.expires_at = 1_000;
-        let mut live = pinned("m1");
-        live.expires_at = 2_000;
-
-        let rows = live_pins(&[gone, live.clone()], 1_500);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].id, "m1");
-        assert!(
-            live_pins(&[live], 2_000).is_empty(),
-            "the moment it runs out, it leaves"
-        );
-    }
-
-    #[test]
-    fn an_open_pin_asks_for_a_frame_when_it_expires() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, _) = App::headless(
-            crate::paths::AppDirs::under(directory.path()),
-            crate::settings::Settings::default(),
-        );
-        let chat = Chat::new("1@s.whatsapp.net".into(), "Ada".into());
-        let mut row = pinned("m1");
-        row.expires_at = crate::util::now() + 30;
-        app.chat_pins.insert(chat.id.clone(), vec![row]);
-        let ctx = egui::Context::default();
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            pin_banner(&mut app, ui, &chat);
-        });
-        output.textures_delta.clear();
-        let delay = output
-            .viewport_output
-            .values()
-            .map(|viewport| viewport.repaint_delay)
-            .min()
-            .unwrap_or(std::time::Duration::MAX);
-        assert!(
-            delay.as_secs() <= 31,
-            "the banner wakes when the pin runs out"
-        );
-    }
-
-    #[test]
     fn a_pin_notice_sits_above_the_message_that_followed_its_pin() {
         // `chat_pins` hands the newest pin over first. A pin at 100 and one at
         // 500 belong above the messages at 200 and 600, one each.
@@ -19469,88 +19152,6 @@ mod tests {
         // Handed over unsorted, both would pile above the later message, which
         // is the bug this keeps out.
         assert_eq!(notices_above(&newest_first[..], 200), 0);
-    }
-
-    #[test]
-    fn the_pin_line_shows_the_newest_pin_and_a_click_walks_the_rest() {
-        let rows = vec![pinned("newest"), pinned("middle"), pinned("oldest")];
-        // Nothing shown yet, or the shown pin gone: the newest.
-        assert_eq!(shown_pin(&rows, None), 0);
-        assert_eq!(shown_pin(&rows, Some("unpinned")), 0);
-        assert_eq!(shown_pin(&rows, Some("middle")), 1);
-        // Each click moves on to the next older pin and wraps to the newest.
-        assert_eq!(next_pin(3, 0), 1);
-        assert_eq!(next_pin(3, 1), 2);
-        assert_eq!(next_pin(3, 2), 0);
-        // One pin is its own next pin.
-        assert_eq!(next_pin(1, 0), 0);
-    }
-
-    #[test]
-    fn the_pin_bar_has_a_segment_per_pin_inside_the_line() {
-        for count in 1..=3 {
-            let segments = pin_bar_segments(10.0, 28.0, count);
-            assert_eq!(segments.len(), count);
-            assert!((segments[0].0 - 10.0).abs() < 0.01);
-            assert!((segments[count - 1].1 - 38.0).abs() < 0.01, "{segments:?}");
-            for pair in segments.windows(2) {
-                assert!(pair[1].0 > pair[0].1, "segments do not touch: {segments:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_click_on_the_pin_line_opens_the_pin_and_shows_the_next() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, _) = App::headless(
-            crate::paths::AppDirs::under(directory.path()),
-            crate::settings::Settings::default(),
-        );
-        let chat = Chat::new("1@s.whatsapp.net".into(), "Ada".into());
-        app.chat_pins
-            .insert(chat.id.clone(), vec![pinned("newest"), pinned("older")]);
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
-        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0));
-        // Clicks a second apart, so none of them counts as a double click.
-        let clock = std::cell::Cell::new(0.0);
-        let frame = |events: Vec<egui::Event>, app: &mut App, step: f64| {
-            clock.set(clock.get() + step);
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(screen),
-                    time: Some(clock.get()),
-                    events,
-                    ..Default::default()
-                },
-                |ui| pin_banner(app, ui, &chat),
-            );
-            output.textures_delta.clear();
-        };
-        let at = pos2(300.0, PIN_ROW_HEIGHT / 2.0);
-        let press = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        // The line has to be laid out once before it can take a click.
-        frame(vec![egui::Event::PointerMoved(at)], &mut app, 1.0);
-        let mut opened = Vec::new();
-        for _ in 0..3 {
-            frame(
-                vec![egui::Event::PointerMoved(at), press(true)],
-                &mut app,
-                1.0,
-            );
-            frame(vec![press(false)], &mut app, 0.05);
-            for action in app.actions.drain(..) {
-                if let Action::OpenMessage { message, .. } = action {
-                    opened.push(message);
-                }
-            }
-        }
-        assert_eq!(opened, ["newest", "older", "newest"]);
     }
 
     #[test]
@@ -21260,20 +20861,12 @@ mod tests {
                 );
                 output.textures_delta.clear();
                 if key == Key::P {
-                    assert!(!message_pins_supported());
-                    assert!(
-                        !actions
-                            .iter()
-                            .any(|action| matches!(action, Action::SetMessagePinned { .. })),
-                        "unsupported pin chord must not dispatch"
-                    );
+                    assert!(actions.is_empty(), "no pin chord: {actions:?}");
                     continue;
                 }
                 assert!(
                     actions.iter().any(|action| match action {
                         Action::Reply(id) => key == Key::R && id == "older-menu-target",
-                        Action::SetMessagePinned { message, .. } =>
-                            key == Key::P && message == "older-menu-target",
                         Action::ShowDialog(Dialog::Forward { messages, .. }) =>
                             key == Key::L && messages == &["older-menu-target"],
                         _ => false,
