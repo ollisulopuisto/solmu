@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+## 26.12.13
+
 - A card for a shared link shows the link's picture. It comes from Beeper, so the website is not contacted, and follows "Download files automatically".
 
 ## 26.12.12
