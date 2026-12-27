@@ -16992,6 +16992,9 @@ mod reading_tests;
 mod reopen_tests;
 
 #[cfg(test)]
+mod lock_tries_tests;
+
+#[cfg(test)]
 mod update_check_tests;
 
 /// A message in `chat` with the list that tells of it, up to the next frame.
