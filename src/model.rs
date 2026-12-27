@@ -2665,6 +2665,12 @@ pub enum ToastKind {
     /// An info toast with an Undo button; holds the chats that link added,
     /// so undoing it leaves every other link alone.
     Undo(Vec<crate::merged::Member>),
+    /// An info toast with an Undo button for the row of `chat`, which was
+    /// archived or unarchived.
+    UndoArchive {
+        chat: ChatId,
+        archived: bool,
+    },
 }
 
 /// Info toasts fade after a few seconds; errors stay until dismissed so they
@@ -3020,6 +3026,11 @@ pub enum Action {
     /// Puts the people list back as it was before a link suggestion was
     /// accepted, from the Undo toast: takes only those chats back out.
     UndoLinks(Vec<crate::merged::Member>),
+    /// Takes back what `SetArchived` did to a chat's row.
+    UndoArchive {
+        chat: ChatId,
+        archived: bool,
+    },
     /// Starts a reply to a message in the open chat.
     Reply(String),
     CancelReply,

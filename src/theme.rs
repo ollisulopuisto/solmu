@@ -616,6 +616,15 @@ impl Palette {
         grounds
     }
 
+    /// The green of a chat put away in the archive.
+    pub fn archived(&self) -> Color32 {
+        if self.dark {
+            Color32::from_rgb(0x3f, 0xb9, 0x50)
+        } else {
+            Color32::from_rgb(0x1f, 0x8a, 0x3b)
+        }
+    }
+
     /// The colour a [`highlight_card`](crate::ui::widgets::highlight_card)
     /// of `color` shows over the chat list: `color` itself, or in the
     /// Messages theme its see-through tint over the list (over an opaque
@@ -982,10 +991,36 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     };
     style.interaction.selectable_labels = false;
     style.interaction.tooltip_delay = 0.4;
-    style.animation_time = 0.12;
+    style.animation_time = ANIMATION_TIME;
     style.url_in_tooltip = false;
     ctx.set_global_style(style);
 }
+
+/// Turns egui's own movement off while `still`, and on again afterwards:
+/// menus, switches and scrolls to a place. A style someone else has stilled
+/// is left alone.
+pub fn keep_still(ctx: &egui::Context, still: bool) {
+    let id = egui::Id::new("kept-still");
+    let kept = ctx.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
+    if still {
+        if !kept || ctx.global_style().animation_time > 0.0 {
+            ctx.all_styles_mut(|style| {
+                style.animation_time = 0.0;
+                style.scroll_animation = egui::style::ScrollAnimation::none();
+            });
+            ctx.data_mut(|data| data.insert_temp(id, true));
+        }
+    } else if kept {
+        ctx.all_styles_mut(|style| {
+            style.animation_time = ANIMATION_TIME;
+            style.scroll_animation = Default::default();
+        });
+        ctx.data_mut(|data| data.remove::<bool>(id));
+    }
+}
+
+/// How long egui's own controls take to change.
+const ANIMATION_TIME: f32 = 0.12;
 
 /// Whether the interface is drawn in the bundled Inter instead of the
 /// platform's font (Settings, Appearance, Font).

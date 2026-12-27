@@ -183,7 +183,8 @@ searches the open chat, and its calendar narrows the search to one day.
 Right-click a chat to mark it read or unread, add it to favorites, archive it or
 mute it until 08:00 or for good. **Hide and mute indefinitely** does both at
 once. A new message does not bring a muted, archived chat back. `Ctrl+Shift+E`
-archives the open chat. **Archived** in the rail lists the archived ones.
+archives the open chat. The chat leaves the list at once and a notice offers
+**Undo** for a few seconds. **Archived** in the rail lists the archived ones.
 
 **Move to…** gives a one-to-one chat a category of your choice. **Info** opens
 the info panel beside the chat, with its members, a name of your own for the

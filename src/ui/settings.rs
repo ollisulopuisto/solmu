@@ -1130,7 +1130,14 @@ fn appearance(app: &App, beeper: bool) -> Vec<Group> {
     size.check(
         translated(locale, "Motion"),
         translated(locale, "Reduce motion"),
-        translated(locale, "Show bubble size changes instantly."),
+        if cfg!(target_os = "macos") {
+            translated(
+                locale,
+                "Show changes at once, without movement. Reduce motion in System Settings does the same.",
+            )
+        } else {
+            translated(locale, "Show changes at once, without movement.")
+        },
         Bind::Setting(|settings| &mut settings.reduce_motion),
     );
     // macOS keeps its own traffic lights over Solmu's headers.

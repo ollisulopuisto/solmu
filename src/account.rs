@@ -31,6 +31,18 @@ pub struct ChatFlash {
     pub started: Option<f64>,
 }
 
+/// An archiving Beeper has not answered yet. The list shows what was asked for
+/// until it has.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Archiving {
+    pub wanted: bool,
+    /// What Beeper has, as far as it has said.
+    pub known: bool,
+    /// How many answers are still to come.
+    pub unanswered: u32,
+    pub asked: std::time::Instant,
+}
+
 /// One WhatsApp account's runtime state.
 pub struct Account {
     /// Pending mutations and outcomes stay with their owning account.
@@ -78,6 +90,8 @@ pub struct Account {
     /// The chat row to light up for a moment, after the pinned open-chat row
     /// brought it into view. `started` is the UI clock at its first paint.
     pub chat_flash: Option<ChatFlash>,
+    /// Chats archived or unarchived here that Beeper has not answered for.
+    pub(crate) archiving: HashMap<ChatId, Archiving>,
     pub drafts: HashMap<ChatId, String>,
     pub draft_shelves_loaded: bool,
     pub draft_states: HashMap<ChatId, crate::draft_state::State>,
@@ -257,6 +271,7 @@ impl Account {
             opens: 0,
             scroll_chat_into_view: None,
             chat_flash: None,
+            archiving: HashMap::new(),
             drafts: HashMap::new(),
             draft_shelves_loaded: false,
             draft_states: HashMap::new(),
