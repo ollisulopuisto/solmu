@@ -9220,12 +9220,13 @@ fn natural_content_width_in(
         return Some(CARD_WIDTH.min(cap));
     }
     if let Content::Image { media, .. } | Content::Video { media, .. } = &message.content
-        && !matches!(message.content, Content::Video {note:false,..} if message.thumbnail.is_none())
+        && !matches!(message.content, Content::Video {note:false,..} if video_is_a_row(message, media))
     {
         let frame = match (picture, &message.content) {
             (Some(boxed), Content::Image { .. }) => {
                 frame_size(media, None, cap.min(boxed.x), boxed.y).x
             }
+            (_, Content::Video { note: false, .. }) => video_size(media, cap).x,
             _ => frame_size(media, None, cap.min(PICTURE_WIDTH), PICTURE_HEIGHT).x,
         };
         // The caption draws wrapped to the picture's width, floored at
@@ -9235,16 +9236,15 @@ fn natural_content_width_in(
         let caption = text.unwrap_or(0.).min(frame.max(CAPTION_MIN_WRAP));
         return Some(frame.max(caption).min(cap));
     }
-    let card = message.quoted.is_some()
-        || match &message.content {
-            Content::Text { preview, .. } => preview.is_some(),
-            Content::Document { .. } | Content::Audio { .. } | Content::Poll { .. } => true,
-            Content::Interactive { card, .. } => card.is_some(),
-            // Videos without a poster use the file-row layout, except the
-            // round ones, which always draw as a circle.
-            Content::Video { note, .. } => !note && message.thumbnail.is_none(),
-            _ => false,
-        };
+    let card = match &message.content {
+        Content::Text { preview, .. } => preview.is_some(),
+        Content::Document { .. } | Content::Audio { .. } | Content::Poll { .. } => true,
+        Content::Interactive { card, .. } => card.is_some(),
+        // Videos without a picture use the file-row layout, except the
+        // round ones, which always draw as a circle.
+        Content::Video { note, media, .. } => !note && video_is_a_row(message, media),
+        _ => false,
+    };
     if card {
         Some(stepped_card_width(text.unwrap_or(CARD_WIDTH), cap))
     } else if matches!(message.content, Content::Text { .. }) {
@@ -9287,7 +9287,6 @@ fn width_flags(message: &Message) -> u64 {
         duration.hash(&mut hash);
         group.hash(&mut hash);
     }
-    message.quoted.is_some().hash(&mut hash);
     message.thumbnail.is_some().hash(&mut hash);
     match &message.content {
         Content::Text { preview, .. } => preview.is_some().hash(&mut hash),
@@ -9298,7 +9297,11 @@ fn width_flags(message: &Message) -> u64 {
                 card.carousel.len().hash(&mut hash);
             }
         }
-        Content::Video { note, .. } => note.hash(&mut hash),
+        Content::Video { note, media, .. } => {
+            note.hash(&mut hash);
+            // A downloaded clip shows a picture where its row was.
+            media.path.is_some().hash(&mut hash);
+        }
         Content::Image { media, .. } => media.album.is_some().hash(&mut hash),
         _ => {}
     }
@@ -12072,14 +12075,9 @@ fn quote_mentions(view: &View<'_>, quoted: &crate::model::Quoted) -> Vec<markup:
 
 /// The width a caption wraps at under its picture: the picture's drawn
 /// width, but never narrower than CAPTION_MIN_WRAP while the settled bubble
-/// allows it. A quoted message spans the settled width, matching its quote
-/// block.
-fn caption_wrap(drawn: f32, settled: f32, quoted: bool) -> f32 {
-    if quoted {
-        settled.max(drawn)
-    } else {
-        drawn.max(CAPTION_MIN_WRAP).min(settled.max(drawn))
-    }
+/// allows it.
+fn caption_wrap(drawn: f32, settled: f32) -> f32 {
+    drawn.max(CAPTION_MIN_WRAP).min(settled.max(drawn))
 }
 
 /// Draws a message body and returns optional footer space on its last line.
@@ -12114,7 +12112,6 @@ fn content(
     match &message.content {
         Content::Interactive { text, card } => {
             let Some(card) = card else {
-                let span = message.quoted.is_some().then_some(width);
                 return rich_body(
                     ui,
                     view,
@@ -12122,7 +12119,7 @@ fn content(
                     text,
                     width,
                     Some(reserve),
-                    span,
+                    None,
                     actions,
                     true,
                 );
@@ -12196,7 +12193,7 @@ fn content(
             };
             let drawn = drawn.width();
             {
-                let wrap = caption_wrap(drawn, width, message.quoted.is_some());
+                let wrap = caption_wrap(drawn, width);
                 rich_body(
                     ui,
                     view,
@@ -12232,7 +12229,7 @@ fn content(
                 voice_transcript(ui, view, message, path, actions);
             }
             caption.as_ref().and_then(|caption| {
-                let wrap = caption_wrap(drawn, width, message.quoted.is_some());
+                let wrap = caption_wrap(drawn, width);
                 rich_body(
                     ui,
                     view,
@@ -15398,6 +15395,26 @@ fn says_why_failed(response: egui::Response, view: &View<'_>, media: &Media) -> 
     }
 }
 
+/// The size a video or GIF is drawn at in a bubble with `width` to give.
+fn video_size(media: &Media, width: f32) -> Vec2 {
+    // Without its size, a widescreen frame that fills the bubble: the hint is
+    // in pixels, so a bare 16 by 9 would shrink it to the narrowest picture.
+    // The height does not follow `width`: a bubble settled to a tall clip
+    // would shrink the clip again, and leave a strip beside it.
+    frame_size(
+        media,
+        Some((1280, 720)),
+        width.min(PICTURE_WIDTH),
+        PICTURE_HEIGHT.min(PICTURE_WIDTH * 1.3),
+    )
+}
+
+/// Whether a video that is not a round message is a row with its name and
+/// size: it has no picture to show yet.
+fn video_is_a_row(message: &Message, media: &Media) -> bool {
+    message.thumbnail.is_none() && media.path.is_none()
+}
+
 /// Draws a video. GIFs play in place; other videos play in the bubble once
 /// clicked, downloading first when needed, with controls along the bottom.
 #[allow(clippy::too_many_arguments)]
@@ -15416,7 +15433,7 @@ fn video(
     // A video sent before Solmu made thumbnails has none; its file is
     // here, so its first frame stands in. Without either, it is a file card.
     let thumbnail = message.thumbnail.as_deref();
-    if thumbnail.is_none() && media.path.is_none() {
+    if video_is_a_row(message, media) {
         let title = if gif { "GIF" } else { "Video" };
         let mut detail = Vec::new();
         if let Some(seconds) = seconds {
@@ -15436,32 +15453,31 @@ fn video(
         );
         return width;
     }
-    let limit = width.min(PICTURE_WIDTH);
-    // Without its size, a widescreen frame that fills the bubble: the hint is
-    // in pixels, so a bare 16 by 9 would shrink it to the narrowest picture.
-    let size = frame_size(
-        media,
-        Some((1280, 720)),
-        limit,
-        PICTURE_HEIGHT.min(limit * 1.3),
-    );
+    let size = video_size(media, width);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let playing = match (&media.path, gif) {
-        (Some(path), true) => Some(animation::frame(
-            ui,
-            path,
-            rect,
-            view.animate && response.hovered(),
-        )),
+        (Some(path), true) => {
+            // A GIF moves by itself; with movement reduced it waits for the
+            // pointer.
+            let play = if view.animate && response.hovered() {
+                animation::Play::Now
+            } else if view.animate && !theme::kept_still(ui.ctx()) {
+                animation::Play::WithRoom
+            } else {
+                animation::Play::Still
+            };
+            Some(animation::frame(ui, path, rect, play))
+        }
         _ => None,
     };
     if let Some(animation::Frame::Ready(texture)) = &playing {
         if ui.is_rect_visible(rect) {
-            ui.painter().image(
+            paint_texture(
+                ui,
+                fit_within(texture.size_vec2(), rect),
                 texture.id(),
-                rect,
                 Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                Color32::WHITE,
+                6.0,
             );
         }
         if response
@@ -17884,14 +17900,11 @@ mod tests {
     #[test]
     fn caption_wrap_floors_slim_pictures_but_never_overflows_the_bubble() {
         // Portrait picture in a roomy bubble: the caption gets the floor.
-        assert_eq!(caption_wrap(140., 320., false), 200.);
+        assert_eq!(caption_wrap(140., 320.), 200.);
         // Landscape picture wider than the floor: wraps to the picture.
-        assert_eq!(caption_wrap(320., 320., false), 320.);
+        assert_eq!(caption_wrap(320., 320.), 320.);
         // A tight bubble never lets the floor overflow it.
-        assert_eq!(caption_wrap(140., 150., false), 150.);
-        // Quotes keep spanning the settled width.
-        assert_eq!(caption_wrap(140., 320., true), 320.);
-        assert_eq!(caption_wrap(320., 140., true), 320.);
+        assert_eq!(caption_wrap(140., 150.), 150.);
     }
 
     #[test]
@@ -22016,7 +22029,8 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    content(ui, view, &row, 540.0, 0.0, &mut Vec::new());
+                    // The bubble hands its content the width it settled to.
+                    content(ui, view, &row, settled, 0.0, &mut Vec::new());
                     drawn = ui.min_rect();
                 },
             );

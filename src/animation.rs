@@ -116,11 +116,53 @@ pub enum Frame {
     Unavailable,
 }
 
+/// Whether an animation moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Play {
+    /// It shows its first frame.
+    Still,
+    /// It moves by itself, when the frame budget has room for it beside the
+    /// others that do. Without room it stays still: taking turns would have
+    /// the ones on screen decode over and over.
+    WithRoom,
+    /// It moves, at the cost of others when the budget is full.
+    Now,
+}
+
+impl From<bool> for Play {
+    fn from(play: bool) -> Self {
+        if play { Self::Now } else { Self::Still }
+    }
+}
+
+/// Whether every frame of one more animation fits beside those that move and
+/// the first frames of the rest.
+fn has_room(animations: &Animations, path: &Path, pass: u64) -> bool {
+    let held: usize = animations
+        .entries
+        .iter()
+        .filter(|(other, _)| other.as_path() != path)
+        .map(|(_, entry)| match entry {
+            Entry::Ready(playing) if playing.played_in + 1 >= pass => {
+                if playing.upgrading {
+                    MAX_FRAMES
+                } else {
+                    playing.frames.len()
+                }
+            }
+            Entry::Ready(_) | Entry::Decoding => 1,
+            Entry::Failed => 0,
+        })
+        .sum();
+    held + MAX_FRAMES <= MAX_RESIDENT_FRAMES
+}
+
 /// Returns the current frame, starting decoding when needed.
 ///
 /// A visible but paused animation returns its first frame without scheduling
 /// another repaint. This keeps animated media idle until playback is wanted.
-pub fn frame(ui: &egui::Ui, path: &Path, rect: egui::Rect, animate: bool) -> Frame {
+pub fn frame(ui: &egui::Ui, path: &Path, rect: egui::Rect, play: impl Into<Play>) -> Frame {
+    let play = play.into();
     // ScrollArea still lays out clipped rows. They must neither start decoders
     // nor keep the window repainting while their pixels are off screen.
     if !ui.is_rect_visible(rect) {
@@ -226,9 +268,20 @@ pub fn frame(ui: &egui::Ui, path: &Path, rect: egui::Rect, animate: bool) -> Fra
         // New frames can exceed the budget between sweeps.
         enforce_budget(&mut animations, path, now);
     }
+    let pass = ctx.cumulative_frame_nr();
+    let animate = match play {
+        Play::Still => false,
+        Play::Now => true,
+        // One that has every frame, or is getting them, keeps its place.
+        Play::WithRoom => match animations.entries.get(path) {
+            Some(Entry::Ready(playing)) if playing.complete || playing.upgrading => true,
+            Some(Entry::Ready(_)) => has_room(&animations, path, pass),
+            // Its first frame comes first, and shows while the rest decode.
+            _ => false,
+        },
+    };
     match animations.entries.get_mut(path) {
         Some(Entry::Ready(playing)) => {
-            let pass = ctx.cumulative_frame_nr();
             if !animate {
                 if playing.played_in + 1 < pass {
                     playing.animating = false;
@@ -503,65 +556,139 @@ fn decode_mp4(path: &Path, limit: usize) -> Option<Decoded> {
     decode_mp4_from(std::io::BufReader::new(file), size, limit)
 }
 
-/// Decodes the video track of an MP4 of `size` bytes read from `reader`.
+/// How many frames of a clip are read for each one kept, at most. A clip with
+/// more frames than are kept is thinned evenly, so it plays to its end; one
+/// longer still stops there instead of costing ever more to read.
+const MAX_THINNING: usize = 4;
+
+/// Decodes the video track of an MP4 of `size` bytes read from `reader`: its
+/// first `limit` frames, or with [`MAX_FRAMES`] the whole clip thinned to it.
 fn decode_mp4_from<R: std::io::Read + std::io::Seek>(
     reader: R,
     size: u64,
     limit: usize,
 ) -> Option<Decoded> {
+    decode_mp4_thinned(reader, size, limit, limit >= MAX_FRAMES)
+}
+
+fn decode_mp4_thinned<R: std::io::Read + std::io::Seek>(
+    reader: R,
+    size: u64,
+    limit: usize,
+    thin: bool,
+) -> Option<Decoded> {
     let mut mp4 = mp4::Mp4Reader::read_header(reader, size).ok()?;
-    let (track_id, timescale, sps, pps, count) = {
+    let (track_id, timeline, sps, pps, count) = {
         let track = mp4
             .tracks()
             .values()
             .find(|track| track.track_type().ok() == Some(mp4::TrackType::Video))?;
         (
             track.track_id(),
-            u64::from(track.timescale().max(1)),
+            crate::video::Timeline::of(track),
             track.sequence_parameter_set().ok()?.to_vec(),
             track.picture_parameter_set().ok()?.to_vec(),
-            track.sample_count(),
+            track.sample_count().min(MAX_SAMPLES),
         )
     };
-    let mut decoder = openh264::decoder::Decoder::new().ok()?;
-    let mut frames: Vec<(ColorImage, Duration)> = Vec::new();
-    let mut delays: std::collections::VecDeque<Duration> = std::collections::VecDeque::new();
+    let every = if thin {
+        (count as usize)
+            .div_ceil(limit.max(1))
+            .clamp(1, MAX_THINNING)
+    } else {
+        1
+    };
+    let mut decoder = crate::video::h264_decoder().ok()?;
+    let mut kept = Kept {
+        every,
+        limit: limit.saturating_mul(every),
+        seen: 0,
+        frames: Vec::new(),
+    };
+    let mut order = crate::video::Reorder::default();
+    // When the last frame read so far stops showing.
+    let mut end = Duration::ZERO;
     // Send parameter sets and samples to the decoder in Annex B format.
     let mut parameters = Vec::new();
     push_annex_b(&mut parameters, &sps);
     push_annex_b(&mut parameters, &pps);
     let _ = decoder.decode(&parameters);
-    for sample_id in 1..=count.min(MAX_SAMPLES) {
-        if frames.len() >= limit {
+    for sample_id in 1..=count {
+        if kept.full() {
             break;
         }
         let Ok(Some(sample)) = read_sample(&mut mp4, track_id, sample_id) else {
             break;
         };
-        let delay =
-            Duration::from_millis((u64::from(sample.duration) * 1000 / timescale).clamp(20, 1000));
-        delays.push_back(delay);
+        let start = sample.start_time as i64 + i64::from(sample.rendering_offset);
+        order.push(start);
+        end = end.max(timeline.time(start + i64::from(sample.duration)));
         let mut annex_b = Vec::with_capacity(sample.bytes.len() + 16);
         avcc_to_annex_b(&mut annex_b, &sample.bytes);
         if let Ok(Some(yuv)) = decoder.decode(&annex_b) {
-            let delay = delays.pop_front().unwrap_or(delay);
-            if let Some(frame) = frame_of(&yuv, delay) {
-                frames.push(frame);
-            }
+            kept.take(timeline.time(order.pop().unwrap_or_default()), &yuv);
         }
     }
-    if let Ok(rest) = decoder.flush_remaining() {
+    if !kept.full()
+        && let Ok(rest) = decoder.flush_remaining()
+    {
         for yuv in &rest {
-            if frames.len() >= limit {
-                break;
-            }
-            let delay = delays.pop_front().unwrap_or(Duration::from_millis(66));
-            if let Some(frame) = frame_of(yuv, delay) {
-                frames.push(frame);
-            }
+            kept.take(timeline.time(order.pop().unwrap_or_default()), yuv);
         }
     }
+    // Reading that stopped early leaves the last frame until the next is due.
+    let end = match order.pop() {
+        Some(next) if kept.full() => timeline.time(next),
+        _ => end,
+    };
+    let shown_until = kept
+        .frames
+        .iter()
+        .skip(1)
+        .map(|(_, at)| *at)
+        .chain([end])
+        .collect::<Vec<_>>();
+    let frames = kept
+        .frames
+        .into_iter()
+        .zip(shown_until)
+        .map(|((image, at), until)| {
+            let shown = until.saturating_sub(at);
+            (
+                image,
+                shown.clamp(Duration::from_millis(20), Duration::from_secs(1)),
+            )
+        })
+        .collect::<Vec<_>>();
     (!frames.is_empty()).then_some(Decoded { frames })
+}
+
+/// The frames of a clip kept while it is read, each with the time it shows at.
+struct Kept {
+    /// One frame in this many is kept.
+    every: usize,
+    /// How many frames are read at most.
+    limit: usize,
+    seen: usize,
+    frames: Vec<(ColorImage, Duration)>,
+}
+
+impl Kept {
+    fn full(&self) -> bool {
+        self.seen >= self.limit
+    }
+
+    fn take(&mut self, at: Duration, yuv: &openh264::decoder::DecodedYUV<'_>) {
+        if self.full() {
+            return;
+        }
+        if self.seen.is_multiple_of(self.every)
+            && let Some(image) = frame_of(yuv)
+        {
+            self.frames.push((image, at));
+        }
+        self.seen += 1;
+    }
 }
 
 /// What an MP4 says about itself, with a picture from its start.
@@ -672,10 +799,7 @@ fn enforce_budget(animations: &mut Animations, path: &Path, now: Instant) {
 }
 
 /// Converts and scales one decoded frame.
-fn frame_of(
-    yuv: &openh264::decoder::DecodedYUV<'_>,
-    delay: Duration,
-) -> Option<(ColorImage, Duration)> {
+fn frame_of(yuv: &openh264::decoder::DecodedYUV<'_>) -> Option<ColorImage> {
     use openh264::formats::YUVSource;
 
     let (width, height) = yuv.dimensions();
@@ -697,7 +821,7 @@ fn frame_of(
             image::imageops::FilterType::Triangle,
         )
     };
-    Some((to_color_image(&scaled), delay))
+    Some(to_color_image(&scaled))
 }
 
 pub(crate) fn push_annex_b(out: &mut Vec<u8>, nal: &[u8]) {
@@ -1765,5 +1889,89 @@ mod media_tool_change_tests {
             total.abs_diff(Duration::from_secs(3)) <= Duration::from_millis(50),
             "the clip keeps its three seconds: {total:?}"
         );
+    }
+
+    /// A clip with more frames than are kept plays to its end, in its own
+    /// time, with fewer frames.
+    #[test]
+    fn a_long_clip_is_thinned_and_not_cut() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video/sample.mp4");
+        let bytes = std::fs::read(path).unwrap();
+        let size = bytes.len() as u64;
+        let decoded = decode_mp4_thinned(std::io::Cursor::new(bytes), size, 20, true)
+            .expect("the clip decodes");
+        assert_eq!(decoded.frames.len(), 15);
+        let total: Duration = decoded.frames.iter().map(|(_, shown)| *shown).sum();
+        assert!(
+            total.abs_diff(Duration::from_secs(3)) <= Duration::from_millis(50),
+            "{total:?}"
+        );
+    }
+
+    /// With more GIFs in view than the budget holds, some play and the rest
+    /// stand still. They used to push each other out and decode in turns.
+    #[test]
+    fn more_gifs_than_the_budget_holds_do_not_take_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video/sample.mp4");
+        let paths: Vec<PathBuf> = (0..14)
+            .map(|index| {
+                let path = dir.path().join(format!("{index}.mp4"));
+                std::fs::copy(&sample, &path).unwrap();
+                path
+            })
+            .collect();
+        let ctx = egui::Context::default();
+        let draw = || {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(200.0, 200.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(50.0, 50.0));
+                    for path in &paths {
+                        super::frame(ui, path, rect, Play::WithRoom);
+                    }
+                },
+            );
+            output.textures_delta.clear();
+        };
+        let complete = || -> Option<HashSet<PathBuf>> {
+            let store = cache(&ctx);
+            let animations = store.0.lock().unwrap();
+            let mut moving = HashSet::new();
+            for path in &paths {
+                match animations.entries.get(path) {
+                    Some(Entry::Ready(playing)) if playing.upgrading => return None,
+                    Some(Entry::Ready(playing)) if playing.complete => {
+                        moving.insert(path.clone());
+                    }
+                    Some(Entry::Ready(_)) => {}
+                    _ => return None,
+                }
+            }
+            (!moving.is_empty()).then_some(moving)
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut steady = 0;
+        let mut before = None;
+        while steady < 20 {
+            assert!(Instant::now() < deadline, "the GIFs never settled");
+            draw();
+            let now = complete();
+            steady = if now.is_some() && now == before {
+                steady + 1
+            } else {
+                0
+            };
+            before = now;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let moving = before.unwrap().len();
+        assert!((2..paths.len()).contains(&moving), "{moving} play");
     }
 }

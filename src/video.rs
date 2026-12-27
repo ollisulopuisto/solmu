@@ -1073,7 +1073,7 @@ fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiv
 
 /// Sample timing of a video track, in the track's own time units.
 #[derive(Debug, Default)]
-struct Timeline {
+pub(crate) struct Timeline {
     timescale: u64,
     /// Decode time of each sample, in sample order.
     starts: Vec<u64>,
@@ -1084,7 +1084,7 @@ struct Timeline {
 }
 
 impl Timeline {
-    fn of(track: &mp4::Mp4Track) -> Self {
+    pub(crate) fn of(track: &mp4::Mp4Track) -> Self {
         let stbl = &track.trak.mdia.minf.stbl;
         let limit = track.sample_count().min(MOST_SAMPLES) as usize;
         let mut starts = Vec::with_capacity(limit);
@@ -1129,7 +1129,7 @@ impl Timeline {
     }
 
     /// Presentation time of a sample's composition time, in video time.
-    fn time(&self, ticks: i64) -> Duration {
+    pub(crate) fn time(&self, ticks: i64) -> Duration {
         let ticks = (ticks - self.shift as i64).max(0) as u64;
         Duration::from_nanos(
             (u128::from(ticks) * 1_000_000_000 / u128::from(self.timescale)) as u64,
@@ -1158,16 +1158,28 @@ impl Timeline {
 /// display order: H.264 reorders frames, so the decoder returns the
 /// earliest pending time next.
 #[derive(Default)]
-struct Reorder(BinaryHeap<Reverse<i64>>);
+pub(crate) struct Reorder(BinaryHeap<Reverse<i64>>);
 
 impl Reorder {
-    fn push(&mut self, time: i64) {
+    pub(crate) fn push(&mut self, time: i64) {
         self.0.push(Reverse(time));
     }
 
-    fn pop(&mut self) -> Option<i64> {
+    pub(crate) fn pop(&mut self) -> Option<i64> {
         self.0.pop().map(|Reverse(time)| time)
     }
+}
+
+/// A decoder for a clip's packets in file order. Flushing after every packet,
+/// the default, breaks streams with B-frames: the decoder then gives up at
+/// the first one. Reordered frames come out on their own and the rest with
+/// `flush_remaining`.
+pub(crate) fn h264_decoder() -> Result<openh264::decoder::Decoder, openh264::Error> {
+    openh264::decoder::Decoder::with_api_config(
+        openh264::OpenH264API::from_source(),
+        openh264::decoder::DecoderConfig::new()
+            .flush_after_decode(openh264::decoder::Flush::NoFlush),
+    )
 }
 
 /// How many quarter turns clockwise a track's matrix rotates the picture.
@@ -1237,15 +1249,7 @@ fn decode(
         return Ok(());
     }
     waker.wake();
-    // Flushing after every packet, the default, breaks streams with
-    // B-frames: the decoder then gives up at the first one. Reordered frames
-    // come out on their own and the rest with `flush_remaining`.
-    let mut decoder = openh264::decoder::Decoder::with_api_config(
-        openh264::OpenH264API::from_source(),
-        openh264::decoder::DecoderConfig::new()
-            .flush_after_decode(openh264::decoder::Flush::NoFlush),
-    )
-    .map_err(|error| error.to_string())?;
+    let mut decoder = h264_decoder().map_err(|error| error.to_string())?;
     let mut parameters = Vec::new();
     crate::animation::push_annex_b(&mut parameters, &sps);
     crate::animation::push_annex_b(&mut parameters, &pps);
