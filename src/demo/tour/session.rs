@@ -71,13 +71,7 @@ pub fn respond(app: &mut App) {
                 let quoted = quoting.and_then(|id| quote(app, &chat, id));
                 let mut row = outgoing(app, &chat, Content::text(text));
                 row.quoted = quoted;
-                row.mentions = mentions
-                    .into_iter()
-                    .map(|id| crate::model::MentionRef {
-                        user: id.split('@').next().unwrap_or_default().to_owned(),
-                        id,
-                    })
-                    .collect();
+                row.mentions = mentions;
                 append(app, row);
             }
             Command::InspectPicture { target, path } => {

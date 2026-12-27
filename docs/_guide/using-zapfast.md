@@ -23,7 +23,7 @@ Undo and redo apply to the chat on screen. Switching chats clears the editor's
 undo history; the draft stays with its chat. On macOS the field uses the
 system's text replacements.
 
-In a group, `@` suggests its members. A group where an unread message mentions
+In a group, `@` suggests its members, and the one you pick is mentioned. A group where an unread message mentions
 you, or everyone, shows **@** beside its unread count, and opening it shows the
 oldest unread mention.
 

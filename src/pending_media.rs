@@ -48,7 +48,7 @@ pub struct Job {
     pub caption: Option<String>,
     /// The people the caption mentions. Only the job that carries the
     /// caption carries them.
-    pub mentions: Vec<String>,
+    pub mentions: Vec<crate::model::MentionRef>,
     pub quoting: Option<ReplyTarget>,
 }
 #[derive(Clone, Debug)]

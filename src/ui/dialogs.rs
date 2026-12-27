@@ -2841,7 +2841,12 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
                                 State::Cancelled => ("cancelled", palette.secondary),
                             };
                             ui.label(egui::RichText::new(state).color(color));
-                            ui.add(egui::Label::new(preview_text(&m.text)).truncate());
+                            ui.add(
+                                egui::Label::new(preview_text(
+                                    &crate::mentions::without_links(&m.text).0,
+                                ))
+                                .truncate(),
+                            );
                             ui.end_row();
                         });
                     ui.add_space(6.0);
@@ -2962,7 +2967,7 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
                                 if !app.composer.trim().is_empty() {
                                     app.send_later_draft_backup = Some(app.composer.clone());
                                 }
-                                app.composer = m.text.clone();
+                                app.set_composer_with_mentions(&m.text);
                                 if let Some(quoting) = &m.reply_to {
                                     app.reply_to = Some(crate::model::ReplyTarget {
                                         id: quoting.clone(),

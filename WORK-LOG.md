@@ -1,3 +1,16 @@
+## 2026-12-27: A mention reaches the person
+
+Branch `claude/mentions-reach-people`. A person picked after `@` was dropped before
+the send: `encode_composer_mentions` took the part of the id before `@`, and
+Beeper's ids begin with it. A test against a real Beeper on Discord showed that
+the API ignores a `mentions` field, and turns a Markdown link to
+`https://matrix.to/#/<id>` in the text into a mention. Commands carry `MentionRef` (the shown name and the id) and
+`mentions::with_links` writes the link as the request is made, so a returned draft
+keeps `@name`. The scheduler stores text alone and gets the link at once;
+`mentions::without_links` shows it as typed. Discord is the only network tried.
+Not done: a mention added while editing, and everyone (`@room`), which is no
+longer offered in Beeper chats. `Palette::mention_on` keeps 4.5:1.
+
 ## 2026-12-26: Version 26.12.11
 
 Branch `claude/release-26.12.11`. The version and the CHANGELOG heading only, by
