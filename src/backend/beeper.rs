@@ -12111,12 +12111,13 @@ mod tests {
             quoting: "original".to_owned().into(),
         })
         .unwrap();
-        let quick = collect_until(
-            &event_rx,
-            Duration::from_secs(2),
-            &|e| matches!(e, Event::Error(message) if message.contains("Quick reply")),
-        );
-        assert!(quick.iter().any(|e| matches!(e, Event::Error(message) if message.contains("quick reply never replaces draft"))));
+        let quick = collect_until(&event_rx, Duration::from_secs(2), &|e| {
+            matches!(e, Event::Failed(Failure::QuickReply { .. }))
+        });
+        assert!(quick.iter().any(
+            |e| matches!(e, Event::Failed(Failure::QuickReply { text, .. })
+            if text == "quick reply never replaces draft")
+        ));
         assert!(!quick.iter().any(|e| matches!(
             e,
             Event::BeeperSendUncertain { .. } | Event::SendRefused { .. }
