@@ -996,12 +996,18 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     ctx.set_global_style(style);
 }
 
+/// Whether [`keep_still`] holds the window still.
+pub fn kept_still(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<bool>(egui::Id::new("kept-still")))
+        .unwrap_or(false)
+}
+
 /// Turns egui's own movement off while `still`, and on again afterwards:
 /// menus, switches and scrolls to a place. A style someone else has stilled
 /// is left alone.
 pub fn keep_still(ctx: &egui::Context, still: bool) {
     let id = egui::Id::new("kept-still");
-    let kept = ctx.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
+    let kept = kept_still(ctx);
     if still {
         if !kept || ctx.global_style().animation_time > 0.0 {
             ctx.all_styles_mut(|style| {

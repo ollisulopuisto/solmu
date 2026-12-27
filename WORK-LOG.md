@@ -9,6 +9,20 @@ CI on main was red outside the three required checks: RUSTSEC-2026-0724 (zbus 5,
 accepted until the desktop libraries take zbus 6), a test that ran a program it
 had just written (now a hard link), and one that needed `xattr` on the Nix Mac.
 
+## 2026-12-27: GIFs play smoothly and by themselves
+
+Branch `claude/gifs-play`. `animation::decode_mp4_from` used a decoder that flushed
+after every packet and lost most frames of a clip with B-frames (11 of 45 in the
+fixture). It now shares `h264_decoder`, `Timeline` and `Reorder` with
+`src/video.rs`, and thins a clip longer than `MAX_FRAMES` instead of cutting it.
+A GIF in view plays without the pointer (`Play::WithRoom`) while the window is in
+front and motion is not reduced. `has_room` keeps the GIFs over the frame budget
+still, since pushing each other out made them decode in turns. Stickers still
+play under the pointer only. The bubble's planned width and the drawn picture now
+both come from `video_size`; replies no longer get a card's width, which was for
+the quote block that left the bubble earlier. `list_line` in `beeper.rs` gives the
+chat list the labels quotes use. `upload_name` gives files Solmu made a plain name.
+
 ## 2026-12-27: Version 26.12.13
 
 Branch `claude/release-26.12.13`. The version and the CHANGELOG heading only, by
