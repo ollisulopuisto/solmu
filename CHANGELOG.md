@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- A card for a shared link shows the link's picture. It comes from Beeper, so the website is not contacted, and follows "Download files automatically".
+
 ## 26.12.12
 
 - A person you pick after `@` is sent as a mention. Until now only the name went out, as text. Captions and Send Later do it too.

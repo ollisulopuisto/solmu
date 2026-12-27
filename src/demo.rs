@@ -627,6 +627,30 @@ fn sample_files(app: &App) -> (std::path::PathBuf, std::path::PathBuf) {
     (photo, sticker)
 }
 
+/// Writes a made-up share picture, a sun over water, into `dir`.
+fn sample_share_picture(
+    dir: &std::path::Path,
+    name: &str,
+    width: u32,
+    height: u32,
+) -> std::path::PathBuf {
+    let picture = image::RgbImage::from_fn(width, height, |x, y| {
+        let (x, y) = (x as f32 / height as f32, y as f32 / height as f32);
+        let middle = width as f32 / height as f32 / 2.0;
+        image::Rgb(if (x - middle).hypot(y - 0.5) < 0.22 && y < 0.6 {
+            [250, 206, 110]
+        } else if y < 0.6 {
+            [226, 130, 96]
+        } else {
+            [44, 82, 120]
+        })
+    });
+    let path = dir.join(name);
+    std::fs::create_dir_all(dir).expect("the demo folder is writable");
+    picture.save(&path).expect("the demo folder is writable");
+    path
+}
+
 /// How long before now the first chat's sample rows reach: its last
 /// activity is 3 minutes ago and its four lines are 7 minutes apart.
 const SAMPLE_SPAN: i64 = 30 * 60;
@@ -932,6 +956,7 @@ pub fn populate(app: &mut App) {
                         url: "https://spotifast.rocks/".into(),
                         title: Some("spotifast.rocks".into()),
                         description: Some("Spotify, native and fast. A lightweight Spotify client written in Rust with egui.".into()),
+                        picture: None,
                     }),
                 },
             );
@@ -3797,6 +3822,49 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "chat" | "" => {}
             "phone-menu" => phone_menu_sample(app),
             "link-menu" => link_menu_sample(app),
+            // A link shared with its picture: a wide one made for sharing,
+            // and a small one.
+            "share-card" => {
+                phone_menu_sample(app);
+                let dir = app.dirs.media_cache_dir();
+                let messages = &mut app.conversations.get_mut(SAMPLES[0].id).unwrap().messages;
+                let at = messages.iter().position(|m| m.id == "ada-link").unwrap();
+                let picture = |name: &str, width: u32, height: u32| Media {
+                    mime: "image/png".into(),
+                    size: 0,
+                    width: Some(width),
+                    height: Some(height),
+                    album: None,
+                    path: Some(sample_share_picture(&dir, name, width, height)),
+                    state: Default::default(),
+                };
+                let card = |title: &str, description: &str, picture| Content::Text {
+                    text: "https://example.invalid/evenings".into(),
+                    preview: Some(LinkPreview {
+                        url: "https://example.invalid/evenings".into(),
+                        title: Some(title.into()),
+                        description: Some(description.into()),
+                        picture: Some(picture),
+                    }),
+                };
+                messages[at].thumbnail = None;
+                messages[at].content = card(
+                    "Ten long summer evenings by the water",
+                    "Where to sit, what to bring and when the light is best.",
+                    picture("share-wide.png", 1200, 630),
+                );
+                let mut small = messages[at].clone();
+                small.id = "ada-link-small".into();
+                small.from_me = false;
+                small.sender = SAMPLES[0].id.into();
+                small.content = card(
+                    "A page with a small picture",
+                    "Its picture stays beside the text.",
+                    picture("share-small.png", 200, 200),
+                );
+                messages.truncate(at + 1);
+                messages.insert(at, small);
+            }
             "supplied-preview" => {
                 phone_menu_sample(app);
                 let mapped = crate::backend::beeper::supplied_preview_demo(SAMPLES[0].id);
@@ -8224,6 +8292,7 @@ mod tests {
                 url: url.into(),
                 title: Some("Supplied".into()),
                 description: None,
+                picture: None,
             }),
         };
         render(&mut app, &ctx);
@@ -8244,6 +8313,7 @@ mod tests {
                 url: "https://example.invalid/".into(),
                 title: Some("Supplied".into()),
                 description: None,
+                picture: None,
             }),
         };
         render(&mut app, &ctx);
@@ -23591,6 +23661,7 @@ mod tests {
                         url: "https://example.com/selection-fixture".into(),
                         title: Some("Fixture preview".into()),
                         description: None,
+                        picture: None,
                     }),
                 },
             );

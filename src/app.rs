@@ -343,9 +343,12 @@ impl Conversation {
             .enumerate()
             .map(|(index, message)| (message.id.clone(), index))
             .collect();
-        for message in incoming {
+        for mut message in incoming {
             match positions.get(&message.id) {
                 Some(&index) => {
+                    message
+                        .content
+                        .keep_link_picture(&self.messages[index].content);
                     let width_stale = self.messages[index].content != message.content
                         || self.messages[index].mentions != message.mentions
                         || self.messages[index].quoted != message.quoted
@@ -6533,6 +6536,7 @@ impl App {
                         _ => Vec::new(),
                     };
                     let moved = existing.timestamp != message.timestamp;
+                    message.content.keep_link_picture(&existing.content);
                     *existing = message;
                     for (index, state) in carousel_states.into_iter().enumerate() {
                         if let (Some(state), Some(media)) =
@@ -12059,8 +12063,10 @@ impl App {
                     .conversations
                     .get_mut(&chat)
                     .and_then(|conversation| conversation.message_mut(&message))
-                    .and_then(|message| message.content.media_at_mut(None))
-                    .filter(|media| media.path.as_ref() == Some(&path))
+                    .and_then(|message| {
+                        let place = message.content.place_of_file(&path)?;
+                        message.content.media_at_mut(place)
+                    })
                 else {
                     return;
                 };

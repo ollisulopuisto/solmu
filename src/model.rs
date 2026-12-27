@@ -776,7 +776,14 @@ pub struct LinkPreview {
     pub url: String,
     pub title: Option<String>,
     pub description: Option<String>,
+    /// The card's picture, when the network supplied one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Media>,
 }
+
+/// The place of a link card's picture among a message's files, where a
+/// carousel card has its index. See [`Content::media_at_mut`].
+pub const LINK_PICTURE: usize = usize::MAX;
 
 impl LinkPreview {
     /// Match the same canonical address used by Content::web_links, without
@@ -797,6 +804,7 @@ mod local_preview_identity_tests {
             url: "https://example.com/".into(),
             title: None,
             description: None,
+            picture: None,
         };
         assert!(card.covers_url("https://example.com"));
         assert!(card.covers_url("HTTPS://EXAMPLE.COM:443/"));
@@ -1651,17 +1659,29 @@ impl Content {
                 Self::Interactive {
                     card: Some(card), ..
                 } => card.carousel.get_mut(index)?.image.as_mut(),
+                Self::Text {
+                    preview: Some(preview),
+                    ..
+                } if index == LINK_PICTURE => preview.picture.as_mut(),
                 _ => None,
             },
         }
     }
 
     /// Where this message keeps `path`: `Some(None)` for its own attachment,
-    /// `Some(Some(index))` for a carousel card's picture.
+    /// `Some(Some(index))` for the picture of a carousel card or a link's card.
     pub fn place_of_file(&self, path: &std::path::Path) -> Option<Option<usize>> {
         let holds = |media: &Media| media.path.as_deref() == Some(path);
         if self.media().is_some_and(holds) {
             return Some(None);
+        }
+        if let Self::Text {
+            preview: Some(preview),
+            ..
+        } = self
+        {
+            let held = preview.picture.as_ref().is_some_and(holds);
+            return held.then_some(Some(LINK_PICTURE));
         }
         let Self::Interactive {
             card: Some(card), ..
@@ -1702,9 +1722,29 @@ impl Content {
         }
     }
 
+    /// Takes over the picture that `before`, an older copy of this message, has
+    /// for the same link. A copy from the network knows no local file.
+    pub fn keep_link_picture(&mut self, before: &Self) {
+        if let (
+            Self::Text {
+                preview: Some(new), ..
+            },
+            Self::Text {
+                preview: Some(old), ..
+            },
+        ) = (self, before)
+            && new.url == old.url
+            && let (Some(new), Some(old)) = (&mut new.picture, &old.picture)
+            && new.path.is_none()
+        {
+            new.path.clone_from(&old.path);
+            new.state = old.state.clone();
+        }
+    }
+
     /// Forgets every downloaded file of this message kept under `dir`, so
-    /// it downloads again: the attachment, a motion photo's clip, and each
-    /// carousel card's picture. Files elsewhere, such as a chosen download
+    /// it downloads again: the attachment, a motion photo's clip, and the
+    /// pictures of carousel cards and a link's card. Files elsewhere, such as a chosen download
     /// folder, are kept.
     pub fn forget_files_in(&mut self, dir: &std::path::Path) {
         let forget = |path: &mut Option<PathBuf>, state: &mut MediaState| {
@@ -1721,6 +1761,14 @@ impl Content {
                 motion: Some(motion),
                 ..
             } => forget(&mut motion.path, &mut motion.state),
+            Self::Text {
+                preview: Some(preview),
+                ..
+            } => {
+                if let Some(picture) = &mut preview.picture {
+                    forget(&mut picture.path, &mut picture.state);
+                }
+            }
             Self::Interactive {
                 card: Some(card), ..
             } => {
@@ -4566,6 +4614,7 @@ pub(crate) mod tests {
                         url: "https://spotifast.rocks/".into(),
                         title: Some("Spotifast".into()),
                         description: None,
+                        picture: None,
                     }),
                 },
             ),

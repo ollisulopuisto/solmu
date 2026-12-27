@@ -354,7 +354,8 @@ struct BeeperMessage {
     links: Vec<BeeperLinkPreview>,
 }
 
-/// Supplied metadata only. Image URLs are deliberately not downloaded here.
+/// What Beeper supplies about a link. Its picture is fetched from Beeper alone,
+/// never from the website: see [`link_picture_source`].
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BeeperLinkPreview {
@@ -366,6 +367,11 @@ struct BeeperLinkPreview {
     original_url: Option<String>,
     #[serde(default)]
     summary: Option<String>,
+    #[serde(default)]
+    img: Option<String>,
+    /// Kept raw: a card with a strange size is still a card.
+    #[serde(default)]
+    img_size: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2161,7 +2167,17 @@ impl Api {
         let budget = cache_budget(dirs);
         let over = download_limit(manual, budget);
         let m: BeeperMessage = self.get_message(chat, message)?;
-        let attachment = m.attachments.get(index).ok_or(DownloadError::Gone)?;
+        let of_link = index == crate::model::LINK_PICTURE;
+        let link_picture = of_link
+            .then(|| supplied_link_card(&m, &body_of(&m).0))
+            .flatten()
+            .and_then(|(_, link)| link_attachment(link));
+        let attachment = if of_link {
+            link_picture.as_ref()
+        } else {
+            m.attachments.get(index)
+        };
+        let attachment = attachment.ok_or(DownloadError::Gone)?;
         if attachment
             .size
             .as_ref()
@@ -2196,7 +2212,10 @@ impl Api {
         if let Some(path) = cached()? {
             return Ok(path);
         }
-        let limit = over.bytes().min(most);
+        let mut limit = over.bytes().min(most);
+        if of_link {
+            limit = limit.min(LINK_PICTURE_BYTES);
+        }
         let too_large = |size| DownloadError::TooLarge { size, limit: over };
         if attachment.file_size > limit {
             return Err(too_large(Some(attachment.file_size)));
@@ -2255,6 +2274,9 @@ impl Api {
                 header.as_deref(),
                 &head,
             );
+        }
+        if of_link && !["png", "jpg", "webp"].contains(&extension) {
+            return Err("The picture of a link is not a photo".into());
         }
         std::fs::create_dir_all(&directory).map_err(not_saved)?;
         let path = stem.with_extension(extension);
@@ -4012,10 +4034,59 @@ thread_local! {
     static SUPPLIED_PREVIEW_BODY_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The largest picture of a link card that is kept.
+const LINK_PICTURE_BYTES: u64 = 5 * 1024 * 1024;
+
+/// Where Beeper keeps the picture of a link's card. The website's own address
+/// is none: asking it would tell the website who reads the message.
+fn link_picture_source(link: &BeeperLinkPreview) -> Option<String> {
+    avatar_source(link.img.as_deref()?).ok()
+}
+
+/// The picture of a link's card as an attachment, which it downloads like.
+fn link_attachment(link: &BeeperLinkPreview) -> Option<BeeperAttachment> {
+    let side = |name: &str| {
+        let pixels = link.img_size.as_ref()?.get(name)?.as_f64()?;
+        (1.0..=65_535.0).contains(&pixels).then_some(pixels as u32)
+    };
+    Some(BeeperAttachment {
+        id: Some(link_picture_source(link)?),
+        size: side("width")
+            .zip(side("height"))
+            .map(|(width, height)| AttachmentSize { width, height }),
+        ..BeeperAttachment::default()
+    })
+}
+
+/// The supplied metadata of a link that is in the body, and that link.
+fn supplied_link<'a>(
+    message: &'a BeeperMessage,
+    body: &str,
+) -> impl Iterator<Item = (String, &'a BeeperLinkPreview)> {
+    crate::markup::links(body)
+        .into_iter()
+        .filter_map(|original| {
+            let valid = crate::safety::preview_url(&original)?;
+            let link = message.links.iter().take(16).find(|link| {
+                let source = link.original_url.as_deref().unwrap_or(&link.url);
+                crate::safety::preview_url(source).as_ref() == Some(&valid)
+            })?;
+            Some((original, link))
+        })
+}
+
 /// Associate supplied metadata only with a link actually present in the body.
 /// Keep that original destination for opening/copying: a resolved or canonical
 /// metadata URL is not permission to change where the message sends the user.
 fn supplied_link_preview(message: &BeeperMessage, body: &str) -> Option<crate::model::LinkPreview> {
+    supplied_link_card(message, body).map(|(card, _)| card)
+}
+
+/// The card a message shows, and the metadata it was made of.
+fn supplied_link_card<'a>(
+    message: &'a BeeperMessage,
+    body: &str,
+) -> Option<(crate::model::LinkPreview, &'a BeeperLinkPreview)> {
     if message.links.is_empty() {
         return None;
     }
@@ -4030,27 +4101,28 @@ fn supplied_link_preview(message: &BeeperMessage, body: &str) -> Option<crate::m
     }
     #[cfg(test)]
     SUPPLIED_PREVIEW_BODY_PARSES.with(|count| count.set(count.get() + 1));
-    for original in crate::markup::links(body) {
-        let Some(valid) = crate::safety::preview_url(&original) else {
-            continue;
-        };
-        let Some(preview) = message.links.iter().take(16).find(|preview| {
-            let source = preview.original_url.as_deref().unwrap_or(&preview.url);
-            crate::safety::preview_url(source).as_ref() == Some(&valid)
-        }) else {
-            continue;
-        };
-        let title = label(preview.title.as_deref(), 240);
-        let description = label(preview.summary.as_deref(), 600);
-        if title.is_some() || description.is_some() {
-            return Some(crate::model::LinkPreview {
-                url: original,
+    supplied_link(message, body).find_map(|(url, link)| {
+        let title = label(link.title.as_deref(), 240);
+        let description = label(link.summary.as_deref(), 600);
+        (title.is_some() || description.is_some()).then(|| {
+            let picture = link_attachment(link).map(|picture| crate::model::Media {
+                mime: String::new(),
+                size: 0,
+                width: picture.size.as_ref().map(|size| size.width),
+                height: picture.size.as_ref().map(|size| size.height),
+                album: None,
+                path: None,
+                state: Default::default(),
+            });
+            let card = crate::model::LinkPreview {
+                url,
                 title,
                 description,
-            });
-        }
-    }
-    None
+                picture,
+            };
+            (card, link)
+        })
+    })
 }
 
 fn map_message(m: &BeeperMessage, fallback_chat: &str) -> Message {

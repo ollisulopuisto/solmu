@@ -7,6 +7,7 @@
 //! is locked only while room is set aside or files are deleted or renamed
 //! ([`Cache`]).
 use super::*;
+use crate::model::LINK_PICTURE;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -151,12 +152,13 @@ fn serve(
     waker: &Waker,
 ) {
     while let Some(job) = shared.next(short) {
-        let result = if job.card.is_some() {
+        let result = if job.card.is_some_and(|card| card != LINK_PICTURE) {
             Err("Carousel attachments are not supported yet".into())
         } else {
             // A split message's part fetches its own attachment of the
             // shared bridge message; the event keeps the displayed id.
             let (wire, index) = crate::model::attachment_part(&job.message);
+            let index = job.card.unwrap_or(index);
             let most = if short { LONG } else { u64::MAX };
             api.download_media_at(&job.chat, wire, index, dirs, job.manual, most)
         };
