@@ -226,3 +226,55 @@ fn a_connection_that_failed_is_told_of_in_plain_words() {
     assert!(!told[0].contains("made-up"), "{told:?}");
     assert!(told[0].contains("connect"), "{told:?}");
 }
+
+/// The words of the Scheduled messages dialog for one message in `state`.
+fn scheduled_row(state: crate::scheduler::State) -> Vec<String> {
+    let mut bench = Bench::new();
+    let now = crate::util::now();
+    let mut message = crate::scheduler::ScheduledMessage::new(
+        "s1".into(),
+        bench.app.account().id.0.clone(),
+        bench.app.open_chat.clone().unwrap(),
+        "Synthetic reminder".into(),
+        None,
+        now + 3_600,
+        now,
+    );
+    message.state = state;
+    bench.app.scheduled_messages = Some(vec![message]);
+    let ctx = bench.ctx.clone();
+    bench
+        .app
+        .apply(Action::ShowDialog(Dialog::ScheduledList), &ctx);
+    bench.settled().into_iter().map(|(text, _)| text).collect()
+}
+
+#[test]
+fn a_scheduled_message_offers_only_what_can_be_done_with_it() {
+    use crate::scheduler::State;
+    let offers = |state, label: &str| scheduled_row(state).iter().any(|text| text == label);
+    assert!(offers(State::Scheduled, "Send now"), "positive control");
+    for state in [State::Failed, State::Missed, State::Uncertain] {
+        assert!(
+            offers(state, "Cancel"),
+            "{state:?} must be possible to drop"
+        );
+        assert!(offers(state, "Retry"), "{state:?}");
+        assert!(
+            !offers(state, "Send now"),
+            "{state:?}: Retry already sends it now"
+        );
+    }
+}
+
+#[test]
+fn a_cancelled_message_leaves_the_scheduled_list() {
+    use crate::scheduler::State;
+    let listed = |state| {
+        scheduled_row(state)
+            .iter()
+            .any(|text| text.contains("Synthetic reminder"))
+    };
+    assert!(listed(State::Scheduled), "positive control");
+    assert!(!listed(State::Cancelled));
+}
