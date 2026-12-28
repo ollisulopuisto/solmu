@@ -807,9 +807,14 @@ pub enum Command {
     /// Asks the phone for the account privacy snapshot again.
     FetchAccountPrivacy,
     /// Ask GitHub whether a newer release exists.
-    CheckForUpdates,
+    CheckForUpdates {
+        /// Offer trial versions too.
+        trial: bool,
+    },
     InspectUpdate,
     DownloadUpdate {
+        /// Whether it may be a trial version.
+        trial: bool,
         release: crate::updates::Release,
         source: crate::updates::Source,
     },

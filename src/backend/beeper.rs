@@ -5424,7 +5424,7 @@ pub fn run_timed(
                     // Every search in a chat sends this first.
                     Ok(Command::StopLinkedSearch) => {},
                     // Updates come from GitHub, not Beeper.
-                    Ok(command @ (Command::CheckForUpdates | Command::InspectUpdate | Command::DownloadUpdate { .. } | Command::InstallUpdate { .. })) => {
+                    Ok(command @ (Command::CheckForUpdates { .. } | Command::InspectUpdate | Command::DownloadUpdate { .. } | Command::InstallUpdate { .. })) => {
                         super::update_commands::spawn(command, &events, &waker);
                     },
                     Ok(Command::SendQuickReply { text, .. }) => emit(Event::Failed(Failure::QuickReply { text, why: QuickReplyFailure::NotConnected })),
@@ -6604,7 +6604,7 @@ pub fn run_timed(
                     log::info!("woke from sleep: refreshing chats and messages now");
                     polls.all_due();
                 }
-                command @ (Command::CheckForUpdates
+                command @ (Command::CheckForUpdates { .. }
                 | Command::InspectUpdate
                 | Command::DownloadUpdate { .. }
                 | Command::InstallUpdate { .. }) => {

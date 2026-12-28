@@ -71,6 +71,42 @@ fn a_check_asked_for_says_when_solmu_is_up_to_date_or_the_check_failed() {
     }
 }
 
+/// Turning trial versions on or off asks again at once, and an offer that
+/// belonged to the other choice goes.
+#[test]
+fn choosing_trial_versions_checks_again() {
+    let (_root, mut app, events) = with_events();
+    let ctx = egui::Context::default();
+    assert!(!app.settings.trial_updates, "nobody gets them unasked");
+    for trial in [true, false] {
+        app.last_update_check = Some(std::time::Instant::now());
+        deliver(
+            &mut app,
+            &events,
+            Event::UpdateAvailable {
+                version: "99.1.1".into(),
+                url: "https://example.invalid/release".into(),
+            },
+        );
+        app.actions.push(Action::SetTrialUpdates(trial));
+        app.apply_queued_for_test(&ctx);
+        assert_eq!(app.settings.trial_updates, trial);
+        assert!(app.update.is_none() && app.last_update_check.is_none());
+    }
+    // An update on its way was chosen: the switch does not take it back.
+    app.update = Some(crate::updates::Release {
+        version: "99.1.1".into(),
+        url: String::new(),
+    });
+    app.update_download = crate::updates::DownloadState::Downloading {
+        received: 1,
+        total: 2,
+    };
+    app.actions.push(Action::SetTrialUpdates(true));
+    app.apply_queued_for_test(&ctx);
+    assert!(app.update.is_some());
+}
+
 #[test]
 fn the_daily_check_stays_quiet_when_nothing_is_newer() {
     let (_root, mut app, events) = with_events();
