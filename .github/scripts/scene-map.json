@@ -1180,7 +1180,7 @@
     "src/write_api.rs": "4abbf10bbdf63b041e2e6ed721ab87ed2f36d1ea27faffa2278564d29dadc203",
     "src/write_grants.rs": "2902dab3636f495e99bbc35f97c4d5245b33111c729bc618e1ce9cd32b224afd",
     "src/write_journal.rs": "e9f7187146dee44c1e49e2534f217a91258f381347a9fec8ab9d49a2a3d89d9f",
-    "Cargo.toml": "5ce6f4e03d5ea24f09f2b45a77a425c66d5367afd9d961aac7c4f080d2da765d",
+    "Cargo.toml": "f820aa8b808f41bdc502856be318a7a2ab875e872c20d824ad793252f67ec714",
     "src/ui/settings_grid.rs": "6c3f5039d4500ce8c5fad470c7c20f7b4aa4869bdd989bae6a43e617a74fb09c",
     "src/backend/beeper/linked_search.rs": "3b84fcce1882c30bfa67da740651961978c3fe210036ef6a313919d5ff323c38",
     "src/proofread.rs": "dbd43f296731cdffc4ca4e17951e60aa72557e61c989f5b3ad39e2d6ea96c0a2",

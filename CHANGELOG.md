@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+## 26.12.15
+
 - The top of the chat list is calmer. Group by section, Show the open chat in the list and New section are in one … menu beside Search. While chats are selected, that line takes the place of Recent, Unread and Needs me, so the list does not move.
 - The chat list no longer runs past its right edge when "Needs me" does not fit in its third of the row.
 - When a message, file, sticker, GIF or recording is not sent, the notice says in plain words whether it was refused or may have gone out. It used to show the server's answer.
