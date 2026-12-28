@@ -985,6 +985,8 @@ pub struct App {
     pub global_search: bool,
     /// What the Settings page is filtered by.
     pub settings_search: String,
+    /// The pane ↓ and ↑ stepped to among those the search finds.
+    pub settings_match: Option<crate::settings::SettingsPane>,
     pub quit_requested: bool,
     pub window_focused: bool,
     /// A notification went out this frame: highlight the taskbar entry of a
@@ -1975,6 +1977,7 @@ impl App {
             focus_search: false,
             global_search: false,
             settings_search: String::new(),
+            settings_match: None,
             quit_requested: false,
             window_focused: false,
             wants_attention: false,
@@ -5181,25 +5184,6 @@ impl App {
             *shown = (view, chats.iter().map(|chat| chat.id.clone()).collect());
         }
         chats
-    }
-
-    /// Queue badges count the exact locally available list items, not messages.
-    /// Reuses filtering without sorting or cloning linked-person previews.
-    pub fn queue_chat_counts(&self) -> [usize; 2] {
-        [ChatFilter::All, ChatFilter::Unread].map(|queue| {
-            let mut people_seen = HashSet::new();
-            self.matching_queue_chats(queue)
-                .into_iter()
-                .filter(|chat| {
-                    self.settings
-                        .beeper
-                        .people
-                        .iter()
-                        .position(|person| person.members.iter().any(|member| member.matches(chat)))
-                        .is_none_or(|index| people_seen.insert(index))
-                })
-                .count()
-        })
     }
 
     /// Whether the chat list keeps the phone's favorites order instead of the
@@ -13602,7 +13586,10 @@ impl App {
                 self.emoji_start = None;
                 self.mention_start = None;
             }
-            Action::SearchSettings(text) => self.settings_search = text,
+            Action::SearchSettings(text) => {
+                self.settings_search = text;
+                self.settings_match = None;
+            }
             Action::FocusComposer => {
                 self.focus_search = false;
                 self.focus_composer = true;
@@ -33937,7 +33924,7 @@ mod conversation_palette_tests {
 }
 
 #[cfg(test)]
-mod queue_count_tests {
+mod marked_chat_tests {
     use super::*;
     use crate::model::ChatKind;
     fn fixture() -> App {
@@ -33966,49 +33953,8 @@ mod queue_count_tests {
         }
         app
     }
-    fn agrees_with_each_queue(app: &mut App) {
-        let selected = app.chat_filter;
-        let counts = app.queue_chat_counts();
-        assert_eq!(
-            app.chat_filter, selected,
-            "counting does not change selection"
-        );
-        for (index, queue) in [ChatFilter::All, ChatFilter::Unread]
-            .into_iter()
-            .enumerate()
-        {
-            app.chat_filter = queue;
-            assert_eq!(counts[index], app.visible_chats().len(), "queue {queue:?}");
-        }
-        app.chat_filter = selected;
-    }
     #[test]
-    fn queue_counts_are_items_not_unread_message_totals() {
-        let mut app = fixture();
-        assert_eq!(app.queue_chat_counts(), [12, 3]);
-        agrees_with_each_queue(&mut app);
-        app.chats[0].unread = 400;
-        assert_eq!(app.queue_chat_counts(), [12, 3]);
-    }
-    #[test]
-    fn queue_counts_match_search_scope_facets_and_hidden_boundaries() {
-        let mut app = fixture();
-        app.chats[1].archived = true;
-        agrees_with_each_queue(&mut app);
-        app.beeper_network_filter = Some("whatsapp".into());
-        app.beeper_account_filter = app.chats[2].backend_settings_key();
-        app.category_filter = Some(ChatFilter::Groups);
-        app.favorites_only = true;
-        agrees_with_each_queue(&mut app);
-        app.search = "Queue 2".into();
-        agrees_with_each_queue(&mut app);
-        assert_eq!(app.queue_chat_counts(), [1, 1]);
-        app.search.clear();
-        app.show_archived = true;
-        agrees_with_each_queue(&mut app);
-    }
-    #[test]
-    fn queue_counts_deduplicate_linked_people_and_keep_hidden_later_items() {
+    fn a_marked_chat_stays_in_needs_me_when_its_account_is_hidden() {
         let mut app = fixture();
         app.settings.beeper.people.push(crate::merged::Person {
             name: "Linked pair".into(),
@@ -34019,13 +33965,11 @@ mod queue_count_tests {
                 .collect(),
             other_names: Vec::new(),
         });
-        assert_eq!(app.queue_chat_counts(), [11, 2]);
-        agrees_with_each_queue(&mut app);
+        assert_eq!(app.visible_chats().len(), 11, "linked people show once");
         let key = app.chats[0].backend_settings_key().unwrap();
         app.settings.beeper.accounts.entry(key).or_default().inbox =
             crate::settings::BeeperInbox::None;
-        assert_eq!(app.queue_chat_counts(), [0, 0]);
-        agrees_with_each_queue(&mut app);
+        assert!(app.visible_chats().is_empty(), "the account is hidden");
         app.list_mode = crate::model::ListMode::NeedsMe;
         assert_eq!(app.visible_chats().len(), 6, "marked chats stay reachable");
     }

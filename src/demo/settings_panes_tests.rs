@@ -48,6 +48,7 @@ struct Shown {
     nodes: Vec<Node>,
     texts: Vec<Painted>,
     fills: Vec<(egui::Rect, egui::Color32)>,
+    corners: Vec<(egui::Rect, u8)>,
 }
 
 impl Shown {
@@ -96,7 +97,10 @@ fn collect_shape(shape: &egui::Shape, shown: &mut Shown) {
                 justify: text.galley.job.justify,
             });
         }
-        egui::Shape::Rect(rect) => shown.fills.push((rect.rect, rect.fill)),
+        egui::Shape::Rect(rect) => {
+            shown.fills.push((rect.rect, rect.fill));
+            shown.corners.push((rect.rect, rect.corner_radius.nw));
+        }
         _ => {}
     }
 }
@@ -121,6 +125,7 @@ fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> Shown 
         nodes: Vec::new(),
         texts: Vec::new(),
         fills: Vec::new(),
+        corners: Vec::new(),
     };
     if let Some(tree) = output.platform_output.accesskit_update {
         for (_, node) in &tree.nodes {
@@ -260,11 +265,10 @@ fn inventory() -> Vec<(&'static str, &'static str, &'static str)> {
         // Local AI translation and Try it.
         ("Local AI translation", "Translation", "Advanced"),
         // Media tools and Voice notes.
-        ("Media tools", "ffmpeg", "Advanced"),
+        ("Media tools", "Media tools", "Advanced"),
         ("Voice notes", "Voice notes", "Advanced"),
         // Appearance.
         ("Theme", "Theme", "Appearance"),
-        ("Themes", "Themes", "Appearance"),
         ("Chat background", "Background", "Accounts"),
         ("Font", "Font", "Appearance"),
         ("Wallpaper", "Wallpaper", "Appearance"),
@@ -274,7 +278,6 @@ fn inventory() -> Vec<(&'static str, &'static str, &'static str)> {
         // Quick reactions: six slots, one row.
         ("Quick reaction 1", "Quick reactions", "Chats"),
         // Chats.
-        ("Show queue counts", "Show queue counts", "Chats"),
         ("Enter sends", "Enter sends", "Chats"),
         ("Proofreading", "Proofreading", "Chats"),
         (
@@ -522,7 +525,8 @@ fn search_opens_the_pane_with_the_match_and_marks_the_row() {
         ("enter sends", "Chats", "Enter sends"),
         ("mention sound", "Notifications", "Mention sound"),
         ("incognito", "Privacy", "Read without marking chats read"),
-        ("ffmpeg", "Advanced", "ffmpeg"),
+        ("ffmpeg", "Advanced", "Media tools"),
+        ("themes", "Appearance", "Theme"),
     ] {
         app.settings_search = query.into();
         let shown = settle(&mut app, &ctx, Vec::new());
@@ -749,4 +753,222 @@ fn a_setting_held_back_by_another_one_says_so() {
         hold(&mut app, false);
     }
     assert_eq!(silent, Vec::<String>::new());
+}
+
+/// Where the settings column was laid out.
+fn column(ctx: &egui::Context) -> egui::Rangef {
+    ctx.data(|data| data.get_temp::<egui::Rangef>(crate::ui::settings::column_id()))
+        .expect("the settings column is laid out")
+}
+
+/// The controls of a pane with `role`: under the toolbar, in the column.
+fn controls(shown: &Shown, column: egui::Rangef, role: Role) -> Vec<&Node> {
+    let under = shown.tabs()[0].rect.bottom();
+    shown
+        .nodes
+        .iter()
+        .filter(|node| {
+            node.role == role && column.contains(node.rect.center().x) && node.rect.top() > under
+        })
+        .collect()
+}
+
+/// Selkeä, Forms: one control height. Every text field and every button with
+/// a name on it is as tall as the menus beside it, so a row has one line.
+#[test]
+fn fields_and_buttons_of_every_pane_share_one_height() {
+    let (mut app, ctx) = settings_app();
+    app.app_lock.form = Some(crate::app_lock::Form::new(
+        crate::app_lock::FormMode::Change,
+    ));
+    let mut fields = 0;
+    let mut problems = Vec::new();
+    for (index, pane) in PANES.iter().enumerate() {
+        let shown = choose(&mut app, &ctx, index);
+        let column = column(&ctx);
+        for role in [Role::TextInput, Role::PasswordInput, Role::Button] {
+            for node in controls(&shown, column, role) {
+                let named = shown
+                    .texts
+                    .iter()
+                    .any(|text| node.rect.expand(0.5).contains_rect(text.rect));
+                // The account list's rows have two lines each.
+                let row = *pane == "Accounts" && node.label.contains(" · ");
+                if role == Role::Button && (!named || row) {
+                    continue;
+                }
+                fields += usize::from(role != Role::Button);
+                if (node.rect.height() - 32.0).abs() > 0.5 {
+                    problems.push(format!("{pane}: {role:?} {:?} {:?}", node.label, node.rect));
+                }
+            }
+        }
+    }
+    assert!(fields >= 5, "the panes have text fields: {fields}");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Selkeä, Settings: buttons in a pane have one shape. The corners of a
+/// button with an icon are those of the button without one.
+#[test]
+fn buttons_of_every_pane_have_the_same_corners() {
+    let (mut app, ctx) = settings_app();
+    let mut problems = Vec::new();
+    for (index, pane) in PANES.iter().enumerate() {
+        let shown = choose(&mut app, &ctx, index);
+        let column = column(&ctx);
+        for node in controls(&shown, column, Role::Button) {
+            let named = shown
+                .texts
+                .iter()
+                .any(|text| node.rect.expand(0.5).contains_rect(text.rect));
+            let round = shown
+                .corners
+                .iter()
+                .any(|(rect, radius)| node.rect.expand(1.5).contains_rect(*rect) && *radius > 8);
+            if named && round {
+                problems.push(format!("{pane}: {:?} is a pill", node.label));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Selkeä, Settings: a choice of three is a menu, not a row of buttons.
+#[test]
+fn voice_notes_is_a_menu_that_names_the_choice() {
+    let (mut app, ctx) = settings_app();
+    let shown = choose(&mut app, &ctx, 6);
+    let label = shown.texts_named("Voice notes")[0].rect;
+    let menu = controls(&shown, column(&ctx), Role::ComboBox)
+        .into_iter()
+        .find(|node| node.rect.y_range().contains(label.center().y))
+        .expect("Voice notes is a menu")
+        .rect;
+    assert!(
+        shown
+            .texts_named("Off")
+            .iter()
+            .any(|text| menu.contains_rect(text.rect)),
+        "the menu shows the choice"
+    );
+    assert!(shown.texts_named("My server").is_empty(), "closed");
+    let shown = settle(&mut app, &ctx, click(menu.center()));
+    let server = shown
+        .texts_named("My server")
+        .first()
+        .expect("the open menu offers it")
+        .rect
+        .center();
+    let shown = settle(&mut app, &ctx, click(server));
+    assert_eq!(
+        app.settings.transcription_engine(),
+        crate::settings::TranscriptionEngine::Wyoming
+    );
+    assert!(!shown.texts_named("Service address").is_empty());
+}
+
+/// The media tools are one row that says whether they work and what for, not
+/// one row for each program and its path.
+#[test]
+fn the_media_tools_are_one_row() {
+    let (mut app, ctx) = settings_app();
+    let shown = choose(&mut app, &ctx, 6);
+    for program in ["ffmpeg", "ffprobe"] {
+        assert!(
+            shown.texts_named(program).is_empty(),
+            "{program} is not a setting"
+        );
+    }
+    let line = shown.texts_named("Media tools")[0].rect.center().y;
+    for name in ["Recheck", "Choose file\u{2026}"] {
+        let button = shown.texts_named(name)[0].rect.center().y;
+        assert!(
+            (button - line).abs() < 2.0,
+            "{name} is on the row's line: {button} vs {line}"
+        );
+    }
+}
+
+/// One Theme row holds the menu, the themes folder and the guide.
+#[test]
+fn the_theme_row_holds_its_folder_and_guide() {
+    let (mut app, ctx) = settings_app();
+    let shown = choose(&mut app, &ctx, 1);
+    assert!(shown.texts_named("Themes").is_empty(), "no second row");
+    let line = shown.texts_named("Theme")[0].rect.center().y;
+    for name in ["Open folder", "How to"] {
+        let button = shown.texts_named(name)[0].rect.center().y;
+        assert!(
+            (button - line).abs() < 2.0,
+            "{name} is on the Theme row: {button} vs {line}"
+        );
+    }
+}
+
+/// The wallpaper row says what is chosen, and its button, which opens more,
+/// ends in an ellipsis.
+#[test]
+fn the_wallpaper_button_says_it_opens_more() {
+    let (mut app, ctx) = settings_app();
+    let shown = choose(&mut app, &ctx, 1);
+    let line = shown.texts_named("Wallpaper")[0].rect.center().y;
+    let button = controls(&shown, column(&ctx), Role::Button)
+        .into_iter()
+        .find(|node| (node.rect.center().y - line).abs() < 2.0)
+        .expect("the wallpaper button");
+    assert_eq!(button.label, "Choose\u{2026}");
+    settle(&mut app, &ctx, click(button.rect.center()));
+    assert_eq!(app.page, Page::Wallpaper);
+}
+
+/// Selkeä, Settings: ↓ and ↑ step through the panes with a match while the
+/// search has the keyboard, round from the last to the first.
+#[test]
+fn down_and_up_step_through_the_panes_with_a_match() {
+    let (mut app, ctx) = settings_app();
+    let shown = settle(&mut app, &ctx, Vec::new());
+    let field = shown
+        .texts_named("Search settings")
+        .first()
+        .expect("the search field")
+        .rect
+        .center();
+    settle(&mut app, &ctx, click(field));
+    let shown = settle(&mut app, &ctx, vec![egui::Event::Text("message".into())]);
+    let first = shown.selected().expect("a pane with a match");
+    let mut seen = vec![first.clone()];
+    loop {
+        let shown = settle(
+            &mut app,
+            &ctx,
+            key(egui::Key::ArrowDown, egui::Modifiers::NONE),
+        );
+        let next = shown.selected().expect("a pane with a match");
+        if next == first {
+            break;
+        }
+        assert!(!seen.contains(&next), "each pane once: {seen:?}, {next}");
+        seen.push(next);
+    }
+    assert!(seen.len() > 1, "↓ reaches another pane: {seen:?}");
+    let shown = settle(
+        &mut app,
+        &ctx,
+        key(egui::Key::ArrowUp, egui::Modifiers::NONE),
+    );
+    assert_eq!(shown.selected().as_ref(), seen.last(), "↑ goes back");
+    assert_eq!(app.settings_search, "message", "stepping keeps the search");
+    // A new search starts from its own first match.
+    let shown = settle(&mut app, &ctx, vec![egui::Event::Text(" content".into())]);
+    assert_eq!(shown.selected().as_deref(), Some("Notifications"));
+}
+
+/// The count on the queue buttons left with the buttons, and so did its
+/// setting.
+#[test]
+fn no_setting_is_offered_for_counts_nothing_shows() {
+    let (mut app, ctx) = settings_app();
+    let shown = choose(&mut app, &ctx, 2);
+    assert!(shown.texts_named("Show queue counts").is_empty());
 }

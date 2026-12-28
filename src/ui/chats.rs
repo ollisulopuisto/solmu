@@ -438,10 +438,6 @@ fn filter_row(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(6.0);
 }
 
-fn queue_width(available: f32) -> f32 {
-    available.clamp(128.0, 168.0)
-}
-
 fn legacy_header(app: &mut App, ui: &mut egui::Ui) {
     if theme::macos_chrome(ui.ctx()) {
         macos_header(app, ui);
@@ -547,7 +543,6 @@ fn legacy_header(app: &mut App, ui: &mut egui::Ui) {
 fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
     let width = ui.available_width();
     search_field(app, ui, width);
-    facet_row(app, ui);
 }
 
 fn search_field(app: &mut App, ui: &mut egui::Ui, width: f32) {
@@ -570,126 +565,6 @@ fn search_field(app: &mut App, ui: &mut egui::Ui, width: f32) {
         app.focus_search = false;
         response.request_focus();
     }
-}
-
-/// Two permanent queue cells, independent of the additional scope.
-fn facet_row(app: &mut App, ui: &mut egui::Ui) {
-    // The archive lists its chats whatever the queue, and a click on one here
-    // would leave it, which its Back does.
-    if app.show_saved || app.show_archived {
-        return;
-    }
-    let palette = app.palette;
-    let width = queue_width(ui.available_width());
-    let cell = width / 2.0;
-    ui.spacing_mut().item_spacing.x = 0.0;
-    // Off avoids even the count passes; no sorting/history work for badges.
-    let counts = app
-        .settings
-        .beeper
-        .show_queue_counts
-        .then(|| app.queue_chat_counts());
-    ui.horizontal(|ui| {
-        for (index, (filter, icon, stop)) in [
-            (ChatFilter::All, Icon::QueueAll, Stop::All),
-            (ChatFilter::Unread, Icon::QueueUnread, Stop::Unread),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let selected = app.chat_filter == filter;
-            let mut tooltip = format!(
-                "{} · {}",
-                filter.label(app.locale),
-                super::keys::label(&format!("Ctrl+Alt+{}", filter.digit()))
-            );
-            if let Some(counts) = counts {
-                tooltip.push_str(&format!(
-                    " · {} {}",
-                    counts[index],
-                    crate::i18n::gettext(app.locale, "chats")
-                ));
-            }
-            let (rect, response) = ui.allocate_exact_size(vec2(cell, 36.0), Sense::click());
-            let response = response.tab_stop(stop).on_hover_text(&tooltip);
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::WidgetType::SelectableLabel,
-                    ui.is_enabled(),
-                    selected,
-                    &tooltip,
-                )
-            });
-            ui.painter().rect_stroke(
-                rect,
-                3.0,
-                Stroke::new(1.0, palette.outline),
-                egui::StrokeKind::Inside,
-            );
-            if selected || response.hovered() {
-                ui.painter().rect_filled(
-                    rect.shrink(1.0),
-                    2.0,
-                    palette
-                        .accent
-                        .gamma_multiply(if selected { 0.22 } else { 0.10 }),
-                );
-            }
-            let badge_count = queue_badge_count(filter, counts.map(|counts| counts[index]));
-            theme::focus_outline(ui, response.id, rect, 3.0);
-            theme::paint_icon(
-                ui,
-                icon,
-                if badge_count.is_some() {
-                    rect.translate(vec2(-3.0, 2.0))
-                } else {
-                    rect
-                },
-                if badge_count.is_some() { 19.0 } else { 22.0 },
-                if selected {
-                    palette.accent
-                } else {
-                    palette.secondary
-                },
-            );
-            if let Some(count) = badge_count {
-                paint_queue_count(ui, &palette, rect, count);
-            }
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(filter_chip_id(filter), rect));
-            if response.clicked() {
-                app.actions.push(Action::SetChatFilter(filter));
-            }
-        }
-    });
-}
-
-/// All stays icon-only; counts remain available in its tooltip.
-fn queue_badge_count(filter: ChatFilter, count: Option<usize>) -> Option<usize> {
-    count.filter(|count| filter != ChatFilter::All && *count > 0)
-}
-
-/// Small count badge contained by its segment, with the full count in its tooltip.
-fn paint_queue_count(ui: &egui::Ui, palette: &Palette, cell: Rect, count: usize) {
-    let label = if count > 99 {
-        "99+".to_owned()
-    } else {
-        count.to_string()
-    };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label, theme::semibold(8.5), palette.on_accent);
-    let width = (galley.size().x + 6.0).max(12.0);
-    let badge = Rect::from_min_size(
-        pos2(cell.right() - width - 2.0, cell.top() + 2.0),
-        vec2(width, 12.0),
-    );
-    ui.painter().rect_filled(badge, 6.0, palette.accent);
-    ui.painter().galley(
-        badge.center() - galley.size() / 2.0,
-        galley,
-        palette.on_accent,
-    );
 }
 
 /// A button on the right of the chat list header's first row.
@@ -945,11 +820,6 @@ fn chat_row_ring(rect: Rect) -> Rect {
 /// Stable main-list row id used by interaction tests.
 pub fn chat_row_id(chat: &str) -> egui::Id {
     egui::Id::new(("chat-row", chat))
-}
-
-/// Stable filter-chip id used by interaction tests.
-pub fn filter_chip_id(filter: ChatFilter) -> egui::Id {
-    egui::Id::new(("chat-filter", filter as u8))
 }
 
 /// Stable id for a saved row.
@@ -4104,86 +3974,6 @@ mod tests {
             ring_index + 1 < output.shapes.len(),
             "badge paints over the ring"
         );
-    }
-
-    #[test]
-    fn all_is_icon_only_while_unread_keeps_positive_counts() {
-        assert_eq!(queue_badge_count(ChatFilter::All, Some(123)), None);
-        let filter = ChatFilter::Unread;
-        assert_eq!(queue_badge_count(filter, Some(123)), Some(123));
-        assert_eq!(queue_badge_count(filter, Some(0)), None);
-        assert_eq!(queue_badge_count(filter, None), None);
-    }
-
-    #[test]
-    fn queue_count_badge_caps_large_numbers_inside_narrow_segments() {
-        let (_directory, _app, _ids, ctx) = rail_app(0);
-        let palette = Palette::dark();
-        let cell = Rect::from_min_size(pos2(10.0, 10.0), vec2(32.0, 36.0));
-        let mut output = ctx.run_ui(Default::default(), |ui| {
-            paint_queue_count(ui, &palette, cell, 1000)
-        });
-        output.textures_delta.clear();
-        let label = output
-            .shapes
-            .iter()
-            .find_map(|shape| {
-                if let egui::Shape::Text(text) = &shape.shape {
-                    Some(text)
-                } else {
-                    None
-                }
-            })
-            .expect("count label");
-        assert_eq!(label.galley.text(), "99+");
-        for shape in &output.shapes {
-            if let egui::Shape::Rect(badge) = &shape.shape {
-                assert!(cell.contains_rect(badge.rect));
-            }
-        }
-    }
-
-    #[test]
-    fn queue_count_preference_off_restores_icon_only_segments() {
-        let (root, mut app, _, ctx) = rail_app(2);
-        let _ = root;
-        app.chats[0].unread = 4;
-        let mut draw = |enabled| {
-            app.settings.beeper.show_queue_counts = enabled;
-            let mut output = ctx.run_ui(Default::default(), |ui| facet_row(&mut app, ui));
-            output.textures_delta.clear();
-            output
-                .shapes
-                .iter()
-                .filter_map(|shape| {
-                    if let egui::Shape::Text(text) = &shape.shape {
-                        Some(text.galley.text().to_owned())
-                    } else {
-                        None
-                    }
-                })
-                .collect::<Vec<_>>()
-        };
-        assert!(draw(false).is_empty());
-        let counts = draw(true);
-        assert!(!counts.contains(&"2".to_owned()), "All stays icon-only");
-        assert!(counts.contains(&"1".to_owned()));
-        assert!(!counts.contains(&"0".to_owned()));
-    }
-
-    /// The archive lists every archived chat, read or not, so it has no
-    /// choice between all and unread.
-    #[test]
-    fn the_archive_offers_no_choice_of_queue() {
-        let (_root, mut app, _, ctx) = rail_app(2);
-        let mut drawn = |archived| {
-            app.show_archived = archived;
-            let mut output = ctx.run_ui(Default::default(), |ui| facet_row(&mut app, ui));
-            output.textures_delta.clear();
-            output.shapes.len()
-        };
-        assert!(drawn(false) > 0, "the list itself has the choice");
-        assert_eq!(drawn(true), 0);
     }
 
     #[test]

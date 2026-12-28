@@ -1,4 +1,6 @@
-//! Shared Preferences and first-sign-in media-tool check.
+//! Whether the programs that read some videos and GIFs work: one row, in
+//! Settings and at the first sign-in.
+use super::settings_grid as grid;
 use crate::{app::App, i18n::gettext, media_tool_setup::Request};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -7,29 +9,62 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.media_tool_setup.ffmpeg.is_none() && !app.media_tool_setup.busy() {
         app.check_media_tools(Request::Recheck);
     }
-    super::settings_grid::begin_card(ui);
-    for (name, tool) in [
-        ("ffmpeg", &app.media_tool_setup.ffmpeg),
-        ("ffprobe", &app.media_tool_setup.ffprobe),
-    ] {
-        let detail = tool
-            .as_ref()
-            .and_then(|tool| tool.path.as_ref())
-            .map(|path| path.display().to_string())
-            .unwrap_or_default();
-        super::widgets::setting_row(ui, &palette, name, &detail, |ui| {
-            let label = match tool {
-                Some(tool) if tool.error.is_none() => gettext(locale, "Available"),
-                Some(_) => gettext(locale, "Unavailable"),
-                None => gettext(locale, "Not checked yet"),
-            };
-            let response =
-                crate::theme::text(ui, label, crate::theme::regular(13.0), palette.secondary);
-            if let Some(error) = tool.as_ref().and_then(|tool| tool.error.as_ref()) {
-                response.on_hover_text(crate::media_tool_setup::error_text(locale, error));
+    let busy = app.media_tool_setup.busy();
+    let tools = [&app.media_tool_setup.ffmpeg, &app.media_tool_setup.ffprobe];
+    let missing = tools
+        .iter()
+        .any(|tool| tool.as_ref().is_some_and(|tool| tool.error.is_some()));
+    let status = if missing {
+        gettext(locale, "Unavailable")
+    } else if tools.iter().all(|tool| tool.is_some()) {
+        gettext(locale, "Available")
+    } else {
+        gettext(locale, "Not checked yet")
+    };
+    // Where they are, or what is wrong with them, for whoever looks for it.
+    let detail = tools
+        .iter()
+        .filter_map(|tool| tool.as_ref())
+        .filter_map(|tool| match (&tool.error, &tool.path) {
+            (Some(error), _) => Some(crate::media_tool_setup::error_text(locale, error)),
+            (None, Some(path)) => Some(path.display().to_string()),
+            (None, None) => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let help = if missing {
+        gettext(
+            locale,
+            "Some videos and GIFs cannot play, and videos cannot be turned into text. Install ffmpeg, or choose its file.",
+        )
+    } else {
+        gettext(
+            locale,
+            "For some videos and GIFs, and for turning a video's speech into text.",
+        )
+    };
+    super::widgets::setting_row(ui, &palette, &gettext(locale, "Media tools"), &help, |ui| {
+        let response = crate::theme::text(ui, status, crate::theme::medium(14.0), palette.text);
+        if !detail.is_empty() {
+            response.on_hover_text(detail);
+        }
+        ui.add_enabled_ui(!busy, |ui| {
+            if app.settings.ffmpeg_path.is_some()
+                && grid::button(ui, None, &gettext(locale, "Use automatic detection")).clicked()
+            {
+                app.check_media_tools(Request::Automatic);
+            }
+            if grid::button(ui, None, &gettext(locale, "Recheck")).clicked() {
+                app.check_media_tools(Request::Recheck);
+            }
+            if grid::button(ui, None, &gettext(locale, "Choose file…")).clicked() {
+                app.check_media_tools(Request::Choose);
             }
         });
-    }
+        if busy {
+            crate::theme::spinner(ui, 14.0, palette.accent);
+        }
+    });
     if let Some(error) = &app.media_tool_setup.error {
         crate::theme::text(
             ui,
@@ -38,27 +73,4 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             palette.danger,
         );
     }
-    let busy = app.media_tool_setup.busy();
-    super::widgets::setting_row(ui, &palette, &gettext(locale, "Media tools"), "", |ui| {
-        ui.add_enabled_ui(!busy, |ui| {
-            ui.vertical(|ui| {
-                if app.settings.ffmpeg_path.is_some()
-                    && ui
-                        .button(gettext(locale, "Use automatic detection"))
-                        .clicked()
-                {
-                    app.check_media_tools(Request::Automatic);
-                }
-                if ui.button(gettext(locale, "Recheck")).clicked() {
-                    app.check_media_tools(Request::Recheck);
-                }
-                if ui.button(gettext(locale, "Choose file…")).clicked() {
-                    app.check_media_tools(Request::Choose);
-                }
-            });
-        });
-        if busy {
-            crate::theme::spinner(ui, 14.0, palette.accent);
-        }
-    });
 }
