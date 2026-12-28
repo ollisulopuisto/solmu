@@ -13438,7 +13438,9 @@ impl App {
                     self.forward_generation = self.forward_generation.wrapping_add(1);
                 }
                 if dialog == Dialog::ScheduledList {
-                    self.scheduled_messages = None;
+                    // What is known stays in sight until the answer comes.
+                    self.scheduled_failures = 0;
+                    self.scheduled_requested = true;
                     self.backend.send(Command::ListScheduled {
                         scheduler_url: self.settings.scheduler_url.clone(),
                         scheduler_token: self.scheduler_token(),
