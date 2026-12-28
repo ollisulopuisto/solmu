@@ -583,6 +583,9 @@ pub struct App {
     watched_beeper_chats: Vec<ChatId>,
     pub beeper_history_errors: HashMap<ChatId, String>,
     pub beeper_live_errors: HashMap<ChatId, String>,
+    /// Messages whose download had no room to wait: asked for again once
+    /// another download finishes.
+    downloads_refused: HashSet<(ChatId, String)>,
     /// Profile names observed on incoming messages, by sender id, for people
     /// the contact book does not know (group members on server accounts).
     pub sender_names: HashMap<String, String>,
@@ -1786,6 +1789,7 @@ impl App {
             watched_beeper_chats: Vec::new(),
             beeper_history_errors: HashMap::new(),
             beeper_live_errors: HashMap::new(),
+            downloads_refused: HashSet::new(),
             sender_names: HashMap::new(),
             roster_names: HashMap::new(),
             beneath_hidden: HashMap::new(),
@@ -6770,10 +6774,13 @@ impl App {
                 message,
                 result,
             } => {
-                let queue_busy = matches!(
-                    &result,
-                    Err(DownloadError::Other(error)) if error.starts_with("Media queue is busy")
-                );
+                let queue_busy = result == Err(DownloadError::Busy);
+                let place = (chat.clone(), message.clone());
+                if queue_busy && card.is_none() {
+                    self.downloads_refused.insert(place);
+                } else {
+                    self.downloads_refused.remove(&place);
+                }
                 self.handle_media(&chat, &message, card, result);
                 // A real completion frees capacity. Do not immediately resubmit
                 // a queue rejection into the same full queue.
@@ -8716,7 +8723,10 @@ impl App {
             if let Content::Image { media, .. } = &mut message.content
                 && media.path.is_none()
                 && (matches!(media.state, MediaState::Idle)
-                    || matches!(&media.state, MediaState::Failed(error) if error.starts_with("Media queue is busy")))
+                    || (matches!(media.state, MediaState::Failed(_))
+                        && self
+                            .downloads_refused
+                            .contains(&(chat.to_owned(), message.id.clone()))))
                 && media.is_within_download_limit()
             {
                 media.state = MediaState::Downloading;
@@ -33292,7 +33302,7 @@ mod conversation_palette_tests {
     #[test]
     fn automatic_image_download_does_not_flood_the_bounded_media_queue() {
         // The backend backlog holds 256 jobs; the overflow becomes a permanent
-        // "Media queue is busy" failure. One event must not dispatch past a cap.
+        // "Busy" failure. One event must not dispatch past a cap.
         let mut app = app();
         app.backend.record_demo_commands();
         app.account_mut().settings.auto_download = true;
@@ -33374,7 +33384,7 @@ mod conversation_palette_tests {
                 card: None,
                 chat: "batch".into(),
                 message: "img-0".into(),
-                result: Err("Media queue is busy; retry after current downloads finish".into()),
+                result: Err(DownloadError::Busy),
             },
             true,
         );

@@ -6743,9 +6743,7 @@ pub fn run_timed(
                             card: job.card,
                             chat: job.chat,
                             message: job.message,
-                            result: Err(
-                                "Media queue is busy; retry after current downloads finish".into(),
-                            ),
+                            result: Err(DownloadError::Busy),
                         });
                     }
                 }

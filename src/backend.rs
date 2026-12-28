@@ -33,6 +33,9 @@ pub enum DownloadError {
     TooManyPixels,
     /// It could not be written on this computer.
     NotSaved,
+    /// As many downloads wait as Solmu keeps waiting. It is worth asking for
+    /// again once one of them has finished.
+    Busy,
     /// Anything else, in words for the log.
     Other(String),
 }
@@ -75,9 +78,12 @@ impl DownloadError {
                 )
                 .into_owned();
             }
-            // The window asks for this one again when it reads so.
-            Self::Other(error) if error.starts_with("Media queue is busy") => {
-                return error.clone();
+            Self::Busy => {
+                return gettext(
+                    locale,
+                    "Many files are downloading already. Try again when some of them are done",
+                )
+                .into_owned();
             }
             Self::Other(_) => {
                 return gettext(locale, "This file did not download").into_owned();
