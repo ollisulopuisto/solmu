@@ -3124,6 +3124,8 @@ pub enum Action {
     SetAppLockTouchId(bool),
     /// Lets macOS put Solmu into App Nap, or keeps it running.
     SetAllowAppNap(bool),
+    /// Whether trial versions are offered as updates.
+    SetTrialUpdates(bool),
     Quit,
     /// Shows the window, creating it when running headless.
     ShowWindow,

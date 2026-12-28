@@ -415,6 +415,40 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('make_latest: "true"', patch)
         self.assertIn('releases/latest', patch)
 
+    def test_a_trial_version_is_signed_but_never_the_latest_release(self):
+        text = workflow('promote.yml')
+        trigger = text.split('\non:', 1)[1].split('\npermissions:', 1)[0]
+        audience = trigger.split('audience:', 1)[1].split('since:', 1)[0]
+        self.assertIn('default: everyone', audience)
+        self.assertIn('options: [everyone, trial]', audience)
+        signing, rest = text.split('name: Offer it as a trial version', 1)
+        trial, latest = rest.split('name: Make it the latest release', 1)
+        # Every check and the signature come before, whoever gets the build.
+        for step in ['name: Verify the build attestation', 'name: Sign the checksums',
+                     'name: Upload the signed checksums']:
+            self.assertIn(step, signing)
+        self.assertNotIn('inputs.audience', signing)
+        self.assertIn("if: inputs.audience == 'trial'", trial)
+        self.assertIn("if: inputs.audience == 'everyone'", latest)
+
+        block = run_block(text, "      - name: Offer it as a trial version\n        if: inputs.audience == 'trial'\n        env:\n          RELEASE: ${{ steps.build.outputs.release }}\n          VERSION: ${{ steps.build.outputs.version }}\n        run: |\n")
+        for released, accepted in [('v26.1.1', True), ('v26.1.2', False)]:
+            with self.subTest(latest=released), tempfile.TemporaryDirectory() as work:
+                Path(work, 'release-notes.md').write_text('## 26.1.2\n\n- A note.\n')
+                path = self.stub_path(work, {
+                    'gh': f'case "$*" in *PATCH*) cat > {work}/sent.json ;; *) echo {released} ;; esac\n',
+                })
+                env = dict(os.environ, PATH=path, RUNNER_TEMP=work, TAG='v26.1.2', VERSION='26.1.2',
+                           REPOSITORY='example/solmu', RELEASE='7')
+                run = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', block], env=env,
+                                     capture_output=True, text=True)
+                self.assertEqual(run.returncode == 0, accepted, run.stderr)
+                sent = json.loads(Path(work, 'sent.json').read_text())
+                self.assertIs(sent['prerelease'], True)
+                self.assertEqual(sent['make_latest'], 'false')
+                self.assertIn('Trial version 26.1.2', sent['body'])
+                self.assertIn('- A note.', sent['body'])
+
     def test_promotion_accepts_only_a_published_prerelease_build(self):
         text = workflow('promote.yml')
         block = run_block(text, '      - name: Check the build\n        id: build\n        run: |\n')

@@ -4,11 +4,18 @@ name: Promote
 # with "Use workflow from" set to the build's tag (v<version>). The job
 # checks the build, signs its checksums with the update key and turns the
 # prerelease into the latest release, which the in-app updater reads
-# (packaging/UPDATE_SIGNING.md). It needs the release-signing environment's
+# (packaging/UPDATE_SIGNING.md). With "trial" as the audience it stops after
+# signing: the build stays a prerelease, which only apps with "Get trial
+# versions" on take. The same build can be promoted to everyone later. It needs the release-signing environment's
 # approval, which only v* tags can request.
 on:
   workflow_dispatch:
     inputs:
+      audience:
+        description: 'Who gets the build'
+        type: choice
+        default: everyone
+        options: [everyone, trial]
       since:
         description: 'Notes start after this version (empty: the previous promoted release)'
         type: string
@@ -142,7 +149,30 @@ jobs:
           gh release upload "$TAG" dist/checksums.txt dist/checksums.txt.sig \
             --repo "$REPOSITORY" --clobber
 
+      # Still a prerelease and not the latest: releases/latest, which every
+      # other app reads, must not move.
+      - name: Offer it as a trial version
+        if: inputs.audience == 'trial'
+        env:
+          RELEASE: ${{ steps.build.outputs.release }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          {
+            echo "Trial version $VERSION. Apps with \"Get trial versions\" on update to it."
+            echo
+            cat "$RUNNER_TEMP/release-notes.md"
+          } > "$RUNNER_TEMP/trial-notes.md"
+          jq -n --rawfile body "$RUNNER_TEMP/trial-notes.md" \
+            '{body: $body, draft: false, prerelease: true, make_latest: "false"}' |
+            gh api -X PATCH "repos/$REPOSITORY/releases/$RELEASE" --input - >/dev/null
+          latest=$(gh api "repos/$REPOSITORY/releases/latest" --jq .tag_name)
+          if [ "$latest" = "$TAG" ]; then
+            echo "::error::$TAG became the latest release, which every app reads." >&2
+            exit 1
+          fi
+
       - name: Make it the latest release
+        if: inputs.audience == 'everyone'
         env:
           RELEASE: ${{ steps.build.outputs.release }}
           VERSION: ${{ steps.build.outputs.version }}

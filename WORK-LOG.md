@@ -1,3 +1,11 @@
+## 2026-12-28: Trial versions as an update channel
+
+Branch `claude/trial-updates`. Promote has an audience: `trial` signs a build and
+leaves it a prerelease. `updates::TrialReleases` sits between fastframe-update and
+GitHub and answers with the newest signed build, so the crate's checks of the
+signature, the checksum and Apple's signature are the same as for everyone. The
+channel can be tried on a Mac only once a version that has the switch is installed.
+
 ## 2026-12-28: Hidden messages in the chat list
 
 Branch `claude/hidden-previews`. `LastMessage` knows which message it came from, and

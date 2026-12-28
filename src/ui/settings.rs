@@ -849,7 +849,7 @@ fn general(app: &App) -> Vec<Group> {
     updates.check_with(
         translated(locale, "Updates"),
         translated(locale, "Check for updates"),
-        translated(locale, "Once a day."),
+        Text::default(),
         vec![check_now.clone()],
         Bind::Setting(|settings| &mut settings.check_for_updates),
         move |ui, app| {
@@ -876,7 +876,7 @@ fn general(app: &App) -> Vec<Group> {
         Text::default(),
         translated(locale, "Download updates automatically"),
         if app.settings.check_for_updates {
-            translated(locale, "Restarting stays your choice.")
+            Text::default()
         } else {
             translated(
                 locale,
@@ -884,6 +884,13 @@ fn general(app: &App) -> Vec<Group> {
             )
         },
         Bind::Setting(|settings| &mut settings.download_updates_automatically),
+    );
+    // One line each, so that the pane fits the window without scrolling.
+    updates.check(
+        Text::default(),
+        translated(locale, "Get trial versions, which can have faults"),
+        Text::default(),
+        Bind::Action(app.settings.trial_updates, Action::SetTrialUpdates),
     );
 
     let mut network = Group::default();
