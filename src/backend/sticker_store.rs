@@ -1,4 +1,5 @@
-//! Sticker files on disk: the favorites this computer keeps.
+//! Sticker files on disk: the favorites this computer keeps, and the ones
+//! sent last.
 
 use std::path::{Path, PathBuf};
 
@@ -95,6 +96,31 @@ pub(super) fn save(dir: &Path, source: &Path) -> Result<(), String> {
     write(dir, &target, &kept).map_err(|error| error.to_string())
 }
 
+/// Most stickers kept under Recent.
+const RECENT: usize = 48;
+
+/// Keeps a copy of a sticker that was sent, as the newest in `dir`, and drops
+/// the ones sent longest ago.
+pub(super) fn remember(dir: &Path, sent: &Path) -> Result<(), String> {
+    save(dir, sent)?;
+    let kept = if sent.parent() == Some(dir) {
+        sent.to_owned()
+    } else {
+        let bytes = super::linked_media::read(sent)?;
+        dir.join(format!("{}.webp", content_hash(&bytes)))
+    };
+    // `files` lists by this time, and a sticker kept before is not rewritten.
+    std::fs::File::options()
+        .append(true)
+        .open(&kept)
+        .and_then(|file| file.set_modified(std::time::SystemTime::now()))
+        .map_err(|error| error.to_string())?;
+    for old in files(dir).into_iter().skip(RECENT) {
+        forget(dir, &old)?;
+    }
+    Ok(())
+}
+
 /// Writes the whole file or none of it, readable by this user only.
 fn write(dir: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     crate::private_files::own_folder(dir)?;
@@ -104,10 +130,10 @@ fn write(dir: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Deletes a favorite. A file outside `dir` is left alone.
+/// Deletes a sticker kept in `dir`. A file outside it is left alone.
 pub(super) fn forget(dir: &Path, path: &Path) -> Result<(), String> {
     if path.parent() != Some(dir) {
-        return Err("it is not a favorite".into());
+        return Err("it is not kept there".into());
     }
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),

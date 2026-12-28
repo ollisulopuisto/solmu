@@ -80,13 +80,17 @@ impl Adapter {
         let worker = std::thread::spawn(move || {
             beeper::run(config, dirs, event_tx, command_rx, Waker::default());
         });
-        Self {
+        let adapter = Self {
             commands,
             events,
             worker: Some(worker),
             _dir: dir,
             folder,
-        }
+        };
+        // The list comes once unasked at the start. Left in the channel, it
+        // would answer the first question and put every answer one behind.
+        adapter.next_recent();
+        adapter
     }
 
     /// A still sticker of one colour.
@@ -112,6 +116,10 @@ impl Adapter {
 
     fn recent(&self) -> Vec<PathBuf> {
         self.commands.send(Command::RecentStickers).unwrap();
+        self.next_recent()
+    }
+
+    fn next_recent(&self) -> Vec<PathBuf> {
         let start = Instant::now();
         loop {
             assert!(start.elapsed() < Duration::from_secs(60), "no answer");
@@ -130,7 +138,10 @@ impl Adapter {
             let shown = self
                 .recent()
                 .iter()
-                .map(|path| std::fs::read(path).unwrap())
+                .map(|path| {
+                    std::fs::read(path)
+                        .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+                })
                 .collect::<Vec<_>>();
             if done(&shown) {
                 return shown;

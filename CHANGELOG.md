@@ -18,6 +18,10 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- When a message, file, sticker, GIF or recording is not sent, the notice says in plain words whether it was refused or may have gone out. It used to show the server's answer.
+- A file that is too large to send says so, and how large it may be.
+- Stickers you send are offered again under Recent.
+
 ## 26.12.14
 
 - A busy group opens at the message that mentions you, also when it is further back than the newest messages. If you scroll first, you stay where you are.

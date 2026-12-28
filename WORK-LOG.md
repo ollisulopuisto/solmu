@@ -1,3 +1,11 @@
+## 2026-12-28: What happened to a failed send, and recent stickers
+
+Branch `claude/say-what-happened`. Failed sends carry a `Refusal`, not the text of
+the error; `refusal_of` sorts the errors and the log keeps them. Only a send whose
+outcome is unknown asks the reader to look in the chat first. Stickers are copied to
+`recent-stickers` in the account's state folder once Beeper has taken them, 48 at
+most. The empty chat list no longer points to contacts, which Beeper does not have.
+
 ## 2026-12-28: Room on the disk of the Ubuntu test job
 
 Branch `claude/ci-disk`. On #866 both test steps passed, then the runner ran out

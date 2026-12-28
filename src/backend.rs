@@ -1061,7 +1061,7 @@ pub enum Event {
         kind: MediaKind,
         caption: Option<String>,
         quoting: Option<crate::model::ReplyTarget>,
-        message: String,
+        reason: Refusal,
     },
     /// GIF search results or failure.
     Gifs {
@@ -1189,7 +1189,6 @@ pub enum Event {
         chat: ChatId,
         id: String,
         text: String,
-        message: String,
     },
     /// Tagged initial-fetch outcome, after its messages or failure placeholder.
     BeeperRestoredHistory {
@@ -1229,7 +1228,7 @@ pub enum Event {
     BeeperSendUncertain {
         chat: ChatId,
         text: String,
-        message: String,
+        reason: Refusal,
     },
     BeeperFilesUncertain {
         chat: ChatId,
@@ -1238,7 +1237,7 @@ pub enum Event {
         caption: Option<String>,
         /// The reply quote the files carried, so it comes back with them.
         quoting: Option<crate::model::ReplyTarget>,
-        message: String,
+        reason: Refusal,
     },
     /// A voice note's upload or send failed or ended uncertain. The recording
     /// and its quote come back so the user can check history and resend by hand.
@@ -1246,7 +1245,7 @@ pub enum Event {
         chat: ChatId,
         quoting: Option<crate::model::ReplyTarget>,
         samples: Vec<f32>,
-        message: String,
+        reason: Refusal,
     },
     Error(String),
     /// Something the user asked for, or relies on, did not happen.
@@ -1373,6 +1372,60 @@ pub enum Refusal {
     /// This view-once send cannot go: WhatsApp takes one photo, not a
     /// document or batch; a Beeper chat takes none.
     UnsupportedViewOnce,
+    /// The chat is not there any more.
+    ChatGone,
+    /// Turned down: the message is not in the chat.
+    NotAccepted,
+    /// The file did not get far enough for a message to be sent.
+    NotUploaded,
+    /// Larger than the largest file Solmu sends.
+    TooLarge,
+    /// The answer did not come, or was no answer: it may have gone out.
+    Unclear,
+}
+
+impl Refusal {
+    /// What the user reads. `beeper` when the chat is one of Beeper's.
+    pub fn text(self, locale: crate::i18n::Locale, beeper: bool) -> String {
+        use crate::i18n::gettext;
+        match self {
+            Self::UnsupportedBackend => gettext(locale, "Not sent: Solmu cannot send this."),
+            Self::Offline => gettext(
+                locale,
+                "Not sent: Solmu is not connected yet. Try again once it is.",
+            ),
+            Self::Busy => gettext(
+                locale,
+                "Not sent: other files are still being sent. Try again when they are done.",
+            ),
+            Self::QuoteUnavailable => gettext(
+                locale,
+                "Not sent: the message you’re replying to isn’t available on this computer. Cancel the reply to send without a quote.",
+            ),
+            Self::UnsupportedViewOnce if beeper => {
+                gettext(locale, "Not sent: view-once is not available in this chat.")
+            }
+            Self::UnsupportedViewOnce => gettext(
+                locale,
+                "Not sent: view-once mode is available for one photo at a time.",
+            ),
+            Self::ChatGone => gettext(locale, "Not sent: this chat is no longer there."),
+            Self::NotAccepted => gettext(locale, "Not sent: this chat did not accept it."),
+            Self::NotUploaded => gettext(
+                locale,
+                "Not sent: the file could not be uploaded. Try again.",
+            ),
+            Self::TooLarge => gettext(
+                locale,
+                "Not sent: the file is larger than 32 MB, the most that Solmu sends.",
+            ),
+            Self::Unclear => gettext(
+                locale,
+                "This may not have been sent. Check the chat before you send it again.",
+            ),
+        }
+        .into_owned()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

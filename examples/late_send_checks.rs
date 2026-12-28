@@ -19,7 +19,7 @@ fn main() {
         .send(Event::BeeperSendUncertain {
             chat: "work".into(),
             text: "older failed text".into(),
-            message: "Delivery unconfirmed".into(),
+            reason: solmu::backend::Refusal::Unclear,
         })
         .unwrap();
     app.background_frame(&ctx);
@@ -37,7 +37,7 @@ fn main() {
         .send(Event::BeeperSendUncertain {
             chat: "work".into(),
             text: "parked failed text".into(),
-            message: "Delivery unconfirmed".into(),
+            reason: solmu::backend::Refusal::Unclear,
         })
         .unwrap();
     app.background_frame(&ctx);
@@ -54,7 +54,7 @@ fn main() {
             documents: true,
             caption: Some("failed caption".into()),
             quoting: None,
-            message: "Attachment unconfirmed".into(),
+            reason: solmu::backend::Refusal::Unclear,
         })
         .unwrap();
     app.background_frame(&ctx);
@@ -70,7 +70,7 @@ fn main() {
         .send(Event::BeeperSendUncertain {
             chat: "work".into(),
             text: "restored when empty".into(),
-            message: "Delivery unconfirmed".into(),
+            reason: solmu::backend::Refusal::Unclear,
         })
         .unwrap();
     app.background_frame(&ctx);

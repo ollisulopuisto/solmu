@@ -2066,7 +2066,7 @@ fn list_for_layout(app: &mut App, ui: &mut egui::Ui) {
         } else {
             (
                 "No chats yet",
-                "Use New chat to message a contact or yourself.",
+                "Chats from the networks you connected in Beeper show here.",
             )
         };
         widgets::empty_state(ui, &palette, Icon::MessageCircle, title, body);

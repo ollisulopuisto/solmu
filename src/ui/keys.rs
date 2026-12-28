@@ -1889,7 +1889,7 @@ pub static REGISTRY: &[Row] = &[
     Row::Binding(&GROUP_CYCLE),
     Row::Binding(&FOLD_TOGGLE),
     Row::Help("Alt+\u{2191} / Alt+\u{2193}", "Previous / next chat"),
-    Row::Help("Ctrl+Shift+[ / ]", "Previous / next chat, as in WhatsApp"),
+    Row::Help("Ctrl+Shift+[ / ]", "Previous / next chat"),
     Row::Help(TAB_STEP_KEYS, "Next / previous chat, as in Safari's tabs"),
     Row::Help("Ctrl+1..0", "Open a favorite by its place in the sidebar"),
     Row::Help(
@@ -2456,7 +2456,7 @@ mod tests {
                 "Collapse all sections in the sidebar (again: expand)",
             ),
             ("Alt+\u{2191} / Alt+\u{2193}", "Previous / next chat"),
-            ("Ctrl+Shift+[ / ]", "Previous / next chat, as in WhatsApp"),
+            ("Ctrl+Shift+[ / ]", "Previous / next chat"),
             (TAB_STEP_KEYS, "Next / previous chat, as in Safari's tabs"),
             ("Ctrl+1..0", "Open a favorite by its place in the sidebar"),
             (

@@ -383,7 +383,20 @@ fn a_file_that_failed_is_told_of_in_plain_words() {
         quoting: None,
         view_once: false,
     });
-    for told in [&refused, &unclear, &missing] {
+    let large = dir.path().join("film.bin");
+    let film = std::fs::File::create(&large).unwrap();
+    film.set_len(33 * 1024 * 1024).unwrap();
+    let large = toast_for(Command::SendFiles {
+        chat: "team".into(),
+        paths: vec![large],
+        documents: true,
+        caption: None,
+        mentions: Vec::new(),
+        quoting: None,
+        view_once: false,
+    });
+    assert!(large.contains("32 MB"), "{large}");
+    for told in [&refused, &unclear, &missing, &large] {
         assert_plain_send(told);
     }
     assert!(refused.starts_with("Not sent"), "{refused}");

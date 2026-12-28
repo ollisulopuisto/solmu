@@ -7166,8 +7166,9 @@ impl App {
                 kind,
                 caption,
                 quoting,
-                message,
+                reason,
             } => {
+                let message = reason.text(self.locale, true);
                 let before = self.next_pending_id;
                 let owner = self.restore_attachments(
                     &chat,
@@ -7198,8 +7199,9 @@ impl App {
                 documents,
                 caption,
                 quoting,
-                message,
+                reason,
             } => {
+                let message = reason.text(self.locale, true);
                 let pending = paths.into_iter().map(|path| {
                     if documents {
                         Pending::Document(path)
@@ -7219,8 +7221,9 @@ impl App {
                 chat,
                 quoting,
                 samples,
-                message,
+                reason,
             } => {
+                let message = reason.text(self.locale, true);
                 if self.restore_unsent(chat, quoting, Unsent::Voice(samples)) {
                     self.toast_error(message);
                 }
@@ -7240,21 +7243,12 @@ impl App {
                     });
                 }
             }
-            Event::BeeperEditUncertain {
-                chat,
-                id,
-                text,
-                message,
-            } => {
-                let message = if message == crate::backend::beeper::EDIT_NOT_SAVED {
-                    crate::i18n::gettext(
-                        self.locale,
-                        "Could not save the edit. Check the message before you try again.",
-                    )
-                    .into_owned()
-                } else {
-                    message
-                };
+            Event::BeeperEditUncertain { chat, id, text } => {
+                let message = crate::i18n::gettext(
+                    self.locale,
+                    "Could not save the edit. Check the message before you try again.",
+                )
+                .into_owned();
                 if self.open_chat.as_deref() == Some(chat.as_str())
                     && self.composer.trim().is_empty()
                     && self.editing.is_none()
@@ -7393,11 +7387,8 @@ impl App {
                     self.mark_settings_dirty();
                 }
             }
-            Event::BeeperSendUncertain {
-                chat,
-                text,
-                message,
-            } => {
+            Event::BeeperSendUncertain { chat, text, reason } => {
+                let message = reason.text(self.locale, true);
                 let recovery = self.restore_beeper_text(&chat, text);
                 self.toast_error(if let Some(recovery) = recovery {
                     format!("{message}\n{recovery}")
@@ -8529,32 +8520,7 @@ impl App {
         if !self.restore_unsent(chat, quoting, unsent) {
             return;
         }
-        let message = match reason {
-            Refusal::UnsupportedBackend => crate::i18n::gettext(
-                self.locale,
-                "Not sent: this content is not supported by the Beeper client. Your content was kept locally.",
-            ),
-            Refusal::Offline => {
-                crate::i18n::gettext(self.locale, "Not sent: Solmu is not connected to WhatsApp.")
-            }
-            Refusal::Busy => crate::i18n::gettext(
-                self.locale,
-                "Not sent: other files are still being sent. Try again when they are done.",
-            ),
-            Refusal::QuoteUnavailable => crate::i18n::gettext(
-                self.locale,
-                "Not sent: the message you’re replying to isn’t available on this computer. Cancel the reply to send without a quote.",
-            ),
-            Refusal::UnsupportedViewOnce if beeper => crate::i18n::gettext(
-                self.locale,
-                "Not sent: view-once is not available in this chat.",
-            ),
-            Refusal::UnsupportedViewOnce => crate::i18n::gettext(
-                self.locale,
-                "Not sent: view-once mode is available for one photo at a time.",
-            ),
-        };
-        self.toast_error(message.into_owned());
+        self.toast_error(reason.text(self.locale, beeper));
     }
 
     /// Returns refused attachments to the live composer or their owning account's chat draft.
@@ -8702,9 +8668,11 @@ impl App {
                 .is_some_and(|draft| !draft.trim().is_empty())
         };
         if conflict {
-            Some(format!(
-                "Newer draft kept. Earlier text retained here for copying (delivery may be unconfirmed):\n{text}"
-            ))
+            let kept = crate::i18n::gettext(
+                self.locale,
+                "Your newer draft was kept. To use this text, copy it:",
+            );
+            Some(format!("{kept}\n{text}"))
         } else {
             self.restore_text(chat, text);
             None
@@ -17004,7 +16972,6 @@ mod tests {
                 chat: "chat".into(),
                 id: "message".into(),
                 text: "proposed edit".into(),
-                message: "fixture failure".into(),
             },
             true,
         );
@@ -17017,7 +16984,6 @@ mod tests {
                 chat: "chat".into(),
                 id: "message".into(),
                 text: "failed proposal".into(),
-                message: "fixture failure".into(),
             },
             true,
         );
@@ -26446,8 +26412,7 @@ mod tests {
                 chat: chat.into(),
                 quoting: Some(crate::model::ReplyTarget::from("original")),
                 samples: clip.clone(),
-                message: "upload failed. Recording kept; check history before sending it again."
-                    .into(),
+                reason: Refusal::Unclear,
             })
             .unwrap();
         app.handle_events();
@@ -26926,7 +26891,7 @@ mod tests {
             Event::BeeperSendUncertain {
                 chat: tg.id.clone(),
                 text: "Did this go?".into(),
-                message: "Delivery unconfirmed".into(),
+                reason: crate::backend::Refusal::Unclear,
             },
             true,
         );
@@ -35122,7 +35087,7 @@ mod linked_attachment_tests {
                     documents: true,
                     caption: Some("Caption".into()),
                     quoting: None,
-                    message: "Upload unconfirmed".into(),
+                    reason: crate::backend::Refusal::Unclear,
                 })
                 .unwrap();
             app.handle_events();
@@ -35333,7 +35298,7 @@ mod linked_attachment_tests {
                     kind,
                     caption: Some("Retained caption".into()),
                     quoting: None,
-                    message: "Unknown outcome".into(),
+                    reason: crate::backend::Refusal::Unclear,
                 },
                 true,
             );
