@@ -275,7 +275,7 @@ mod tests {
     /// Settings saved by hand are not checked before Solmu reads them.
     #[test]
     fn an_unreadable_proxy_stops_the_update_check() {
-        let checks = |setting| with_setting(setting, || crate::updates::updater().is_ok());
+        let checks = |setting| with_setting(setting, || crate::updates::updater(false).is_ok());
         assert!(checks("socks5h://127.0.0.1:9050"), "a readable proxy");
         assert!(!checks("socks4://127.0.0.1:9050"), "an unknown kind");
         assert!(!checks("http://127.0.0.1:port"), "no port number");

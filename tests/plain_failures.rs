@@ -32,6 +32,14 @@ fn made_up_beeper() -> String {
                     head.push(byte[0]);
                 }
                 let head = String::from_utf8_lossy(&head).into_owned();
+                // Closing with some of the request unread resets the
+                // connection, and the answer may be lost with it.
+                let length = head
+                    .to_lowercase()
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: ")?.trim().parse().ok())
+                    .unwrap_or(0);
+                let _ = stream.read_exact(&mut vec![0; length]);
                 let target = head.split(' ').nth(1).unwrap_or_default();
                 let path = target.split_once('?').map_or(target, |(path, _)| path);
                 let (status, body) = match path {

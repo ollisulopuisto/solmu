@@ -24,7 +24,7 @@ fn spawn_with(
     command: Command,
     events: &std::sync::mpsc::Sender<Event>,
     waker: &Waker,
-    updater: fn() -> anyhow::Result<crate::updates::Updater>,
+    updater: fn(bool) -> anyhow::Result<crate::updates::Updater>,
 ) -> Option<std::thread::JoinHandle<()>> {
     let events = events.clone();
     let waker = waker.clone();
@@ -34,13 +34,17 @@ fn spawn_with(
     };
     let job: Box<dyn FnOnce() + Send> = match command {
         Command::InspectUpdate => Box::new(move || {
-            let result = updater()
+            let result = updater(false)
                 .map_err(|error| format!("{error:#}"))
                 .and_then(|updater| updater.installation().map_err(|reason| reason.to_string()));
             send(Event::UpdateSupport(result));
         }),
-        Command::DownloadUpdate { release, source } => Box::new(move || {
-            let result = updater()
+        Command::DownloadUpdate {
+            trial,
+            release,
+            source,
+        } => Box::new(move || {
+            let result = updater(trial)
                 .and_then(|updater| {
                     updater
                         .with_source(source)
@@ -56,14 +60,14 @@ fn spawn_with(
             prepared,
             arguments,
         } => Box::new(move || {
-            let result = updater()
+            let result = updater(false)
                 .and_then(|updater| updater.handoff(*prepared, arguments))
                 .map_err(|error| format!("{error:#}"));
             send(Event::UpdateInstalling(result));
         }),
-        Command::CheckForUpdates => {
+        Command::CheckForUpdates { trial } => {
             Box::new(
-                move || match updater().and_then(|updater| updater.check()) {
+                move || match updater(trial).and_then(|updater| updater.check()) {
                     Ok(Some(release)) => send(Event::UpdateAvailable {
                         version: release.version,
                         url: release.url,
@@ -112,23 +116,26 @@ mod update_command_tests {
         }
     }
 
-    fn newer() -> anyhow::Result<Updater> {
+    fn newer(_: bool) -> anyhow::Result<Updater> {
         Ok(Updater::new(CONFIG, Latest("v9999.1.1")))
     }
 
-    fn same() -> anyhow::Result<Updater> {
+    fn same(_: bool) -> anyhow::Result<Updater> {
         Ok(Updater::new(
             CONFIG,
             Latest(concat!("v", env!("CARGO_PKG_VERSION"))),
         ))
     }
 
-    fn unavailable() -> anyhow::Result<Updater> {
+    fn unavailable(_: bool) -> anyhow::Result<Updater> {
         anyhow::bail!("no HTTP client")
     }
 
     /// Runs `command` to the end and returns every event it emitted.
-    fn answer(command: Command, updater: fn() -> anyhow::Result<Updater>) -> (bool, Vec<Event>) {
+    fn answer(
+        command: Command,
+        updater: fn(bool) -> anyhow::Result<Updater>,
+    ) -> (bool, Vec<Event>) {
         let (events, received) = std::sync::mpsc::channel();
         let handled = spawn_with(command, &events, &Waker::default(), updater)
             .map(|job| job.join().unwrap())
@@ -139,7 +146,7 @@ mod update_command_tests {
 
     #[test]
     fn a_check_announces_a_newer_release() {
-        let (handled, events) = answer(Command::CheckForUpdates, newer);
+        let (handled, events) = answer(Command::CheckForUpdates { trial: false }, newer);
         assert!(handled);
         match events.as_slice() {
             [Event::UpdateAvailable { version, url }] => {
@@ -158,11 +165,40 @@ mod update_command_tests {
     /// unless the user asked.
     #[test]
     fn a_check_reports_the_newest_release_and_a_failure() {
-        for updater in [same as fn() -> _, unavailable] {
-            let (handled, events) = answer(Command::CheckForUpdates, updater);
+        for updater in [same as fn(bool) -> _, unavailable] {
+            let (handled, events) = answer(Command::CheckForUpdates { trial: false }, updater);
             assert!(handled);
             assert!(
                 matches!(events.as_slice(), [Event::UpdateCheckDone(_)]),
+                "{events:?}"
+            );
+        }
+    }
+
+    /// The choice reaches the updater of the check and of the download.
+    #[test]
+    fn a_trial_reader_checks_and_downloads_as_one() {
+        fn asked(trial: bool) -> anyhow::Result<Updater> {
+            anyhow::bail!("trial: {trial}")
+        }
+        for trial in [false, true] {
+            let said = format!("trial: {trial}");
+            let (_, events) = answer(Command::CheckForUpdates { trial }, asked);
+            assert!(
+                matches!(events.as_slice(), [Event::UpdateCheckDone(Some(error))] if *error == said),
+                "{events:?}"
+            );
+            let download = Command::DownloadUpdate {
+                trial,
+                release: Release {
+                    version: "9999.1.1".into(),
+                    url: String::new(),
+                },
+                source: Source::github(),
+            };
+            let (_, events) = answer(download, asked);
+            assert!(
+                matches!(events.as_slice(), [Event::UpdateDownloaded(Err(error))] if *error == said),
                 "{events:?}"
             );
         }
@@ -178,6 +214,7 @@ mod update_command_tests {
         );
 
         let download = Command::DownloadUpdate {
+            trial: false,
             release: Release {
                 version: "9999.1.1".into(),
                 url: "https://github.com/ollisulopuisto/solmu/releases/tag/v9999.1.1".into(),

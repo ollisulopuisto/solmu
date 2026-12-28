@@ -26,6 +26,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 - The fields and buttons for changing a contact's name are gone from the info panel. They saved nothing.
 - A message you hide is no longer shown in the chat list or found through it. The chat shows the newest message you have not hidden.
 - Posts of a channel whose sender has no name are listed without "Unknown:" before them.
+- "Get trial versions" in Settings, General offers new versions before they are released to everyone. It is off until you turn it on.
 
 ## 26.12.14
 

@@ -1,3 +1,11 @@
+## 2026-12-28: Trial versions as an update channel
+
+Branch `claude/trial-updates`. Promote has an audience: `trial` signs a build and
+leaves it a prerelease. `updates::TrialReleases` sits between fastframe-update and
+GitHub and answers with the newest signed build, so the crate's checks of the
+signature, the checksum and Apple's signature are the same as for everyone. The
+channel can be tried on a Mac only once a version that has the switch is installed.
+
 ## 2026-12-28: A calmer top for the chat list
 
 The owner found the header too busy: search, a selection line, modes, a rule and a row of section controls. The section controls are now in `flat_groups::options`, one menu beside Search (`Stop::ListOptions` replaces `ListLayout` and `NewLocalGroup`). `batch_actions::selection_row` takes the modes' place at the same height, `MODE_ROW`; `archive_bar` keeps only the debug results.
