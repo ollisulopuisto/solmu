@@ -35,6 +35,12 @@ fn made_up_beeper() -> String {
                 let target = head.split(' ').nth(1).unwrap_or_default();
                 let path = target.split_once('?').map_or(target, |(path, _)| path);
                 let (status, body) = match path {
+                    "/v1/chats/gone/messages" => ("404 Not Found", json!({})),
+                    "/v1/chats/strict/messages" => (
+                        "422 Unprocessable",
+                        json!({"error": {"path": ["text"], "message": "too long"}}),
+                    ),
+                    "/v1/assets/upload" => ("200 OK", json!({"uploadID": "u1"})),
                     _ if head.starts_with("PUT ") => ("422 Unprocessable", json!({})),
                     _ if head.starts_with("POST ")
                         && ["/read", "/unread", "/messages"]
@@ -234,13 +240,17 @@ fn an_edit_that_failed_is_told_of_in_plain_words() {
 
 /// The first toast the window shows when the adapter does `command`.
 fn toast_for(command: Command) -> String {
+    toast_from(made_up_beeper(), command)
+}
+
+fn toast_from(base_url: String, command: Command) -> String {
     let dir = tempfile::tempdir().unwrap();
     let dirs = AppDirs::under(dir.path()).as_account();
     let (event_tx, answers) = channel();
     let (commands, command_rx) = tokio::sync::mpsc::unbounded_channel();
     commands.send(command).unwrap();
     let config = BeeperConfig {
-        base_url: made_up_beeper(),
+        base_url,
         token: "made-up".into(),
     };
     let worker = std::thread::spawn(move || {
@@ -296,4 +306,169 @@ fn an_action_that_beeper_chats_lack_is_told_of_in_plain_words() {
     });
     assert_plain(&told);
     assert!(!told.contains("client"), "{told}");
+}
+
+/// Words of the sending code's own.
+const SENDING: [&str; 8] = [
+    "Beeper",
+    "returned",
+    "withheld",
+    "restored",
+    "retained",
+    "outcome",
+    "submitted",
+    "queue",
+];
+
+fn assert_plain_send(told: &str) {
+    assert_plain(told);
+    for word in SENDING {
+        assert!(!told.contains(word), "“{word}” in “{told}”");
+    }
+}
+
+fn text_to(chat: &str) -> Command {
+    Command::SendText {
+        draft: None,
+        chat: chat.into(),
+        text: "On my way".into(),
+        quoting: None,
+        mentions: Vec::new(),
+    }
+}
+
+/// A refused message is told apart from one that may have gone: only the
+/// second has to be looked for before it is sent again.
+#[test]
+fn a_message_that_failed_is_told_of_in_plain_words() {
+    let unclear = toast_for(text_to("team"));
+    let gone = toast_for(text_to("gone"));
+    let refused = toast_for(text_to("strict"));
+    for told in [&unclear, &gone, &refused] {
+        assert_plain_send(told);
+    }
+    assert!(unclear.contains("Check the chat"), "{unclear}");
+    assert!(gone.starts_with("Not sent"), "{gone}");
+    assert!(refused.starts_with("Not sent"), "{refused}");
+    assert_ne!(gone, refused);
+}
+
+#[test]
+fn a_file_that_failed_is_told_of_in_plain_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "synthetic").unwrap();
+        path
+    };
+    let sent = |chat: &str, name: &str| {
+        toast_for(Command::SendFiles {
+            chat: chat.into(),
+            paths: vec![file(name)],
+            documents: true,
+            caption: None,
+            mentions: Vec::new(),
+            quoting: None,
+            view_once: false,
+        })
+    };
+    let refused = sent("strict", "notes.txt");
+    let unclear = sent("team", "notes.txt");
+    let missing = toast_for(Command::SendFiles {
+        chat: "team".into(),
+        paths: vec![dir.path().join("moved-away.txt")],
+        documents: true,
+        caption: None,
+        mentions: Vec::new(),
+        quoting: None,
+        view_once: false,
+    });
+    for told in [&refused, &unclear, &missing] {
+        assert_plain_send(told);
+    }
+    assert!(refused.starts_with("Not sent"), "{refused}");
+    assert!(unclear.contains("Check the chat"), "{unclear}");
+    assert!(missing.starts_with("Not sent"), "{missing}");
+}
+
+#[test]
+fn a_sticker_that_failed_is_told_of_in_plain_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wave.webp");
+    std::fs::write(&path, "synthetic").unwrap();
+    let told = toast_for(Command::SendTypedMedia {
+        chat: "gone".into(),
+        path,
+        kind: solmu::backend::MediaKind::Sticker,
+        caption: None,
+        quoting: None,
+    });
+    assert_plain_send(&told);
+    assert!(told.starts_with("Not sent"), "{told}");
+}
+
+#[test]
+fn a_recording_that_failed_is_told_of_in_plain_words() {
+    let told = toast_for(Command::SendVoice {
+        chat: "team".into(),
+        samples: vec![0.1; 48_000],
+        quoting: None,
+    });
+    assert_plain_send(&told);
+}
+
+/// Nothing goes out before there is a connection, whatever was to be sent.
+#[test]
+fn a_send_without_a_connection_is_told_of_in_plain_words() {
+    // Nobody listens there any more.
+    let away = || {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    std::fs::write(&path, "synthetic").unwrap();
+    let text = toast_from(away(), text_to("team"));
+    let files = toast_from(
+        away(),
+        Command::SendFiles {
+            chat: "team".into(),
+            paths: vec![path],
+            documents: true,
+            caption: None,
+            mentions: Vec::new(),
+            quoting: None,
+            view_once: false,
+        },
+    );
+    let voice = toast_from(
+        away(),
+        Command::SendVoice {
+            chat: "team".into(),
+            samples: vec![0.1; 48_000],
+            quoting: None,
+        },
+    );
+    for told in [&text, &files, &voice] {
+        assert_plain_send(told);
+        assert!(!told.contains("WhatsApp"), "{told}");
+        assert!(told.starts_with("Not sent"), "{told}");
+    }
+}
+
+/// Text that came back beside a newer draft is shown, so it can be copied.
+#[test]
+fn a_failed_message_beside_a_newer_draft_is_told_of_in_plain_words() {
+    let event = answer(
+        |_| text_to("team"),
+        |event| matches!(event, Event::BeeperSendUncertain { .. }),
+    );
+    let (_root, mut app, events) = window();
+    app.open_chat = Some("team".into());
+    app.composer = "A newer draft".into();
+    tell(&mut app, &events, event);
+    assert_eq!(app.composer, "A newer draft");
+    let told = &app.toasts.last().expect("the window says so").message;
+    assert!(told.contains("On my way"), "{told}");
+    assert_plain_send(told);
 }
