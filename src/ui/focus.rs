@@ -63,9 +63,6 @@ pub enum Stop {
     /// Beside the filters the list names, while it has any.
     ShowAllChats,
     NeedsMe,
-    /// The first chip, All, on the chat list.
-    All,
-    Unread,
     NewChat,
 }
 

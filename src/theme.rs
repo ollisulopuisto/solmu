@@ -1209,8 +1209,6 @@ fastframe_icons::icons! {
         ChevronRight => lucide "chevron-right",
         ChevronUp => lucide "chevron-up",
         ListChecks => "list-checks",
-        QueueAll => "queue-all",
-        QueueUnread => "queue-unread",
         CircleAlert => lucide "circle-alert",
         CircleCheck => lucide "circle-check",
         Clock => lucide "clock",

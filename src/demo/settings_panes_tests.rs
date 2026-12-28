@@ -762,7 +762,7 @@ fn column(ctx: &egui::Context) -> egui::Rangef {
 }
 
 /// The controls of a pane with `role`: under the toolbar, in the column.
-fn controls<'a>(shown: &'a Shown, column: egui::Rangef, role: Role) -> Vec<&'a Node> {
+fn controls(shown: &Shown, column: egui::Rangef, role: Role) -> Vec<&Node> {
     let under = shown.tabs()[0].rect.bottom();
     shown
         .nodes

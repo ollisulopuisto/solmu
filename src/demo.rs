@@ -5481,24 +5481,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             // The chat list collapsed to avatars with unread badges.
             "nosidebar" | "rail" => app.sidebar_visible = false,
-            "queue-counts" => {
-                app.chats.clear();
-                app.settings.beeper.needs_me_chats.clear();
-                for i in 0..12 {
-                    let mut chat = Chat::new(
-                        format!("count-{i}@s.whatsapp.net"),
-                        format!("Queue sample {i}"),
-                    );
-                    chat.backend_origin = Some("demo".into());
-                    chat.backend_account = Some("demo".into());
-                    chat.last_activity = i + 1;
-                    chat.unread = if i < 3 { 2 } else { 0 };
-                    app.chats.push(chat);
-                }
-                app.open_chat = None;
-                app.settings.beeper.show_queue_counts = true;
-            }
-            "queue-counts-off" => app.settings.beeper.show_queue_counts = false,
             // The account sends neither read receipts nor typing: the
             // Incognito chip on the open chat's status line.
             "incognito" => {

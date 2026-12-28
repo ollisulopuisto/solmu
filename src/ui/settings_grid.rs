@@ -35,7 +35,7 @@ pub fn field_offset(width: f32) -> f32 {
 pub fn style(ui: &mut Ui) {
     let style = ui.style_mut();
     style.spacing.interact_size.y = CONTROL_HEIGHT;
-    style.spacing.button_padding = vec2(14.0, 8.0);
+    style.spacing.button_padding = vec2(14.0, 7.0);
     style.spacing.item_spacing = vec2(8.0, 4.0);
     style.spacing.combo_width = MENU_WIDTH;
     style.spacing.text_edit_width = TEXT_WIDTH;
@@ -57,10 +57,6 @@ pub fn style(ui: &mut Ui) {
         widget.corner_radius = egui::CornerRadius::same(6);
     }
 }
-
-/// Kept for callers that start a group of rows; the Forms grid separates
-/// rows by space alone, so there is nothing to reset.
-pub fn begin_card(_ui: &mut Ui) {}
 
 /// A form row: `label` right-aligned in the label column, the control in
 /// the field column with `hint` under it. Returns the row's rect.
@@ -314,10 +310,39 @@ fn form_row<R>(
 /// A one-line text field at the control height, its value centred in it
 /// as the label beside it is.
 pub fn text(ui: &mut Ui, value: &mut String, width: f32) -> egui::Response {
+    edit(ui, egui::TextEdit::singleline(value), width)
+}
+
+/// As [`text`], for a field with a hint, an id or a hidden value of its own.
+pub fn edit(ui: &mut Ui, field: egui::TextEdit<'_>, width: f32) -> egui::Response {
     ui.add_sized(
         vec2(width.min(ui.available_width()), CONTROL_HEIGHT),
-        egui::TextEdit::singleline(value).vertical_align(Align::Center),
+        field.vertical_align(Align::Center),
     )
+}
+
+/// A button of a settings row, with an icon before its name where that
+/// tells more: every one has the same height and corners.
+pub fn button(ui: &mut Ui, icon: Option<theme::Icon>, name: &str) -> egui::Response {
+    let button = match icon {
+        Some(icon) => {
+            let color = ui.visuals().widgets.inactive.fg_stroke.color;
+            egui::Button::image_and_text(icon.image(color, 15.0), name)
+        }
+        None => egui::Button::new(name),
+    };
+    let response = ui.add(button);
+    theme::reveal_focus(&response);
+    response
+}
+
+/// The button that finishes a form in a settings row.
+pub fn primary_button(ui: &mut Ui, palette: &Palette, name: &str) -> egui::Response {
+    let response = ui.add(
+        egui::Button::new(egui::RichText::new(name).color(palette.on_accent)).fill(palette.accent),
+    );
+    theme::reveal_focus(&response);
+    response
 }
 
 #[cfg(test)]
@@ -391,7 +416,6 @@ mod tests {
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             ui.set_width(680.0);
             style(ui);
-            begin_card(ui);
             row(ui, &palette, "First", "", |ui| {
                 let _ = ui.button("One");
             });

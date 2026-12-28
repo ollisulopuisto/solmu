@@ -1,3 +1,13 @@
+## 2026-12-28: Settings rows follow the form rules
+
+Branch `claude/settings-selkea`. The seven panes were compared with Selkeä's Settings and Forms rules. `settings_grid` now has `edit`, `button` and `primary_button`; a row in Settings uses those, not `theme::soft_button` or a bare `TextEdit`, so that every control is 32 points tall with the same corners. Tests in `settings_panes_tests` measure every pane.
+
+`media_tools::show` is one row for both programs, also at the first sign-in; paths and errors are in the status text's tooltip. `App::settings_match` is the pane ↓ and ↑ stepped to; a new search clears it.
+
+`show_queue_counts`, `facet_row`, `queue_chat_counts`, `docs/queue-counts.md` and the two queue icons are removed: `facet_row` was only called for the archive and saved messages, where it returned at once.
+
+Not done: VoiceOver reading of the panes on a Mac.
+
 ## 2026-12-28: Version 26.12.15
 
 Branch `claude/bump-26.12.15`. The version and the CHANGELOG heading only, by

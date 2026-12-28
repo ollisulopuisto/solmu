@@ -18,6 +18,10 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Settings: text fields and buttons all have the same height and shape. Theme and Themes are one row, and so are the media tools, which now say what they are for. Voice notes is a menu.
+- In the settings search, ↓ and ↑ go to the next and the previous page with a match.
+- The setting Show queue counts is gone. It no longer changed anything.
+
 ## 26.12.15
 
 - The top of the chat list is calmer. Group by section, Show the open chat in the list and New section are in one … menu beside Search. While chats are selected, that line takes the place of Recent, Unread and Needs me, so the list does not move.

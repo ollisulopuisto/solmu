@@ -60,7 +60,8 @@ that runs as you while you are logged in.
 Settings shows one pane at a time, chosen from the toolbar at its top. Ctrl+1 to
 Ctrl+7 (Cmd on macOS) choose a pane by its place, and ← and → move along the
 toolbar while it has focus. Changes are saved at once. The search field finds a
-setting by its name or description, in the interface language or in English.
+setting by its name or description, in the interface language or in English,
+and ↓ and ↑ go to the next and the previous pane with a match.
 Values from earlier versions that no longer exist are ignored, and dropped the
 next time the settings are saved.
 
@@ -103,7 +104,6 @@ next time the settings are saved.
 
 **Chats**
 
-- **Show queue counts**: the number of chats on the Unread tab.
 - **Enter sends**: when off, Enter adds a line and `Ctrl+Enter` sends.
 - **Proofreading**: off by default. Checks Finnish spelling and grammar in the
   message field with [Punakynä](https://github.com/ollisulopuisto/punakyna), if it
@@ -150,7 +150,9 @@ theme and a background of their own, and your profiles in Solmu.
 - **GIPHY key** for GIF search, unless the build includes one.
 - **Voice notes**: turning voice messages into text. See
   [local Whisper](../local-whisper.md).
-- **Media tools**, **Show action results above the chat list**, and the **Log**.
+- **Media tools**: whether the programs for some videos and GIFs work, and which
+  copy of ffmpeg to use.
+- **Show action results above the chat list** and the **Log**.
 
 ## App lock
 

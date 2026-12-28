@@ -364,14 +364,25 @@ fn check(ui: &mut egui::Ui, app: &mut App, row: &Row, bind: Bind) -> Rect {
     response.rect
 }
 
-/// The pane the search opens: one whose name it finds, else the first with
-/// a matching row. `None` when nothing matches.
-fn searched_pane(panes: &[Pane], filter: &Filter, locale: Locale) -> Option<SettingsPane> {
-    panes
+/// The panes the search finds, by their name or a row, in toolbar order,
+/// and the one it opens: one whose name it finds, else the first.
+fn searched_panes(
+    panes: &[Pane],
+    filter: &Filter,
+    locale: Locale,
+) -> (Vec<SettingsPane>, Option<SettingsPane>) {
+    let named = |pane: &Pane| filter.finds(&translated(locale, pane.kind.name()));
+    let found: Vec<_> = panes
         .iter()
-        .find(|pane| filter.finds(&translated(locale, pane.kind.name())))
-        .or_else(|| panes.iter().find(|pane| pane.matches(filter)))
+        .filter(|pane| named(pane) || pane.matches(filter))
         .map(|pane| pane.kind)
+        .collect();
+    let first = panes
+        .iter()
+        .find(|pane| named(pane))
+        .map(|pane| pane.kind)
+        .or(found.first().copied());
+    (found, first)
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -387,7 +398,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let found = if filter.is_empty() {
         Some(app.settings.settings_pane)
     } else {
-        searched_pane(&panes, &filter, locale)
+        let (matching, first) = searched_panes(&panes, &filter, locale);
+        let shown = app
+            .settings_match
+            .filter(|pane| matching.contains(pane))
+            .or(first);
+        step_through(app, ui, &matching, shown)
     };
     let chosen = found.unwrap_or(app.settings.settings_pane);
     choose_by_number(app, ui);
@@ -607,6 +623,34 @@ fn choose_by_number(app: &mut App, ui: &egui::Ui) {
     if let Some(index) = pressed {
         choose(app, SettingsPane::ALL[index]);
     }
+}
+
+/// ↓ and ↑ in the search field go to the next and the previous pane with a
+/// match, round from the last to the first. Returns the pane to show.
+fn step_through(
+    app: &mut App,
+    ui: &egui::Ui,
+    matching: &[SettingsPane],
+    shown: Option<SettingsPane>,
+) -> Option<SettingsPane> {
+    let at = matching.iter().position(|pane| Some(*pane) == shown)?;
+    if !ui.memory(|memory| memory.has_focus(egui::Id::new(SEARCH_ID))) {
+        return shown;
+    }
+    let step = ui.input_mut(|input| {
+        if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+            1
+        } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+            matching.len() - 1
+        } else {
+            0
+        }
+    });
+    if step == 0 {
+        return shown;
+    }
+    app.settings_match = Some(matching[(at + step) % matching.len()]);
+    app.settings_match
 }
 
 /// The pane buttons, left to right: an icon with the pane's name under it.
@@ -925,12 +969,12 @@ fn general(app: &App) -> Vec<Group> {
         let mut draft = ui
             .data(|data| data.get_temp::<String>(id))
             .unwrap_or_else(|| app.settings.proxy.clone());
-        let response = ui.add(
+        let response = grid::edit(
+            ui,
             egui::TextEdit::singleline(&mut draft)
                 .hint_text("socks5h://127.0.0.1:9050")
-                .font(theme::regular(13.0))
-                .text_color(palette.text)
-                .desired_width(grid::TEXT_WIDTH.min(ui.available_width())),
+                .text_color(palette.text),
+            grid::TEXT_WIDTH,
         );
         if response.lost_focus() {
             app.actions.push(Action::SetProxy(draft.clone()));
@@ -953,9 +997,7 @@ fn general(app: &App) -> Vec<Group> {
         {
             let open_folder = open_folder.clone();
             move |ui, app| {
-                if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), &open_folder, false)
-                    .clicked()
-                {
+                if grid::button(ui, Some(Icon::ExternalLink), &open_folder).clicked() {
                     let _ = std::fs::create_dir_all(&media);
                     app.actions.push(Action::OpenFolder(media.clone()));
                 }
@@ -972,9 +1014,7 @@ fn general(app: &App) -> Vec<Group> {
         ),
         vec![translated(locale, "Local app data")],
         move |ui, app| {
-            if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), &open_folder, false)
-                .clicked()
-            {
+            if grid::button(ui, Some(Icon::ExternalLink), &open_folder).clicked() {
                 app.actions.push(Action::OpenFolder(state));
             }
         },
@@ -1050,7 +1090,7 @@ fn whatsapp_links(app: &App, group: &mut Group) {
             };
             let clicked = ui
                 .add_enabled_ui(!app.link_handler.asking(), |ui| {
-                    theme::soft_button(ui, &palette, None, &button.shown, false).clicked()
+                    grid::button(ui, None, &button.shown).clicked()
                 })
                 .inner;
             if clicked {
@@ -1074,21 +1114,20 @@ fn appearance(app: &App, beeper: bool) -> Vec<Group> {
     } else {
         Text::default()
     };
-    look.field(translated(locale, "Theme"), detail, theme_picker);
-    look.field(translated(locale, "Themes"), "", |ui, app| {
-        if ui
-            .button(crate::i18n::gettext(app.locale, "Open folder"))
-            .clicked()
-        {
-            app.actions.push(Action::OpenThemesFolder);
-        }
-        if ui
-            .button(crate::i18n::gettext(app.locale, "How to"))
-            .clicked()
-        {
-            app.actions.push(Action::OpenUrl(THEMES_GUIDE.to_owned()));
-        }
-    });
+    look.keyed_field(
+        translated(locale, "Theme"),
+        detail,
+        vec![translated(locale, "Themes")],
+        |ui, app| {
+            theme_picker(ui, app);
+            if grid::button(ui, None, &crate::i18n::gettext(app.locale, "Open folder")).clicked() {
+                app.actions.push(Action::OpenThemesFolder);
+            }
+            if grid::button(ui, None, &crate::i18n::gettext(app.locale, "How to")).clicked() {
+                app.actions.push(Action::OpenUrl(THEMES_GUIDE.to_owned()));
+            }
+        },
+    );
     look.field(
         translated(locale, "Font"),
         translated(
@@ -1106,7 +1145,8 @@ fn appearance(app: &App, beeper: bool) -> Vec<Group> {
             } else {
                 wallpaper_label(app.locale, app.settings.wallpaper_color_for(palette.dark))
             };
-            if theme::soft_button(ui, &palette, Some(Icon::ChevronRight), &label, false).clicked() {
+            theme::text(ui, label, theme::medium(14.0), palette.text);
+            if grid::button(ui, None, &crate::i18n::gettext(app.locale, "Choose…")).clicked() {
                 app.actions.push(Action::Open(Page::Wallpaper));
             }
         },
@@ -1190,20 +1230,9 @@ fn appearance(app: &App, beeper: bool) -> Vec<Group> {
     vec![look, size, list]
 }
 
-/// The work itself: queues, writing, media, history and quick reactions.
+/// The work itself: writing, media, history and quick reactions.
 fn chats(app: &App) -> Vec<Group> {
     let locale = app.locale;
-    let mut queues = Group::default();
-    queues.check(
-        translated(locale, "Queues"),
-        translated(locale, "Show queue counts"),
-        translated(
-            locale,
-            "Count chats in All and Unread, within the current search and filters. Linked people count once.",
-        ),
-        Bind::Setting(|settings| &mut settings.beeper.show_queue_counts),
-    );
-
     let mut writing = Group::default();
     writing.check(
         translated(locale, "Writing"),
@@ -1257,7 +1286,7 @@ fn chats(app: &App) -> Vec<Group> {
             }
         },
     );
-    vec![queues, writing, media, reactions]
+    vec![writing, media, reactions]
 }
 
 /// What a choice about notifications says while there are none.
@@ -1516,11 +1545,10 @@ fn advanced(app: &App, beeper: bool) -> Vec<Group> {
             )
         },
         move |ui, app| {
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut app.settings.giphy_key)
-                    .font(theme::regular(13.0))
-                    .text_color(palette.text)
-                    .desired_width(grid::TEXT_WIDTH.min(ui.available_width())),
+            let response = grid::edit(
+                ui,
+                egui::TextEdit::singleline(&mut app.settings.giphy_key).text_color(palette.text),
+                grid::TEXT_WIDTH,
             );
             if response.changed() {
                 app.actions.push(Action::SettingsChanged);
@@ -1568,12 +1596,10 @@ fn advanced(app: &App, beeper: bool) -> Vec<Group> {
         &log.clone(),
         vec![trouble_label, "Debug mode".into()],
         move |ui, app| {
-            if theme::soft_button(
+            if grid::button(
                 ui,
-                &palette,
                 Some(Icon::FileText),
                 &crate::i18n::gettext(app.locale, "Open"),
-                false,
             )
             .clicked()
             {
@@ -1991,40 +2017,30 @@ fn voice_settings(ui: &mut egui::Ui, app: &mut App) {
         &gettext(locale, "Voice notes"),
         &gettext(locale, "Turn voice notes into text."),
         |ui| {
-            ui.scope(|ui| {
-                ui.spacing_mut().button_padding = vec2(4.0, 6.0);
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    for (engine, label) in [
-                        (TranscriptionEngine::Off, gettext(locale, "Off")),
-                        (
-                            TranscriptionEngine::Local,
-                            gettext(locale, "On this computer"),
-                        ),
-                        (TranscriptionEngine::Wyoming, gettext(locale, "My server")),
+            let label = |engine| match engine {
+                TranscriptionEngine::Off => gettext(locale, "Off"),
+                TranscriptionEngine::Local => gettext(locale, "On this computer"),
+                TranscriptionEngine::Wyoming => gettext(locale, "My server"),
+            };
+            let response = egui::ComboBox::from_id_salt("transcription_engine")
+                .selected_text(label(choice))
+                .width(grid::MENU_WIDTH.min(ui.available_width()))
+                .show_ui(ui, |ui| {
+                    for engine in [
+                        TranscriptionEngine::Off,
+                        TranscriptionEngine::Local,
+                        TranscriptionEngine::Wyoming,
                     ] {
-                        let enabled = engine != TranscriptionEngine::Local
+                        let offered = engine != TranscriptionEngine::Local
                             || crate::whisper_runtime::artifact().is_some();
-                        let response = ui.add_enabled(
-                            enabled,
-                            egui::Button::new(
-                                egui::RichText::new(label).font(theme::regular(12.0)),
-                            )
-                            .selected(choice == engine)
-                            .min_size(vec2(0.0, grid::CONTROL_HEIGHT)),
-                        );
-                        ui.ctx().data_mut(|data| {
-                            data.insert_temp(
-                                egui::Id::new(("transcription-choice", engine as u8)),
-                                response.rect,
-                            )
+                        ui.add_enabled_ui(offered, |ui| {
+                            if theme_option(ui, &palette, &label(engine), choice == engine) {
+                                choice = engine;
+                            }
                         });
-                        if response.clicked() {
-                            choice = engine;
-                        }
                     }
                 });
-            });
+            theme::reveal_focus(&response.response);
         },
     );
     if choice != before.0 {
@@ -2205,7 +2221,7 @@ fn app_lock_rows(app: &App, locks: &mut Group) {
                 vec![(FormMode::Set, gettext(app.locale, "Set password…"))]
             };
             for (mode, label) in modes {
-                if theme::soft_button(ui, &palette, None, &label, false).clicked() {
+                if grid::button(ui, None, &label).clicked() {
                     app.actions.push(Action::AppLockForm(Some(mode)));
                 }
             }
@@ -2317,15 +2333,19 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
         // TextEdit surrenders focus on Enter; take the key before drawing it.
         submit |= ui.memory(|memory| memory.has_focus(id))
             && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-        let response = ui.add_enabled(
-            !busy,
-            egui::TextEdit::singleline(text)
-                .id(id)
-                .password(true)
-                .hint_text(hint)
-                .font(theme::regular(13.0))
-                .desired_width(320.0_f32.min(ui.available_width())),
-        );
+        let response = ui
+            .add_enabled_ui(!busy, |ui| {
+                grid::edit(
+                    ui,
+                    egui::TextEdit::singleline(text)
+                        .id(id)
+                        .password(true)
+                        .hint_text(hint),
+                    320.0,
+                )
+            })
+            .inner;
+        ui.add_space(grid::ROW_GAP);
         if index == 0 && focus_first && !busy {
             response.request_focus();
         }
@@ -2346,12 +2366,12 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
             FormMode::TurnOff => gettext(locale, "Turn off"),
         };
         submit |= ui
-            .add_enabled_ui(!busy, |ui| theme::pill_button(ui, &palette, &confirm, true))
+            .add_enabled_ui(!busy, |ui| grid::primary_button(ui, &palette, &confirm))
             .inner
             .clicked();
         if busy {
             theme::spinner(ui, 16.0, palette.accent);
-        } else if theme::pill_button(ui, &palette, &gettext(locale, "Cancel"), false).clicked() {
+        } else if grid::button(ui, None, &gettext(locale, "Cancel")).clicked() {
             app.actions.push(Action::AppLockForm(None));
         }
     });
@@ -2976,7 +2996,7 @@ fn storage_usage(ui: &mut egui::Ui, app: &mut App) {
             let label = crate::i18n::gettext(locale, "Clear…");
             let clear = ui
                 .add_enabled_ui(measured && total > 0 && !clearing, |ui| {
-                    theme::soft_button(ui, &palette, Some(Icon::Trash), &label, false)
+                    grid::button(ui, Some(Icon::Trash), &label)
                 })
                 .inner;
             if clear.clicked() {
@@ -3017,12 +3037,10 @@ fn account(app: &mut App, ui: &mut egui::Ui) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             // The last account stays: the window always shows one.
             if app.has_several_accounts()
-                && theme::soft_button(
+                && grid::button(
                     ui,
-                    &palette,
                     Some(Icon::LogOut),
                     &crate::i18n::gettext(app.locale, "Remove this account"),
-                    false,
                 )
                 .clicked()
             {
@@ -3146,76 +3164,6 @@ fn theme_option(ui: &mut egui::Ui, palette: &theme::Palette, text: &str, selecte
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn voice_engine_segments_are_inline_and_pick_server_directly() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, _) = App::headless(
-            crate::paths::AppDirs::under(directory.path()),
-            crate::settings::Settings::default(),
-        );
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        let draw = |app: &mut App, events| {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        vec2(600.0, 700.0),
-                    )),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    ui.set_width(560.0);
-                    grid::style(ui);
-                    grid::begin_card(ui);
-                    voice_settings(ui, app);
-                },
-            );
-            output.textures_delta.clear();
-        };
-        draw(&mut app, vec![]);
-        let rect = |engine: crate::settings::TranscriptionEngine| {
-            ctx.data(|data| {
-                data.get_temp::<egui::Rect>(egui::Id::new(("transcription-choice", engine as u8)))
-            })
-            .expect("visible segment")
-        };
-        let off = rect(crate::settings::TranscriptionEngine::Off);
-        let local = rect(crate::settings::TranscriptionEngine::Local);
-        let server = rect(crate::settings::TranscriptionEngine::Wyoming);
-        assert!((off.top() - local.top()).abs() < 1.0 && (local.top() - server.top()).abs() < 1.0);
-        assert!(off.right() <= local.left() + 1.0 && local.right() <= server.left() + 1.0);
-        let at = server.center();
-        draw(
-            &mut app,
-            vec![
-                egui::Event::PointerMoved(at),
-                egui::Event::PointerButton {
-                    pos: at,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: Default::default(),
-                },
-                egui::Event::PointerButton {
-                    pos: at,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: Default::default(),
-                },
-            ],
-        );
-        assert_eq!(
-            app.settings.transcription_engine(),
-            crate::settings::TranscriptionEngine::Wyoming
-        );
-        assert!(
-            app.actions
-                .iter()
-                .any(|action| matches!(action, Action::SettingsChanged))
-        );
-    }
 
     #[test]
     fn a_narrow_account_list_keeps_identity_readable() {
@@ -3468,32 +3416,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn queue_count_control_is_searchable_offline_and_changes_only_its_preference() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, _) = App::headless(
-            crate::paths::AppDirs::under(directory.path()),
-            Settings::default(),
-        );
-        let filter = Filter::new("queue");
-        let pane = panes(&app)
-            .into_iter()
-            .find(|pane| pane.kind == SettingsPane::Chats)
-            .unwrap();
-        let (_, control) = pane
-            .groups
-            .into_iter()
-            .flat_map(|group| group.entries)
-            .find(|(row, _)| filter.matches(row) && row.title.source == "Show queue counts")
-            .expect("searchable offline");
-        let Control::Check(Bind::Setting(setting)) = control else {
-            panic!("queue counts is a preference checkbox")
-        };
-        *setting(&mut app.settings) = false;
-        assert!(!app.settings.beeper.show_queue_counts);
-        assert!(app.settings.beeper.show_unread_counts);
-    }
-
     fn titles(group: &Group, filter: &Filter) -> Vec<String> {
         group
             .entries
@@ -3569,17 +3491,17 @@ mod tests {
         );
         let panes = panes(&app);
         assert_eq!(
-            searched_pane(&panes, &Filter::new("notifications"), Locale::English),
+            searched_panes(&panes, &Filter::new("notifications"), Locale::English).1,
             Some(SettingsPane::Notifications)
         );
         app.locale = Locale::German;
         let panes = super::panes(&app);
         assert_eq!(
-            searched_pane(&panes, &Filter::new("benachrichtigungen"), Locale::German),
+            searched_panes(&panes, &Filter::new("benachrichtigungen"), Locale::German).1,
             Some(SettingsPane::Notifications)
         );
         assert_eq!(
-            searched_pane(&panes, &Filter::new("zzqx"), Locale::German),
+            searched_panes(&panes, &Filter::new("zzqx"), Locale::German).1,
             None
         );
     }
