@@ -4307,7 +4307,7 @@ fn map_message(m: &BeeperMessage, fallback_chat: &str) -> Message {
         },
         sender: m.sender_id.clone(),
         sender_name: readable_name(&m.sender_name)
-            .or_else(|| opaque_identity(&m.sender_id).then(|| "Contact (name unavailable)".into())),
+            .or_else(|| opaque_identity(&m.sender_id).then(|| crate::model::NO_NAME.into())),
         from_me: m.is_sender.unwrap_or(false),
         timestamp: unix(&Some(m.timestamp.clone())),
         history_order: None,
@@ -4603,6 +4603,7 @@ impl Chat {
         let summary = body.lines().next().unwrap_or("").to_owned();
         let full = body;
         LastMessage {
+            id: p.id.clone(),
             reaction,
             from_me: p.is_sender.unwrap_or(false),
             sender: p.sender_id.clone(),
@@ -5438,7 +5439,11 @@ pub fn run_timed(
                             }));
                         }
                         // The app asks again when the panel opens the next time.
-                        Ok(Command::WatchReceipts(None) | Command::LoadMembers(_)) => {}
+                        Ok(
+                            Command::WatchReceipts(None)
+                            | Command::LoadMembers(_)
+                            | Command::PreviewBeneath { .. },
+                        ) => {}
                         // The panel says so, and asks again once the chats are in.
                         Ok(Command::ListChatShared { request, .. }) => emit(Event::ChatShared {
                             request,
@@ -6421,6 +6426,27 @@ pub fn run_timed(
                             recipients,
                         }));
                         waker.wake();
+                    });
+                }
+                Command::PreviewBeneath { chat, last, hidden } => {
+                    let api = api.clone();
+                    let events = events.clone();
+                    let waker = waker.clone();
+                    std::thread::spawn(move || match api.list_messages(&chat, None, None) {
+                        Ok(mut page) => {
+                            page.items.retain(|item| {
+                                !hidden
+                                    .iter()
+                                    .any(|id| crate::model::attachment_part(id).0 == item.id)
+                            });
+                            let shown = match api.preview_of(&chat, &page.items) {
+                                Some(Event::ChatPreview { last, .. }) => Some(last),
+                                _ => None,
+                            };
+                            let _ = events.send(Event::PreviewBeneath { chat, last, shown });
+                            waker.wake();
+                        }
+                        Err(error) => log::info!("could not ask for an earlier message: {error}"),
                     });
                 }
                 Command::LoadMembers(chat) => {

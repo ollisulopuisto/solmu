@@ -3,6 +3,7 @@
 //! Views queue [`Action`]s while drawing. The app applies them after the frame
 //! and processes backend events.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -510,7 +511,7 @@ struct PersonRow<'a> {
     marked_unread: bool,
     last_activity: i64,
     /// The newest message as the chats' own rows tell it.
-    last: Option<&'a crate::model::LastMessage>,
+    last: Option<Cow<'a, crate::model::LastMessage>>,
     /// A loaded message as new as that, or newer: it is shown instead.
     loaded: Option<&'a Message>,
 }
@@ -588,6 +589,9 @@ pub struct App {
     /// Latest bridge roster names (id -> display name): the lowest name
     /// tier, refreshed wholesale whenever a chat sync carries them.
     pub roster_names: HashMap<String, String>,
+    /// Per chat whose last message is hidden: that message, and the one under
+    /// it once Beeper has told.
+    beneath_hidden: HashMap<ChatId, (String, Option<crate::model::LastMessage>)>,
     /// Messages that came before the list had their chat: somebody new wrote.
     ahead_of_list: Vec<Message>,
     /// Quote references already requested from the server (chat, quoted
@@ -1782,6 +1786,7 @@ impl App {
             beeper_live_errors: HashMap::new(),
             sender_names: HashMap::new(),
             roster_names: HashMap::new(),
+            beneath_hidden: HashMap::new(),
             ahead_of_list: Vec::new(),
             quote_fetches: std::collections::HashSet::new(),
             beeper_search_state: None,
@@ -3272,16 +3277,7 @@ impl App {
                 }
             }
             if let Some(latest) = messages.iter().max_by_key(|m| m.timestamp) {
-                chat.last = Some(crate::model::LastMessage {
-                    reaction: None,
-                    from_me: latest.from_me,
-                    sender: latest.sender.clone(),
-                    sender_name: latest.sender_name.clone(),
-                    summary: latest.content.summary(),
-                    full: latest.content.full_summary(),
-                    labelled: latest.content.labelled(),
-                    status: latest.status,
-                });
+                chat.last = Some(crate::model::LastMessage::of(latest));
             }
             self.conversations.insert(
                 saved.id.clone(),
@@ -3459,6 +3455,14 @@ impl App {
             return "You".to_owned();
         }
         self.person_name(id, hint)
+    }
+
+    /// Whether the sender of `last` has a name to show. A channel's posts can
+    /// come without one, and "Unknown" before each says nothing.
+    pub fn has_sender_name(&self, last: &crate::model::LastMessage) -> bool {
+        let name = self.display_name_or(&last.sender, last.sender_name.as_deref());
+        let name = name.trim_start_matches('~');
+        name != "Unknown" && name != crate::model::NO_NAME
     }
 
     /// Resolves a mention name without replacing our own name with "You".
@@ -4598,8 +4602,12 @@ impl App {
                 .fold(0u32, u32::saturating_add),
             marked_unread: members.iter().any(|c| c.marked_unread),
             last_activity: latest.map_or(chat.last_activity, |c| c.last_activity),
-            last: latest.map_or(chat.last.as_ref(), |c| c.last.as_ref()),
+            last: self.shown_last(latest.copied().unwrap_or(chat)),
             loaded: None,
+        };
+        let hidden = |message: &Message| {
+            self.chat(&message.chat)
+                .is_some_and(|chat| self.is_message_hidden(chat, &message.id))
         };
         let loaded = members
             .iter()
@@ -4609,12 +4617,97 @@ impl App {
                     .into_iter()
                     .flat_map(|history| history.messages.iter())
             })
+            .filter(|m| !hidden(m))
             .max_by_key(|m| m.timestamp);
         if let Some(message) = loaded.filter(|m| m.timestamp >= row.last_activity) {
             row.last_activity = message.timestamp;
             row.loaded = Some(message);
         }
         Some(row)
+    }
+
+    /// The last message `chat` shows in the list: the newest one the user has
+    /// not hidden. `None` also while it is being asked for.
+    pub fn shown_last<'a>(&'a self, chat: &'a Chat) -> Option<Cow<'a, crate::model::LastMessage>> {
+        let last = chat.last.as_ref()?;
+        if !self.last_is_hidden(chat) {
+            return Some(Cow::Borrowed(last));
+        }
+        if let Some(message) = self.newest_shown_message(chat) {
+            return Some(Cow::Owned(crate::model::LastMessage::of(message)));
+        }
+        let (_, beneath) = self
+            .beneath_hidden
+            .get(&chat.id)
+            .filter(|(hidden, _)| *hidden == last.id)?;
+        beneath
+            .as_ref()
+            .filter(|beneath| !self.is_message_hidden(chat, &beneath.id))
+            .map(Cow::Borrowed)
+    }
+
+    fn is_message_hidden(&self, chat: &Chat, message: &str) -> bool {
+        let list = &self.settings.beeper.hidden_messages;
+        !message.is_empty()
+            && list.iter().any(|entry| entry.message == message)
+            && crate::hidden_messages::ids_in(list, &self.later_key(chat)).contains(message)
+    }
+
+    /// Beeper names a message with several pictures as one; each picture is
+    /// hidden by itself.
+    fn last_is_hidden(&self, chat: &Chat) -> bool {
+        let list = &self.settings.beeper.hidden_messages;
+        chat.last.as_ref().is_some_and(|last| {
+            !last.id.is_empty()
+                && list.iter().any(|entry| {
+                    crate::model::is_message_or_part(&entry.message, &last.id)
+                        && entry.member == self.later_key(chat)
+                })
+        })
+    }
+
+    fn newest_shown_message(&self, chat: &Chat) -> Option<&Message> {
+        let hidden = crate::hidden_messages::ids_in(
+            &self.settings.beeper.hidden_messages,
+            &self.later_key(chat),
+        );
+        self.conversations
+            .get(&chat.id)?
+            .messages
+            .iter()
+            .filter(|message| !hidden.contains(message.id.as_str()))
+            .max_by_key(|message| message.timestamp)
+    }
+
+    /// Asks once for what is under each hidden last message whose chat is not
+    /// loaded, such as after a restart.
+    fn ask_beneath_hidden(&mut self) {
+        if self.settings.beeper.hidden_messages.is_empty() {
+            return;
+        }
+        let missing: Vec<(ChatId, String, Vec<String>)> = self
+            .chats
+            .iter()
+            .filter(|chat| self.last_is_hidden(chat) && self.newest_shown_message(chat).is_none())
+            .filter_map(|chat| {
+                let last = &chat.last.as_ref()?.id;
+                let asked = self.beneath_hidden.get(&chat.id);
+                asked.is_none_or(|(hidden, _)| hidden != last).then(|| {
+                    let hidden = crate::hidden_messages::ids_in(
+                        &self.settings.beeper.hidden_messages,
+                        &self.later_key(chat),
+                    );
+                    let hidden = hidden.into_iter().map(str::to_owned).collect();
+                    (chat.id.clone(), last.clone(), hidden)
+                })
+            })
+            .collect();
+        for (chat, last, hidden) in missing {
+            self.beneath_hidden
+                .insert(chat.clone(), (last.clone(), None));
+            self.backend
+                .send(Command::PreviewBeneath { chat, last, hidden });
+        }
     }
 
     pub fn beeper_person_preview(&self, chat: &Chat) -> Chat {
@@ -4624,17 +4717,8 @@ impl App {
             display.marked_unread = row.marked_unread;
             display.last_activity = row.last_activity;
             display.last = match row.loaded {
-                Some(message) => Some(crate::model::LastMessage {
-                    reaction: None,
-                    from_me: message.from_me,
-                    sender: message.sender.clone(),
-                    sender_name: message.sender_name.clone(),
-                    summary: message.content.summary(),
-                    full: message.content.full_summary(),
-                    labelled: message.content.labelled(),
-                    status: message.status,
-                }),
-                None => row.last.cloned(),
+                Some(message) => Some(crate::model::LastMessage::of(message)),
+                None => row.last.map(Cow::into_owned),
             };
             // The source badges already identify linked networks. A count suffix
             // competes with the person name in the narrow sidebar.
@@ -4677,7 +4761,7 @@ impl App {
                 .is_none_or(|filter| filter.matches(chat))
             && (!self.favorites_only || chat.favorite)
             && (!self.beeper_unreplied
-                || chat.last.as_ref().is_some_and(|last| {
+                || self.shown_last(chat).is_some_and(|last| {
                     !last.from_me
                         && !last.sender.is_empty()
                         && !last.labelled
@@ -4709,7 +4793,7 @@ impl App {
                 !self.chat_scope_matches(chat)
                     && (crate::util::search_key(&self.chat_search_names(chat)).contains(&needle)
                         || chat.phone().is_some_and(|phone| phone.contains(&needle))
-                        || chat.last.as_ref().is_some_and(|last| {
+                        || self.shown_last(chat).is_some_and(|last| {
                             crate::util::search_key(&last.summary).contains(&needle)
                                 || last.reaction.as_ref().is_some_and(|reaction| {
                                     crate::util::search_key(&reaction.emojis).contains(&needle)
@@ -4949,7 +5033,7 @@ impl App {
             .filter(|chat| {
                 (self.global_search && !needle.is_empty())
                     || !self.beeper_unreplied
-                    || chat.last.as_ref().is_some_and(|last| {
+                    || self.shown_last(chat).is_some_and(|last| {
                         !last.from_me
                             && !last.sender.is_empty()
                             && !last.labelled
@@ -4974,7 +5058,7 @@ impl App {
                 needle.is_empty()
                     || crate::util::search_key(&self.chat_search_names(chat)).contains(&needle)
                     || chat.phone().is_some_and(|phone| phone.contains(&needle))
-                    || chat.last.as_ref().is_some_and(|last| {
+                    || self.shown_last(chat).is_some_and(|last| {
                         crate::util::search_key(&last.summary).contains(&needle)
                             || last.reaction.as_ref().is_some_and(|reaction| {
                                 crate::util::search_key(&reaction.emojis).contains(&needle)
@@ -6403,6 +6487,9 @@ impl App {
                     row.last_activity = activity;
                     row.last = Some(last);
                 }
+            }
+            Event::PreviewBeneath { chat, last, shown } => {
+                self.beneath_hidden.insert(chat, (last, shown));
             }
             Event::Picked {
                 chat,
@@ -10754,6 +10841,7 @@ impl App {
             }
         }
         self.maybe_download_update();
+        self.ask_beneath_hidden();
         if self.settings_dirty && self.last_settings_save.elapsed() > Duration::from_secs(2) {
             self.save_settings();
         }
@@ -16130,6 +16218,9 @@ mod lock_tries_tests;
 
 #[cfg(test)]
 mod update_check_tests;
+
+#[cfg(test)]
+mod hidden_preview_tests;
 
 /// A message in `chat` with the list that tells of it, up to the next frame.
 #[cfg(test)]
@@ -28523,6 +28614,7 @@ mod tests {
         let mut app = app();
         let ctx = egui::Context::default();
         let last = crate::model::LastMessage {
+            id: String::new(),
             reaction: Some(crate::model::ReactionPreview {
                 emojis: "👍".into(),
                 from_me: Some(false),
@@ -34977,6 +35069,7 @@ mod chat_row_follows_messages_tests {
 
     fn last(text: &str, from_me: bool) -> LastMessage {
         LastMessage {
+            id: String::new(),
             reaction: None,
             from_me,
             sender: "s".into(),

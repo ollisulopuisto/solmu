@@ -439,6 +439,13 @@ pub enum Command {
     WatchReceipts(Option<(ChatId, String)>),
     /// Asks for everyone in a group whose list of members came cut short.
     LoadMembers(ChatId),
+    /// Asks for the newest message under the hidden `last` one of a chat that
+    /// is not loaded.
+    PreviewBeneath {
+        chat: ChatId,
+        last: String,
+        hidden: Vec<String>,
+    },
     /// Loads archived chat messages before an optional boundary.
     LoadChat {
         chat: ChatId,
@@ -945,6 +952,12 @@ pub enum Event {
         chat: ChatId,
         activity: i64,
         last: crate::model::LastMessage,
+    },
+    /// Answers `Command::PreviewBeneath`.
+    PreviewBeneath {
+        chat: ChatId,
+        last: String,
+        shown: Option<crate::model::LastMessage>,
     },
     /// Live incoming message for desktop notification.
     Incoming {

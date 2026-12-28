@@ -805,6 +805,7 @@ pub fn populate(app: &mut App) {
             .messages
             .last()
             .map(|last| crate::model::LastMessage {
+                id: String::new(),
                 reaction: None,
                 labelled: last.content.labelled(),
                 from_me: last.from_me,
@@ -1206,6 +1207,7 @@ pub fn populate(app: &mut App) {
                         chat.id.clone(),
                         last.timestamp,
                         crate::model::LastMessage {
+                            id: String::new(),
                             reaction: None,
                             labelled: last.content.labelled(),
                             from_me: last.from_me,
@@ -1446,6 +1448,7 @@ fn meta_ai_sample(app: &mut App) {
     let mut chat = Chat::new(id.into(), "Meta AI".into());
     chat.last_activity = now;
     chat.last = Some(crate::model::LastMessage {
+        id: String::new(),
         reaction: None,
         labelled: reply.content.labelled(),
         from_me: false,
@@ -1867,6 +1870,7 @@ fn interactive_sample(app: &mut App, with_image: bool) {
         let last = messages.last().unwrap();
         chat.last_activity = last.timestamp;
         chat.last = Some(crate::model::LastMessage {
+            id: String::new(),
             reaction: None,
             labelled: last.content.labelled(),
             from_me: last.from_me,
@@ -3346,6 +3350,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 ];
                 for (chat, text) in app.chats.iter_mut().take(2).zip(samples) {
                     chat.last = Some(crate::model::LastMessage {
+                        id: String::new(),
                         reaction: None,
                         from_me: false,
                         sender: chat.id.clone(),
@@ -4517,6 +4522,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 let mut chat = Chat::new(ME.into(), "You".into());
                 chat.last_activity = now;
                 chat.last = messages.last().map(|last| crate::model::LastMessage {
+                    id: String::new(),
                     reaction: None,
                     labelled: last.content.labelled(),
                     from_me: true,
@@ -5166,6 +5172,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 let mut chat = Chat::new(ME.into(), "You".into());
                 chat.last_activity = now;
                 chat.last = messages.last().map(|last| crate::model::LastMessage {
+                    id: String::new(),
                     reaction: None,
                     labelled: last.content.labelled(),
                     from_me: true,
@@ -13060,6 +13067,7 @@ mod tests {
             if chat.id == group || chat.id == typing {
                 chat.network = None;
                 chat.last = Some(crate::model::LastMessage {
+                    id: String::new(),
                     reaction: None,
                     labelled: false,
                     from_me: false,
@@ -13071,6 +13079,7 @@ mod tests {
                 });
             } else if chat.id == direct {
                 chat.last = Some(crate::model::LastMessage {
+                    id: String::new(),
                     reaction: None,
                     labelled: false,
                     from_me: false,

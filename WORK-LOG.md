@@ -1,3 +1,10 @@
+## 2026-12-28: Hidden messages in the chat list
+
+Branch `claude/hidden-previews`. `LastMessage` knows which message it came from, and
+`App::shown_last` is what the rows, linked people and the chat search read: the last
+message, or the newest one not hidden. When the chat is not loaded, Beeper is asked
+once (`Command::PreviewBeneath`). The time and the order of the row stay Beeper's.
+
 ## 2026-12-28: What happened to a failed send, and recent stickers
 
 Branch `claude/say-what-happened`. Failed sends carry a `Refusal`, not the text of
