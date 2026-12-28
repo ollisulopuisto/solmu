@@ -2607,7 +2607,8 @@ pub(crate) fn composer_with_capabilities(
                     expand_composer_replacement(app, ui.ctx());
                 }
                 let text = std::mem::take(&mut app.composer);
-                if app.pending.is_empty() {
+                // Files beside an edit wait for a message of their own.
+                if app.pending.is_empty() || app.editing.is_some() {
                     app.actions.push(Action::SendText {
                         chat: chat.id.clone(),
                         text,

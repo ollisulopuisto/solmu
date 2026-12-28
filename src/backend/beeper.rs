@@ -41,6 +41,8 @@ pub use send_later::{ALREADY_SENT, SENT_UNCLEAR};
 mod shared;
 mod ws;
 
+/// Beside a file or a forward that was handed over before Beeper answered.
+const NOT_CONNECTED: &str = "Solmu is not connected yet";
 const CHAT_PAGE_LIMIT: u32 = 100;
 /// How often the chat list (ordering, previews, unread counts) is refreshed.
 /// Chats that are not open or watched show new messages only at this pace.
@@ -5035,7 +5037,7 @@ pub fn run_timed(
     let (upload_tx, upload_rx) = std::sync::mpsc::sync_channel::<UploadBatch>(2);
     let (accepted_tx, accepted_rx) = std::sync::mpsc::channel::<(ChatId, String)>();
     let (pending_media_tx, pending_media_rx) =
-        std::sync::mpsc::sync_channel::<crate::pending_media::Job>(8);
+        std::sync::mpsc::channel::<crate::pending_media::Job>();
     let (pending_media_accepted_tx, pending_media_accepted_rx) = std::sync::mpsc::channel();
     let pending_api = api.clone();
     let pending_events = events.clone();
@@ -5588,6 +5590,24 @@ pub fn run_timed(
                                 success: false,
                             })
                         }
+                        Ok(Command::BeeperMedia(job)) => emit(Event::BeeperMediaProgress {
+                            local: job.local,
+                            member: job.member,
+                            state: crate::pending_media::State::NotSubmitted(NOT_CONNECTED.into()),
+                        }),
+                        Ok(Command::BeeperForward {
+                            generation, items, ..
+                        }) => {
+                            for (index, _) in items {
+                                emit(Event::BeeperForwardProgress {
+                                    generation,
+                                    index,
+                                    state: crate::composed_forward::State::FailedBeforeSend(
+                                        NOT_CONNECTED.into(),
+                                    ),
+                                });
+                            }
+                        }
                         // Not listed: the app asks again later (#701).
                         Ok(Command::ListScheduled { quiet: true, .. }) => {
                             emit(Event::ScheduledListFailed { quiet: true })
@@ -5707,11 +5727,8 @@ pub fn run_timed(
             };
             match cmd {
                 Command::BeeperMedia(job) => {
-                    if let Err(error) = pending_media_tx.try_send(job) {
-                        let job = match error {
-                            std::sync::mpsc::TrySendError::Full(job)
-                            | std::sync::mpsc::TrySendError::Disconnected(job) => job,
-                        };
+                    // The window hands over at most 128 at a time.
+                    if let Err(std::sync::mpsc::SendError(job)) = pending_media_tx.send(job) {
                         emit(Event::BeeperMediaProgress {
                             local: job.local,
                             member: job.member,

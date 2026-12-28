@@ -19,6 +19,10 @@ Older releases (`v0.24.21` and before) keep their numbers.
 ## Unreleased
 
 - A long GIF or animated sticker plays to its end. It used to start over after its first 150 pictures.
+- A voice message being recorded no longer goes to another chat you open meanwhile. It stops, and waits in the chat you recorded it in.
+- Editing a message no longer loses the text you were writing: it returns when the edit ends. Files attached beside the edit are not sent with it.
+- More than nine files can be sent at once. Files and forwards sent before Solmu has connected can be sent again, instead of waiting for good.
+- When two voice messages fail, both can be sent again. A GIF's caption stays when the GIF cannot be sent with it.
 - Send Later no longer sends a message twice when Beeper has a fault while sending it. Such a message is marked "unknown", and Retry looks for it in the chat first.
 - Every scheduled message that failed or was missed can be cancelled, and a cancelled one leaves the list.
 - A chat whose messages did not load says so and has a Retry button. It used to be an empty page.
