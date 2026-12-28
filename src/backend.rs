@@ -1102,8 +1102,10 @@ pub enum Event {
     },
     /// The scheduler accepted the message; the UI clears the composer.
     ScheduledAccepted,
+    /// When the message just accepted is to be sent, in Unix seconds.
+    ScheduledFor(i64),
     /// Scheduling failed; preserve the draft and allow a deliberate retry.
-    ScheduleFailed(String),
+    ScheduleFailed(Failure),
     /// A decoded image ready to be written to the clipboard on the interface thread.
     ClipboardImage(Result<crate::model::DecodedImage, String>),
     /// A newer release than this build exists.
@@ -1252,6 +1254,14 @@ pub enum Failure {
     /// The network does not have this chat any more.
     ChatGone,
     OlderNotLoaded,
+    /// Send Later could not be reached, so it has not got the message.
+    ScheduleNotConnected,
+    ScheduleRefused,
+    /// Send Later may have the message: its answer did not come.
+    ScheduleUnclear,
+    /// A change to a message that waits for its time.
+    ScheduledNotChanged,
+    ScheduledNotLoaded,
     /// A reply written in a notification: no composer holds its text.
     QuickReply {
         text: String,
@@ -1319,6 +1329,25 @@ impl Failure {
                 locale,
                 "Could not load older messages. Scroll up to try again.",
             ),
+            Self::ScheduleNotConnected => gettext(
+                locale,
+                "Not scheduled, because Send Later cannot be reached. Try again later.",
+            ),
+            Self::ScheduleRefused => gettext(
+                locale,
+                "Not scheduled, because Send Later refused this message.",
+            ),
+            Self::ScheduleUnclear => gettext(
+                locale,
+                "This message may not be scheduled. Check your scheduled messages before you try again.",
+            ),
+            Self::ScheduledNotChanged => gettext(
+                locale,
+                "Could not change the scheduled message. Check it before you try again.",
+            ),
+            Self::ScheduledNotLoaded => {
+                gettext(locale, "Could not load your scheduled messages. Try again.")
+            }
             Self::QuickReply { text, why } => {
                 let said = match why {
                     QuickReplyFailure::NotConnected => gettext(

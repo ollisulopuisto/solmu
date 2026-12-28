@@ -162,7 +162,8 @@ fn change(command: Command, emit: &dyn Fn(Event)) -> Option<Job> {
                     }
                 });
             if let Err(e) = result {
-                emit(Event::Info(format!("Scheduled message: {e}")));
+                log::warn!("a scheduled message was not changed: {e}");
+                emit(Event::Failed(Failure::ScheduledNotChanged));
             }
             // The list always follows, so the dialog reflects the
             // action's real outcome rather than a hoped-for one.
@@ -196,20 +197,14 @@ fn change(command: Command, emit: &dyn Fn(Event)) -> Option<Job> {
                     )
                 });
             match result {
-                Ok(id) => {
-                    let when = jiff::Timestamp::from_second(due_at)
-                        .map(|t| {
-                            t.to_zoned(jiff::tz::TimeZone::system())
-                                .strftime("%a %d %b, %H:%M")
-                                .to_string()
-                        })
-                        .unwrap_or_else(|_| due_at.to_string());
-                    emit(Event::Info(format!(
-                        "Scheduled for {when}; the scheduler service sends it at that time (id {id})"
-                    )));
+                Ok(_) => {
+                    emit(Event::ScheduledFor(due_at));
                     emit(Event::ScheduledAccepted);
                 }
-                Err(e) => emit(Event::ScheduleFailed(format!("Send later failed: {e}"))),
+                Err(e) => {
+                    log::warn!("a message was not scheduled: {e}");
+                    emit(Event::ScheduleFailed(schedule_failure(&e)));
+                }
             }
             None
         }
@@ -219,6 +214,20 @@ fn change(command: Command, emit: &dyn Fn(Event)) -> Option<Job> {
             log::warn!("Scheduler worker ignored an unrelated command");
             None
         }
+    }
+}
+
+/// Whether the message can be scheduled already, from what the client said.
+fn schedule_failure(error: &str) -> Failure {
+    let sent = !["invalid scheduler token", "http client", NOT_CONNECTED]
+        .iter()
+        .any(|start| error.starts_with(start));
+    // A request that timed out there may have been carried out.
+    let refused = error.starts_with("HTTP 4") && !error.starts_with("HTTP 408");
+    match (sent, refused) {
+        (false, _) => Failure::ScheduleNotConnected,
+        (true, true) => Failure::ScheduleRefused,
+        (true, false) => Failure::ScheduleUnclear,
     }
 }
 
@@ -259,7 +268,8 @@ fn list(url: &str, token: &str, report: Report, emit: &dyn Fn(Event)) {
             Report::Silent => {}
             Report::Quiet => emit(Event::ScheduledListFailed { quiet: true }),
             Report::Loud => {
-                emit(Event::Info(format!("Send Later list unavailable: {e}")));
+                log::warn!("the scheduled messages did not load: {e}");
+                emit(Event::Failed(Failure::ScheduledNotLoaded));
                 emit(Event::ScheduledListFailed { quiet: false });
             }
         },

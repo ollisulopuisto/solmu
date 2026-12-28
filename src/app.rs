@@ -6963,6 +6963,13 @@ impl App {
                     );
                 }
             }
+            Event::ScheduledFor(due_at) => {
+                let when = crate::util::moment_stamp(self.locale, due_at);
+                self.toast(
+                    crate::i18n::gettext(self.locale, "Scheduled for {when}")
+                        .replace("{when}", &when),
+                );
+            }
             Event::ScheduledAccepted => {
                 // Never clear a draft edited or moved to another chat while awaiting the ack.
                 if let Some(draft) = self.scheduling_draft.take()
@@ -6985,7 +6992,7 @@ impl App {
             }
             Event::ScheduleFailed(error) => {
                 self.scheduling_draft = None;
-                self.toast_error(error);
+                self.toast_error(error.text(self.locale));
             }
             Event::ClipboardImage(result) => {
                 self.handle_clipboard_image(result, write_clipboard_image);
@@ -34422,7 +34429,10 @@ mod linked_attachment_tests {
         );
         assert!(commands.try_recv().is_err());
         assert_eq!(app.composer, "Keep until accepted");
-        app.apply_backend_event(Event::ScheduleFailed("synthetic refusal".into()), true);
+        app.apply_backend_event(
+            Event::ScheduleFailed(crate::backend::Failure::ScheduleRefused),
+            true,
+        );
         assert!(app.scheduling_draft.is_none());
         assert_eq!(app.composer, "Keep until accepted");
         app.apply(schedule, &ctx);
