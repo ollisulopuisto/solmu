@@ -10,6 +10,17 @@ use reqwest::blocking::Client;
 
 use crate::scheduler::ScheduledMessage;
 
+/// How the error starts when no request reached the scheduler.
+pub const NOT_CONNECTED: &str = "scheduler not connected";
+
+fn unanswered(error: reqwest::Error) -> String {
+    if error.is_connect() {
+        format!("{NOT_CONNECTED}: {error}")
+    } else {
+        format!("scheduler unreachable: {error}")
+    }
+}
+
 const REQUEST_TIMEOUT_SECS: u64 = 10;
 
 /// What a retry led to.
@@ -153,7 +164,7 @@ impl SchedulerClient {
             .http
             .get(format!("{}{path}", self.base_url))
             .send()
-            .map_err(|e| format!("scheduler unreachable: {e}"))?;
+            .map_err(unanswered)?;
         let status = response.status();
         let body = response.text().map_err(|e| e.to_string())?;
         if !status.is_success() {
@@ -172,7 +183,7 @@ impl SchedulerClient {
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(payload.to_string())
             .send()
-            .map_err(|e| format!("scheduler unreachable: {e}"))?;
+            .map_err(unanswered)?;
         let status = response.status();
         let body = response.text().map_err(|e| e.to_string())?;
         if !status.is_success() {

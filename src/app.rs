@@ -2369,7 +2369,8 @@ impl App {
         if let Some(error) = state_error.or(cache_error) {
             let message =
                 crate::i18n::gettext(self.locale, "Could not delete the removed account's files");
-            self.toast_error(format!("{message}: {error}"));
+            log::warn!("a removed account's files are still there: {error}");
+            self.toast_error(message);
         }
     }
 
@@ -6657,7 +6658,8 @@ impl App {
                     } else {
                         crate::i18n::gettext(self.locale, "Could not remove from favorites")
                     };
-                    self.toast_error(format!("{message}: {error}"));
+                    log::warn!("the favorite stickers did not change: {error}");
+                    self.toast_error(message);
                 }
             },
             Event::Stickers {
@@ -6770,10 +6772,13 @@ impl App {
                 message,
                 result,
             } => {
-                let queue_busy = matches!(
-                    &result,
-                    Err(DownloadError::Other(error)) if error.starts_with("Media queue is busy")
-                );
+                let queue_busy = result == Err(DownloadError::Busy);
+                let place = (chat.clone(), message.clone());
+                if queue_busy && card.is_none() {
+                    self.downloads_refused.insert(place);
+                } else {
+                    self.downloads_refused.remove(&place);
+                }
                 self.handle_media(&chat, &message, card, result);
                 // A real completion frees capacity. Do not immediately resubmit
                 // a queue rejection into the same full queue.
@@ -6865,8 +6870,11 @@ impl App {
                 }
             }
             Event::WallpaperImagePicked(Err(error)) => {
-                let message = crate::i18n::gettext(self.locale, "Could not use this image");
-                self.toast_error(format!("{message}: {error}"));
+                log::warn!("the wallpaper image was not taken: {error}");
+                self.toast_error(crate::i18n::gettext(
+                    self.locale,
+                    "Could not use this image",
+                ));
             }
             Event::NotificationSoundPicked { mention, path } => {
                 let sound = crate::settings::NotificationSound::Custom(path);
@@ -6956,6 +6964,13 @@ impl App {
                     );
                 }
             }
+            Event::ScheduledFor(due_at) => {
+                let when = crate::util::moment_stamp(self.locale, due_at);
+                self.toast(
+                    crate::i18n::gettext(self.locale, "Scheduled for {when}")
+                        .replace("{when}", &when),
+                );
+            }
             Event::ScheduledAccepted => {
                 // Never clear a draft edited or moved to another chat while awaiting the ack.
                 if let Some(draft) = self.scheduling_draft.take()
@@ -6978,7 +6993,7 @@ impl App {
             }
             Event::ScheduleFailed(error) => {
                 self.scheduling_draft = None;
-                self.toast_error(error);
+                self.toast_error(error.text(self.locale));
             }
             Event::ClipboardImage(result) => {
                 self.handle_clipboard_image(result, write_clipboard_image);
@@ -7293,8 +7308,10 @@ impl App {
                 }
             }
             Event::BeeperLiveState { chat, error } => {
-                if let Some(error) = error {
-                    self.beeper_live_errors.insert(chat, error);
+                if let Some(trouble) = error {
+                    log::warn!("chat {chat} may lack new messages: {trouble:?}");
+                    self.beeper_live_errors
+                        .insert(chat, trouble.text(self.locale));
                 } else {
                     self.beeper_live_errors.remove(&chat);
                 }
@@ -8702,7 +8719,9 @@ impl App {
         if capacity == 0 {
             return;
         }
-        let Some(conversation) = self.conversations.get_mut(chat) else {
+        let account = self.account_mut();
+        let refused = &account.downloads_refused;
+        let Some(conversation) = account.conversations.get_mut(chat) else {
             return;
         };
         let mut ids = Vec::new();
@@ -8716,7 +8735,8 @@ impl App {
             if let Content::Image { media, .. } = &mut message.content
                 && media.path.is_none()
                 && (matches!(media.state, MediaState::Idle)
-                    || matches!(&media.state, MediaState::Failed(error) if error.starts_with("Media queue is busy")))
+                    || (matches!(media.state, MediaState::Failed(_))
+                        && refused.contains(&(chat.to_owned(), message.id.clone()))))
                 && media.is_within_download_limit()
             {
                 media.state = MediaState::Downloading;
@@ -11990,7 +12010,12 @@ impl App {
                     self.attachment_missing(path);
                 } else if allowed && path.is_file() {
                     if let Err(error) = open::that_detached(&path) {
-                        self.toast_error(format!("Could not open the attachment: {error}"));
+                        // The error can name the file, which the log must not.
+                        log::warn!("an attachment did not open: {:?}", error.kind());
+                        self.toast_error(crate::i18n::gettext(
+                            self.locale,
+                            "Could not open the attachment",
+                        ));
                     }
                 } else {
                     self.toast("For safety, open this file yourself from its folder");
@@ -12010,7 +12035,11 @@ impl App {
             Action::OpenFolder(path) => {
                 if path.is_dir() {
                     if let Err(error) = open::that_detached(&path) {
-                        self.toast_error(format!("Could not open the folder: {error}"));
+                        log::warn!("a folder did not open: {:?}", error.kind());
+                        self.toast_error(crate::i18n::gettext(
+                            self.locale,
+                            "Could not open the folder",
+                        ));
                     }
                 } else {
                     self.toast_error("The folder is unavailable");
@@ -12684,7 +12713,7 @@ impl App {
                     self.voice_clip_chat = Some(chat);
                     self.sync_voice_speed();
                     if let Err(error) = self.player.toggle(&message, &path) {
-                        self.toast_error(error);
+                        self.audio_failed(&error);
                     }
                 }
             }
@@ -12712,7 +12741,7 @@ impl App {
                 self.voice_clip_chat = self.open_chat.clone();
                 self.sync_voice_speed();
                 if let Err(error) = self.player.seek(&message, &path, fraction) {
-                    self.toast_error(error);
+                    self.audio_failed(&error);
                 }
             }
             Action::TranscribeVoice {
@@ -14563,7 +14592,11 @@ impl App {
             }
             Err(error) => {
                 if outcome.changed {
-                    self.toast_error(format!("Could not change the login item: {error}"));
+                    log::warn!("the login item did not change: {error}");
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "Could not change whether Solmu starts when you log in",
+                    ));
                 }
             }
         }
@@ -14902,7 +14935,7 @@ impl App {
     /// Polls audio state and schedules repaints while it changes.
     fn tick_audio(&mut self, ctx: &egui::Context) {
         if let Err(error) = self.player.poll() {
-            self.toast_error(error);
+            self.audio_failed(&error);
         }
         if let Some(finished) = self.player.take_finished() {
             self.continue_voice(&finished);
@@ -15057,7 +15090,7 @@ impl App {
         self.voice_clip_chat = self.open_chat.clone();
         self.sync_voice_speed();
         if let Err(error) = self.player.toggle(&message, &path) {
-            self.toast_error(error);
+            self.audio_failed(&error);
             return;
         }
         self.note_played(message);
@@ -15313,7 +15346,25 @@ impl App {
         // Microphone errors name only the device and its stream, never what
         // was said, so the log keeps them for bug reports (#382).
         log::warn!("recording failed: {error}");
-        self.toast_error(format!("Could not record: {error}"));
+        self.toast_error(crate::i18n::gettext(
+            self.locale,
+            "Could not record. Check the microphone, and that Solmu may use it.",
+        ));
+    }
+
+    /// Tells that a clip did not play. What the decoder said names only the
+    /// format, so the log keeps it.
+    fn audio_failed(&mut self, error: &str) {
+        log::warn!("audio did not play: {error}");
+        let told = if error == crate::audio::OUTPUT_STOPPED {
+            crate::i18n::gettext(
+                self.locale,
+                "The sound output stopped working. Press play to try again",
+            )
+        } else {
+            crate::i18n::gettext(self.locale, "Could not play this audio")
+        };
+        self.toast_error(told);
     }
 
     pub fn check_media_tools(&mut self, request: crate::media_tool_setup::Request) {
@@ -23269,7 +23320,7 @@ mod tests {
             true,
         );
         assert_eq!(app.stickers_saved, kept);
-        assert_eq!(said(&app), ["Could not add to favorites: no space"]);
+        assert_eq!(said(&app), ["Could not add to favorites"]);
     }
 
     #[test]
@@ -33292,7 +33343,7 @@ mod conversation_palette_tests {
     #[test]
     fn automatic_image_download_does_not_flood_the_bounded_media_queue() {
         // The backend backlog holds 256 jobs; the overflow becomes a permanent
-        // "Media queue is busy" failure. One event must not dispatch past a cap.
+        // "Busy" failure. One event must not dispatch past a cap.
         let mut app = app();
         app.backend.record_demo_commands();
         app.account_mut().settings.auto_download = true;
@@ -33333,6 +33384,15 @@ mod conversation_palette_tests {
         assert!(started <= 64, "{started} automatic downloads in one event");
     }
     #[test]
+    fn a_recording_that_failed_is_told_of_in_plain_words() {
+        let mut app = app();
+        app.recording_failed("made-up device: stream configuration 48000 not supported");
+        let told = &app.toasts.last().unwrap().message;
+        assert!(told.starts_with("Could not record"), "{told}");
+        assert!(!told.contains("stream"), "{told}");
+        assert!(told.contains("microphone"), "what to look at: {told}");
+    }
+    #[test]
     fn automatic_image_batches_refill_and_retry_queue_busy_only() {
         let mut app = app();
         app.backend.record_demo_commands();
@@ -33365,11 +33425,18 @@ mod conversation_palette_tests {
                 card: None,
                 chat: "batch".into(),
                 message: "img-0".into(),
-                result: Err("Media queue is busy; retry after current downloads finish".into()),
+                result: Err(DownloadError::Busy),
             },
             true,
         );
         assert!(app.backend.take_demo_commands().is_empty());
+        let Content::Image { media, .. } = &app.conversations["batch"].messages[0].content else {
+            unreachable!()
+        };
+        let MediaState::Failed(told) = &media.state else {
+            panic!("the refused picture says why");
+        };
+        assert!(!told.contains("queue"), "in plain words: {told}");
         // Another real completion replenishes the batch and retries only busy.
         app.apply_backend_event(
             Event::Media {
@@ -34394,7 +34461,10 @@ mod linked_attachment_tests {
         );
         assert!(commands.try_recv().is_err());
         assert_eq!(app.composer, "Keep until accepted");
-        app.apply_backend_event(Event::ScheduleFailed("synthetic refusal".into()), true);
+        app.apply_backend_event(
+            Event::ScheduleFailed(crate::backend::Failure::ScheduleRefused),
+            true,
+        );
         assert!(app.scheduling_draft.is_none());
         assert_eq!(app.composer, "Keep until accepted");
         app.apply(schedule, &ctx);

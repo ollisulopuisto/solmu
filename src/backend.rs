@@ -33,6 +33,9 @@ pub enum DownloadError {
     TooManyPixels,
     /// It could not be written on this computer.
     NotSaved,
+    /// As many downloads wait as Solmu keeps waiting. It is worth asking for
+    /// again once one of them has finished.
+    Busy,
     /// Anything else, in words for the log.
     Other(String),
 }
@@ -75,9 +78,12 @@ impl DownloadError {
                 )
                 .into_owned();
             }
-            // The window asks for this one again when it reads so.
-            Self::Other(error) if error.starts_with("Media queue is busy") => {
-                return error.clone();
+            Self::Busy => {
+                return gettext(
+                    locale,
+                    "Many files are downloading already. Try again when some of them are done",
+                )
+                .into_owned();
             }
             Self::Other(_) => {
                 return gettext(locale, "This file did not download").into_owned();
@@ -1096,8 +1102,10 @@ pub enum Event {
     },
     /// The scheduler accepted the message; the UI clears the composer.
     ScheduledAccepted,
+    /// When the message just accepted is to be sent, in Unix seconds.
+    ScheduledFor(i64),
     /// Scheduling failed; preserve the draft and allow a deliberate retry.
-    ScheduleFailed(String),
+    ScheduleFailed(Failure),
     /// A decoded image ready to be written to the clipboard on the interface thread.
     ClipboardImage(Result<crate::model::DecodedImage, String>),
     /// A newer release than this build exists.
@@ -1148,7 +1156,7 @@ pub enum Event {
     },
     BeeperLiveState {
         chat: ChatId,
-        error: Option<String>,
+        error: Option<LiveTrouble>,
     },
     BeeperSearchState {
         query: String,
@@ -1198,6 +1206,32 @@ pub enum Event {
     Failed(Failure),
 }
 
+/// Why new messages may be missing from a chat. The app words it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveTrouble {
+    /// More came than is read at a time; the rest is read next.
+    CatchingUp,
+    /// What follows the newest messages could not be asked for.
+    Behind,
+    /// The network does not have this chat any more.
+    ChatGone,
+    /// Anything else, in words for the log.
+    Failed(String),
+}
+
+impl LiveTrouble {
+    pub fn text(&self, locale: crate::i18n::Locale) -> String {
+        use crate::i18n::gettext;
+        match self {
+            Self::CatchingUp => gettext(locale, "New messages are still being loaded."),
+            Self::Behind => gettext(locale, "Some new messages could not be loaded."),
+            Self::ChatGone => gettext(locale, "This chat is gone, so no new messages come."),
+            Self::Failed(_) => gettext(locale, "Could not check for new messages."),
+        }
+        .into_owned()
+    }
+}
+
 /// What did not happen. The app words it; the log has the details.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -1215,6 +1249,19 @@ pub enum Failure {
     DraftNotSaved,
     DraftsLocked,
     ClearDownloads,
+    /// The newest messages of a chat did not load.
+    ChatNotLoaded,
+    /// The network does not have this chat any more.
+    ChatGone,
+    OlderNotLoaded,
+    /// Send Later could not be reached, so it has not got the message.
+    ScheduleNotConnected,
+    ScheduleRefused,
+    /// Send Later may have the message: its answer did not come.
+    ScheduleUnclear,
+    /// A change to a message that waits for its time.
+    ScheduledNotChanged,
+    ScheduledNotLoaded,
     /// A reply written in a notification: no composer holds its text.
     QuickReply {
         text: String,
@@ -1269,6 +1316,37 @@ impl Failure {
             ),
             Self::ClearDownloads => {
                 gettext(locale, "Could not clear all downloaded files. Try again.")
+            }
+            Self::ChatNotLoaded => gettext(
+                locale,
+                "Could not load the messages of this chat. Open it again to retry.",
+            ),
+            Self::ChatGone => gettext(
+                locale,
+                "This chat is gone, so its messages cannot be loaded.",
+            ),
+            Self::OlderNotLoaded => gettext(
+                locale,
+                "Could not load older messages. Scroll up to try again.",
+            ),
+            Self::ScheduleNotConnected => gettext(
+                locale,
+                "Not scheduled, because Send Later cannot be reached. Try again later.",
+            ),
+            Self::ScheduleRefused => gettext(
+                locale,
+                "Not scheduled, because Send Later refused this message.",
+            ),
+            Self::ScheduleUnclear => gettext(
+                locale,
+                "This message may not be scheduled. Check your scheduled messages before you try again.",
+            ),
+            Self::ScheduledNotChanged => gettext(
+                locale,
+                "Could not change the scheduled message. Check it before you try again.",
+            ),
+            Self::ScheduledNotLoaded => {
+                gettext(locale, "Could not load your scheduled messages. Try again.")
             }
             Self::QuickReply { text, why } => {
                 let said = match why {

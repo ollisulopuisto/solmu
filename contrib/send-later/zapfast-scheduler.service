@@ -1,4 +1,4 @@
-# systemd user unit for the Studio machine (daemon next to the Beeper server).
+# systemd user unit for the machine that runs the Beeper server.
 # Install: mkdir -p ~/.config/systemd/user && cp this file there,
 # systemctl --user daemon-reload && systemctl --user enable --now solmu-scheduler
 [Unit]

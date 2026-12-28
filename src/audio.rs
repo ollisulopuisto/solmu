@@ -487,7 +487,7 @@ impl Player {
         }
         if recent {
             loaded.paused = true;
-            return Err("The sound output stopped working. Press play to try again".to_owned());
+            return Err(OUTPUT_STOPPED.to_owned());
         }
         self.restart(fraction)
     }
@@ -553,6 +553,9 @@ impl Player {
 
 /// How soon after a failed output another failure pauses playback rather
 /// than reopening the device.
+/// Told when the output failed again that soon. The app translates it.
+pub const OUTPUT_STOPPED: &str = "The sound output stopped working. Press play to try again";
+
 const OUTPUT_RETRY: Duration = Duration::from_secs(10);
 
 /// Where `position` falls in a clip of `samples`, from 0 to 1.

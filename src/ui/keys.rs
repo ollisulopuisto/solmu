@@ -1622,7 +1622,7 @@ const NEW_CHAT: Shortcut = Shortcut {
     id: "new-chat",
     keys: &[(Modifiers::COMMAND, Key::N)],
     label: Some("Ctrl+N"),
-    description: Some("New chat or message yourself"),
+    description: Some("New chat"),
     menu: Some(MenuItem {
         id: "new",
         text: "New Chat\u{2026}",
@@ -2482,7 +2482,7 @@ mod tests {
                 "Escape",
                 "Dismiss the current action, return from search or Saved, or close the chat",
             ),
-            ("Ctrl+N", "New chat or message yourself"),
+            ("Ctrl+N", "New chat"),
             ("Ctrl+Shift+E", "Archive or unarchive the open chat"),
             (
                 "Ctrl+Alt+\u{2192} / Ctrl+Alt+\u{2190}",

@@ -44,6 +44,16 @@ fn made_up_beeper() -> String {
                 let path = target.split_once('?').map_or(target, |(path, _)| path);
                 let (status, body) = match path {
                     "/v1/chats/gone/messages" => ("404 Not Found", json!({})),
+                    "/v1/chats/broken/messages" => ("500 Internal Server Error", json!({})),
+                    // The newest page comes, and none before it.
+                    "/v1/chats/halfway/messages" if target.contains("cursor=") => {
+                        ("500 Internal Server Error", json!({}))
+                    }
+                    "/v1/chats/halfway/messages" => (
+                        "200 OK",
+                        json!({"items": [], "hasMore": true, "oldestCursor": "made-up-1",
+                               "newestCursor": "made-up-2"}),
+                    ),
                     "/v1/chats/strict/messages" => (
                         "422 Unprocessable",
                         json!({"error": {"path": ["text"], "message": "too long"}}),
@@ -492,4 +502,226 @@ fn a_failed_message_beside_a_newer_draft_is_told_of_in_plain_words() {
     let told = &app.toasts.last().expect("the window says so").message;
     assert!(told.contains("On my way"), "{told}");
     assert_plain_send(told);
+}
+
+/// Words of the code that reads a chat.
+const READING: [&str; 6] = [
+    "Beeper",
+    "history",
+    "cursor",
+    "Server",
+    "returned",
+    "unavailable",
+];
+
+fn assert_plain_reading(told: &str) {
+    assert_plain(told);
+    for word in READING {
+        assert!(!told.contains(word), "“{word}” in “{told}”");
+    }
+}
+
+fn open(chat: &str) -> Command {
+    Command::LoadChat {
+        chat: chat.into(),
+        before: None,
+    }
+}
+
+#[test]
+fn a_chat_that_did_not_load_is_told_of_in_plain_words() {
+    let failed = toast_for(open("broken"));
+    let gone = toast_for(open("gone"));
+    for told in [&failed, &gone] {
+        assert_plain_reading(told);
+    }
+    assert_ne!(failed, gone, "a chat that is gone does not come back");
+}
+
+/// Does `commands` in turn, and tells the window every answer until `done`.
+fn window_after(commands: Vec<Command>, done: fn(&App) -> bool) -> (tempfile::TempDir, App) {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under(dir.path()).as_account();
+    let (event_tx, answers) = channel();
+    let (sender, command_rx) = tokio::sync::mpsc::unbounded_channel();
+    for command in commands {
+        sender.send(command).unwrap();
+    }
+    let config = BeeperConfig {
+        base_url: made_up_beeper(),
+        token: "made-up".into(),
+    };
+    let worker = std::thread::spawn(move || {
+        beeper::run(config, dirs, event_tx, command_rx, Waker::default());
+    });
+    let (root, mut app, events) = window();
+    let start = Instant::now();
+    while !done(&app) {
+        assert!(start.elapsed() < Duration::from_secs(60), "nothing told");
+        if let Ok(event) = answers.recv_timeout(Duration::from_secs(1)) {
+            tell(&mut app, &events, event);
+        }
+    }
+    sender.send(Command::Shutdown).unwrap();
+    worker.join().unwrap();
+    (root, app)
+}
+
+#[test]
+fn older_messages_that_did_not_load_are_told_of_in_plain_words() {
+    let (_root, app) = window_after(
+        vec![
+            open("halfway"),
+            Command::FetchOlder {
+                chat: "halfway".into(),
+                explicit: true,
+            },
+        ],
+        |app| !app.toasts.is_empty(),
+    );
+    let told = &app.toasts[0].message;
+    assert_plain_reading(told);
+    assert!(told.contains("older"), "{told}");
+}
+
+/// The mark in a chat's header opens this text.
+#[test]
+fn a_chat_that_does_not_update_says_so_in_plain_words() {
+    let (_root, app) = window_after(vec![open("broken")], |app| {
+        !app.beeper_live_errors.is_empty()
+    });
+    assert_plain_reading(&app.beeper_live_errors["broken"]);
+}
+
+/// A made-up Send Later service that gives every request this answer.
+fn made_up_scheduler(status: &'static str, body: &'static str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0];
+            while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+                head.push(byte[0]);
+            }
+            let length = String::from_utf8_lossy(&head)
+                .to_lowercase()
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: ")?.trim().parse().ok())
+                .unwrap_or(0);
+            let _ = stream.read_exact(&mut vec![0; length]);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    url
+}
+
+fn schedule(scheduler_url: String) -> Command {
+    Command::ScheduleSend {
+        scheduler_url,
+        scheduler_token: String::new(),
+        account: "made-up".into(),
+        chat: "team".into(),
+        text: "Later".into(),
+        due_at: 4_102_444_800,
+        quoting: None,
+        replaces: None,
+        repeat: None,
+    }
+}
+
+fn assert_plain_schedule(told: &str) {
+    assert_plain(told);
+    for word in ["made-up", "service", "scheduler", "id ", "Conflict", "Bad"] {
+        assert!(!told.contains(word), "“{word}” in “{told}”");
+    }
+}
+
+/// Refused is told apart from no answer: only then can the message be
+/// scheduled already.
+#[test]
+fn scheduling_that_failed_is_told_of_in_plain_words() {
+    let refused = toast_for(schedule(made_up_scheduler(
+        "409 Conflict",
+        r#"{"error":"made-up"}"#,
+    )));
+    let unclear = toast_for(schedule(made_up_scheduler("502 Bad Gateway", "made-up")));
+    for told in [&refused, &unclear] {
+        assert_plain_schedule(told);
+    }
+    assert_ne!(refused, unclear);
+    let changed = toast_for(Command::ScheduledAction {
+        scheduler_url: made_up_scheduler("409 Conflict", "made-up"),
+        scheduler_token: String::new(),
+        id: "a".into(),
+        action: "skip".into(),
+    });
+    let listed = toast_for(Command::ListScheduled {
+        scheduler_url: made_up_scheduler("502 Bad Gateway", "made-up"),
+        scheduler_token: String::new(),
+        quiet: false,
+    });
+    for told in [&changed, &listed] {
+        assert_plain_schedule(told);
+    }
+}
+
+#[test]
+fn a_scheduled_message_is_confirmed_with_its_time_alone() {
+    let told = toast_for(schedule(made_up_scheduler("200 OK", r#"{"id":"made-up"}"#)));
+    assert_plain_schedule(&told);
+    assert!(told.starts_with("Scheduled for "), "{told}");
+    assert!(told.contains(':'), "the time of day: {told}");
+}
+
+#[test]
+fn a_picture_or_sticker_that_failed_is_told_of_in_plain_words() {
+    let reason = || "No space left on device (os error 28)".to_owned();
+    for event in [
+        Event::WallpaperImagePicked(Err(reason())),
+        Event::FavoriteStickers {
+            added: true,
+            result: Err(reason()),
+        },
+        Event::FavoriteStickers {
+            added: false,
+            result: Err(reason()),
+        },
+    ] {
+        let (_root, mut app, events) = window();
+        tell(&mut app, &events, event);
+        let told = &app.toasts.last().expect("the window says so").message;
+        assert!(!told.contains("os error"), "{told}");
+        assert!(told.starts_with("Could not"), "{told}");
+    }
+}
+
+#[test]
+fn audio_that_cannot_be_played_is_told_of_in_plain_words() {
+    let (root, mut app, _events) = window();
+    let ctx = egui::Context::default();
+    app.attach(&ctx);
+    let path = root.path().join("voice.m4a");
+    std::fs::write(&path, "not audio at all").unwrap();
+    app.actions.push(solmu::model::Action::PlayVoice {
+        message: "m1".into(),
+        path,
+    });
+    let start = Instant::now();
+    while app.toasts.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(60), "no toast");
+        let mut output = ctx.run_ui(Default::default(), |ui| app.frame_ui(ui));
+        output.textures_delta.clear();
+        app.background_frame(&ctx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let told = &app.toasts[0].message;
+    for word in ["decode", "format", "error", ": "] {
+        assert!(!told.contains(word), "“{word}” in “{told}”");
+    }
 }

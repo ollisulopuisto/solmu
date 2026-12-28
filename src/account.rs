@@ -73,6 +73,9 @@ pub struct Account {
     pub favorites: Option<Vec<ChatId>>,
     pub contacts: HashMap<String, Contact>,
     pub conversations: HashMap<ChatId, Conversation>,
+    /// Messages whose download had no room to wait: asked for again once
+    /// another download finishes.
+    pub(crate) downloads_refused: HashSet<(ChatId, String)>,
     pub pending_media: HashMap<String, crate::pending_media::Record>,
     pub open_chat: Option<ChatId>,
     /// Recently opened chats, most recent last; `open_chat` is the open
@@ -251,6 +254,7 @@ impl Account {
             favorites: None,
             contacts: HashMap::new(),
             conversations: HashMap::new(),
+            downloads_refused: HashSet::new(),
             pending_media: HashMap::new(),
             open_chat,
             open_tabs,
