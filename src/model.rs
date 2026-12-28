@@ -388,8 +388,13 @@ pub struct ReactionPreview {
     pub from_me: Option<bool>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// Stands for the name of a sender the network gives only a code for.
+pub const NO_NAME: &str = "Contact (name unavailable)";
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LastMessage {
+    /// The message it was made from; empty when that is not known.
+    pub id: String,
     /// Aggregate metadata, never a claimed chronological "latest reactor".
     pub reaction: Option<ReactionPreview>,
     pub from_me: bool,
@@ -407,6 +412,21 @@ pub struct LastMessage {
 }
 
 impl LastMessage {
+    /// The chat row's line for a loaded message.
+    pub fn of(message: &Message) -> Self {
+        Self {
+            id: message.id.clone(),
+            reaction: None,
+            from_me: message.from_me,
+            sender: message.sender.clone(),
+            sender_name: message.sender_name.clone(),
+            summary: message.content.summary(),
+            full: message.content.full_summary(),
+            labelled: message.content.labelled(),
+            status: message.status,
+        }
+    }
+
     /// `summary` with its content label in `locale`.
     pub fn summary_in(&self, locale: crate::i18n::Locale) -> std::borrow::Cow<'_, str> {
         self.localized(locale, &self.summary)
@@ -3882,6 +3902,7 @@ pub(crate) mod tests {
         use crate::i18n::Locale;
         let preview = |text: &str| {
             LastMessage {
+                id: String::new(),
                 reaction: None,
                 from_me: false,
                 sender: String::new(),
@@ -3924,6 +3945,7 @@ pub(crate) mod tests {
         // A quote archived before `labelled` was kept still translates.
         assert_eq!(quote(None).summary_in(Locale::Spanish), "Foto: look");
         let last = |labelled| LastMessage {
+            id: String::new(),
             reaction: None,
             from_me: false,
             sender: String::new(),

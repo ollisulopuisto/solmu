@@ -2575,14 +2575,14 @@ pub(super) fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Respon
                 (badge_right - x).max(0.0),
                 1,
             )
-        } else if let Some(last) = &chat.last {
+        } else if let Some(last) = app.shown_last(chat) {
             let mut prefix = String::new();
             if last.from_me && last.reaction.is_none() {
                 let tick_rect =
                     Rect::from_center_size(pos2(x + 8.0, line_y + 8.0), Vec2::splat(16.0));
                 widgets::ticks(ui, &palette, tick_rect, last.status);
                 x += advance_after_ticks(last.status);
-            } else if chat.is_group() && last.reaction.is_none() {
+            } else if chat.is_group() && last.reaction.is_none() && app.has_sender_name(&last) {
                 let sender = app.display_name_or(&last.sender, last.sender_name.as_deref());
                 let first = app.short_name(&last.sender, &sender);
                 prefix = format!("{first}: ");
@@ -4742,7 +4742,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod context_menu_key_tests {
+pub(crate) mod context_menu_key_tests {
     use super::*;
     #[test]
     fn context_menu_chat_keys_target_the_right_clicked_not_open_chat() {
@@ -4819,7 +4819,7 @@ mod context_menu_key_tests {
 
     /// The texts the list pane paints for `app`, in a window tall enough to
     /// hold every row.
-    fn pane_texts(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+    pub(crate) fn pane_texts(app: &mut App, ctx: &egui::Context) -> Vec<String> {
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(420.0, 9000.0))),
