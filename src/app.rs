@@ -522,6 +522,22 @@ impl PersonRow<'_> {
     }
 }
 
+/// A voice message that was not sent, and where it belongs.
+struct HeldVoice {
+    chat: ChatId,
+    samples: Vec<f32>,
+    source: Option<crate::merged::Member>,
+    quote: Option<crate::model::ReplyTarget>,
+}
+
+/// The unsent text that an edit takes the composer from.
+#[derive(Default)]
+struct BeforeEdit {
+    text: String,
+    mentions: Vec<ComposerMention>,
+    reply_to: Option<crate::model::ReplyTarget>,
+}
+
 pub struct App {
     pub local_avatar_editor: Option<crate::ui::local_avatars::Editor>,
     pub beeper_signin: crate::beeper_signin::SignIn,
@@ -808,11 +824,17 @@ pub struct App {
     voice_wanted: Option<(ChatId, String, Instant)>,
     /// Active voice recorder.
     pub recording: Option<Recorder>,
+    /// The chat `recording` goes to if the reader leaves it running.
+    recording_chat: Option<ChatId>,
     /// A voice message the worker refused, kept with its chat so it can be
     /// sent again from that chat or discarded.
     pub(crate) unsent_voice: Option<(ChatId, Vec<f32>)>,
     pub(crate) unsent_voice_source: Option<crate::merged::Member>,
     pub(crate) unsent_voice_quote: Option<crate::model::ReplyTarget>,
+    /// Further voice messages that wait for their own chats, oldest first.
+    waiting_voices: Vec<HeldVoice>,
+    /// What the composer held before the edit under way.
+    before_edit: BeforeEdit,
     /// Keeps other apps' music paused while recording or playing audio.
     media_hold: Option<crate::media_pause::Hold>,
     /// Only the real app pauses other apps' media, never tests or demos.
@@ -1808,6 +1830,8 @@ impl App {
             unsent_voice: None,
             unsent_voice_source: None,
             unsent_voice_quote: None,
+            waiting_voices: Vec::new(),
+            before_edit: BeforeEdit::default(),
             composing: false,
             composing_told: None,
             last_keystroke: None,
@@ -1899,6 +1923,7 @@ impl App {
             voice_clip_chat: None,
             voice_wanted: None,
             recording: None,
+            recording_chat: None,
             media_hold: None,
             pauses_media: false,
             image_preview: None,
@@ -2118,13 +2143,15 @@ impl App {
                 state.pause_recovery(Instant::now());
                 state.deletion_start = None;
             }
+            self.end_edit();
+            self.keep_recording(&previous);
             self.save_attachment_draft(&previous);
             let draft = std::mem::take(&mut self.composer);
             if self.is_untouched_prefill(&previous, &draft) {
                 // A link's text is not the reader's, so the draft they wrote
                 // stays exactly as it was.
                 self.composer_mentions.clear();
-            } else if self.editing.take().is_some() || draft.trim().is_empty() {
+            } else if draft.trim().is_empty() {
                 self.drafts.remove(&previous);
                 self.draft_mentions.remove(&previous);
                 self.composer_mentions.clear();
@@ -6746,8 +6773,7 @@ impl App {
                     }
                 }
                 if live && self.editing.as_deref() == Some(id.as_str()) {
-                    self.editing = None;
-                    self.composer.clear();
+                    self.end_edit();
                 }
                 for id in &removed {
                     self.forget_viewer_item(&chat, id);
@@ -7259,6 +7285,7 @@ impl App {
                     && self.editing.is_none()
                     && !self.events_hidden
                 {
+                    self.before_edit = BeforeEdit::default();
                     self.composer = text;
                     self.editing = Some(id);
                     self.focus_composer = true;
@@ -8456,9 +8483,7 @@ impl App {
                 }
             }
             Unsent::Voice(samples) => {
-                self.unsent_voice_source = self.chat(&chat).and_then(crate::merged::Member::of);
-                self.unsent_voice_quote = quoting;
-                self.unsent_voice = Some((chat.clone(), samples));
+                self.hold_voice(chat.clone(), samples, quoting);
                 self.focus_composer = !self.events_hidden
                     && self.open_chat.as_deref() == Some(self.linked_draft_owner(&chat).as_str());
             }
@@ -9600,6 +9625,8 @@ impl App {
             self.jump_highlight = None;
             self.mention_wanted = None;
             if let Some(previous) = self.open_chat.take() {
+                self.end_edit();
+                self.keep_recording(&previous);
                 self.save_attachment_draft(&previous);
                 let draft = std::mem::take(&mut self.composer);
                 // Text a link brought, and the reader never changed, is not
@@ -9607,8 +9634,7 @@ impl App {
                 // is theirs, and is kept as any other text is.
                 let untouched_prefill = self.is_untouched_prefill(&previous, &draft);
                 self.prefilled = None;
-                // Discard an unfinished edit instead of keeping it as a draft.
-                if self.editing.take().is_some() || draft.trim().is_empty() {
+                if draft.trim().is_empty() {
                     self.drafts.remove(&previous);
                     self.draft_mentions.remove(&previous);
                     self.composer_mentions.clear();
@@ -9773,6 +9799,7 @@ impl App {
             self.account_mut().settings.last_chat = Some(id);
             self.account_mut().mark_settings_dirty();
         }
+        self.show_waiting_voice();
     }
 
     /// Returns keyboard focus to the open conversation when no search or
@@ -10031,10 +10058,15 @@ impl App {
 
     fn start_edit(&mut self, chat: ChatId, id: String, text: String, ctx: &egui::Context) {
         self.pending_edit = None;
+        self.end_edit();
+        self.before_edit = BeforeEdit {
+            text: std::mem::take(&mut self.composer),
+            mentions: std::mem::take(&mut self.composer_mentions),
+            reply_to: self.reply_to.take(),
+        };
         self.edit_target = Some((chat, id.clone()));
         self.editing = Some(id);
         self.composer_tools_open = false;
-        self.reply_to = None;
         let cursor = text.chars().count();
         self.composer = text;
         self.composer_mentions.clear();
@@ -10042,6 +10074,19 @@ impl App {
         self.mention_start = None;
         self.set_composer_cursor(ctx, cursor);
         self.focus_composer = true;
+    }
+
+    /// Ends an edit, sent or not, and gives the composer back what it held
+    /// before. Returns the message that was being edited.
+    fn end_edit(&mut self) -> Option<String> {
+        let id = self.editing.take()?;
+        let before = std::mem::take(&mut self.before_edit);
+        self.composer = before.text;
+        self.composer_mentions = before.mentions;
+        self.reply_to = before.reply_to;
+        self.emoji_start = None;
+        self.mention_start = None;
+        Some(id)
     }
 
     /// Dispatches composed text with its explicit quote target and restores it on refusal.
@@ -10082,7 +10127,7 @@ impl App {
         self.emoji_start = None;
         self.mention_start = None;
         self.stop_composing(&chat);
-        if let Some(id) = self.editing.take() {
+        if let Some(id) = self.end_edit() {
             let beeper = self
                 .chat(&chat)
                 .is_some_and(|chat| chat.backend_account.is_some());
@@ -10549,6 +10594,11 @@ impl App {
                 .iter()
                 .any(|item| self.attachment_kinds.contains_key(&item.id))
         {
+            let restore_mentions = self.composer.trim().is_empty() && self.editing.is_none();
+            self.restore_text(&owner, caption);
+            if restore_mentions {
+                self.composer_mentions = selected;
+            }
             self.toast_error(crate::i18n::gettext(self.locale, "GIF and sticker captions cannot carry selected mentions. Remove the mentions or send them separately; media kept.").into_owned());
             return;
         }
@@ -10719,6 +10769,7 @@ impl App {
     }
 
     fn tick(&mut self, ctx: &egui::Context) {
+        self.show_waiting_voice();
         if self.editing.is_none()
             && self.composer_holds_draft()
             && let Some(chat) = self.open_chat.clone()
@@ -11658,13 +11709,15 @@ impl App {
                 self.close_info();
                 if let Some(chat) = self.open_chat.take() {
                     self.invalidate_composer_undo();
+                    self.end_edit();
+                    self.keep_recording(&chat);
                     self.save_attachment_draft(&chat);
                     self.stop_composing(&chat);
                     let draft = std::mem::take(&mut self.composer);
                     if self.is_untouched_prefill(&chat, &draft) {
                         // A link's text is not the reader's; theirs stays.
                         self.composer_mentions.clear();
-                    } else if self.editing.take().is_none() && !draft.trim().is_empty() {
+                    } else if !draft.trim().is_empty() {
                         self.drafts.insert(chat.clone(), draft);
                         let mentions = std::mem::take(&mut self.composer_mentions);
                         self.draft_mentions.insert(chat.clone(), mentions);
@@ -12178,12 +12231,8 @@ impl App {
             Action::Reply(id) => {
                 // Replying while editing starts a new message: the edited
                 // text must not go out as the reply.
-                if self.editing.take().is_some() {
-                    self.composer.clear();
-                    self.composer_mentions.clear();
-                    self.emoji_start = None;
-                    self.mention_start = None;
-                    self.set_composer_cursor(ctx, 0);
+                if self.end_edit().is_some() {
+                    self.set_composer_cursor(ctx, self.composer.chars().count());
                 }
                 self.reply_to = Some(id.clone().into());
                 self.focus_composer = true;
@@ -12509,12 +12558,8 @@ impl App {
             }
             Action::CancelEdit => {
                 self.pending_edit = None;
-                if self.editing.take().is_some() {
-                    self.composer.clear();
-                    self.composer_mentions.clear();
-                    self.emoji_start = None;
-                    self.mention_start = None;
-                    self.set_composer_cursor(ctx, 0);
+                if self.end_edit().is_some() {
+                    self.set_composer_cursor(ctx, self.composer.chars().count());
                 }
             }
             Action::BatchArchive {
@@ -12869,6 +12914,10 @@ impl App {
                     };
                     #[cfg(not(any(test, feature = "demo")))]
                     let recorder = Recorder::start(self.waker.clone());
+                    self.recording_chat = crate::ui::merged::attachment_destination(self, ctx)
+                        .ok()
+                        .flatten()
+                        .or_else(|| self.open_chat.clone());
                     self.recording = Some(recorder);
                 }
             }
@@ -15390,6 +15439,82 @@ impl App {
         }
     }
 
+    /// Stops a recording that is left with its chat, and keeps it there to
+    /// be sent or discarded.
+    fn keep_recording(&mut self, chat: &str) {
+        let destination = self.recording_chat.take();
+        let Some(recorder) = self.recording.take() else {
+            return;
+        };
+        match recorder.finish() {
+            Ok(samples) if samples.len() < crate::voice::RATE as usize / 2 => {}
+            Ok(samples) => {
+                self.hold_voice(destination.unwrap_or_else(|| chat.into()), samples, None);
+                self.toast(
+                    crate::i18n::gettext(
+                        self.locale,
+                        "Your voice message was not sent. It waits in the chat you recorded it in.",
+                    )
+                    .into_owned(),
+                );
+            }
+            Err(error) => self.recording_failed(&error),
+        }
+    }
+
+    /// Keeps a voice message that was not sent, beside any that wait already.
+    fn hold_voice(
+        &mut self,
+        chat: ChatId,
+        samples: Vec<f32>,
+        quote: Option<crate::model::ReplyTarget>,
+    ) {
+        let source = self.chat(&chat).and_then(crate::merged::Member::of);
+        self.waiting_voices.push(HeldVoice {
+            chat,
+            samples,
+            source,
+            quote,
+        });
+        self.show_waiting_voice();
+    }
+
+    /// Puts the open chat's oldest waiting voice message where the composer
+    /// shows it, unless one of that chat is there already.
+    fn show_waiting_voice(&mut self) {
+        if self.waiting_voices.is_empty() {
+            return;
+        }
+        let here = |app: &Self, chat: &str| {
+            app.open_chat.as_deref() == Some(app.linked_draft_owner(chat).as_str())
+        };
+        if let Some((chat, _)) = &self.unsent_voice
+            && here(self, chat)
+        {
+            return;
+        }
+        let next = self
+            .waiting_voices
+            .iter()
+            .position(|held| here(self, &held.chat))
+            .or(self.unsent_voice.is_none().then_some(0));
+        let Some(next) = next else {
+            return;
+        };
+        let next = self.waiting_voices.remove(next);
+        let source = std::mem::replace(&mut self.unsent_voice_source, next.source);
+        let quote = std::mem::replace(&mut self.unsent_voice_quote, next.quote);
+        if let Some((chat, samples)) = self.unsent_voice.replace((next.chat, next.samples)) {
+            let held = HeldVoice {
+                chat,
+                samples,
+                source,
+                quote,
+            };
+            self.waiting_voices.insert(0, held);
+        }
+    }
+
     fn recording_failed(&mut self, error: &str) {
         // Microphone errors name only the device and its stream, never what
         // was said, so the log keeps them for bug reports (#382).
@@ -16322,6 +16447,9 @@ mod update_check_tests;
 
 #[cfg(test)]
 mod hidden_preview_tests;
+
+#[cfg(test)]
+mod sending_tests;
 
 /// A message in `chat` with the list that tells of it, up to the next frame.
 #[cfg(test)]

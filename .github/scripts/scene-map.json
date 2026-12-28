@@ -910,6 +910,10 @@
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
     },
+    "src/app/sending_tests.rs": {
+      "coverage": [],
+      "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
+    },
     "src/app/reading_tests.rs": {
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
@@ -1012,7 +1016,7 @@
     "src/account.rs": "c9a208224483d5c211a63ccb6fc256b073f710db2af768b8fd6d8accd5294d25",
     "src/animation.rs": "05efd88ed37f2bed1b2a289f03285061f757861e1174c45a1deaf106851ecce6",
     "src/announcer.rs": "3469f8de6f6091cebc711d08d8776c77168aec7dea4ba72d86e488f2ed3d82ae",
-    "src/app.rs": "a186119a478d046c968054102283a179206389672fa3c8b11421864bd0609db1",
+    "src/app.rs": "7431d05b22b2f72b89cc663bfd18daadb2701535c3eacf7ea8d267b6d96f3415",
     "src/app_lock.rs": "718647ef558aff471f3e53e9400c5f8abd5d23c2f078e3e556f314139bfe4a93",
     "src/appearance.rs": "cd41099dffe17762fb8cbd77e1d782ebf74e7ac2a751d4be82d45a33329775f4",
     "src/archive/drafts.rs": "aee6cfa0d2a606ccad14e5133109ef38257a112f8a8f9b7dda168d1359595e82",
@@ -1035,7 +1039,7 @@
     "src/backend/beeper/send_later.rs": "9ae30563649a096dc4f50faf742b05ca8e70d854b0be7a4950798c128333c7d9",
     "src/backend/beeper/shared.rs": "9326aec5bfe886e3261a31f871c61373db3411e232794b5f84ae1a96b957ba34",
     "src/backend/beeper/ws.rs": "dc57e8dcba37a5dc28930caaedf17c5a337e27fd27d9a939a0561363f3dac4fa",
-    "src/backend/beeper.rs": "66aa82ae359ca39dadb0871dd911e3eee91e4e889139fcc36f6204fdf6409a64",
+    "src/backend/beeper.rs": "b02d29429e37a529823851bb92b13466e799f7ef8c586c501db43ee120f7c0a5",
     "src/backend/linked_media.rs": "c5c58ad07c4c717f913e2782e55bb1b4f5618f06addda93535d4532a88a730bd",
     "src/backend/local_ai.rs": "613afcc6926c639022c01eb2b674426cc7cbd4d6c42b08cc45f2dd1bfaf010df",
     "src/backend/local_files.rs": "e712934a0b491014aac3391b00068662069a89e81490f28185e8b98b4380000e",
@@ -1135,7 +1139,7 @@
     "src/ui/batch_actions.rs": "1075afd69bad6ca8b88f924d1c44273e479a7f705985d67528eb396ee0a806c8",
     "src/ui/call_log.rs": "55d19b34f4b8478f1345d98a118e740a1400d4aaa7cf2097a14869926cb3badc",
     "src/ui/chats.rs": "81d57b5528f08ea548d60b0729f13e082503e331c0e7d40a15b4de7d6c28336b",
-    "src/ui/conversation.rs": "c3c540a94090c593a8974e4123977af65b99af56363c668425fd6e218531923c",
+    "src/ui/conversation.rs": "47c783e357ec40936314174e5e6ee7226859e84b2f6e2af7cbd15e4c7931b67e",
     "src/ui/dialogs.rs": "1198ed69a32eb27edea282a15975113885cdba90814d21746955429214d5778d",
     "src/ui/flat_groups.rs": "d5f11a88b99245c8a51e1409aaf01b8a3e430c0568586c8f14a9a8e4e053b6cb",
     "src/ui/focus.rs": "f60ba1ccddc527b17ea2f8d2c192b4c789eb24ff495b580b99dbd9e9c544fcb4",

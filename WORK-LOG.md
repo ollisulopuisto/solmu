@@ -1,3 +1,18 @@
+## 2026-12-28: What is written, recorded or attached is not lost
+
+Branch `claude/nothing-lost-in-sending`. `App::end_edit` is the one way out of an
+edit: it gives the composer back the text, mentions and reply that `before_edit`
+kept. With files staged, saving an edit sends the edit only.
+`keep_recording` stops a recording when its chat is left and holds it as an
+unsent voice message. `unsent_voice` is still the one on screen; further ones
+wait in `waiting_voices` until their chat is open. The upload queue in
+`backend/beeper.rs` has no limit of its own, as the window stops at 128. Before
+the first connection, `BeeperMedia` and `BeeperForward` are answered as not sent.
+
+Not done: a failed text returns without its reply and mentions; a forward to a
+network that never reports a status ends as unknown; quitting during an upload
+drops what was not sent without a word.
+
 ## 2026-12-28: Send Later when something is wrong
 
 Branch `claude/scheduler-hardening`. `scheduler_api::refused` is the one place
