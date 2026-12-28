@@ -10724,7 +10724,9 @@ impl App {
                 .is_none_or(|at| at.elapsed() >= crate::updates::CHECK_INTERVAL)
         {
             self.last_update_check = Some(now);
-            self.backend.send(Command::CheckForUpdates);
+            self.backend.send(Command::CheckForUpdates {
+                trial: self.settings.trial_updates,
+            });
         }
         // What's New: once, at the first idle tick. A first run with the
         // feature only acknowledges the current version; an upgrade shows
@@ -10826,6 +10828,7 @@ impl App {
                 total: 0,
             };
             self.backend.send(Command::DownloadUpdate {
+                trial: self.settings.trial_updates,
                 release,
                 source: crate::updates::Source::github(),
             });
@@ -13773,7 +13776,9 @@ impl App {
                 } else if !self.update_check_asked {
                     self.update_check_asked = true;
                     self.last_update_check = Some(Instant::now());
-                    self.backend.send(Command::CheckForUpdates);
+                    self.backend.send(Command::CheckForUpdates {
+                        trial: self.settings.trial_updates,
+                    });
                 }
             }
             Action::ShowUpdate => {
@@ -14047,6 +14052,16 @@ impl App {
                     self.forget_touch_id_password();
                 }
                 self.refresh_touch_id_offer();
+            }
+            Action::SetTrialUpdates(trial) => {
+                self.settings.trial_updates = trial;
+                self.mark_settings_dirty();
+                // What was found answers the other question; one that is
+                // being downloaded or waits for a restart was chosen already.
+                if matches!(self.update_download, crate::updates::DownloadState::Idle) {
+                    self.update = None;
+                    self.last_update_check = None;
+                }
             }
             Action::SetAllowAppNap(allow) => {
                 self.settings.allow_app_nap = allow;

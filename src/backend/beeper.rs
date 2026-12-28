@@ -5482,7 +5482,7 @@ pub fn run_timed(
                         Ok(Command::StopLinkedSearch) => {}
                         // Updates come from GitHub, not Beeper.
                         Ok(
-                            command @ (Command::CheckForUpdates
+                            command @ (Command::CheckForUpdates { .. }
                             | Command::InspectUpdate
                             | Command::DownloadUpdate { .. }
                             | Command::InstallUpdate { .. }),
@@ -6744,7 +6744,7 @@ pub fn run_timed(
                     log::info!("woke from sleep: refreshing chats and messages now");
                     polls.all_due();
                 }
-                command @ (Command::CheckForUpdates
+                command @ (Command::CheckForUpdates { .. }
                 | Command::InspectUpdate
                 | Command::DownloadUpdate { .. }
                 | Command::InstallUpdate { .. }) => {

@@ -8,12 +8,15 @@
 //! silicon disk image.
 
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub use fastframe_update::{
     CHECK_INTERVAL, DownloadState, Installation, Kind, Prepared, Release, Source, Updater,
 };
-use fastframe_update::{MacConfig, MacTarget, ReqwestTransport, UpdateConfig};
+use fastframe_update::{
+    MacConfig, MacTarget, Request, ReqwestTransport, Response, Transport, UpdateConfig,
+};
 
 /// Solmu's releases and the names its installations have had.
 pub const CONFIG: UpdateConfig = UpdateConfig {
@@ -40,10 +43,103 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
     )
 };
 
-/// An updater on the proxy-aware reqwest client.
-pub fn updater() -> anyhow::Result<Updater> {
+/// An updater on the proxy-aware reqwest client. With `trial` it also takes
+/// builds that were signed for people who try versions early.
+pub fn updater(trial: bool) -> anyhow::Result<Updater> {
     let builder = crate::proxy::client_builder().map_err(anyhow::Error::msg)?;
-    Ok(Updater::new(CONFIG, ReqwestTransport::new(builder)?))
+    let github = ReqwestTransport::new(builder)?;
+    Ok(if trial {
+        Updater::new(CONFIG, TrialReleases(github))
+    } else {
+        Updater::new(CONFIG, github)
+    })
+}
+
+/// GitHub's releases as somebody who tries versions early sees them.
+///
+/// The crate reads one latest release and turns prereleases down. This answers
+/// its two questions with the newest signed build instead, prerelease or not.
+/// It only chooses which build is asked for: the crate still checks the
+/// publisher's signature, the checksum and Apple's signature of what it gets.
+pub struct TrialReleases<T>(pub T);
+
+const RELEASES: &str = "https://api.github.com/repos/ollisulopuisto/solmu/releases";
+/// GitHub lists the newest first; more builds than this are never waiting.
+const LISTED: usize = 30;
+/// The largest list accepted: every release comes with its notes.
+const LIST_LIMIT: u64 = 8 * 1024 * 1024;
+
+impl<T: Transport> Transport for TrialReleases<T> {
+    fn get(&self, request: &Request<'_>) -> anyhow::Result<Response> {
+        let asked = request.url.strip_prefix(RELEASES);
+        if asked == Some("/latest") {
+            let list = format!("{RELEASES}?per_page={LISTED}");
+            let answer = self.0.get(&Request {
+                url: &list,
+                ..*request
+            })?;
+            if answer.status != 200 {
+                return Ok(answer);
+            }
+            return match newest_signed(&json(answer)?) {
+                Some(release) => Ok(Response::ok(std::io::Cursor::new(release.to_string()))),
+                // Nothing signed among them: what everyone gets.
+                None => self.0.get(request),
+            };
+        }
+        let answer = self.0.get(request)?;
+        if answer.status != 200 || !asked.is_some_and(|asked| asked.starts_with("/tags/")) {
+            return Ok(answer);
+        }
+        let mut release = json(answer)?;
+        if is_signed(&release) {
+            release["prerelease"] = false.into();
+        }
+        Ok(Response::ok(std::io::Cursor::new(release.to_string())))
+    }
+}
+
+fn json(answer: Response) -> anyhow::Result<serde_json::Value> {
+    let mut body = Vec::new();
+    answer.body.take(LIST_LIMIT + 1).read_to_end(&mut body)?;
+    anyhow::ensure!(
+        body.len() as u64 <= LIST_LIMIT,
+        "The release list is too large"
+    );
+    Ok(serde_json::from_slice(&body)?)
+}
+
+/// Whether the build was signed for updates. One that was not is only for
+/// downloading by hand, and an update to it could not be checked.
+fn is_signed(release: &serde_json::Value) -> bool {
+    let has = |name: &str| {
+        release["assets"]
+            .as_array()
+            .is_some_and(|assets| assets.iter().any(|asset| asset["name"] == name))
+    };
+    has("checksums.txt") && has("checksums.txt.sig")
+}
+
+/// What the crate needs to know of the newest signed build in `list`.
+fn newest_signed(list: &serde_json::Value) -> Option<serde_json::Value> {
+    list.as_array()?
+        .iter()
+        .filter(|release| release["draft"] == false && is_signed(release))
+        .filter_map(|release| Some((calver(release["tag_name"].as_str()?)?, release)))
+        .max_by_key(|(version, _)| *version)
+        .map(|(_, release)| {
+            serde_json::json!({
+                "tag_name": release["tag_name"],
+                "html_url": release["html_url"],
+            })
+        })
+}
+
+/// `v26.12.14` as numbers; `None` for any other form.
+fn calver(tag: &str) -> Option<[u32; 3]> {
+    let parts = tag.strip_prefix('v')?.split('.');
+    let parts: Vec<u32> = parts.map(|part| part.parse().ok()).collect::<Option<_>>()?;
+    parts.try_into().ok()
 }
 
 /// Tells the helper that this version started, so it keeps the update.
@@ -162,7 +258,136 @@ mod tests {
 
     #[test]
     fn the_updater_starts_on_github() {
-        assert!(updater().unwrap().source().is_github());
+        for trial in [false, true] {
+            assert!(updater(trial).unwrap().source().is_github());
+        }
+    }
+
+    /// Made-up answers by address; anything else is a 404.
+    struct GitHub(Vec<(String, u16, serde_json::Value)>);
+
+    impl Transport for GitHub {
+        fn get(&self, request: &Request<'_>) -> anyhow::Result<Response> {
+            let found = self.0.iter().find(|(url, ..)| url == request.url);
+            let (status, body) = found.map_or((404, String::new()), |(_, code, body)| {
+                (*code, body.to_string())
+            });
+            Ok(Response {
+                status,
+                location: None,
+                body: Box::new(std::io::Cursor::new(body)),
+            })
+        }
+    }
+
+    fn release(version: &str, prerelease: bool, assets: &[&str]) -> serde_json::Value {
+        let page = "https://github.com/ollisulopuisto/solmu/releases";
+        serde_json::json!({
+            "tag_name": format!("v{version}"),
+            "html_url": format!("{page}/tag/v{version}"),
+            "draft": false,
+            "prerelease": prerelease,
+            "assets": assets.iter().map(|name| serde_json::json!({
+                "name": name,
+                "size": if *name == "checksums.txt.sig" { 64 } else { 98 },
+                "browser_download_url": format!("{page}/download/v{version}/{name}"),
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    const SIGNED: [&str; 3] = ["solmu.dmg", "checksums.txt", "checksums.txt.sig"];
+
+    fn listed(releases: Vec<serde_json::Value>) -> GitHub {
+        let latest = release("9000.1.1", false, &SIGNED);
+        GitHub(vec![
+            (format!("{RELEASES}/latest"), 200, latest),
+            (format!("{RELEASES}?per_page=30"), 200, releases.into()),
+        ])
+    }
+
+    fn offered(github: GitHub, trial: bool) -> Option<String> {
+        let updater = if trial {
+            Updater::new(CONFIG, TrialReleases(github))
+        } else {
+            Updater::new(CONFIG, github)
+        };
+        updater.check().unwrap().map(|release| release.version)
+    }
+
+    #[test]
+    fn only_those_who_try_versions_early_are_offered_a_trial_version() {
+        let builds = || {
+            listed(vec![
+                release("9000.1.3", true, &["solmu.dmg"]),
+                release("9000.1.2", true, &SIGNED),
+                release("9000.1.1", false, &SIGNED),
+            ])
+        };
+        assert_eq!(offered(builds(), false).as_deref(), Some("9000.1.1"));
+        // 9000.1.3 is newer, but nobody signed it for updates.
+        assert_eq!(offered(builds(), true).as_deref(), Some("9000.1.2"));
+    }
+
+    #[test]
+    fn a_trial_reader_gets_the_release_for_everyone_once_it_is_the_newest() {
+        let builds = listed(vec![
+            release("9000.1.9", true, &SIGNED),
+            release("9000.1.10", false, &SIGNED),
+            release("nightly", true, &SIGNED),
+        ]);
+        assert_eq!(offered(builds, true).as_deref(), Some("9000.1.10"));
+        let unsigned = listed(vec![release("9000.1.9", true, &["solmu.dmg"])]);
+        assert_eq!(offered(unsigned, true).as_deref(), Some("9000.1.1"));
+        let own = listed(vec![release(env!("CARGO_PKG_VERSION"), true, &SIGNED)]);
+        assert_eq!(offered(own, true), None, "this is the newest");
+    }
+
+    #[test]
+    fn a_draft_is_never_a_trial_version() {
+        let mut draft = release("9000.1.4", true, &SIGNED);
+        draft["draft"] = true.into();
+        let builds = listed(vec![draft, release("9000.1.2", true, &SIGNED)]);
+        assert_eq!(offered(builds, true).as_deref(), Some("9000.1.2"));
+    }
+
+    #[test]
+    fn a_refusal_by_github_is_a_failed_check() {
+        let refused = GitHub(vec![(
+            format!("{RELEASES}?per_page=30"),
+            403,
+            serde_json::json!({"message": "rate limit"}),
+        )]);
+        assert!(
+            Updater::new(CONFIG, TrialReleases(refused))
+                .check()
+                .is_err()
+        );
+    }
+
+    /// What the crate reads before a download: a signed prerelease passes for
+    /// a trial reader, an unsigned one and every other address stay as sent.
+    #[test]
+    fn a_trial_reader_may_download_a_signed_prerelease_only() {
+        let page = format!("{RELEASES}/tags/v9000.1.2");
+        let other = "https://github.com/ollisulopuisto/solmu/x".to_owned();
+        let read = |url: &str, assets: &[&str]| {
+            let sent = release("9000.1.2", true, assets);
+            let github = GitHub(vec![
+                (page.clone(), 200, sent.clone()),
+                (other.clone(), 200, sent),
+            ]);
+            let answer = TrialReleases(github)
+                .get(&Request {
+                    url,
+                    accept: "",
+                    user_agent: "",
+                })
+                .unwrap();
+            json(answer).unwrap()["prerelease"].clone()
+        };
+        assert_eq!(read(&page, &SIGNED), false);
+        assert_eq!(read(&page, &["solmu.dmg", "checksums.txt"]), true);
+        assert_eq!(read(&other, &SIGNED), true);
     }
 
     /// A job as the helper leaves it for the program it starts.

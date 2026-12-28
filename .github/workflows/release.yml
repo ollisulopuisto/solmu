@@ -174,7 +174,7 @@ jobs:
             exit 1
           fi
           {
-            echo "Build $VERSION. Installed apps update only to promoted releases."
+            echo "Build $VERSION. Installed apps do not update to it unless it is promoted."
             echo
             python3 .github/scripts/release-notes.py notes "$VERSION"
           } > "$RUNNER_TEMP/release-notes.md"

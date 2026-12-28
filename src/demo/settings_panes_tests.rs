@@ -338,6 +338,11 @@ fn inventory() -> Vec<(&'static str, &'static str, &'static str)> {
             "Download updates automatically",
             "General",
         ),
+        (
+            "Get trial versions",
+            "Get trial versions, which can have faults",
+            "General",
+        ),
         ("Proxy", "Proxy", "General"),
         ("GIPHY API key", "GIPHY key", "Advanced"),
         // Files.

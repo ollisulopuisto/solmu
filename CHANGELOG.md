@@ -22,6 +22,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 - A file that is too large to send says so, and how large it may be.
 - Stickers you send are offered again under Recent.
 - The fields and buttons for changing a contact's name are gone from the info panel. They saved nothing.
+- "Get trial versions" in Settings, General offers new versions before they are released to everyone. It is off until you turn it on.
 
 ## 26.12.14
 

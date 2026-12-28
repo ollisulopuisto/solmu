@@ -751,9 +751,14 @@ pub enum Command {
         documents: bool,
     },
     /// Ask GitHub whether a newer release exists.
-    CheckForUpdates,
+    CheckForUpdates {
+        /// Offer trial versions too.
+        trial: bool,
+    },
     InspectUpdate,
     DownloadUpdate {
+        /// Whether it may be a trial version.
+        trial: bool,
         release: crate::updates::Release,
         source: crate::updates::Source,
     },
