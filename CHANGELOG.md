@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+## 26.12.16
+
 - Settings: text fields and buttons all have the same height and shape. Theme and Themes are one row, and so are the media tools, which now say what they are for. Voice notes is a menu.
 - In the settings search, ↓ and ↑ go to the next and the previous page with a match.
 - The setting Show queue counts is gone. It no longer changed anything.

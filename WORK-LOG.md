@@ -1,3 +1,8 @@
+## 2026-12-28: Version 26.12.16
+
+Branch `claude/bump-26.12.16`. The version and the CHANGELOG heading only, by
+`bump-version.py`. It carries #872.
+
 ## 2026-12-28: Settings rows follow the form rules
 
 Branch `claude/settings-selkea`. The seven panes were compared with Selkeä's Settings and Forms rules. `settings_grid` now has `edit`, `button` and `primary_button`; a row in Settings uses those, not `theme::soft_button` or a bare `TextEdit`, so that every control is 32 points tall with the same corners. Tests in `settings_panes_tests` measure every pane.
