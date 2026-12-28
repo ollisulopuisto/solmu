@@ -1109,7 +1109,7 @@
     "src/settings.rs": "e776ac5e34316eaef0cd0402101bc4b27c00686ada9ffacd02155b4bbcf75afc",
     "src/settings_start.rs": "fd658e8da5b35bcce3ca548fc45cea6cb051261193b415b3d66947f3ddc322ec",
     "src/single_instance.rs": "3c5bad81db10e9e30c814f96ab5c1e65d07112e47e11658ac9c80bf64677b8bb",
-    "src/snapshot.rs": "43bc39e33bf9bfe25a8e86351ad6d9583d21edf1b056c5254ab533f7b0ed2378",
+    "src/snapshot.rs": "f1a763ca7320bdc8717d8acf3d60f0902e35fc5690bb8a7063137befa8fe70ae",
     "src/sticker_meta.rs": "8da4efc5cf0b5a0c8c1c8c4230746c51a9cceae7f251f36adf3b68dead58ebee",
     "src/sticker_search.rs": "a389c056af0eb1899cfb0bd4ce6fd28aca678fadb99373e21f3005dc574aae86",
     "src/suggest.rs": "2b47c464183e251031975819c42d1ff3713a5475d63e070af04c761435c2873f",
