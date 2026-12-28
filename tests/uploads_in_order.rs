@@ -43,6 +43,12 @@ fn made_up_beeper() -> String {
                     "/v1/chats/team/messages" if head.starts_with("POST ") => {
                         json!({"chatID": "team", "pendingMessageID": "p1"})
                     }
+                    // Some networks never say whether a message arrived.
+                    "/v1/chats/team/messages/p1" => json!({
+                        "id": "final", "chatID": "team", "accountID": "made-up",
+                        "senderID": "@me", "isSender": true, "text": "Synthetic",
+                        "timestamp": "2025-12-17T10:00:00Z"
+                    }),
                     "/v1/accounts" => json!([]),
                     "/v1/chats/team" => json!({
                         "id": "team", "accountID": "made-up", "network": "Slack",
@@ -195,4 +201,52 @@ fn a_forward_given_before_beeper_answers_does_not_wait_for_good() {
         ),
         "{outcomes:?}"
     );
+}
+
+#[test]
+fn a_forward_that_is_in_the_chat_is_not_followed_for_good() {
+    let url = made_up_beeper();
+    let mark = solmu::composed_forward::ForwardedMessage {
+        member: Member {
+            origin: url.clone(),
+            account: "made-up".into(),
+            chat: "team".into(),
+        },
+        message: "p1".into(),
+        pending: true,
+    };
+    let resolved = answers(
+        url,
+        vec![Command::BeeperResumeForwards(vec![mark])],
+        1,
+        |event| match event {
+            Event::BeeperForwardResolved {
+                pending, final_id, ..
+            } => Some((pending, final_id)),
+            _ => None,
+        },
+    );
+    assert_eq!(resolved, [("p1".to_owned(), "final".to_owned())]);
+}
+
+#[test]
+fn a_text_that_was_not_sent_brings_its_reply_and_mentions_back() {
+    let url = no_beeper();
+    let text = Command::SendText {
+        draft: None,
+        chat: "team".into(),
+        text: "Yes, @Grace".into(),
+        quoting: Some("quoted-message".to_owned().into()),
+        mentions: vec![solmu::model::MentionRef {
+            user: "Grace".into(),
+            id: "@grace:made-up".into(),
+        }],
+    };
+    let returned = answers(url, vec![text], 1, |event| match event {
+        Event::BeeperSendUncertain { .. } => Some(format!("{event:?}")),
+        _ => None,
+    });
+    for part in ["Yes, @Grace", "quoted-message", "@grace:made-up"] {
+        assert!(returned[0].contains(part), "{part}: {returned:?}");
+    }
 }

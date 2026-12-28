@@ -14,6 +14,7 @@ struct Bench {
     commands: tokio::sync::mpsc::UnboundedReceiver<Command>,
     events: std::sync::mpsc::Sender<Event>,
     time: f64,
+    shown: String,
     _folder: tempfile::TempDir,
 }
 
@@ -43,6 +44,7 @@ impl Bench {
             commands,
             events,
             time: 0.0,
+            shown: String::new(),
             _folder: folder,
         };
         bench.frame(vec![]);
@@ -53,6 +55,13 @@ impl Bench {
     fn act(&mut self, action: Action) {
         let ctx = self.ctx.clone();
         self.app.apply(action, &ctx);
+    }
+
+    /// Everything the window says, once it has settled.
+    fn says(&mut self) -> String {
+        self.frame(vec![]);
+        self.frame(vec![]);
+        self.shown.clone()
     }
 
     fn frame(&mut self, events: Vec<egui::Event>) {
@@ -76,6 +85,10 @@ impl Bench {
             |ui| app.frame_ui(ui),
         );
         output.textures_delta.clear();
+        self.shown.clear();
+        for clipped in &output.shapes {
+            painted(&clipped.shape, &mut self.shown);
+        }
         self.time += 0.1;
     }
 
@@ -109,6 +122,51 @@ impl Bench {
     fn record(&mut self) {
         let clip = vec![0.25; crate::voice::RATE as usize * 2];
         self.app.recording = Some(Recorder::recorded_fixture(clip));
+    }
+}
+
+fn painted(shape: &egui::Shape, out: &mut String) {
+    match shape {
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| painted(shape, out)),
+        egui::Shape::Text(text) => {
+            out.push_str(text.galley.text());
+            out.push('\n');
+        }
+        _ => {}
+    }
+}
+
+impl Bench {
+    /// Sends one file to Ada through Beeper, and returns its local name.
+    fn send_a_file(&mut self) -> String {
+        let chat = self.app.chats.iter_mut().find(|chat| chat.id == ADA);
+        let chat = chat.unwrap();
+        chat.backend_origin = Some("http://made-up".into());
+        chat.backend_account = Some("made-up".into());
+        let file = self._folder.path().join("notes.txt");
+        std::fs::write(&file, "synthetic").unwrap();
+        self.app.stage_files(vec![file]);
+        let account = self.app.account().id.clone();
+        self.act(Action::SendPending {
+            account,
+            chat: ADA.into(),
+            caption: String::new(),
+            mentions: Vec::new(),
+        });
+        let mut waiting = self.app.pending_media.keys();
+        waiting.next().expect("the file is on its way").clone()
+    }
+
+    fn tell_of(&mut self, local: &str, state: crate::pending_media::State) {
+        let member = self.app.pending_media[local].job.member.clone();
+        self.app.apply_backend_event(
+            Event::BeeperMediaProgress {
+                local: local.into(),
+                member,
+                state,
+            },
+            true,
+        );
     }
 }
 
@@ -273,4 +331,82 @@ fn a_gif_caption_with_a_mention_comes_back() {
     assert_eq!(bench.app.pending.len(), 1, "the GIF is kept");
     assert_eq!(bench.app.composer, "Look, @Grace");
     assert_eq!(bench.app.composer_mentions.len(), 1);
+}
+
+#[test]
+fn a_file_that_was_not_sent_is_told_of_in_plain_words() {
+    use crate::pending_media::State;
+    let raw = "Beeper API POST returned 500 Internal Server Error";
+    for (state, retry) in [
+        (State::NotSubmitted(raw.into()), true),
+        (State::Unknown(raw.into()), false),
+    ] {
+        let mut bench = Bench::new();
+        let local = bench.send_a_file();
+        assert!(!bench.says().contains("Retry"), "positive control");
+        bench.tell_of(&local, state);
+        let said = bench.says();
+        assert_eq!(said.contains("Retry"), retry, "{said}");
+        assert!(!said.contains("500"), "{said}");
+        assert!(!said.contains("API"), "{said}");
+    }
+}
+
+#[test]
+fn quitting_while_a_file_is_being_sent_asks_first() {
+    let mut idle = Bench::new();
+    idle.act(Action::Quit);
+    assert!(idle.app.quit_requested, "positive control");
+
+    let mut bench = Bench::new();
+    let local = bench.send_a_file();
+    bench.act(Action::Quit);
+    assert!(!bench.app.quit_requested, "the file would be dropped");
+    assert!(bench.says().contains("still being sent"));
+    bench.act(Action::Quit);
+    assert!(bench.app.quit_requested, "asked twice is an answer");
+
+    let mut done = Bench::new();
+    let again = done.send_a_file();
+    done.tell_of(&again, crate::pending_media::State::Confirmed);
+    done.act(Action::Quit);
+    assert!(done.app.quit_requested, "nothing is on its way: {local}");
+}
+
+#[test]
+fn a_returned_text_keeps_its_reply_and_mentions() {
+    let returned = |bench: &mut Bench| {
+        bench.app.apply_backend_event(
+            Event::BeeperSendUncertain {
+                chat: ADA.into(),
+                text: "Yes, @Grace".into(),
+                quoting: Some("own".to_owned().into()),
+                mentions: vec![MentionRef {
+                    user: "Grace".into(),
+                    id: GRACE.into(),
+                }],
+                reason: Refusal::Offline,
+            },
+            true,
+        );
+    };
+    let mut open = Bench::new();
+    returned(&mut open);
+    assert_eq!(open.app.composer, "Yes, @Grace");
+    assert_eq!(open.app.composer_mentions.len(), 1);
+    assert_eq!(open.app.reply_to.as_ref().unwrap().id, "own");
+
+    let mut elsewhere = Bench::new();
+    elsewhere.act(Action::OpenChat(GRACE.into()));
+    returned(&mut elsewhere);
+    assert!(elsewhere.app.composer.is_empty(), "it is not Grace's");
+    elsewhere.act(Action::OpenChat(ADA.into()));
+    assert_eq!(elsewhere.app.composer, "Yes, @Grace");
+    assert_eq!(elsewhere.app.composer_mentions.len(), 1);
+
+    let mut busy = Bench::new();
+    busy.app.composer = "Something newer".into();
+    returned(&mut busy);
+    assert_eq!(busy.app.composer, "Something newer");
+    assert!(busy.app.composer_mentions.is_empty() && busy.app.reply_to.is_none());
 }

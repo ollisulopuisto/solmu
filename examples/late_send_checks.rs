@@ -19,6 +19,8 @@ fn main() {
         .send(Event::BeeperSendUncertain {
             chat: "work".into(),
             text: "older failed text".into(),
+            quoting: None,
+            mentions: Vec::new(),
             reason: solmu::backend::Refusal::Unclear,
         })
         .unwrap();
@@ -37,6 +39,8 @@ fn main() {
         .send(Event::BeeperSendUncertain {
             chat: "work".into(),
             text: "parked failed text".into(),
+            quoting: None,
+            mentions: Vec::new(),
             reason: solmu::backend::Refusal::Unclear,
         })
         .unwrap();
@@ -70,6 +74,8 @@ fn main() {
         .send(Event::BeeperSendUncertain {
             chat: "work".into(),
             text: "restored when empty".into(),
+            quoting: None,
+            mentions: Vec::new(),
             reason: solmu::backend::Refusal::Unclear,
         })
         .unwrap();

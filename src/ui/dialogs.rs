@@ -37,7 +37,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     560.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(240.0))
                 }
                 Dialog::ConfirmRemoveAccount(_) => 380.0,
-                Dialog::ConfirmClearMediaCache(_) => 380.0,
+                Dialog::ConfirmClearMediaCache(_) | Dialog::ConfirmQuit => 380.0,
                 Dialog::NewChat => 500.0,
                 Dialog::Palette => 480.0,
                 Dialog::JumpToChat => 480.0,
@@ -80,6 +80,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::ConfirmRemoveAccount(id) => confirm_remove(app, ui, id),
                 Dialog::ConfirmClearMediaCache(id) => confirm_clear_media(app, ui, id),
+                Dialog::ConfirmQuit => confirm_quit(app, ui),
                 Dialog::NewChat => super::new_message::show(app, ui),
                 Dialog::Palette => super::palette::show(app, ui),
                 Dialog::JumpToChat => super::switcher::show(app, ui),
@@ -1085,6 +1086,25 @@ fn confirm_clear_media(app: &mut App, ui: &mut egui::Ui, id: crate::model::Accou
         ],
         &crate::i18n::gettext(locale, "Clear"),
         [Action::ClearMediaCache(id)],
+    );
+}
+
+fn confirm_quit(app: &mut App, ui: &mut egui::Ui) {
+    let locale = app.locale;
+    let count = app.files_being_sent();
+    confirm_destructive(
+        app,
+        ui,
+        &crate::i18n::gettext(locale, "Quit Solmu?"),
+        &[&crate::i18n::ngettext(
+            locale,
+            "{count} file is still being sent. If you quit now, you have to attach it again.",
+            "{count} files are still being sent. If you quit now, you have to attach them again.",
+            count as u32,
+        )
+        .replace("{count}", &count.to_string())],
+        &crate::i18n::gettext(locale, "Quit"),
+        [Action::Quit],
     );
 }
 

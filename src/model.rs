@@ -2354,6 +2354,8 @@ pub enum Dialog {
     ConfirmRemoveAccount(AccountId),
     /// Confirms emptying one account's media cache.
     ConfirmClearMediaCache(AccountId),
+    /// Asks before quitting drops files that are still being sent.
+    ConfirmQuit,
     /// Phone number used for pairing-code linking.
     /// Contacts and the self-chat shortcut.
     NewChat,

@@ -19,6 +19,9 @@ Older releases (`v0.24.21` and before) keep their numbers.
 ## Unreleased
 
 - A long GIF or animated sticker plays to its end. It used to start over after its first 150 pictures.
+- A text that could not be sent comes back with its reply and its mentions.
+- Solmu asks before it quits while files are still being sent.
+- A file that was not sent says so in plain words. A forward no longer ends as unknown in networks that never report whether a message arrived.
 - A voice message being recorded no longer goes to another chat you open meanwhile. It stops, and waits in the chat you recorded it in.
 - Editing a message no longer loses the text you were writing: it returns when the edit ends. Files attached beside the edit are not sent with it.
 - More than nine files can be sent at once. Files and forwards sent before Solmu has connected can be sent again, instead of waiting for good.

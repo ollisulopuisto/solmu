@@ -8448,17 +8448,12 @@ fn bubble_frame(
             }
         };
         if let Some(record) = pending
-            && let Some((error, retryable)) = record.state.failure()
+            && let Some(why) = crate::backend::beeper::media_refusal(&record.state)
         {
-            let heading = if retryable {
-                crate::i18n::gettext(view.locale, "Not submitted")
-            } else {
-                crate::i18n::gettext(view.locale, "Check history")
-            };
             ui.horizontal_wrapped(|ui| {
                 theme::icon(ui, Icon::CircleAlert, 14.0, palette.danger);
-                ui.label(format!("{heading}: {error}"));
-                if retryable
+                ui.label(why.text(view.locale, true));
+                if record.retryable()
                     && ui
                         .button(crate::i18n::gettext(view.locale, "Retry"))
                         .clicked()

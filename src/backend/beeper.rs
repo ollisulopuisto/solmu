@@ -684,6 +684,22 @@ fn refusal_of(error: &str) -> super::Refusal {
     }
 }
 
+/// Why a file is not in its chat, in words for the reader. `None` while
+/// nothing is wrong with it.
+pub(crate) fn media_refusal(state: &crate::pending_media::State) -> Option<super::Refusal> {
+    use super::Refusal;
+    use crate::pending_media::State;
+    match state {
+        State::NotSubmitted(error) if error == NOT_CONNECTED => Some(Refusal::Offline),
+        State::NotSubmitted(error) => Some(match refusal_of(error) {
+            Refusal::Unclear => Refusal::NotUploaded,
+            known => known,
+        }),
+        State::Unknown(_) => Some(Refusal::Unclear),
+        State::Sending | State::Accepted { .. } | State::Confirmed => None,
+    }
+}
+
 /// Only our disposable files are eligible. Never follow links or recurse into
 /// user folders, and never inspect account databases or saved downloads.
 fn cache_files(
@@ -5053,7 +5069,12 @@ pub fn run_timed(
                     Ok(value) => crate::pending_media::State::Accepted {
                         pending: value.pending_id,
                     },
-                    Err(state) => state,
+                    Err(state) => {
+                        if let Some((error, _)) = state.failure() {
+                            log::warn!("file not sent: {error}");
+                        }
+                        state
+                    }
                 };
                 let _ = pending_events.send(Event::BeeperMediaProgress {
                     local: job.local.clone(),
@@ -5501,13 +5522,19 @@ pub fn run_timed(
                                 why: QuickReplyFailure::NotConnected,
                             }))
                         }
-                        Ok(Command::SendText { chat, text, .. }) => {
-                            emit(Event::BeeperSendUncertain {
-                                chat,
-                                text,
-                                reason: super::Refusal::Offline,
-                            })
-                        }
+                        Ok(Command::SendText {
+                            chat,
+                            text,
+                            quoting,
+                            mentions,
+                            ..
+                        }) => emit(Event::BeeperSendUncertain {
+                            chat,
+                            text,
+                            quoting,
+                            mentions,
+                            reason: super::Refusal::Offline,
+                        }),
                         Ok(Command::PrepareEdit {
                             chat, id, request, ..
                         }) => emit(Event::BeeperEditPrepared {
@@ -5955,6 +5982,8 @@ pub fn run_timed(
                                 emit(Event::BeeperSendUncertain {
                                     chat: chat.clone(),
                                     text,
+                                    quoting,
+                                    mentions,
                                     reason: refusal_of(&e),
                                 });
                             }
@@ -7320,6 +7349,11 @@ fn poll_forward_mark(
         let failed = mapped
             .iter()
             .any(|part| matches!(part.status, Delivery::Failed));
+        // Some networks never report a status. A final id of ours in this
+        // chat is then all there will be (same rule as poll_pending_send).
+        let resolved_without_status =
+            wire.id != pending && !wire.id.is_empty() && wire.send_status.is_none();
+        let confirmed = confirmed || resolved_without_status;
         if confirmed {
             emit(Event::BeeperSendConfirmed {
                 origin: api.base_url.clone(),

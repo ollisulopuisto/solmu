@@ -7141,6 +7141,8 @@ impl App {
             Event::UpdateInstalling(result) => match result {
                 Ok(()) => {
                     log::info!("installing the update; closing for it");
+                    // The installer waits for this process: no question now.
+                    self.quit_requested = true;
                     self.actions.push(Action::Quit);
                 }
                 Err(error) => {
@@ -7421,9 +7423,19 @@ impl App {
                     self.mark_settings_dirty();
                 }
             }
-            Event::BeeperSendUncertain { chat, text, reason } => {
+            Event::BeeperSendUncertain {
+                chat,
+                text,
+                quoting,
+                mentions,
+                reason,
+            } => {
                 let message = reason.text(self.locale, true);
+                let owner = self.linked_draft_owner(&chat);
                 let recovery = self.restore_beeper_text(&chat, text);
+                if recovery.is_none() {
+                    self.restore_context(&owner, quoting, mentions);
+                }
                 self.toast_error(if let Some(recovery) = recovery {
                     format!("{message}\n{recovery}")
                 } else {
@@ -8702,6 +8714,37 @@ impl App {
             self.restore_text(chat, text);
             None
         }
+    }
+
+    /// Gives text that has just come back the reply and the mentions it was
+    /// sent with. A chat that is not open keeps no reply, as when it is left.
+    fn restore_context(
+        &mut self,
+        owner: &str,
+        quoting: Option<crate::model::ReplyTarget>,
+        mentions: Vec<MentionRef>,
+    ) {
+        let mentions = mentions
+            .into_iter()
+            .map(|mention| ComposerMention::new(mention.id, mention.user))
+            .collect();
+        if !self.events_hidden && self.open_chat.as_deref() == Some(owner) {
+            self.composer_mentions = mentions;
+            if self.reply_to.is_none() {
+                self.reply_to = quoting;
+            }
+        } else {
+            self.draft_mentions.insert(owner.to_owned(), mentions);
+        }
+    }
+
+    /// How many files, in every account, are on their way but not there.
+    pub(crate) fn files_being_sent(&self) -> usize {
+        self.accounts
+            .iter()
+            .flat_map(|account| account.pending_media.values())
+            .filter(|record| record.state == crate::pending_media::State::Sending)
+            .count()
     }
 
     /// Returns refused text to its chat's composer, or to its stored draft
@@ -14268,6 +14311,16 @@ impl App {
                 self.settings.allow_app_nap = allow;
                 self.mark_settings_dirty();
                 crate::energy::set_app_nap_allowed(allow);
+            }
+            // Asked again while the question is on screen, it is the answer.
+            Action::Quit
+                if !self.quit_requested
+                    && !self.app_lock.is_locked()
+                    && self.dialog != Some(Dialog::ConfirmQuit)
+                    && self.files_being_sent() > 0 =>
+            {
+                self.dialog = Some(Dialog::ConfirmQuit);
+                self.apply(Action::ActivateWindow, ctx);
             }
             Action::Quit => {
                 self.quit_requested = true;
@@ -26725,6 +26778,8 @@ mod tests {
             Event::BeeperSendUncertain {
                 chat: tg.id.clone(),
                 text: "Did this go?".into(),
+                quoting: None,
+                mentions: Vec::new(),
                 reason: crate::backend::Refusal::Unclear,
             },
             true,

@@ -1,3 +1,16 @@
+## 2026-12-28: Failed sends come back whole
+
+Branch `claude/failed-sends-come-back`. `Event::BeeperSendUncertain` carries the
+reply and the mentions, and `App::restore_context` puts them back. The bubble of
+a file that was not sent is worded by `backend::beeper::media_refusal`; the
+server's answer goes to the log. `poll_forward_mark` takes a final id without a
+status for an arrival, as text and files already did. `Action::Quit` shows
+`Dialog::ConfirmQuit` while `files_being_sent` is not zero; asked again, it
+quits. An update that waits for Solmu to close is not held up.
+
+Not done: a voice message on its way does not count as a file being sent, and
+closing the window where Solmu does not stay in the tray quits without asking.
+
 ## 2026-12-28: What is written, recorded or attached is not lost
 
 Branch `claude/nothing-lost-in-sending`. `App::end_edit` is the one way out of an
