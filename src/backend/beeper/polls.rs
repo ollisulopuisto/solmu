@@ -86,7 +86,7 @@ struct State {
     /// How the last read of the chat list ended, for the control worker.
     connected: Option<bool>,
     /// What the app last heard about the live updates of each chat.
-    told: HashMap<ChatId, Option<String>>,
+    told: HashMap<ChatId, Option<LiveTrouble>>,
     closed: bool,
 }
 

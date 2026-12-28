@@ -583,9 +583,6 @@ pub struct App {
     watched_beeper_chats: Vec<ChatId>,
     pub beeper_history_errors: HashMap<ChatId, String>,
     pub beeper_live_errors: HashMap<ChatId, String>,
-    /// Messages whose download had no room to wait: asked for again once
-    /// another download finishes.
-    downloads_refused: HashSet<(ChatId, String)>,
     /// Profile names observed on incoming messages, by sender id, for people
     /// the contact book does not know (group members on server accounts).
     pub sender_names: HashMap<String, String>,
@@ -1789,7 +1786,6 @@ impl App {
             watched_beeper_chats: Vec::new(),
             beeper_history_errors: HashMap::new(),
             beeper_live_errors: HashMap::new(),
-            downloads_refused: HashSet::new(),
             sender_names: HashMap::new(),
             roster_names: HashMap::new(),
             beneath_hidden: HashMap::new(),
@@ -8723,7 +8719,9 @@ impl App {
         if capacity == 0 {
             return;
         }
-        let Some(conversation) = self.conversations.get_mut(chat) else {
+        let account = self.account_mut();
+        let refused = &account.downloads_refused;
+        let Some(conversation) = account.conversations.get_mut(chat) else {
             return;
         };
         let mut ids = Vec::new();
@@ -8738,9 +8736,7 @@ impl App {
                 && media.path.is_none()
                 && (matches!(media.state, MediaState::Idle)
                     || (matches!(media.state, MediaState::Failed(_))
-                        && self
-                            .downloads_refused
-                            .contains(&(chat.to_owned(), message.id.clone()))))
+                        && refused.contains(&(chat.to_owned(), message.id.clone()))))
                 && media.is_within_download_limit()
             {
                 media.state = MediaState::Downloading;
