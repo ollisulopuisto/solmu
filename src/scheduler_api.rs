@@ -85,11 +85,8 @@ impl ServerSender {
         let Ok(response) = result else {
             return Outcome::Unknown;
         };
-        if response.status().is_redirection() {
-            return Outcome::Rejected;
-        }
         if !response.status().is_success() {
-            return if response.status().is_client_error() {
+            return if refused(response.status()) {
                 Outcome::Rejected
             } else {
                 Outcome::Unknown
@@ -212,13 +209,21 @@ impl Send for ServerSender {
             .send()
             .map_err(|e| SendError::Unknown(format!("send outcome unknown: {e}")))?;
         let status = response.status();
-        let body = Self::bounded_body(response)?;
         if !status.is_success() {
-            // An HTTP error status means the server rejected the request;
-            // nothing went out. Truncate server detail for the error field.
-            let detail: String = body.chars().take(200).collect();
-            return Err(SendError::Rejected(format!("HTTP {status}: {detail}")));
+            // The status decides; the explanation may be cut short or missing.
+            let detail: String = Self::bounded_body(response)
+                .unwrap_or_default()
+                .chars()
+                .take(200)
+                .collect();
+            let error = format!("HTTP {status}: {detail}");
+            return Err(if refused(status) {
+                SendError::Rejected(error)
+            } else {
+                SendError::Unknown(error)
+            });
         }
+        let body = Self::bounded_body(response)?;
         let accepted: serde_json::Value = serde_json::from_str(&body).map_err(|_| {
             SendError::Unknown("send accepted but response unreadable; reconcile".into())
         })?;
@@ -279,6 +284,14 @@ impl Send for ServerSender {
     }
 }
 
+/// Whether this status says that the request was turned down before anything
+/// was sent. A fault or a timeout at the server may come after the message
+/// went out, so it says nothing about that.
+fn refused(status: reqwest::StatusCode) -> bool {
+    status.is_redirection()
+        || (status.is_client_error() && status != reqwest::StatusCode::REQUEST_TIMEOUT)
+}
+
 /// Percent-encode one path segment, as the backend does for chat ids.
 fn encode_segment(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len());
@@ -291,6 +304,22 @@ fn encode_segment(segment: &str) -> String {
         }
     }
     out
+}
+
+/// A refusal's response body. The reason may hold quotes.
+fn refusal(reason: impl Into<String>) -> String {
+    serde_json::json!({ "error": reason.into() }).to_string()
+}
+
+/// Why this text or time cannot be queued.
+fn unusable(text: Option<&str>, due_at: Option<i64>) -> Option<&'static str> {
+    if text.is_some_and(|text| text.trim().is_empty()) {
+        return Some("the message has no text");
+    }
+    if due_at.is_some_and(|at| jiff::Timestamp::from_second(at).is_err()) {
+        return Some("due_at is not a time");
+    }
+    None
 }
 
 /// The daemon's control protocol, without the socket: one request in,
@@ -320,7 +349,7 @@ pub fn control(
             let parsed: serde_json::Value = match serde_json::from_str(body) {
                 Ok(v) => v,
                 Err(e) => {
-                    return (400, format!(r#"{{"error":"invalid json: {e}"}}"#), false);
+                    return (400, refusal(format!("invalid json: {e}")), false);
                 }
             };
             let get_str = |key: &str| parsed.get(key).and_then(|v| v.as_str()).map(str::to_string);
@@ -332,14 +361,17 @@ pub fn control(
             ) else {
                 return (
                     400,
-                    r#"{"error":"need account_id, chat_id, text, due_at"}"#.to_string(),
+                    refusal("need account_id, chat_id, text, due_at"),
                     false,
                 );
             };
+            if let Some(reason) = unusable(Some(&text), Some(due_at)) {
+                return (400, refusal(reason), false);
+            }
             // The chat must exist and belong to the account BEFORE the
             // item is queued; a mismatch must never reach the send path.
             if let Err(e) = validate(&chat_id, &account_id) {
-                return (400, format!(r#"{{"error":"invalid target: {e}"}}"#), false);
+                return (400, refusal(format!("invalid target: {e}")), false);
             }
             let mut item = crate::scheduler::ScheduledMessage::new(
                 new_id(),
@@ -357,7 +389,7 @@ pub fn control(
                     match serde_json::from_value(raw.clone()) {
                         Ok(repeat) => repeat,
                         Err(e) => {
-                            return (400, format!(r#"{{"error":"invalid repeat: {e}"}}"#), false);
+                            return (400, refusal(format!("invalid repeat: {e}")), false);
                         }
                     };
                 repeat.series = item.id.clone();
@@ -365,13 +397,12 @@ pub fn control(
                 repeat.paused = false;
                 repeat.planned = None;
                 if let Err(e) = repeat.validate() {
-                    return (400, format!(r#"{{"error":"invalid repeat: {e}"}}"#), false);
+                    return (400, refusal(format!("invalid repeat: {e}")), false);
                 }
                 if !repeat.allows_first(item.due_at) {
                     return (
                         400,
-                        r#"{"error":"invalid repeat: the first send is after the end date"}"#
-                            .to_string(),
+                        refusal("invalid repeat: the first send is after the end date"),
                         false,
                     );
                 }
@@ -385,7 +416,7 @@ pub fn control(
             };
             match result {
                 Ok(id) => (200, format!(r#"{{"id":"{id}"}}"#), true),
-                Err(e) => (409, format!(r#"{{"error":"{e:?}"}}"#), false),
+                Err(e) => (409, refusal(format!("{e:?}")), false),
             }
         }
         ("POST", ["v1", "scheduled", id, action]) => {
@@ -409,7 +440,9 @@ pub fn control(
                         if !confirmed {
                             return (
                                 409,
-                                r#"{"error":"item is Uncertain: a copy may already have reached the chat; run reconcile first or retry with {\"confirm_duplicate\":true} accepting a possible duplicate"}"#.to_string(),
+                                refusal(
+                                    "item is Uncertain: a copy may already have reached the chat; run reconcile first or retry with {\"confirm_duplicate\":true} accepting a possible duplicate",
+                                ),
                                 false,
                             );
                         }
@@ -419,14 +452,14 @@ pub fn control(
                 "reconcile" => {
                     let Some(item) = queue.get(id) else {
                         let e = crate::scheduler::QueueError::NotFound(id.to_string());
-                        return (409, format!(r#"{{"error":"{e:?}"}}"#), false);
+                        return (409, refusal(format!("{e:?}")), false);
                     };
                     if item.state != crate::scheduler::State::Uncertain {
                         let e = crate::scheduler::QueueError::BadState {
                             id: id.to_string(),
                             state: item.state,
                         };
-                        return (409, format!(r#"{{"error":"{e:?}"}}"#), false);
+                        return (409, refusal(format!("{e:?}")), false);
                     }
                     return match reconcile(item) {
                         Reconcile::Found => {
@@ -451,27 +484,34 @@ pub fn control(
                     };
                 }
                 "edit" => {
-                    let parsed: serde_json::Value =
-                        serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
-                    let text = parsed
-                        .get("text")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string);
-                    let due_at = parsed.get("due_at").and_then(|v| v.as_i64());
+                    #[derive(Default, serde::Deserialize)]
+                    struct Edit {
+                        text: Option<String>,
+                        due_at: Option<i64>,
+                    }
+                    // An edit also puts a missed or failed message back in the
+                    // queue, so one that cannot be read must not.
+                    let Edit { text, due_at } = serde_json::from_str(body).unwrap_or_default();
+                    if text.is_none() && due_at.is_none() {
+                        return (400, refusal("need text or due_at"), false);
+                    }
+                    if let Some(reason) = unusable(text.as_deref(), due_at) {
+                        return (400, refusal(reason), false);
+                    }
                     queue.edit(id, text, due_at)
                 }
                 "send-now" => queue.send_now(id, now),
                 "skip" => queue.skip(id, now),
                 "pause" => queue.set_paused(id, true),
                 "resume" => queue.set_paused(id, false),
-                _ => return (404, r#"{"error":"unknown action"}"#.to_string(), false),
+                _ => return (404, refusal("unknown action"), false),
             };
             match result {
                 Ok(()) => (200, r#"{"ok":true}"#.to_string(), true),
-                Err(e) => (409, format!(r#"{{"error":"{e:?}"}}"#), false),
+                Err(e) => (409, refusal(format!("{e:?}")), false),
             }
         }
-        _ => (404, r#"{"error":"not found"}"#.to_string(), false),
+        _ => (404, refusal("not found"), false),
     }
 }
 

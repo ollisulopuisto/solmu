@@ -146,10 +146,16 @@ impl Queue {
         let tmp = tmp_path(path);
         let bytes = serde_json::to_vec_pretty(self)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        crate::private_files::create_file(&tmp)?.write_all(&bytes)?;
-        // Flush directory metadata too where possible; rename is the part
-        // that makes the swap atomic on every supported platform.
+        let mut file = crate::private_files::create_file(&tmp)?;
+        file.write_all(&bytes)?;
+        // On the disk before the swap: a claim lost with the power would let
+        // the message be sent twice.
+        file.sync_all()?;
         fs::rename(&tmp, path)?;
+        #[cfg(unix)]
+        if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::File::open(folder)?.sync_all()?;
+        }
         Ok(())
     }
 
@@ -412,11 +418,11 @@ pub trait Send {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SendError {
-    /// The API rejected the request before sending (4xx, validation). The
+    /// The API rejected the request before sending (4xx but not 408). The
     /// message definitely did not go out.
     Rejected(String),
     /// The attempt ended without knowing the outcome (timeout, dropped
-    /// connection). The message may have gone out.
+    /// connection, a fault at the server). The message may have gone out.
     Unknown(String),
 }
 
@@ -494,7 +500,7 @@ impl<S: Send> Scheduler<S> {
         due.sort_by_key(|&i| self.queue.items[i].due_at);
         for i in due {
             let item = &mut self.queue.items[i];
-            let overdue = now - item.due_at;
+            let overdue = now.saturating_sub(item.due_at);
             if overdue > self.missed_grace_secs {
                 item.state = State::Missed;
                 let id = item.id.clone();

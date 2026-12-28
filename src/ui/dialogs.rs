@@ -2079,8 +2079,8 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
     let mut items = items.clone();
     // What is still waiting comes first, in time order; entries that need a
     // decision (failed, missed, unsure) follow in a group of their own.
-    // Sent history is not queue.
-    items.retain(|m| !matches!(m.state, State::Sent));
+    // What was sent or cancelled is not queue.
+    items.retain(|m| !matches!(m.state, State::Sent | State::Cancelled));
     items.sort_by_key(|m| (needs_decision(&m.state), m.due_at));
     ui.horizontal(|ui| {
         if ui
@@ -2284,12 +2284,7 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
                                 app.actions.push(Action::ShowDialog(Dialog::ScheduledList));
                             }
                         }
-                        if (matches!(m.state, State::Scheduled)
-                            || (is_series
-                                && matches!(
-                                    m.state,
-                                    State::Failed | State::Missed | State::Uncertain
-                                )))
+                        if !matches!(m.state, State::Sending)
                             && ui
                                 .button(if is_series {
                                     crate::i18n::gettext(app.locale, "Stop series")
@@ -2315,11 +2310,11 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
                             });
                             app.actions.push(Action::ShowDialog(Dialog::ScheduledList));
                         }
-                        if matches!(
-                            m.state,
-                            State::Scheduled | State::Failed | State::Missed | State::Uncertain
-                        ) {
+                        if !matches!(m.state, State::Sending) {
+                            // The rest have Retry, which sends them now, and
+                            // looks first for one that may have arrived.
                             if !paused
+                                && m.state == State::Scheduled
                                 && ui
                                     .button(crate::i18n::gettext(app.locale, "Send now"))
                                     .clicked()

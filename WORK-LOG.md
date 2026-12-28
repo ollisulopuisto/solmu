@@ -1,3 +1,20 @@
+## 2026-12-28: Send Later when something is wrong
+
+Branch `claude/scheduler-hardening`. `scheduler_api::refused` is the one place
+that says which HTTP statuses prove that nothing was sent: redirects and 4xx
+but 408. Anything else leaves the message `Uncertain`, which is never sent again
+unchecked. The write API uses the same rule. `Queue::save` flushes the file and
+its folder to the disk, so a claim survives a power cut; no test covers that.
+`refusal` builds every error body, and `unusable` turns down empty texts and
+times that do not exist, when a message is added and when it is edited.
+
+The scheduled list offers Cancel for everything but a message being sent. Send
+now is only for one still waiting: for the others Retry does the same, and the
+service refused it for an `Uncertain` one every time.
+
+Not done: sent and cancelled messages stay in the queue file for good. The
+service is updated on its own (`contrib/send-later`), not with the app.
+
 ## 2026-12-28: Long GIFs, and Retry where something did not load
 
 Branch `claude/long-gifs-and-retry`. GIF and WebP files do not say how many
