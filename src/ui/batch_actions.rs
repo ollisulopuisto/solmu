@@ -69,6 +69,60 @@ pub fn archive_bar(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Whether chats are being picked from the list.
+pub fn selecting(app: &App) -> bool {
+    app.batch_ui.owner == app.account().id.0 && !app.batch_ui.selected_chats.is_empty()
+}
+
+/// How many chats are picked, and what to do with them, on one line.
+pub fn selection_row(app: &mut App, ui: &mut egui::Ui, height: f32) {
+    let palette = app.palette;
+    let count = app.batch_ui.selected_chats.len();
+    let selected = ngettext(
+        app.locale,
+        "{count} chat selected",
+        "{count} chats selected",
+        count.min(u32::MAX as usize) as u32,
+    )
+    .replace("{count}", &count.to_string());
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            let clear = gettext(app.locale, "Clear selection");
+            if crate::theme::icon_button(
+                ui,
+                crate::theme::Icon::X,
+                18.0,
+                palette.secondary,
+                palette.text,
+                &clear,
+            )
+            .clicked()
+            {
+                app.batch_ui.selected_chats.clear();
+                app.batch_ui.selected_identities.clear();
+            }
+            if crate::theme::icon_button(
+                ui,
+                crate::theme::Icon::Archive,
+                18.0,
+                palette.secondary,
+                palette.text,
+                &gettext(app.locale, "Archive selected…"),
+            )
+            .clicked()
+            {
+                app.batch_ui.reviewing_archive = true;
+            }
+            super::ghost_groups::message_selected(app, ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(selected).truncate());
+            });
+        },
+    );
+}
+
 fn archive_bar_contents(app: &mut App, ui: &mut egui::Ui) {
     super::ghost_groups::bar(app, ui);
     if app.batch_ui.owner != app.account().id.0 {
@@ -81,32 +135,6 @@ fn archive_bar_contents(app: &mut App, ui: &mut egui::Ui) {
         .expire_delete_notices(std::time::Instant::now())
     {
         ui.ctx().request_repaint_after(wait);
-    }
-    if !app.batch_ui.selected_chats.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                ngettext(
-                    app.locale,
-                    "{count} chat selected",
-                    "{count} chats selected",
-                    app.batch_ui.selected_chats.len() as u32,
-                )
-                .replace("{count}", &app.batch_ui.selected_chats.len().to_string()),
-            );
-            if ui
-                .button(crate::i18n::gettext(app.locale, "Archive selected…"))
-                .clicked()
-            {
-                app.batch_ui.reviewing_archive = true;
-            }
-            if ui
-                .button(crate::i18n::gettext(app.locale, "Clear selection"))
-                .clicked()
-            {
-                app.batch_ui.selected_chats.clear();
-                app.batch_ui.selected_identities.clear();
-            }
-        });
     }
     // Action results and failures stay out of the interface unless the owner
     // turns on Debug mode in Preferences; the log keeps every failure.
@@ -442,6 +470,9 @@ mod tests {
         ));
         let mut output = ctx.run_ui(input, |ui| {
             archive_bar(app, ui);
+            if selecting(app) {
+                selection_row(app, ui, 36.0);
+            }
             // Model a following header control without giving it an explicit ID.
             let _ = ui.button("After the bar");
         });

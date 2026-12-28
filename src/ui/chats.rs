@@ -293,11 +293,23 @@ fn search_keyboard(app: &mut App, ui: &egui::Ui) {
     }
 }
 
+/// Height of Recent, Unread and Needs me, and of what takes their place.
+const MODE_ROW: f32 = 36.0;
+
 /// Search, title and queues, then the composed scope. Shared by every platform.
 fn header(app: &mut App, ui: &mut egui::Ui) {
     if app.show_saved || app.show_archived {
         legacy_header(app, ui);
         super::batch_actions::archive_bar(app, ui);
+        if super::batch_actions::selecting(app) {
+            Frame::new()
+                .inner_margin(Margin::symmetric(14, 0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        super::batch_actions::selection_row(app, ui, MODE_ROW);
+                    });
+                });
+        }
         super::dialogs::forward_status(app, ui);
         return;
     }
@@ -320,18 +332,32 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                     ui.allocate_exact_size(vec2(ui.available_width(), top), Sense::hover());
                 super::titlebar_drag(ui, drag);
             }
-            search_field(app, ui);
+            ui.horizontal(|ui| {
+                let button = 18.0 + theme::ICON_BUTTON_PAD + ui.spacing().item_spacing.x;
+                let width = ui.available_width() - button;
+                search_field(app, ui, width);
+                super::flat_groups::options(app, ui);
+            });
             super::batch_actions::archive_bar(app, ui);
             super::dialogs::forward_status(app, ui);
             ui.add_space(8.0);
             let row = ui.horizontal(|ui| {
-                let gap = ui.spacing().item_spacing.x;
-                let width = (ui.available_width() - 2.0 * gap) / 3.0;
+                // In the place of the modes, so that the list stays where it
+                // is while chats are being picked from it.
+                if super::batch_actions::selecting(app) {
+                    super::batch_actions::selection_row(app, ui, MODE_ROW);
+                    return;
+                }
+                // A name wider than its third would push the list past its
+                // edge.
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().button_padding.x = 4.0;
+                let width = (ui.available_width() - 2.0 * 4.0) / 3.0;
                 for mode in crate::model::ListMode::EVERY {
                     let name = mode.label(app.locale);
                     let response = ui.add_sized(
-                        [width, 36.0],
-                        egui::Button::selectable(app.list_mode == mode, name),
+                        [width, MODE_ROW],
+                        egui::Button::selectable(app.list_mode == mode, name).truncate(),
                     );
                     let stop = match mode {
                         crate::model::ListMode::Recent => Stop::Recent,
@@ -352,9 +378,6 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                 .data_mut(|data| data.insert_temp(header_row_id(), row.response.rect));
             ui.add_space(6.0);
             filter_row(app, ui);
-            if app.search.trim().is_empty() {
-                super::flat_groups::controls(app, ui);
-            }
             if app.global_search {
                 ui.label(
                     egui::RichText::new(crate::i18n::gettext(
@@ -522,13 +545,13 @@ fn legacy_header(app: &mut App, ui: &mut egui::Ui) {
 /// The search field under the header's first row, and the filter chips
 /// under it.
 fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
-    search_field(app, ui);
+    let width = ui.available_width();
+    search_field(app, ui, width);
     facet_row(app, ui);
 }
 
-fn search_field(app: &mut App, ui: &mut egui::Ui) {
+fn search_field(app: &mut App, ui: &mut egui::Ui, width: f32) {
     let palette = app.palette;
-    let width = ui.available_width();
     let mut text = app.search.clone();
     let response = widgets::search_field(
         ui,

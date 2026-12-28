@@ -82,4 +82,4 @@ before and after in dark appearance. Tap an image to inspect its full size.
 The captures use the synthetic demo fixture, never private chats. Screenshots
 are hosted outside the repository, following its no-capture-assets rule.
 
-The list header uses a Group by section switch and a separate + for creating a section. The switch and Cmd+G (Ctrl+G outside macOS) share the same per-mode setting. Its shortcut is shown only in the hover tooltip; the extra mode explainer line is removed.
+The … menu beside Search holds Group by section, Show the open chat in the list and New section…. Group by section and Cmd+G (Ctrl+G outside macOS) share the same per-mode setting. While chats are selected, how many they are, a message to each of them (from two chats up), Archive selected… and Clear selection take the place of Recent, Unread and Needs me, so the list does not move.

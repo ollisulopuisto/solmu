@@ -434,12 +434,19 @@ fn the_search_row_has_no_chip() {
         .and_then(|id| bench.ctx.read_response(id))
         .expect("the search field")
         .rect;
-    // The editor ends where the field's clear button begins, 30 pt before
-    // the field's end, which the list's 14 pt margin keeps off its edge.
+    let options = crate::ui::focus::control(&bench.ctx, crate::ui::focus::Stop::ListOptions)
+        .and_then(|id| bench.ctx.read_response(id))
+        .expect("the list's menu")
+        .rect;
     assert!(
-        (list_right - 14.0 - 30.0 - search.right()).abs() < 2.0,
-        "the search field spans the list: editor ends at {}, list at {list_right}",
-        search.right()
+        (list_right - 14.0 - options.right()).abs() < 2.0,
+        "the list's menu ends the row: {options:?}, list at {list_right}"
+    );
+    // The editor ends where the field's clear button begins, 30 pt before
+    // the field's end, and the list's menu follows.
+    assert!(
+        (options.left() - 30.0 - search.right()).abs() < 12.0,
+        "the search field fills the row up to the menu: {search:?}, {options:?}"
     );
 }
 

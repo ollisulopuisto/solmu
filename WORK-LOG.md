@@ -1,3 +1,11 @@
+## 2026-12-28: A calmer top for the chat list
+
+The owner found the header too busy: search, a selection line, modes, a rule and a row of section controls. The section controls are now in `flat_groups::options`, one menu beside Search (`Stop::ListOptions` replaces `ListLayout` and `NewLocalGroup`). `batch_actions::selection_row` takes the modes' place at the same height, `MODE_ROW`; `archive_bar` keeps only the debug results.
+
+The modes' cells are now truncated to their thirds. "Needs me" was wider than its cell and widened everything under it by about six points; a shorter Tab cycle in `tab_scrolls_the_focused_control_into_view` found it.
+
+A chat that is a favorite has its menu held open twice by the demo's `open_chat_menu`, in the bar and in the list. A test that clicks in it should clear the favorites first.
+
 ## 2026-12-28: Hidden messages in the chat list
 
 Branch `claude/hidden-previews`. `LastMessage` knows which message it came from, and

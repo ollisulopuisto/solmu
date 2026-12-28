@@ -3087,7 +3087,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     result: Some(Err("Accepted request, confirmation unavailable".into())),
                 }];
             }
-            "archive-review" | "archived-selection" => {
+            "archive-review" | "archived-selection" | "chats-selected" => {
                 let ids: Vec<_> = app
                     .chats
                     .iter_mut()
@@ -3839,6 +3839,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "short-chat" => short_chat_sample(app),
             "chat-menu" => app.open_chat_menu = Some(app.chats[0].id.clone()),
+            "list-options" => app.flat_group_ui.options_open = true,
             "send-later-menu" | "send-later-calendar" | "send-later-recurring" => {
                 app.composer = "Laitan luonnoksen tulemaan.".into();
                 app.send_later_chat = app.open_chat.clone();
@@ -28484,11 +28485,10 @@ mod tests {
                 Stop::Settings,
                 Stop::Profile,
                 Stop::Search,
+                Stop::ListOptions,
                 Stop::Recent,
                 Stop::UnreadMode,
                 Stop::NeedsMe,
-                Stop::ListLayout,
-                Stop::NewLocalGroup,
                 Stop::NewChat,
             ];
             if ready {
@@ -32128,8 +32128,48 @@ mod rail_tests {
         }
     }
 
+    /// Where `wanted` is painted in the frame after this.
+    fn painted_at(app: &mut App, ctx: &egui::Context, wanted: &str) -> Option<egui::Rect> {
+        fn find(shape: &egui::Shape, wanted: &str) -> Option<egui::Rect> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text() == wanted => {
+                    Some(egui::Rect::from_min_size(text.pos, text.galley.size()))
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, wanted)),
+                _ => None,
+            }
+        }
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.frame_ui(ui),
+        );
+        output.textures_delta.clear();
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| find(&clipped.shape, wanted))
+    }
+
+    /// Opens the list's menu and presses `item` in it.
+    fn choose_list_option(app: &mut App, ctx: &egui::Context, item: &str) {
+        let button = stop_rect(ctx, Stop::ListOptions).unwrap();
+        click(app, ctx, 1180.0, button.center());
+        painted_at(app, ctx, item);
+        let row = painted_at(app, ctx, item).unwrap_or_else(|| panic!("no {item} in the menu"));
+        click(app, ctx, 1180.0, row.center());
+        frame(app, ctx, 1180.0, Vec::new());
+    }
+
+    /// The owner found the list's header too busy (2026-12-28): rarely changed
+    /// choices are in one menu beside Search.
     #[test]
-    fn readable_sidebar_and_local_group_popup_work_in_both_layouts() {
+    fn the_list_header_is_search_and_the_modes_and_a_section_is_made_from_its_menu() {
         for flat in [false, true] {
             let (mut app, ctx) = open("chat", false);
             app.account_mut()
@@ -32137,36 +32177,29 @@ mod rail_tests {
                 .flat_list
                 .insert("recent".into(), flat);
             let painted = frame_at(&mut app, &ctx, egui::vec2(1180.0, 780.0), Vec::new());
-            for label in ["Recent", "Unread", "Needs me", "Group by section"] {
-                assert!(
-                    painted.iter().any(|text| text == label),
-                    "missing {label}: {painted:?}"
-                );
+            for label in ["Recent", "Unread", "Needs me"] {
+                assert!(painted.iter().any(|text| text == label), "{painted:?}");
             }
-            assert!(
-                !painted
-                    .iter()
-                    .any(|text| text == "Unread 7d" || text == "Create" || text == "New group")
-            );
-            let plus = stop_rect(&ctx, Stop::NewLocalGroup).unwrap();
-            let mode = stop_rect(&ctx, Stop::NeedsMe).unwrap();
-            assert!(plus.top() > mode.bottom());
+            for tucked in ["Group by section", "New section…", "Create"] {
+                assert!(!painted.iter().any(|text| text == tucked), "{painted:?}");
+            }
+            let options = stop_rect(&ctx, Stop::ListOptions).unwrap();
+            let search = stop_rect(&ctx, Stop::Search).unwrap();
+            assert!(search.right() <= options.left());
+            assert!((search.center().y - options.center().y).abs() < 2.0);
+            assert!(options.bottom() < stop_rect(&ctx, Stop::Recent).unwrap().top());
+
             let before = app.settings.flat_groups.items.len();
-            click(&mut app, &ctx, 1180.0, plus.center());
+            choose_list_option(&mut app, &ctx, "New section…");
             assert_eq!(
                 ctx.memory(|m| m.focused()),
                 Some(egui::Id::new("new-local-group-name"))
             );
-            frame(
-                &mut app,
-                &ctx,
-                1180.0,
-                vec![egui::Event::Text("Synthetic local group".into())],
-            );
-            assert_eq!(app.flat_group_ui.name, "Synthetic local group");
-            let create = ctx
-                .data(|d| d.get_temp::<egui::Rect>(egui::Id::new("create-local-group-rect")))
-                .unwrap();
+            let typed = |app: &mut App, name: &str| {
+                frame(app, &ctx, 1180.0, vec![egui::Event::Text(name.into())]);
+            };
+            typed(&mut app, "Synthetic local group");
+            let create = painted_at(&mut app, &ctx, "Create").unwrap();
             click(&mut app, &ctx, 1180.0, create.center());
             assert_eq!(app.settings.flat_groups.items.len(), before + 1);
             assert_eq!(
@@ -32175,143 +32208,100 @@ mod rail_tests {
             );
             assert!(app.flat_group_ui.name.is_empty());
             // Dismissed drafts cannot silently create a second local section.
-            let plus = stop_rect(&ctx, Stop::NewLocalGroup).unwrap();
-            click(&mut app, &ctx, 1180.0, plus.center());
-            frame(
-                &mut app,
-                &ctx,
-                1180.0,
-                vec![egui::Event::Text("Discarded".into())],
-            );
+            choose_list_option(&mut app, &ctx, "New section…");
+            typed(&mut app, "Discarded");
             frame(&mut app, &ctx, 1180.0, vec![escape()]);
             frame(&mut app, &ctx, 1180.0, Vec::new());
             assert_eq!(app.settings.flat_groups.items.len(), before + 1);
             assert!(
                 !egui::Popup::is_any_open(&ctx),
-                "Escape closes the popup even when its field has focus"
+                "Escape closes the menu even when its field has focus"
             );
-            frame(&mut app, &ctx, 1180.0, Vec::new());
-            assert!(
-                ctx.read_response(egui::Id::new("new-local-group-name"))
-                    .is_none()
-            );
+            // The menu opens on its items again, not on the name.
+            let button = stop_rect(&ctx, Stop::ListOptions).unwrap();
+            click(&mut app, &ctx, 1180.0, button.center());
+            assert!(painted_at(&mut app, &ctx, "Group by section").is_some());
         }
     }
 
     #[test]
-    fn section_switch_and_shortcut_share_layout_state_without_header_key_text() {
+    fn the_list_menu_and_the_shortcut_share_the_layout() {
         for macos in [false, true] {
-            for light in [false, true] {
-                let (mut app, ctx) = open(if light { "chat,light" } else { "chat" }, macos);
-                for mode in crate::model::ListMode::EVERY {
-                    app.apply(crate::model::Action::SetListMode(mode), &ctx);
-                    frame(&mut app, &ctx, 1180.0, Vec::new());
-                    assert!(!app.list_is_flat());
-                    let switch = stop_rect(&ctx, Stop::ListLayout).unwrap();
-                    let plus = stop_rect(&ctx, Stop::NewLocalGroup).unwrap();
-                    assert!(switch.right() <= plus.left());
-                    click(&mut app, &ctx, 1180.0, switch.center());
-                    assert!(app.list_is_flat());
-                    super::tests::press_key(&mut app, &ctx, egui::Key::G, egui::Modifiers::COMMAND);
-                    assert!(!app.list_is_flat());
-                    let painted = frame_at(
-                        &mut app,
-                        &ctx,
-                        egui::vec2(1180.0, 780.0),
-                        vec![egui::Event::PointerMoved(egui::pos2(1000.0, 700.0))],
-                    );
-                    for retired in [
-                        "All chats · newest activity first",
-                        "Unread chats · including muted",
-                        "Unread or marked for later · muted excluded",
-                        "Grouped",
-                        "Flat list",
-                        "Ctrl+G",
-                        "⌘G",
-                    ] {
-                        assert!(
-                            !painted.iter().any(|text| text == retired),
-                            "unexpected header text {retired}"
-                        );
-                    }
-                }
+            let (mut app, ctx) = open("chat", macos);
+            for mode in crate::model::ListMode::EVERY {
+                app.apply(crate::model::Action::SetListMode(mode), &ctx);
+                frame(&mut app, &ctx, 1180.0, Vec::new());
+                assert!(!app.list_is_flat());
+                choose_list_option(&mut app, &ctx, "Group by section");
+                assert!(app.list_is_flat());
+                assert!(!egui::Popup::is_any_open(&ctx));
+                super::tests::press_key(&mut app, &ctx, egui::Key::G, egui::Modifiers::COMMAND);
+                assert!(!app.list_is_flat());
             }
+            let button = stop_rect(&ctx, Stop::ListOptions).unwrap();
+            click(&mut app, &ctx, 1180.0, button.center());
+            let hint = crate::ui::keys::hint("list-layout").unwrap();
+            assert!(painted_at(&mut app, &ctx, &hint).is_some(), "{hint}");
         }
     }
 
+    /// Picking chats takes the place of the modes: the list does not move,
+    /// and the line fits a narrow list in every language.
     #[test]
-    fn section_label_clicks_and_both_targets_show_the_key_only_on_hover() {
-        // Each target gets a fresh context: egui allows one tooltip per layer,
-        // and a previous label tooltip can mask the switch's tooltip next frame.
-        for hover_label in [true, false] {
+    fn picking_chats_does_not_move_the_list() {
+        for locale in crate::i18n::Locale::ALL {
             let (mut app, ctx) = open("chat", false);
-            let label = recorded(&ctx, egui::Id::new("list-layout-label")).unwrap();
-            let switch = stop_rect(&ctx, Stop::ListLayout).unwrap();
-            let target = if hover_label {
-                label.center()
-            } else {
-                switch.center()
-            };
-            // Disable animation/timing gates in this fixture. We are checking
-            // tooltip contents and targets, not egui's hover-delay policy.
-            ctx.all_styles_mut(|style| {
-                style.interaction.tooltip_delay = 0.0;
-                style.interaction.show_tooltips_only_when_still = false;
-                style.animation_time = 0.0;
-            });
-            frame(
-                &mut app,
-                &ctx,
-                1180.0,
-                vec![egui::Event::PointerMoved(target)],
-            );
-            // The first pass creates the tooltip area; the next lays it out.
-            let painted = frame_at(&mut app, &ctx, egui::vec2(1180.0, 780.0), Vec::new());
-            let expected = format!(
-                "Group by section ({})",
-                crate::ui::keys::hint("list-layout").unwrap()
-            );
+            app.settings.sidebar_width = 260.0;
+            app.locale = locale;
+            for _ in 0..3 {
+                frame(&mut app, &ctx, 1180.0, Vec::new());
+            }
+            let modes = list_header(&ctx).unwrap();
+            // Two or more can also be messaged separately, on the same line.
+            let picked = [app.chats[1].id.clone(), app.chats[2].id.clone()];
+            for chat in &picked {
+                crate::ui::batch_actions::toggle_chat(&mut app, chat);
+            }
+            for _ in 0..2 {
+                frame(&mut app, &ctx, 1180.0, Vec::new());
+            }
+            let row = list_header(&ctx).unwrap();
+            assert!(stop_rect(&ctx, Stop::Recent).is_none());
             assert!(
-                painted.contains(&expected),
-                "tooltip missing at {target:?}: {painted:?}"
+                (row.top() - modes.top()).abs() < 0.5
+                    && (row.bottom() - modes.bottom()).abs() < 0.5,
+                "{locale:?}: {modes:?} became {row:?}"
             );
-            // Verify label activation only after hover, since clicks suppress tooltips.
-            click(&mut app, &ctx, 1180.0, label.center());
-            assert!(app.list_is_flat());
+            assert!(row.right() <= modes.right() + 1.0, "{locale:?}: {row:?}");
+            for chat in &picked {
+                crate::ui::batch_actions::toggle_chat(&mut app, chat);
+            }
+            for _ in 0..2 {
+                frame(&mut app, &ctx, 1180.0, Vec::new());
+            }
+            assert!(stop_rect(&ctx, Stop::Recent).is_some());
         }
     }
 
     #[test]
-    fn section_header_controls_fit_narrow_sidebar_at_large_scale() {
+    fn the_list_menu_button_fits_a_narrow_sidebar_at_large_scale() {
         for zoom in [1.0, 1.5, 2.0] {
-            for locale in crate::i18n::Locale::ALL {
-                let mut app = app();
-                app.settings.sidebar_width = 260.0;
-                app.settings.zoom = zoom;
-                app.locale = locale;
-                let ctx = egui::Context::default();
-                app.attach(&ctx);
-                for _ in 0..5 {
-                    frame(&mut app, &ctx, 1180.0, Vec::new());
-                }
-                let label = recorded(&ctx, egui::Id::new("list-layout-label")).unwrap();
-                let switch = stop_rect(&ctx, Stop::ListLayout).unwrap();
-                let plus = stop_rect(&ctx, Stop::NewLocalGroup).unwrap();
-                let header = list_header(&ctx).unwrap();
-                assert!(
-                    label.height() <= 23.0,
-                    "single line at zoom {zoom}: {label:?}"
-                );
-                assert!(label.right() <= switch.left() && switch.right() <= plus.left());
-                assert!(
-                    (label.left() - header.left()).abs() < 2.0,
-                    "label starts at header left, not centered: {label:?}, {header:?}"
-                );
-                assert!(
-                    label.left() >= header.left() && plus.right() <= header.right() + 1.0,
-                    "header bounds {header:?}, label {label:?}, plus {plus:?}, zoom {zoom}"
-                );
+            let mut app = app();
+            app.settings.sidebar_width = 260.0;
+            app.settings.zoom = zoom;
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            for _ in 0..5 {
+                frame(&mut app, &ctx, 1180.0, Vec::new());
             }
+            let search = stop_rect(&ctx, Stop::Search).unwrap();
+            let options = stop_rect(&ctx, Stop::ListOptions).unwrap();
+            let header = list_header(&ctx).unwrap();
+            assert!(search.right() <= options.left(), "{search:?} {options:?}");
+            assert!(
+                options.right() <= header.right() + 1.0,
+                "{options:?} {header:?}"
+            );
         }
     }
 
