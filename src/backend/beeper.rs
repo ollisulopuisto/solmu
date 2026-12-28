@@ -23,7 +23,8 @@ use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::{
-    Command, DownloadError, DownloadLimit, Event, Failure, LinkStatus, QuickReplyFailure, Waker,
+    Command, DownloadError, DownloadLimit, Event, Failure, LinkStatus, LiveTrouble,
+    QuickReplyFailure, Waker,
 };
 use crate::model::{Chat, ChatId, ChatKind, Content, Delivery, LastMessage, Message};
 use crate::paths::AccountDirs;
@@ -639,27 +640,25 @@ fn not_found(error: &str) -> bool {
     error.contains("returned 404") || error.contains("refused: 404")
 }
 
-/// Live-poll copy and whether the failure is terminal for this chat. A
-/// chat the Server does not list 404s forever, so the poll stops until the
-/// chat list has the chat, instead of "retrying automatically".
-fn live_error_copy(error: &str) -> (String, bool) {
-    if not_found(error) {
-        (
-            "Live updates ended: this chat does not exist on the Beeper Server".into(),
-            true,
-        )
+/// Why the poll failed. A chat the Server does not list 404s forever, so
+/// [`LiveTrouble::ChatGone`] stops the poll until the chat list has the chat.
+fn live_trouble(error: String) -> LiveTrouble {
+    if not_found(&error) {
+        LiveTrouble::ChatGone
     } else {
-        (format!("Live updates unavailable: {error}"), false)
+        LiveTrouble::Failed(error)
     }
 }
 
-/// History copy: a 404 means the chat id is not a Server chat at all
-/// (a local placeholder, say), not a temporary failure.
-fn history_error_copy(error: &str) -> String {
+/// What to tell of a page that did not load: a 404 means the chat id is not
+/// a Server chat at all (a local placeholder, say), not a temporary failure.
+fn history_failure(error: &str, older: bool) -> Failure {
     if not_found(error) {
-        "This chat does not exist on the Beeper Server; history cannot be loaded".into()
+        Failure::ChatGone
+    } else if older {
+        Failure::OlderNotLoaded
     } else {
-        format!("Beeper history failed: {error}")
+        Failure::ChatNotLoaded
     }
 }
 
@@ -7483,7 +7482,7 @@ fn poll_newer(
         if pages >= 32 {
             emit(Event::BeeperLiveState {
                 chat: chat.clone(),
-                error: Some("Live updates are catching up in bounded batches".into()),
+                error: Some(LiveTrouble::CatchingUp),
             });
             break;
         }
@@ -7551,7 +7550,10 @@ fn poll_newer(
                 }
                 // A bad continuation cursor must not discard valid messages on this page.
                 if stalled {
-                    emit(Event::BeeperLiveState {chat:chat.clone(),error:Some("Beeper could not advance to the next update page. Messages already loaded are kept, but newer messages may be missing".into())});
+                    emit(Event::BeeperLiveState {
+                        chat: chat.clone(),
+                        error: Some(LiveTrouble::Behind),
+                    });
                     break;
                 }
                 if !more || newest.is_none() {
@@ -7566,10 +7568,11 @@ fn poll_newer(
                 newest = Some(next);
             }
             Err(e) => {
-                let (copy, terminal) = live_error_copy(&e);
+                let trouble = live_trouble(e);
+                let terminal = trouble == LiveTrouble::ChatGone;
                 emit(Event::BeeperLiveState {
                     chat: chat.clone(),
-                    error: Some(copy),
+                    error: Some(trouble),
                 });
                 if terminal {
                     return true;
@@ -11762,9 +11765,13 @@ mod tests {
             assert_eq!(cursors[&chat].newest.as_deref(), Some("seed"));
             let events = events.into_inner().unwrap();
             assert!(events.iter().any(|event|matches!(event,Event::Messages{messages,..} if messages.iter().any(|m|m.id=="arrived"))));
-            assert!(
-                matches!(events.last(),Some(Event::BeeperLiveState{error:Some(text),..}) if text.contains("newer messages may be missing"))
-            );
+            assert!(matches!(
+                events.last(),
+                Some(Event::BeeperLiveState {
+                    error: Some(LiveTrouble::Behind),
+                    ..
+                })
+            ));
             worker.join().unwrap();
         }
     }
@@ -11808,9 +11815,13 @@ mod tests {
             events.lock().unwrap().push(event)
         });
         assert_eq!(cursors[&chat].newest.as_deref(), Some("next-31"));
-        assert!(
-            matches!(events.into_inner().unwrap().last(),Some(Event::BeeperLiveState{error:Some(text),..}) if text.contains("catching up"))
-        );
+        assert!(matches!(
+            events.into_inner().unwrap().last(),
+            Some(Event::BeeperLiveState {
+                error: Some(LiveTrouble::CatchingUp),
+                ..
+            })
+        ));
         worker.join().unwrap();
     }
 
@@ -12576,7 +12587,7 @@ mod tests {
     }
 
     #[test]
-    fn not_found_copy_marks_404_terminal_and_keeps_text() {
+    fn a_missing_chat_is_told_apart_from_a_failure() {
         assert!(not_found("Beeper API GET returned 404 Not Found"));
         assert!(not_found("Beeper API POST returned 404 Not Found"));
         assert!(not_found("Beeper change refused: 404 Not Found"));
@@ -12584,18 +12595,18 @@ mod tests {
             "Beeper API GET returned 500 Internal Server Error"
         ));
         assert!(!not_found("Beeper read failed: connection refused"));
-        let (live, terminal) = live_error_copy("Beeper API GET returned 404 Not Found");
-        assert!(terminal);
-        assert!(live.contains("does not exist"));
-        let (_, terminal) = live_error_copy("Beeper API GET returned 500 Internal Server Error");
-        assert!(!terminal);
-        assert!(
-            history_error_copy("Beeper API GET returned 404 Not Found").contains("does not exist")
+        let gone = "Beeper API GET returned 404 Not Found";
+        let broken = "Beeper API GET returned 500 Internal Server Error";
+        assert_eq!(live_trouble(gone.into()), LiveTrouble::ChatGone);
+        assert_eq!(
+            live_trouble(broken.into()),
+            LiveTrouble::Failed(broken.into())
         );
-        assert!(
-            history_error_copy("Beeper API GET returned 500 Internal Server Error")
-                .contains("Beeper history failed")
-        );
+        for older in [false, true] {
+            assert_eq!(history_failure(gone, older), Failure::ChatGone);
+        }
+        assert_eq!(history_failure(broken, false), Failure::ChatNotLoaded);
+        assert_eq!(history_failure(broken, true), Failure::OlderNotLoaded);
         use crate::backend::Refusal;
         for (error, reason) in [
             ("Beeper send returned 404 Not Found", Refusal::ChatGone),

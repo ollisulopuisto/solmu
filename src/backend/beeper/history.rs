@@ -474,9 +474,7 @@ fn load_page(
     };
     if older && cursor.is_none() {
         emit(Event::BeeperHistoryState {chat:chat.clone(),error:Some("Older history cursor unavailable; completeness is unknown. Retry history after the service recovers.".into())});
-        emit(Event::Error(
-            "Beeper older history cursor unavailable; completeness is unknown".into(),
-        ));
+        emit(Event::Failed(Failure::OlderNotLoaded));
         emit(Event::Messages {
             chat: chat.clone(),
             messages: Vec::new(),
@@ -514,8 +512,8 @@ fn load_page(
                     },
                 );
             }
-            if let Some(error) = &error {
-                emit(Event::Error(error.clone()));
+            if error.is_some() {
+                emit(Event::Failed(Failure::OlderNotLoaded));
             }
             let successful = error.is_none();
             emit(Event::BeeperHistoryState {
@@ -555,10 +553,9 @@ fn load_page(
             false
         }
         Err(e) => {
-            let copy = history_error_copy(&e);
             emit(Event::BeeperHistoryState {
                 chat: chat.clone(),
-                error: Some(copy.clone()),
+                error: Some(e.clone()),
             });
             emit(Event::Messages {
                 chat: chat.clone(),
@@ -567,7 +564,7 @@ fn load_page(
                 complete: false,
             });
             restored(false);
-            emit(Event::Error(copy));
+            emit(Event::Failed(history_failure(&e, older)));
             not_found(&e)
         }
     }
@@ -607,8 +604,8 @@ fn fetch_older(
                 }
                 c.has_more_older = page.has_more;
             }
-            if let Some(error) = &error {
-                emit(Event::Error(error.clone()));
+            if error.is_some() {
+                emit(Event::Failed(Failure::OlderNotLoaded));
             }
             emit(Event::BeeperHistoryState {
                 chat: chat.clone(),
@@ -644,7 +641,7 @@ fn fetch_older(
                 more: true,
                 silent: false,
             });
-            emit(Event::Error(format!("Beeper older history failed: {e}")));
+            emit(Event::Failed(history_failure(&e, true)));
         }
     }
 }

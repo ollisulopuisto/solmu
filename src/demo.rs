@@ -4321,7 +4321,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "header-status" => {
                 app.beeper_live_errors.insert(
                     SAMPLES[0].id.into(),
-                    "Beeper could not advance to the next update page".into(),
+                    crate::backend::LiveTrouble::Behind.text(app.locale),
                 );
             }
             "keyring" => {

@@ -7300,8 +7300,10 @@ impl App {
                 }
             }
             Event::BeeperLiveState { chat, error } => {
-                if let Some(error) = error {
-                    self.beeper_live_errors.insert(chat, error);
+                if let Some(trouble) = error {
+                    log::warn!("chat {chat} may lack new messages: {trouble:?}");
+                    self.beeper_live_errors
+                        .insert(chat, trouble.text(self.locale));
                 } else {
                     self.beeper_live_errors.remove(&chat);
                 }

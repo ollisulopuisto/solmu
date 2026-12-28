@@ -178,16 +178,20 @@ pub(crate) fn connection_status(app: &App, ui: &mut egui::Ui, chats: &[&str]) {
         &palette,
         Icon::CircleAlert,
         false,
-        "Connection status: updates may be incomplete. Click for details.",
+        &crate::i18n::gettext(
+            app.locale,
+            "Connection status: updates may be incomplete. Click for details.",
+        ),
     );
     ui.ctx()
         .data_mut(|data| data.insert_temp(egui::Id::new("chat-connection-status"), response.rect));
     egui::Popup::menu(&response).show(|ui| {
         ui.set_max_width(360.0);
-        ui.strong("Connection status");
-        ui.label(
+        ui.strong(crate::i18n::gettext(app.locale, "Connection status"));
+        ui.label(crate::i18n::gettext(
+            app.locale,
             "Some new messages may be missing. Retrying automatically; loaded messages are kept.",
-        );
+        ));
         for (network, error) in errors {
             ui.separator();
             ui.strong(network);

@@ -1154,7 +1154,7 @@ pub enum Event {
     },
     BeeperLiveState {
         chat: ChatId,
-        error: Option<String>,
+        error: Option<LiveTrouble>,
     },
     BeeperSearchState {
         query: String,
@@ -1204,6 +1204,32 @@ pub enum Event {
     Failed(Failure),
 }
 
+/// Why new messages may be missing from a chat. The app words it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveTrouble {
+    /// More came than is read at a time; the rest is read next.
+    CatchingUp,
+    /// What follows the newest messages could not be asked for.
+    Behind,
+    /// The network does not have this chat any more.
+    ChatGone,
+    /// Anything else, in words for the log.
+    Failed(String),
+}
+
+impl LiveTrouble {
+    pub fn text(&self, locale: crate::i18n::Locale) -> String {
+        use crate::i18n::gettext;
+        match self {
+            Self::CatchingUp => gettext(locale, "New messages are still being loaded."),
+            Self::Behind => gettext(locale, "Some new messages could not be loaded."),
+            Self::ChatGone => gettext(locale, "This chat is gone, so no new messages come."),
+            Self::Failed(_) => gettext(locale, "Could not check for new messages."),
+        }
+        .into_owned()
+    }
+}
+
 /// What did not happen. The app words it; the log has the details.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -1221,6 +1247,11 @@ pub enum Failure {
     DraftNotSaved,
     DraftsLocked,
     ClearDownloads,
+    /// The newest messages of a chat did not load.
+    ChatNotLoaded,
+    /// The network does not have this chat any more.
+    ChatGone,
+    OlderNotLoaded,
     /// A reply written in a notification: no composer holds its text.
     QuickReply {
         text: String,
@@ -1276,6 +1307,18 @@ impl Failure {
             Self::ClearDownloads => {
                 gettext(locale, "Could not clear all downloaded files. Try again.")
             }
+            Self::ChatNotLoaded => gettext(
+                locale,
+                "Could not load the messages of this chat. Open it again to retry.",
+            ),
+            Self::ChatGone => gettext(
+                locale,
+                "This chat is gone, so its messages cannot be loaded.",
+            ),
+            Self::OlderNotLoaded => gettext(
+                locale,
+                "Could not load older messages. Scroll up to try again.",
+            ),
             Self::QuickReply { text, why } => {
                 let said = match why {
                     QuickReplyFailure::NotConnected => gettext(
