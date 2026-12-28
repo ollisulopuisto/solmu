@@ -6,7 +6,7 @@
 //! a time and in the order the app asked for them: a list asked for after
 //! scheduling or cancelling still sees that change.
 use super::*;
-use crate::scheduler_client::{Retried, SchedulerClient};
+use crate::scheduler_client::{NOT_CONNECTED, Retried, SchedulerClient};
 use std::collections::VecDeque;
 use std::sync::mpsc::TryRecvError;
 
@@ -354,6 +354,9 @@ mod tests {
             &|event| {
                 if let Event::Info(text) = event {
                     told.borrow_mut().push(text);
+                } else if let Event::Failed(failure) = event {
+                    told.borrow_mut()
+                        .push(failure.text(crate::i18n::Locale::English));
                 }
             },
         );
@@ -406,11 +409,35 @@ mod tests {
         }
     }
 
-    /// Any other refusal is reported as it is.
+    #[test]
+    fn a_message_may_be_scheduled_only_when_the_request_went_out() {
+        for (error, failure) in [
+            (
+                "scheduler not connected: refused",
+                Failure::ScheduleNotConnected,
+            ),
+            (
+                "invalid scheduler token characters",
+                Failure::ScheduleNotConnected,
+            ),
+            ("HTTP 409 Conflict: made-up", Failure::ScheduleRefused),
+            ("HTTP 408 Request Timeout: ", Failure::ScheduleUnclear),
+            ("HTTP 502 Bad Gateway: ", Failure::ScheduleUnclear),
+            ("scheduler unreachable: timed out", Failure::ScheduleUnclear),
+            ("response without id", Failure::ScheduleUnclear),
+        ] {
+            assert_eq!(schedule_failure(error), failure, "{error}");
+        }
+    }
+
+    /// Any other refusal is told of, and nothing is sent.
     #[test]
     fn a_retry_refused_for_another_reason_says_so() {
         let (asked, told) = retry(&[(409, "first"), (409, "second")]);
         assert_eq!(asked, [RETRY, CHECK]);
-        assert_eq!(told, ["Scheduled message: HTTP 409 Conflict: first"]);
+        assert_eq!(
+            told,
+            [Failure::ScheduledNotChanged.text(crate::i18n::Locale::English)]
+        );
     }
 }
