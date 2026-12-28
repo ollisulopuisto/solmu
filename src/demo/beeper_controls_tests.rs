@@ -237,6 +237,11 @@ fn a_chats_own_sound_and_voice_speed_can_be_chosen_from_its_menu() {
     ] {
         let (mut app, ctx) = at(flags);
         app.beeper_network_filter = None;
+        // The menu is held open wherever the chat is drawn; as a favorite it
+        // would be open twice.
+        for chat in &mut app.chats {
+            chat.favorite = false;
+        }
         choose(&mut app, &ctx, ada, "Notification sound", "Pidgin alert");
         choose(&mut app, &ctx, ada, "Voice message speed", "1.5x");
         for id in chats {

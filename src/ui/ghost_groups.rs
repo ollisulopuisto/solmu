@@ -67,7 +67,44 @@ fn selection(app: &App) -> Vec<Member> {
         .collect()
 }
 
-/// Shown at the top of the chat list: the selection button and the live groups.
+/// On the selection's line, once there are chats enough: one message to each
+/// of the picked chats.
+pub fn message_selected(app: &mut App, ui: &mut egui::Ui) {
+    let picked = selection(app);
+    if picked.len() < crate::ghost_groups::MIN_MEMBERS {
+        return;
+    }
+    let label = ngettext(
+        app.locale,
+        "Message {count} chat separately…",
+        "Message {count} chats separately…",
+        picked.len() as u32,
+    )
+    .replace("{count}", &picked.len().to_string());
+    if crate::theme::icon_button(
+        ui,
+        crate::theme::Icon::MessageCircle,
+        18.0,
+        app.palette.secondary,
+        app.palette.text,
+        &label,
+    )
+    .clicked()
+    {
+        app.ghost_ui.compose = Some(Compose {
+            files: Vec::new(),
+            group: None,
+            members: picked,
+            name: String::new(),
+            keep: false,
+            text: String::new(),
+            notice: None,
+            from_selection: true,
+        });
+    }
+}
+
+/// Shown at the top of the chat list: the live groups.
 pub fn bar(app: &mut App, ui: &mut egui::Ui) {
     let locale = app.locale;
     if let Some(queue) = &mut app.audience_queue
@@ -81,31 +118,6 @@ pub fn bar(app: &mut App, ui: &mut egui::Ui) {
     if app.settings.ghost_groups.any_expired(now) {
         app.settings.ghost_groups.prune(now);
         app.actions.push(Action::SettingsChanged);
-    }
-    let picked = selection(app);
-    if picked.len() >= crate::ghost_groups::MIN_MEMBERS
-        && ui
-            .button(
-                ngettext(
-                    app.locale,
-                    "Message {count} chat separately…",
-                    "Message {count} chats separately…",
-                    picked.len() as u32,
-                )
-                .replace("{count}", &picked.len().to_string()),
-            )
-            .clicked()
-    {
-        app.ghost_ui.compose = Some(Compose {
-            files: Vec::new(),
-            group: None,
-            members: picked,
-            name: String::new(),
-            keep: false,
-            text: String::new(),
-            notice: None,
-            from_selection: true,
-        });
     }
     if app.settings.ghost_groups.items.is_empty() {
         return;

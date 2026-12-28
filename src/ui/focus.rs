@@ -56,13 +56,13 @@ pub enum Stop {
     Back,
     Sidebar,
     Search,
+    /// The menu beside Search.
+    ListOptions,
     Recent,
     UnreadMode,
     /// Beside the filters the list names, while it has any.
     ShowAllChats,
     NeedsMe,
-    ListLayout,
-    NewLocalGroup,
     /// The first chip, All, on the chat list.
     All,
     Unread,

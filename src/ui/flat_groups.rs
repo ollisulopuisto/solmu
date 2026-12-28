@@ -13,6 +13,11 @@ pub struct State {
     pub name: String,
     /// Popup sizing passes cannot keep text focus; wait for its visible pass.
     focus_name: bool,
+    /// The list's menu asks for a new section's name.
+    naming: bool,
+    /// Keeps the list's menu open for a picture.
+    #[cfg(any(test, feature = "demo"))]
+    pub options_open: bool,
     pub assigning: Option<(Member, Vec<u64>)>,
     /// Headings folded shut this session: a group's id, or `None` for Other.
     pub collapsed: HashSet<Option<u64>>,
@@ -903,152 +908,118 @@ fn header_hidden(app: &App, empty: bool) -> bool {
     empty && app.list_mode != crate::model::ListMode::Recent
 }
 
-/// Local group creation belongs beside the group heading, not after the rows.
-/// It stays available in either grouped or flat layout, including an empty list.
-pub fn controls(app: &mut App, ui: &mut egui::Ui) {
+/// The rarely changed choices of the list, in one menu beside Search: whether
+/// it is in sections, a new section, and the way to the open chat's row.
+pub fn options(app: &mut App, ui: &mut egui::Ui) {
     use super::focus::{Stop, TabStop};
-    ui.add_space(6.0);
-    ui.separator();
-    ui.horizontal(|ui| {
-        let label = crate::i18n::gettext(app.locale, "Group by section");
-        let tooltip = format!(
-            "{} ({})",
-            label,
-            super::keys::hint("list-layout").unwrap_or_default()
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let response = ui
-                .push_id("new-local-group", |ui| {
-                    crate::theme::icon_button(
-                        ui,
-                        crate::theme::Icon::Plus,
-                        18.0,
-                        app.palette.secondary,
-                        app.palette.text,
-                        &crate::i18n::gettext(app.locale, "New section"),
-                    )
-                })
-                .inner
-                .tab_stop(Stop::NewLocalGroup);
-            #[cfg(test)]
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(egui::Id::new("new-local-group-rect"), response.rect));
-            if response.clicked() {
-                app.flat_group_ui.name.clear();
-                app.flat_group_ui.focus_name = true;
-            }
-            egui::Popup::menu(&response)
-                .width(220.0)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| {
-                    // TextEdit may consume Escape; capture it before the field.
-                    let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                    ui.label(crate::i18n::gettext(app.locale, "New section"));
-                    let name = ui.add(
-                        egui::TextEdit::singleline(&mut app.flat_group_ui.name)
-                            .id(egui::Id::new("new-local-group-name"))
-                            .hint_text(crate::i18n::gettext(app.locale, "Section name"))
-                            .char_limit(80)
-                            .desired_width(200.0),
-                    );
-                    if app.flat_group_ui.focus_name && ui.is_visible() {
-                        name.request_focus();
-                        app.flat_group_ui.focus_name = false;
-                    }
-                    let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    let mut create = false;
-                    ui.horizontal(|ui| {
-                        let button = ui.add_enabled(
-                            !app.flat_group_ui.name.trim().is_empty(),
-                            egui::Button::new(crate::i18n::gettext(app.locale, "Create")),
-                        );
-                        #[cfg(test)]
-                        ui.ctx().data_mut(|d| {
-                            d.insert_temp(egui::Id::new("create-local-group-rect"), button.rect)
-                        });
-                        create = button.clicked() || enter;
-                        if ui
-                            .button(crate::i18n::gettext(app.locale, "Cancel"))
-                            .clicked()
-                        {
-                            ui.close();
-                        }
-                    });
-                    if escaped {
-                        app.flat_group_ui.name.clear();
-                        ui.close();
-                    }
-                    if !escaped
-                        && create
-                        && app
-                            .settings
-                            .flat_groups
-                            .create(&app.flat_group_ui.name)
-                            .is_some()
-                    {
-                        app.flat_group_ui.name.clear();
-                        app.actions.push(Action::SettingsChanged);
-                        ui.close();
-                    }
-                });
-            let mut grouped = !app.list_is_flat();
-            let response = super::widgets::switch(ui, &app.palette, &mut grouped)
-                .tab_stop(Stop::ListLayout)
-                .on_hover_text(&tooltip);
-            crate::theme::reveal_focus(&response);
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::WidgetType::Checkbox,
-                    ui.is_enabled(),
-                    grouped,
-                    &label,
-                )
-            });
-            if response.changed() {
-                app.actions.push(crate::model::Action::ToggleListLayout);
-            }
-            // The open chat, when it has scrolled out of sight, is one click
-            // away: the list reveals it and unfolds its section.
-            if let Some(open) = app.open_chat.clone() {
-                let show = crate::i18n::gettext(app.locale, "Show the open chat in the list");
-                if crate::theme::icon_button(
-                    ui,
-                    crate::theme::Icon::MapPin,
-                    18.0,
-                    app.palette.secondary,
-                    app.palette.text,
-                    &show,
-                )
-                .clicked()
-                {
-                    app.scroll_chat_into_view = Some(open);
-                }
-            }
-            // Reserve both controls before sizing the label. A longer translation
-            // truncates on one line rather than pushing + outside the sidebar.
-            let label_response = ui
-                .allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), 22.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.add(
-                            egui::Label::new(label.as_ref())
-                                .truncate()
-                                .sense(egui::Sense::click()),
-                        )
-                    },
-                )
-                .inner
-                .on_hover_text(&tooltip);
-            #[cfg(test)]
-            ui.ctx().data_mut(|data| {
-                data.insert_temp(egui::Id::new("list-layout-label"), label_response.rect)
-            });
-            if label_response.clicked() {
-                app.actions.push(crate::model::Action::ToggleListLayout);
-            }
-        });
+    let palette = app.palette;
+    let response = ui
+        .push_id("list-options", |ui| {
+            crate::theme::icon_button(
+                ui,
+                crate::theme::Icon::Ellipsis,
+                18.0,
+                palette.secondary,
+                palette.text,
+                &crate::i18n::gettext(app.locale, "List options"),
+            )
+        })
+        .inner
+        .tab_stop(Stop::ListOptions);
+    if response.clicked() {
+        app.flat_group_ui.naming = false;
+    }
+    let mut popup = egui::Popup::menu(&response)
+        .frame(widgets::menu_frame(&palette))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    // Choosing New section… closed the menu; its name is asked for there.
+    if app.flat_group_ui.naming && app.flat_group_ui.focus_name {
+        popup = popup.open_memory(Some(egui::SetOpenCommand::Bool(true)));
+    }
+    #[cfg(any(test, feature = "demo"))]
+    if app.flat_group_ui.options_open {
+        popup = popup.open_memory(Some(egui::SetOpenCommand::Bool(true)));
+    }
+    let grouped = crate::i18n::gettext(app.locale, "Group by section");
+    let show = crate::i18n::gettext(app.locale, "Show the open chat in the list");
+    let section = crate::i18n::gettext(app.locale, "New section…");
+    if widgets::menu_draws(
+        ui,
+        egui::Popup::default_response_id(&response),
+        response.clicked(),
+    ) {
+        let key = super::keys::hint("list-layout").unwrap_or_default();
+        let hinted = format!("{grouped}   {key}");
+        popup = popup.width(widgets::menu_width(ui, &[&hinted, &show, &section], true));
+    }
+    popup.show(|ui| {
+        if app.flat_group_ui.naming {
+            name_section(app, ui);
+            return;
+        }
+        let check = (!app.list_is_flat()).then_some(crate::theme::Icon::Check);
+        let hint = super::keys::hint("list-layout");
+        if widgets::menu_item_hinted(ui, &palette, check, &grouped, true, hint.as_deref()) {
+            app.actions.push(Action::ToggleListLayout);
+        }
+        // The open chat, when it has scrolled out of sight: the list reveals
+        // it and unfolds its section.
+        let open = app.open_chat.clone();
+        let pin = Some(crate::theme::Icon::MapPin);
+        if widgets::menu_item_enabled(ui, &palette, pin, &show, open.is_some()) {
+            app.scroll_chat_into_view = open;
+        }
+        widgets::menu_separator(ui, &palette);
+        let plus = Some(crate::theme::Icon::Plus);
+        if widgets::menu_item(ui, &palette, plus, &section) {
+            app.flat_group_ui.name.clear();
+            app.flat_group_ui.naming = true;
+            app.flat_group_ui.focus_name = true;
+        }
     });
+}
+
+/// The name of a new section, in the place of the menu it was chosen from.
+fn name_section(app: &mut App, ui: &mut egui::Ui) {
+    // TextEdit may consume Escape; capture it before the field.
+    let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    ui.label(crate::i18n::gettext(app.locale, "New section"));
+    let name = ui.add(
+        egui::TextEdit::singleline(&mut app.flat_group_ui.name)
+            .id(egui::Id::new("new-local-group-name"))
+            .hint_text(crate::i18n::gettext(app.locale, "Section name"))
+            .char_limit(80)
+            .desired_width(ui.available_width()),
+    );
+    if app.flat_group_ui.focus_name && ui.is_visible() {
+        name.request_focus();
+        app.flat_group_ui.focus_name = false;
+    }
+    let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let mut create = false;
+    let mut close = escaped;
+    ui.horizontal(|ui| {
+        let button = ui.add_enabled(
+            !app.flat_group_ui.name.trim().is_empty(),
+            egui::Button::new(crate::i18n::gettext(app.locale, "Create")),
+        );
+        create = button.clicked() || enter;
+        close |= ui
+            .button(crate::i18n::gettext(app.locale, "Cancel"))
+            .clicked();
+    });
+    if !close && create {
+        let name = app.flat_group_ui.name.clone();
+        if app.settings.flat_groups.create(&name).is_some() {
+            app.actions.push(Action::SettingsChanged);
+            close = true;
+        }
+    }
+    if close {
+        app.flat_group_ui.name.clear();
+        app.flat_group_ui.naming = false;
+        ui.close();
+    }
 }
 
 /// The listed chats and the sections they fall in.
@@ -1409,11 +1380,10 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    /// The strip under the list has a button that asks the list to show the
-    /// open chat, unfolding its section: a chat scrolled out of sight is one
-    /// click away.
+    /// The list's menu asks the list to show the open chat, unfolding its
+    /// section.
     #[test]
-    fn the_strip_has_a_button_that_shows_the_open_chat() {
+    fn the_list_menu_shows_the_open_chat() {
         let root = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(
             crate::paths::AppDirs::under(root.path()),
@@ -1434,11 +1404,15 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| controls(app, ui),
+                |ui| options(app, ui),
             );
             output.textures_delta.clear();
             output
         };
+        app.flat_group_ui.options_open = true;
+        frame(&mut app, Vec::new());
+        app.flat_group_ui.options_open = false;
+        frame(&mut app, Vec::new());
         let output = frame(&mut app, Vec::new());
         let scale = f64::from(ctx.pixels_per_point());
         let tree = output.platform_output.accesskit_update.unwrap();
@@ -1453,7 +1427,7 @@ mod tests {
                     ((bounds.y0 + bounds.y1) / 2.0 / scale) as f32,
                 )
             })
-            .expect("the strip has a button for the open chat");
+            .expect("the menu has an item for the open chat");
         app.scroll_chat_into_view = None;
         frame(&mut app, vec![egui::Event::PointerMoved(pos)]);
         for pressed in [true, false] {
