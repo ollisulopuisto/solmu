@@ -7025,7 +7025,13 @@ impl App {
                                 ));
                             }
                         }
-                        Err(error) => self.toast_error(error),
+                        Err(error) => {
+                            log::warn!("a picture did not open for editing: {error}");
+                            self.toast_error(crate::i18n::gettext(
+                                self.locale,
+                                "Could not open this picture",
+                            ));
+                        }
                     }
                 }
             }
@@ -7057,7 +7063,11 @@ impl App {
                     },
                     Err(error) => {
                         self.picture_applying.remove(&target);
-                        self.toast_error(error);
+                        log::warn!("a picture was not changed: {error}");
+                        self.toast_error(crate::i18n::gettext(
+                            self.locale,
+                            "Could not change this picture",
+                        ));
                     }
                 }
             }
@@ -7603,7 +7613,12 @@ impl App {
                 self.toast_error("This device was unlinked from your phone");
                 return;
             }
-            LinkStatus::Failed(message) => self.toast_error(message.clone()),
+            // The banner and the sign-in page have the cause and the details.
+            LinkStatus::Failed(error) => {
+                log::warn!("the connection failed: {error}");
+                let beeper = crate::backend::beeper::BeeperConfig::from_env().is_some();
+                self.toast_error(status.connection_copy(self.locale, beeper));
+            }
             _ => {}
         }
         self.link = status;
