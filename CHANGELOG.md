@@ -18,6 +18,10 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- A long GIF or animated sticker plays to its end. It used to start over after its first 150 pictures.
+- A chat whose messages did not load says so and has a Retry button. It used to be an empty page.
+- The list of scheduled messages says when it could not be loaded, and has a Retry button. Messages already known stay in sight.
+- A picture that could not be opened or changed, and a connection that failed, are told of in plain words.
 - When a chat or its older messages do not load, the notice says so in plain words. It used to show the server's answer.
 - The warning at the top of a chat says whether new messages are still being loaded, could not be loaded, or no longer come because the chat is gone.
 - Send Later says whether a message was refused, never reached it, or may already be scheduled. A scheduled message is confirmed with its time.

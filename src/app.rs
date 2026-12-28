@@ -7025,7 +7025,13 @@ impl App {
                                 ));
                             }
                         }
-                        Err(error) => self.toast_error(error),
+                        Err(error) => {
+                            log::warn!("a picture did not open for editing: {error}");
+                            self.toast_error(crate::i18n::gettext(
+                                self.locale,
+                                "Could not open this picture",
+                            ));
+                        }
                     }
                 }
             }
@@ -7057,7 +7063,11 @@ impl App {
                     },
                     Err(error) => {
                         self.picture_applying.remove(&target);
-                        self.toast_error(error);
+                        log::warn!("a picture was not changed: {error}");
+                        self.toast_error(crate::i18n::gettext(
+                            self.locale,
+                            "Could not change this picture",
+                        ));
                     }
                 }
             }
@@ -7407,6 +7417,7 @@ impl App {
                 };
                 self.toast_error(shown);
             }
+            Event::Failed(failure) if self.told_on_screen(&failure) => {}
             Event::Failed(failure) => self.toast_error(failure.text(self.locale)),
             Event::AccountRemoved => {}
         }
@@ -7602,7 +7613,12 @@ impl App {
                 self.toast_error("This device was unlinked from your phone");
                 return;
             }
-            LinkStatus::Failed(message) => self.toast_error(message.clone()),
+            // The banner and the sign-in page have the cause and the details.
+            LinkStatus::Failed(error) => {
+                log::warn!("the connection failed: {error}");
+                let beeper = crate::backend::beeper::BeeperConfig::from_env().is_some();
+                self.toast_error(status.connection_copy(self.locale, beeper));
+            }
             _ => {}
         }
         self.link = status;
@@ -9047,6 +9063,35 @@ impl App {
         if !self.settings.beeper.dismissed_links.contains(&pair) {
             self.settings.beeper.dismissed_links.push(pair);
             self.mark_settings_dirty();
+        }
+    }
+
+    /// Whether the chat or the dialog on screen already says what `failure`
+    /// is about, with a way to try again.
+    fn told_on_screen(&self, failure: &crate::backend::Failure) -> bool {
+        use crate::backend::Failure;
+        if self.events_hidden {
+            return false;
+        }
+        match failure {
+            Failure::ScheduledNotLoaded => self.dialog == Some(Dialog::ScheduledList),
+            Failure::ChatNotLoaded | Failure::ChatGone | Failure::OlderNotLoaded => {
+                let Some(open) = self.open_chat.as_ref().filter(|_| self.page == Page::Chats)
+                else {
+                    return false;
+                };
+                let shown = self.read_chat_ids(open);
+                shown.iter().any(|chat| {
+                    self.person_history_error(chat).is_some()
+                        && (shown.len() > 1
+                            || *failure != Failure::OlderNotLoaded
+                                && self
+                                    .conversations
+                                    .get(chat)
+                                    .is_none_or(|history| history.messages.is_empty()))
+                })
+            }
+            _ => false,
         }
     }
 
@@ -13198,6 +13243,7 @@ impl App {
                 at,
                 unless_reply,
             }),
+            Action::RetryHistory(chat) => self.retry_person_history(&chat),
             Action::RefreshScheduled => {
                 // The composer's schedule icon needs the queue (see
                 // `scheduled_refresh_due`); one request at a time.
@@ -13408,7 +13454,9 @@ impl App {
                     self.forward_generation = self.forward_generation.wrapping_add(1);
                 }
                 if dialog == Dialog::ScheduledList {
-                    self.scheduled_messages = None;
+                    // What is known stays in sight until the answer comes.
+                    self.scheduled_failures = 0;
+                    self.scheduled_requested = true;
                     self.backend.send(Command::ListScheduled {
                         scheduler_url: self.settings.scheduler_url.clone(),
                         scheduler_token: self.scheduler_token(),
@@ -14073,7 +14121,7 @@ impl App {
                 if !value.is_empty()
                     && let Err(error) = crate::proxy::Proxy::parse(&value)
                 {
-                    self.toast_error(error);
+                    self.toast_error(error.text(self.locale));
                     return;
                 }
                 crate::proxy::configure(&value);

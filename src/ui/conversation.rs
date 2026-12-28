@@ -4681,7 +4681,16 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                     if under > 0.0 {
                         ui.add_space(under);
                     }
-                    top_of_history(ui, &palette, &conversation, chat, &mut actions);
+                    let failed = app.beeper_history_errors.contains_key(&chat.id);
+                    top_of_history(
+                        ui,
+                        app.locale,
+                        &palette,
+                        &conversation,
+                        chat,
+                        failed,
+                        &mut actions,
+                    );
                     let text_cap = own_text_cap(ui, &palette, selection.is_some());
                     let inset = if palette.bubbles == theme::BubbleStyle::Messages {
                         MESSAGES_BUBBLE_MARGIN.sum().x
@@ -5750,16 +5759,32 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     }
 }
 
-/// Loading state above the oldest visible message.
+/// Loading state above the oldest visible message. `failed` when the last
+/// page asked for did not come: with no message to show, nothing else here
+/// would tell this chat from an empty one.
 fn top_of_history(
     ui: &mut egui::Ui,
+    locale: crate::i18n::Locale,
     palette: &Palette,
     conversation: &Conversation,
-    _chat: &Chat,
-    _actions: &mut [Action],
+    chat: &Chat,
+    failed: bool,
+    actions: &mut Vec<Action>,
 ) {
+    use crate::i18n::gettext;
     ui.vertical_centered(|ui| {
-        if !conversation.complete {
+        if failed && conversation.messages.is_empty() {
+            ui.add_space(24.0);
+            widgets::chip(
+                ui,
+                palette,
+                &gettext(locale, "Messages could not be loaded."),
+            );
+            ui.add_space(8.0);
+            if ui.button(gettext(locale, "Retry")).clicked() {
+                actions.push(Action::RetryHistory(chat.id.clone()));
+            }
+        } else if !conversation.complete {
             if conversation.loading_older {
                 theme::spinner(ui, 18.0, palette.accent);
             } else {
@@ -5772,10 +5797,10 @@ fn top_of_history(
                 theme::spinner(ui, 16.0, palette.accent);
                 theme::text(
                     ui,
-                    if _chat.network.is_some() {
-                        "Loading older messages from Beeper…"
+                    if chat.network.is_some() {
+                        gettext(locale, "Loading older messages…")
                     } else {
-                        "Loading older messages from your phone…"
+                        gettext(locale, "Loading older messages from your phone…")
                     },
                     theme::regular(12.5),
                     palette.secondary,
@@ -5784,9 +5809,13 @@ fn top_of_history(
         } else if conversation.messages.is_empty() {
             ui.add_space(24.0);
             if conversation.fetching_phone {
-                widgets::chip(ui, palette, "Loading messages from your phone…");
+                widgets::chip(
+                    ui,
+                    palette,
+                    &gettext(locale, "Loading messages from your phone…"),
+                );
             } else {
-                widgets::chip(ui, palette, "No messages here yet");
+                widgets::chip(ui, palette, &gettext(locale, "No messages here yet"));
             }
         } else {
             ui.add_space(6.0);
@@ -22853,10 +22882,11 @@ pub(crate) fn schedule_indicator(app: &mut App, chat: &Chat) -> Option<(bool, us
 fn schedule_button(app: &App, ui: &mut egui::Ui, recurring: bool, count: usize) -> egui::Response {
     let palette = app.conversation_palette();
     let label = if recurring {
-        "A repeating message is scheduled in this chat"
+        crate::i18n::gettext(app.locale, "A repeating message is scheduled in this chat")
     } else {
-        "A message is scheduled in this chat"
+        crate::i18n::gettext(app.locale, "A message is scheduled in this chat")
     };
+    let label = label.as_ref();
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(TOOL_HIT), Sense::click());
     theme::reveal_focus(&response);
     theme::focus_outline(ui, response.id, rect, TOOL_HIT / 2.0);

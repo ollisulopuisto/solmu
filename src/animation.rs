@@ -456,15 +456,16 @@ fn decode_image(path: &Path, extension: &str, limit: usize) -> Option<Decoded> {
     let frames = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
         .ok()?
         .into_frames();
-    let mut decoded = Vec::new();
-    for frame in frames.take(limit) {
+    let mut kept = Thinned::new(limit);
+    for frame in frames.take(kept.read) {
         let frame = frame.ok()?;
         let (numerator, denominator) = frame.delay().numer_denom_ms();
         let delay = Duration::from_millis(u64::from(numerator / denominator.max(1)).max(20));
-        let image = frame.into_buffer();
-        decoded.push((to_color_image(&image), delay));
+        kept.take(delay, || Some(to_color_image(frame.buffer())))?;
     }
-    Some(Decoded { frames: decoded })
+    Some(Decoded {
+        frames: kept.frames,
+    })
 }
 
 /// Decodes animated WebP with libwebp. It returns complete canvas frames,
@@ -476,21 +477,85 @@ fn decode_webp(path: &Path, limit: usize) -> Option<Decoded> {
     }
     let decoder = webp_animation::Decoder::new(&bytes).ok()?;
     let (width, height) = decoder.dimensions();
-    let mut decoded = Vec::new();
-    let mut previous = 0i64;
     // A second frame tells an animation from a still, even for a poster.
-    for frame in decoder.into_iter().take(limit.max(2)) {
-        let image = image::RgbaImage::from_raw(width, height, frame.data().to_vec())?;
+    let mut kept = Thinned::new(limit.max(2));
+    let mut previous = 0i64;
+    for frame in decoder.into_iter().take(kept.read) {
         let delay = (i64::from(frame.timestamp()) - previous).max(20) as u64;
         previous = i64::from(frame.timestamp());
-        decoded.push((to_color_image(&image), Duration::from_millis(delay)));
+        kept.take(Duration::from_millis(delay), || {
+            let image = image::RgbaImage::from_raw(width, height, frame.data().to_vec())?;
+            Some(to_color_image(&image))
+        })?;
     }
+    let mut decoded = kept.frames;
     // Single-frame files use the static-image path.
     if decoded.len() < 2 {
         return None;
     }
     decoded.truncate(limit);
     Some(Decoded { frames: decoded })
+}
+
+/// The pictures kept of an animation that does not say how many it has. Each
+/// time they are too many, every other one goes and leaves its time to the
+/// one before it.
+struct Thinned {
+    limit: usize,
+    /// How many pictures are read at most.
+    read: usize,
+    /// One picture in this many is kept.
+    every: usize,
+    seen: usize,
+    frames: Vec<(ColorImage, Duration)>,
+}
+
+impl Thinned {
+    /// Keeps the first `limit` pictures, or with [`MAX_FRAMES`] the whole
+    /// animation thinned to it.
+    fn new(limit: usize) -> Self {
+        let read = if limit >= MAX_FRAMES {
+            limit.saturating_mul(MAX_THINNING)
+        } else {
+            limit
+        };
+        Self {
+            limit,
+            read,
+            every: 1,
+            seen: 0,
+            frames: Vec::new(),
+        }
+    }
+
+    /// Takes the next picture, which `picture` makes only when it is kept.
+    /// `None` when it could not be made.
+    fn take(
+        &mut self,
+        shown: Duration,
+        picture: impl FnOnce() -> Option<ColorImage>,
+    ) -> Option<()> {
+        if self.frames.len() >= self.limit && self.seen.is_multiple_of(self.every) {
+            self.every *= 2;
+            let mut index = 0;
+            let times: Vec<_> = self.frames.iter().map(|(_, shown)| *shown).collect();
+            self.frames.retain_mut(|(_, shown)| {
+                let kept = index % 2 == 0;
+                if kept {
+                    *shown += times.get(index + 1).copied().unwrap_or_default();
+                }
+                index += 1;
+                kept
+            });
+        }
+        let kept = self.seen.is_multiple_of(self.every);
+        self.seen += 1;
+        match self.frames.last_mut() {
+            Some((_, before)) if !kept => *before += shown,
+            _ => self.frames.push((picture()?, shown)),
+        }
+        Some(())
+    }
 }
 
 fn to_color_image(image: &image::RgbaImage) -> ColorImage {
@@ -1071,6 +1136,54 @@ mod tests {
         assert_eq!(decoded.frames.len(), 2);
         assert_eq!(decoded.frames[0].1, Duration::from_millis(100));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A GIF or a sticker with more pictures than are kept plays to its end
+    /// in its own time, as a clip does.
+    #[test]
+    fn a_long_gif_or_sticker_plays_to_its_end() {
+        const PICTURES: usize = 400;
+        let shade = |index: usize| (index * 255 / (PICTURES - 1)) as u8;
+        let dir = tempfile::tempdir().unwrap();
+        let gif = dir.path().join("long.gif");
+        {
+            let file = std::fs::File::create(&gif).unwrap();
+            let mut encoder = image::codecs::gif::GifEncoder::new(file);
+            for index in 0..PICTURES {
+                let tone = shade(index);
+                let picture =
+                    image::RgbaImage::from_pixel(4, 4, image::Rgba([tone, tone, tone, 255]));
+                let delay = image::Delay::from_numer_denom_ms(50, 1);
+                let frame = image::Frame::from_parts(picture, 0, 0, delay);
+                encoder.encode_frame(frame).unwrap();
+            }
+        }
+        let webp = dir.path().join("long.webp");
+        {
+            let mut encoder = webp_animation::Encoder::new((4, 4)).unwrap();
+            for index in 0..PICTURES {
+                let tone = shade(index);
+                let picture = [tone, tone, tone, 255].repeat(16);
+                encoder.add_frame(&picture, index as i32 * 50).unwrap();
+            }
+            let bytes = encoder.finalize(PICTURES as i32 * 50).unwrap();
+            std::fs::write(&webp, &bytes[..]).unwrap();
+        }
+        for path in [&gif, &webp] {
+            let decoded = decode(path, MAX_FRAMES).expect("decodes");
+            assert!(
+                (MAX_FRAMES / 2..=MAX_FRAMES).contains(&decoded.frames.len()),
+                "{} pictures of {path:?}",
+                decoded.frames.len()
+            );
+            let total: Duration = decoded.frames.iter().map(|(_, shown)| *shown).sum();
+            assert!(
+                total.abs_diff(Duration::from_secs(20)) <= Duration::from_millis(100),
+                "{path:?} plays for {total:?}"
+            );
+            let last = decoded.frames.last().unwrap().0.pixels[0];
+            assert!(last.r() > 245, "{path:?} ends with {last:?}");
+        }
     }
 
     /// The clip is in the repository, so the test never depends on an

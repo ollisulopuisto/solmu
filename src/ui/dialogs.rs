@@ -2046,6 +2046,29 @@ fn scheduled_list(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     ui.label(crate::i18n::gettext(app.locale, "Your device's local time"));
     ui.add_space(6.0);
+    if app.scheduled_failures > 0 {
+        let note = if app.scheduled_messages.is_some() {
+            crate::i18n::gettext(
+                app.locale,
+                "Could not check your scheduled messages. They may have changed.",
+            )
+        } else {
+            crate::i18n::gettext(app.locale, "Could not load your scheduled messages.")
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(palette.warning, note);
+            if ui
+                .button(crate::i18n::gettext(app.locale, "Retry"))
+                .clicked()
+            {
+                app.actions.push(Action::ShowDialog(Dialog::ScheduledList));
+            }
+        });
+        ui.add_space(6.0);
+        if app.scheduled_messages.is_none() {
+            return;
+        }
+    }
     let Some(items) = &app.scheduled_messages else {
         ui.label(egui::RichText::new(crate::i18n::gettext(
             app.locale,

@@ -512,14 +512,14 @@ fn load_page(
                     },
                 );
             }
-            if error.is_some() {
-                emit(Event::Failed(Failure::OlderNotLoaded));
-            }
             let successful = error.is_none();
             emit(Event::BeeperHistoryState {
                 chat: chat.clone(),
                 error,
             });
+            if !successful {
+                emit(Event::Failed(Failure::OlderNotLoaded));
+            }
             emit_deleted(chat, &page.items, emit);
             let mut messages: Vec<Message> = page
                 .items
@@ -604,13 +604,14 @@ fn fetch_older(
                 }
                 c.has_more_older = page.has_more;
             }
-            if error.is_some() {
-                emit(Event::Failed(Failure::OlderNotLoaded));
-            }
+            let failed = error.is_some();
             emit(Event::BeeperHistoryState {
                 chat: chat.clone(),
                 error,
             });
+            if failed {
+                emit(Event::Failed(Failure::OlderNotLoaded));
+            }
             emit_deleted(chat, &page.items, emit);
             let mut messages: Vec<Message> = page
                 .items
