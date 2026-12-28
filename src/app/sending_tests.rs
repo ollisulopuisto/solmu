@@ -372,3 +372,41 @@ fn quitting_while_a_file_is_being_sent_asks_first() {
     done.act(Action::Quit);
     assert!(done.app.quit_requested, "nothing is on its way: {local}");
 }
+
+#[test]
+fn a_returned_text_keeps_its_reply_and_mentions() {
+    let returned = |bench: &mut Bench| {
+        bench.app.apply_backend_event(
+            Event::BeeperSendUncertain {
+                chat: ADA.into(),
+                text: "Yes, @Grace".into(),
+                quoting: Some("own".to_owned().into()),
+                mentions: vec![MentionRef {
+                    user: "Grace".into(),
+                    id: GRACE.into(),
+                }],
+                reason: Refusal::Offline,
+            },
+            true,
+        );
+    };
+    let mut open = Bench::new();
+    returned(&mut open);
+    assert_eq!(open.app.composer, "Yes, @Grace");
+    assert_eq!(open.app.composer_mentions.len(), 1);
+    assert_eq!(open.app.reply_to.as_ref().unwrap().id, "own");
+
+    let mut elsewhere = Bench::new();
+    elsewhere.act(Action::OpenChat(GRACE.into()));
+    returned(&mut elsewhere);
+    assert!(elsewhere.app.composer.is_empty(), "it is not Grace's");
+    elsewhere.act(Action::OpenChat(ADA.into()));
+    assert_eq!(elsewhere.app.composer, "Yes, @Grace");
+    assert_eq!(elsewhere.app.composer_mentions.len(), 1);
+
+    let mut busy = Bench::new();
+    busy.app.composer = "Something newer".into();
+    returned(&mut busy);
+    assert_eq!(busy.app.composer, "Something newer");
+    assert!(busy.app.composer_mentions.is_empty() && busy.app.reply_to.is_none());
+}

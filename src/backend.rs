@@ -1182,6 +1182,9 @@ pub enum Event {
     BeeperSendUncertain {
         chat: ChatId,
         text: String,
+        /// What the text replied to and whom it mentioned: both come back.
+        quoting: Option<crate::model::ReplyTarget>,
+        mentions: Vec<crate::model::MentionRef>,
         reason: Refusal,
     },
     BeeperFilesUncertain {
