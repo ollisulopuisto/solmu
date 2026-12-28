@@ -18,7 +18,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
-- "Get trial versions" in Settings, Advanced offers new versions before they are released to everyone. It is off until you turn it on.
+- "Get trial versions" in Settings, General offers new versions before they are released to everyone. It is off until you turn it on.
 
 ## 26.12.14
 

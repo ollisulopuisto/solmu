@@ -31,7 +31,7 @@ Solmu has three channels, all macOS Apple Silicon only:
 - **Trial versions.** A build the owner promotes with the audience `trial`. It
   gets the same checks and the same signed `checksums.txt` and
   `checksums.txt.sig`, but stays a prerelease. Only apps with **Get trial
-  versions** on (Settings > Advanced, off by default) take it: they read the
+  versions** on (Settings > General, off by default) take it: they read the
   release list and choose the newest build that has both files. A build
   without them is never offered. Later the same build can be promoted to
   everyone, which replaces the two files.

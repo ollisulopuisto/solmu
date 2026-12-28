@@ -338,6 +338,11 @@ fn inventory() -> Vec<(&'static str, &'static str, &'static str)> {
             "Download updates automatically",
             "General",
         ),
+        (
+            "Get trial versions",
+            "Get trial versions, which can have faults",
+            "General",
+        ),
         ("Proxy", "Proxy", "General"),
         ("GIPHY API key", "GIPHY key", "Advanced"),
         // Files.
@@ -345,7 +350,6 @@ fn inventory() -> Vec<(&'static str, &'static str, &'static str)> {
         ("Downloads", "Downloads", "General"),
         ("Storage used", "Storage used", "General"),
         ("Log", "Log", "Advanced"),
-        ("Trial versions", "Get trial versions", "Advanced"),
     ];
     if cfg!(any(windows, target_os = "linux")) {
         rows.push(("Custom title bar", "Custom title bar", "Appearance"));
