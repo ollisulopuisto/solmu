@@ -4027,11 +4027,7 @@ fn attachment_content_at(
             media,
             animated: false,
         },
-        "img" => Content::Image {
-            caption,
-            media,
-            motion: None,
-        },
+        "img" => Content::Image { caption, media },
         "video" => Content::Video {
             caption,
             media,

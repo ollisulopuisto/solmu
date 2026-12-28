@@ -558,7 +558,6 @@ mod tests {
         let photo = Content::Image {
             caption: Some("beach".into()),
             media: media(),
-            motion: None,
         };
         assert_eq!(content_description(en, &photo, "beach"), "Photo, beach");
         assert_eq!(

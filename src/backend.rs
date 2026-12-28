@@ -482,11 +482,6 @@ pub enum Command {
         chat: ChatId,
         message: String,
     },
-    /// Downloads a motion photo's clip.
-    DownloadMotion {
-        chat: ChatId,
-        message: String,
-    },
     /// Requests a profile picture; `full` selects the info-dialog size.
     FetchAvatar {
         id: String,

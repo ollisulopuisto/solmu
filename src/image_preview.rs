@@ -160,8 +160,6 @@ pub struct PreviewState {
     /// Whether this item is known to be a clip although neither the album nor
     /// the file's name says so: a video opened from its own bubble.
     clip: bool,
-    /// A motion photo's clip, playing over its photo, when one is.
-    motion: Option<PathBuf>,
     /// Quarter turns clockwise the viewer shows the item at. A view only: the
     /// file is never rewritten, and the next item starts upright.
     turns: u8,
@@ -182,7 +180,6 @@ impl PreviewState {
             fit: true,
             fit_scale: 1.0,
             clip: false,
-            motion: None,
             turns: 0,
         }
     }
@@ -194,22 +191,6 @@ impl PreviewState {
             clip: true,
             ..Self::new(Some(path), chat, message)
         }
-    }
-
-    /// Plays a motion photo's clip over the photo on screen.
-    pub fn play_motion(&mut self, clip: PathBuf) {
-        self.motion = Some(clip);
-    }
-
-    /// The motion photo clip playing over the photo, when one is.
-    pub fn motion(&self) -> Option<&Path> {
-        self.motion.as_deref()
-    }
-
-    /// The file the stage plays when it shows a clip: a motion photo's clip,
-    /// or the item's own file.
-    pub fn clip_path(&self) -> Option<&Path> {
-        self.motion().or(self.path())
     }
 
     /// The same picture as one of an interactive message's, as
@@ -248,8 +229,7 @@ impl PreviewState {
     /// rule the viewer draws with, so a clip is played and never handed to the
     /// image decoder, and the actions that would decode it are left out.
     pub fn shows_video(&self, album: &[crate::model::MediaItem]) -> bool {
-        self.motion.is_some()
-            || self.clip
+        self.clip
             || self
                 .position(album)
                 .and_then(|index| album.get(index))
@@ -268,7 +248,6 @@ impl PreviewState {
         self.card = card;
         self.clip = false;
         self.turns = 0;
-        self.motion = None;
         self.fit = true;
         self.zoom = 1.0;
     }

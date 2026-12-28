@@ -833,7 +833,6 @@ pub fn populate(app: &mut App) {
                 false,
                 base + 30,
                 Content::Image {
-                    motion: None,
                     caption: Some("The difference engine, finally assembled".into()),
                     media: media(
                         "image/jpeg",
@@ -999,7 +998,6 @@ pub fn populate(app: &mut App) {
                 false,
                 older + 60 * 18,
                 Content::Image {
-                    motion: None,
                     caption: None,
                     media: media(
                         "image/jpeg",
@@ -1099,7 +1097,6 @@ pub fn populate(app: &mut App) {
                 false,
                 group_base + 60,
                 Content::Image {
-                    motion: None,
                     caption: Some("Tonight's venue, doors at 18:30".into()),
                     media: media(
                         "image/jpeg",
@@ -2217,7 +2214,6 @@ fn photos_sample(app: &mut App) {
         );
         media.path = Some(wide.clone());
         Content::Image {
-            motion: None,
             caption: caption.map(str::to_owned),
             media,
         }
@@ -2254,7 +2250,6 @@ fn photos_sample(app: &mut App) {
             true,
             0,
             Content::Image {
-                motion: None,
                 caption: Some(
                     "The harbour tower from the ferry, zoomed all the way to the flag".into(),
                 ),
@@ -2304,7 +2299,6 @@ fn bubbles_sample(app: &mut App) {
         );
         media.path = Some(wide.clone());
         Content::Image {
-            motion: None,
             caption: None,
             media,
         }
@@ -2365,36 +2359,6 @@ fn bubbles_sample(app: &mut App) {
     app.open_chat = Some(id.into());
     app.typing.clear();
     app.scroll_to_bottom = true;
-}
-
-/// A motion photo with its clip downloaded. `playing` plays it in the bubble.
-fn motion_sample(app: &mut App, playing: bool) {
-    let id = SAMPLES[0].id;
-    let dir = app.dirs.media_cache_dir();
-    let mut media = media(
-        "image/jpeg",
-        stock::LAUNCH.bytes.len() as u64,
-        Some(stock::LAUNCH.width),
-        Some(stock::LAUNCH.height),
-    );
-    media.path = Some(stock::save_photo(&dir, stock::LAUNCH));
-    let photo = Content::Image {
-        caption: Some("Liftoff, as it happened".into()),
-        media,
-        motion: Some(crate::model::Motion {
-            path: Some(stock::save(&dir, "demo-video.mp4", stock::VIDEO)),
-            ..Default::default()
-        }),
-    };
-    app.conversations.entry(id.into()).or_default().messages = vec![message(
-        id,
-        "demo-motion",
-        false,
-        crate::util::now() - 60,
-        photo,
-    )];
-    app.open_chat = Some(id.into());
-    app.motion_playing = playing.then(|| (id.into(), "demo-motion".into()));
 }
 
 /// Replaces the first chat with videos: a downloaded one, a round video
@@ -2470,7 +2434,6 @@ fn media_album_sample(app: &mut App, grouped: bool) {
                 false,
                 at + index as i64,
                 Content::Image {
-                    motion: None,
                     caption: (index == 0).then(|| "Weekend references, all in one place".into()),
                     media: attachment,
                 },
@@ -3975,25 +3938,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     "Sounds good, see you at\nthe station".into(),
                 );
                 app.composer = "Still typing this one".into();
-            }
-            "motion" => motion_sample(app, false),
-            "motion-playing" => motion_sample(app, true),
-            "motion-preview" => {
-                motion_sample(app, false);
-                app.actions.push(crate::model::Action::PreviewImage {
-                    path: app.dirs.media_cache_dir().join(stock::LAUNCH.name),
-                    chat: SAMPLES[0].id.into(),
-                    message: "demo-motion".into(),
-                    card: None,
-                });
-            }
-            // The motion photo's clip playing over the photo in the viewer.
-            "motion-viewer" => {
-                motion_sample(app, false);
-                app.actions.push(crate::model::Action::ExpandVideo {
-                    message: "demo-motion".into(),
-                    path: app.dirs.media_cache_dir().join("demo-video.mp4"),
-                });
             }
             "video" => video_sample(app, None),
             "video-playing" => video_sample(app, Some("demo-video")),
@@ -5752,7 +5696,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                             false,
                             now + index as i64 * 2,
                             Content::Image {
-                                motion: None,
                                 caption: None,
                                 media: attachment,
                             },
@@ -10277,7 +10220,6 @@ mod tests {
             message.edited = false;
             message.forwarded = false;
             message.content = crate::model::Content::Image {
-                motion: None,
                 caption: (index == 0).then(|| "Album fixture caption".to_owned()),
                 media: crate::model::Media {
                     mime: "image/jpeg".into(),
@@ -10626,7 +10568,6 @@ mod tests {
             message.sender = "album@s.whatsapp.net".into();
             message.timestamp = at;
             message.content = crate::model::Content::Image {
-                motion: None,
                 caption: None,
                 media: crate::model::Media {
                     mime: "image/jpeg".into(),
@@ -11762,10 +11703,6 @@ mod tests {
             "message-info-unknown",
             "message-info-partial",
             "message-info-direct",
-            "motion",
-            "motion-playing",
-            "motion-preview",
-            "motion-viewer",
             "video",
             "video-playing",
             "video-portrait",
@@ -15633,7 +15570,6 @@ mod tests {
                     }
                 } else {
                     Content::Image {
-                        motion: None,
                         caption: None,
                         media,
                     }
@@ -18929,16 +18865,6 @@ mod tests {
     }
 
     #[test]
-    fn a_motion_photo_offers_its_clip_in_the_viewer() {
-        let (mut app, ctx) = scene("motion-preview");
-        let labels = accessible_labels(&mut app, &ctx);
-        assert!(
-            labels.iter().any(|label| label == "Play motion photo"),
-            "{labels:?}"
-        );
-    }
-
-    #[test]
     fn a_mentioned_person_is_shown_with_their_number() {
         let (mut app, ctx) = scene("mention");
         let texts = window_texts(&mut app, &ctx);
@@ -19407,7 +19333,6 @@ mod tests {
                 false,
                 100,
                 Content::Image {
-                    motion: None,
                     caption: None,
                     media: photo,
                 },
@@ -22000,7 +21925,6 @@ mod tests {
                 true,
                 1700000060,
                 Content::Image {
-                    motion: None,
                     caption: None,
                     media: media("image/jpeg", 100_000, Some(800), Some(600)),
                 },
@@ -29099,7 +29023,6 @@ mod tests {
                     false,
                     1_700_000_000 + index * 10,
                     Content::Image {
-                        motion: None,
                         caption: None,
                         media,
                     },
@@ -29148,7 +29071,6 @@ mod tests {
                     false,
                     1_700_000_000 + index,
                     Content::Image {
-                        motion: None,
                         caption: None,
                         media,
                     },
@@ -30869,7 +30791,6 @@ mod picture_edge_tests {
                 let mut picture = media("image/jpeg", 402_113, None, None);
                 picture.path = Some(photo.clone());
                 row.content = Content::Image {
-                    motion: None,
                     caption: Some("Row 30 picture".into()),
                     media: picture,
                 };
@@ -34128,7 +34049,6 @@ mod album_flush_tests {
                     from_me,
                     at + index as i64,
                     Content::Image {
-                        motion: None,
                         caption: None,
                         media: attachment,
                     },

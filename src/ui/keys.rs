@@ -1134,7 +1134,7 @@ fn video_keys(app: &mut App, ctx: &egui::Context) {
     let on_screen = app.image_preview.as_ref().is_some_and(|preview| {
         preview.message() == message
             && preview.shows_video(&app.viewer_media)
-            && preview.clip_path() == Some(path.as_path())
+            && preview.path() == Some(path.as_path())
     });
     if !on_screen {
         return;

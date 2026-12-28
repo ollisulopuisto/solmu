@@ -815,8 +815,6 @@ pub struct App {
     pauses_media: bool,
     /// Image currently shown in the native preview.
     pub image_preview: Option<PreviewState>,
-    /// The motion photo whose clip plays over it: its chat and message.
-    pub motion_playing: Option<(ChatId, String)>,
     /// Sticker currently shown large.
     pub sticker_view: Option<crate::image_preview::StickerPreview>,
     /// Photos and playable videos of the open chat, oldest first, as the viewer
@@ -1897,7 +1895,6 @@ impl App {
             media_hold: None,
             pauses_media: false,
             image_preview: None,
-            motion_playing: None,
             sticker_view: None,
             viewer_media: Vec::new(),
             viewer_media_more: true,
@@ -2275,7 +2272,6 @@ impl App {
         self.video.stop();
         self.video_chat = None;
         self.video_wanted = None;
-        self.motion_playing = None;
         self.voice_chat = None;
         self.voice_clip_chat = None;
         self.voice_wanted = None;
@@ -6442,13 +6438,6 @@ impl App {
                     && let Some(existing) = conversation.message_mut(&message.id)
                 {
                     let state = existing.content.media().map(|media| media.state.clone());
-                    let motion_state = match &existing.content {
-                        Content::Image {
-                            motion: Some(motion),
-                            ..
-                        } => Some(motion.state.clone()),
-                        _ => None,
-                    };
                     let carousel_states = match &existing.content {
                         Content::Interactive {
                             card: Some(card), ..
@@ -6471,16 +6460,6 @@ impl App {
                     }
                     if let (Some(state), Some(media)) = (state, existing.content.media_mut()) {
                         media.state = state;
-                    }
-                    if let (
-                        Some(state),
-                        Content::Image {
-                            motion: Some(motion),
-                            ..
-                        },
-                    ) = (motion_state, &mut existing.content)
-                    {
-                        motion.state = state;
                     }
                     if moved {
                         // Our own message, restamped with the server's time.
@@ -8762,13 +8741,6 @@ impl App {
         });
     }
 
-    fn motion_mut(&mut self, chat: &str, id: &str) -> Option<&mut crate::model::Motion> {
-        match &mut self.conversations.get_mut(chat)?.message_mut(id)?.content {
-            Content::Image { motion, .. } => motion.as_mut(),
-            _ => None,
-        }
-    }
-
     /// Asks for the viewer's album again, anchored on what is on screen, so
     /// a message that arrives or is deleted while the viewer is open shows
     /// up there instead of waiting for the next open. Only for the account on
@@ -10272,7 +10244,6 @@ impl App {
                     Content::Image {
                         caption: caption.clone(),
                         media,
-                        motion: None,
                     }
                 } else {
                     Content::Document {
@@ -10311,7 +10282,6 @@ impl App {
                     Content::Image {
                         caption: caption.clone(),
                         media,
-                        motion: None,
                     },
                 )
             }
@@ -11757,31 +11727,6 @@ impl App {
             Action::MarkRead(chat) => self.mark_read(&chat),
             Action::MarkUnread(chat) => self.mark_unread(&chat),
             Action::LoadOlder { chat, explicit } => self.load_older(&chat, explicit),
-            Action::ToggleMotion { chat, message } => {
-                let playing = (chat, message);
-                if self.motion_playing.as_ref() == Some(&playing) {
-                    self.motion_playing = None;
-                    return;
-                }
-                let (chat, message) = playing.clone();
-                self.motion_playing = Some(playing);
-                if self
-                    .motion_mut(&chat, &message)
-                    .is_some_and(|motion| motion.path.is_none())
-                {
-                    self.actions.push(Action::DownloadMotion { chat, message });
-                }
-            }
-            Action::DownloadMotion { chat, message } => {
-                let Some(motion) = self.motion_mut(&chat, &message) else {
-                    return;
-                };
-                if matches!(motion.state, MediaState::Downloading) {
-                    return;
-                }
-                motion.state = MediaState::Downloading;
-                self.backend.send(Command::DownloadMotion { chat, message });
-            }
             Action::Download {
                 manual,
                 card,
@@ -11956,26 +11901,10 @@ impl App {
                     .find(|item| item.id == message && item.card == card)
                     .cloned()
                 else {
-                    // The photo on screen, back from its motion clip, even
-                    // when the album does not hold it.
-                    if let Some(preview) = &mut self.image_preview
-                        && preview.message() == message
-                        && preview.motion().is_some()
-                    {
-                        self.video.stop();
-                        let path = preview.path().map(std::path::Path::to_path_buf);
-                        preview.show_item(path, message);
-                    }
                     return;
                 };
-                // Stepping away from a clip that was playing stops it, and so
-                // does going back from a motion clip to its photo.
-                if self.video.message() != Some(item.id.as_str())
-                    || self
-                        .image_preview
-                        .as_ref()
-                        .is_some_and(|preview| preview.motion().is_some())
-                {
+                // Stepping away from a clip that was playing stops it.
+                if self.video.message() != Some(item.id.as_str()) {
                     self.video.stop();
                 }
                 // An item whose file is not here yet is shown for what it is
@@ -12014,7 +11943,7 @@ impl App {
                 let item = self.viewer_media[next].clone();
                 // Stepping away from a clip that was playing stops it, so its
                 // sound does not carry over a photo.
-                if self.video.message() != Some(item.id.as_str()) || preview.motion().is_some() {
+                if self.video.message() != Some(item.id.as_str()) {
                     self.video.stop();
                 }
                 // As above: a missing file keeps its own state.
@@ -15082,40 +15011,18 @@ impl App {
         });
     }
 
-    /// Plays a video, or a motion photo's clip, across the window: in the
-    /// viewer, which opens on it unless it is already showing that message.
+    /// Plays a video across the window: in the viewer, which opens on it unless it is already showing that message.
     fn expand_video(&mut self, message: String, path: PathBuf, ctx: &egui::Context) {
         let Some(chat) = self.open_chat.clone() else {
             return;
         };
-        // A motion photo's clip plays over its photo, which stays the item.
-        let photo = self
-            .conversations
-            .get(&chat)
-            .and_then(|conversation| conversation.message(&message))
-            .and_then(|row| match &row.content {
-                Content::Image {
-                    media,
-                    motion: Some(motion),
-                    ..
-                } if motion.path.as_deref() == Some(path.as_path()) => media.path.clone(),
-                _ => None,
-            });
         let showing = self
             .image_preview
             .as_ref()
             .is_some_and(|preview| preview.chat() == chat && preview.message() == message);
         if !showing {
-            let preview = match &photo {
-                Some(photo) => PreviewState::new(Some(photo.clone()), chat, message.clone()),
-                None => PreviewState::new_clip(path.clone(), chat, message.clone()),
-            };
+            let preview = PreviewState::new_clip(path.clone(), chat, message.clone());
             self.open_viewer(preview, ctx);
-        }
-        if photo.is_some()
-            && let Some(preview) = &mut self.image_preview
-        {
-            preview.play_motion(path.clone());
         }
         self.video.set_expanded(true);
         if self.video.message() != Some(message.as_str())
@@ -16635,7 +16542,6 @@ mod tests {
             latest.status = status;
             if attachment {
                 latest.content = Content::Image {
-                    motion: None,
                     caption: Some("caption".into()),
                     media: Media {
                         mime: "image/png".into(),
@@ -22020,7 +21926,6 @@ mod tests {
             }
             let mut row = message("chat", &format!("photo-{index}"), index as i64 * 2);
             row.content = Content::Image {
-                motion: None,
                 caption: None,
                 media: media(Some(path.clone())),
             };
@@ -22034,7 +21939,6 @@ mod tests {
         rows.push(sticker);
         let mut pending = message("chat", "pending", 7);
         pending.content = Content::Image {
-            motion: None,
             caption: None,
             media: media(None),
         };
@@ -22069,7 +21973,6 @@ mod tests {
         );
         let mut other = message("other", "photo", 0);
         other.content = Content::Image {
-            motion: None,
             caption: None,
             media: media(Some(paths[4].clone())),
         };
@@ -23580,7 +23483,6 @@ mod tests {
             let mut row = message(chat, id, timestamp);
             row.content = Content::Image {
                 caption: None,
-                motion: None,
                 media: crate::model::Media {
                     mime: "image/jpeg".into(),
                     size: 0,
@@ -24239,7 +24141,6 @@ mod tests {
         let mut photo = message(chat, "photo", 1);
         photo.content = Content::Image {
             caption: None,
-            motion: None,
             media: Media {
                 mime: "image/jpeg".into(),
                 size: 1,
@@ -24398,7 +24299,6 @@ mod tests {
         let chat = "fixture@s.whatsapp.net";
         let image = |path: Option<PathBuf>, state: MediaState| Message {
             content: Content::Image {
-                motion: None,
                 caption: None,
                 media: Media {
                     mime: "image/jpeg".into(),
@@ -24602,72 +24502,6 @@ mod tests {
         assert_eq!(app.video.side(), bubble);
     }
 
-    /// A motion photo's clip plays over its photo in the viewer; going back
-    /// to the photo, or closing the viewer, stops it, since the photo's
-    /// bubble has no player to take it back.
-    #[test]
-    fn a_motion_clip_plays_over_its_photo_and_stops_with_it() {
-        let mut app = app();
-        app.video.silence();
-        let chat = "fixture@s.whatsapp.net";
-        app.open_chat = Some(chat.into());
-        let ctx = egui::Context::default();
-        let clip = PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/video/sample.mp4"
-        ));
-        let photo = PathBuf::from("/fixture/photo.jpg");
-        let media = Media {
-            album: None,
-            mime: "image/jpeg".into(),
-            size: 1,
-            width: None,
-            height: None,
-            path: Some(photo.clone()),
-            state: MediaState::Idle,
-        };
-        app.conversations.entry(chat.into()).or_default().messages = vec![Message {
-            content: Content::Image {
-                caption: None,
-                media,
-                motion: Some(crate::model::Motion {
-                    path: Some(clip.clone()),
-                    ..Default::default()
-                }),
-            },
-            ..message(chat, "photo", 1)
-        }];
-        let play = || Action::ExpandVideo {
-            message: "photo".into(),
-            path: clip.clone(),
-        };
-
-        app.apply(play(), &ctx);
-        let preview = app.image_preview.as_ref().expect("the viewer opens");
-        assert_eq!(preview.message(), "photo", "the photo stays the item");
-        assert_eq!(preview.path(), Some(photo.as_path()));
-        assert_eq!(preview.motion(), Some(clip.as_path()));
-        assert_eq!(app.video.message(), Some("photo"));
-
-        // Back to the photo, which the album does not hold yet.
-        app.apply(
-            Action::ViewImage {
-                card: None,
-                message: "photo".into(),
-            },
-            &ctx,
-        );
-        let preview = app.image_preview.as_ref().unwrap();
-        assert_eq!(preview.motion(), None);
-        assert_eq!(preview.path(), Some(photo.as_path()));
-        assert!(app.video.message().is_none(), "the clip stops");
-
-        app.apply(play(), &ctx);
-        assert_eq!(app.video.message(), Some("photo"));
-        app.apply(Action::CloseImagePreview, &ctx);
-        assert!(app.video.message().is_none(), "nothing takes the clip back");
-    }
-
     /// Checks that repeated media clicks do not duplicate an active download command.
     #[test]
     fn repeated_download_clicks_do_not_queue_more_requests() {
@@ -24677,7 +24511,6 @@ mod tests {
         let chat = "fixture@s.whatsapp.net";
         let mut attachment = message(chat, "picture", 1);
         attachment.content = Content::Image {
-            motion: None,
             caption: None,
             media: Media {
                 mime: "image/jpeg".into(),
@@ -26833,7 +26666,6 @@ mod tests {
         let chat = "peer@s.whatsapp.net";
         let mut attachment = message(chat, "picture", 1);
         attachment.content = Content::Image {
-            motion: None,
             caption: None,
             media: Media {
                 mime: "image/jpeg".into(),
@@ -28067,7 +27899,6 @@ mod tests {
     fn picture(chat: &str, id: &str, timestamp: i64) -> Message {
         Message {
             content: Content::Image {
-                motion: None,
                 caption: None,
                 media: Media {
                     album: None,
@@ -28317,7 +28148,6 @@ mod tests {
         app.chats.push(Chat::new(ada.into(), "Ada".into()));
         let picture = Message {
             content: Content::Image {
-                motion: None,
                 caption: None,
                 media: Media {
                     album: None,
@@ -29459,7 +29289,6 @@ mod tests {
         let path = PathBuf::from("/fixture/gone.jpg");
         let mut row = message("1@s.whatsapp.net", "m1", 1);
         row.content = Content::Image {
-            motion: None,
             caption: None,
             media: crate::model::Media {
                 mime: "image/jpeg".into(),
@@ -30385,7 +30214,6 @@ mod name_tests {
         // search results alike.
         let photo = Message {
             content: Content::Image {
-                motion: None,
                 caption: Some("@987654321012345 looks sharp".into()),
                 media: crate::model::Media {
                     mime: "image/jpeg".into(),
@@ -33461,7 +33289,6 @@ mod conversation_palette_tests {
                         path: None,
                         state: MediaState::Idle,
                     },
-                    motion: None,
                 };
                 message
             })
@@ -33515,7 +33342,6 @@ mod conversation_palette_tests {
                         path: None,
                         state: MediaState::Idle,
                     },
-                    motion: None,
                 };
                 message
             })
@@ -33546,7 +33372,6 @@ mod conversation_palette_tests {
             let mut m = crate::model::tests::message("batch", &format!("img-{i}"), i, false);
             m.content = Content::Image {
                 caption: None,
-                motion: None,
                 media: crate::model::Media {
                     mime: "image/jpeg".into(),
                     size: 1000,
@@ -33627,7 +33452,6 @@ mod conversation_palette_tests {
                 path: None,
                 state: MediaState::Idle,
             },
-            motion: None,
         };
         app.conversations
             .entry("images".into())
@@ -34298,7 +34122,6 @@ mod linked_attachment_tests {
                     path: None,
                     state: Default::default(),
                 },
-                motion: None,
             };
             messages.push(message);
         }

@@ -3872,8 +3872,6 @@ struct View<'a> {
     now: i64,
     /// Animate media only while this window is active.
     animate: bool,
-    /// The motion photo of this chat whose clip plays.
-    motion_playing: Option<&'a str>,
     player: &'a crate::audio::Player,
     /// The speed this chat's voice messages play at.
     voice_speed: f32,
@@ -4347,11 +4345,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         avatars: &avatars,
         now: crate::util::now(),
         animate: app.window_focused,
-        motion_playing: app
-            .motion_playing
-            .as_ref()
-            .filter(|(playing, _)| *playing == chat.id)
-            .map(|(_, message)| message.as_str()),
         player: &app.player,
         voice_speed: app.voice_speed_in(Some(&chat.id)),
         video: &app.video,
@@ -10900,7 +10893,6 @@ pub(crate) fn linked_bubble(
         video: &app.video,
         copy_rows: Some(app.copy_rows.as_ref()),
         selecting: false,
-        motion_playing: None,
         saved: Some(&saved_set),
         hidden: Some(&hidden_ids),
         pins: app.pins.get(&message.chat),
@@ -11718,15 +11710,8 @@ fn content(
                 inline
             }
         }
-        Content::Image {
-            caption,
-            media,
-            motion,
-        } => {
+        Content::Image { caption, media } => {
             let drawn = picture(ui, view, message, media, width, None, actions);
-            if let Some(motion) = motion {
-                motion_clip(ui, view, message, motion, drawn, actions);
-            }
             ui.ctx().data_mut(|data| {
                 data.insert_temp(bubble_id(&view.chat.id, &message.id).with("picture"), drawn);
             });
@@ -12785,14 +12770,6 @@ fn album_tile(
             });
             response.on_hover_text(NOT_SENT_HINT);
         }
-    }
-    // A motion photo in an album keeps its own badge and clip.
-    if let Content::Image {
-        motion: Some(motion),
-        ..
-    } = &message.content
-    {
-        motion_clip(ui, view, message, motion, rect, actions);
     }
     theme::focus_outline(ui, response.id, rect, 5.0);
     // Each member keeps its own failure: the others stay usable, and a click
@@ -14787,74 +14764,6 @@ fn unreadable_media(view: &View<'_>, message: &Message, path: &Path) -> Action {
         chat: view.chat.id.clone(),
         message: message.id.clone(),
         path: path.to_path_buf(),
-    }
-}
-
-/// Draws a motion photo's badge in the corner of its picture, and its clip
-/// over the picture while it plays, muted and looping.
-fn motion_clip(
-    ui: &mut egui::Ui,
-    view: &View<'_>,
-    message: &Message,
-    motion: &crate::model::Motion,
-    picture: Rect,
-    actions: &mut Vec<Action>,
-) {
-    if !ui.is_rect_visible(picture) {
-        return;
-    }
-    let playing = view.motion_playing == Some(message.id.as_str());
-    let toggle = || Action::ToggleMotion {
-        chat: view.chat.id.clone(),
-        message: message.id.clone(),
-    };
-    let badge = Rect::from_min_size(picture.min + vec2(6.0, 6.0), Vec2::splat(28.0));
-    let response = ui
-        .interact(
-            badge,
-            bubble_id(&view.chat.id, &message.id).with("motion"),
-            Sense::click(),
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.clicked() {
-        actions.push(toggle());
-    }
-    let frame = motion
-        .path
-        .as_ref()
-        .filter(|_| playing)
-        .map(|path| (path, animation::frame(ui, path, picture, view.animate)));
-    let icon = match (&frame, &motion.state) {
-        (Some((_, animation::Frame::Ready(texture))), _) => {
-            ui.painter().rect_filled(picture, 6.0, Color32::BLACK);
-            paint_texture(
-                ui,
-                fit_within(texture.size_vec2(), picture),
-                texture.id(),
-                Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                6.0,
-            );
-            Some(Icon::Pause)
-        }
-        (Some((path, animation::Frame::Unavailable)), _) => {
-            // No decoder here plays it: the system player gets the clip.
-            actions.push(toggle());
-            actions.push(Action::OpenFile((*path).clone()));
-            Some(Icon::Play)
-        }
-        (Some((_, animation::Frame::Pending)), _) => None,
-        (None, MediaState::Downloading) if playing => None,
-        (None, MediaState::Failed(_)) => Some(Icon::CircleAlert),
-        (None, _) => Some(Icon::Play),
-    };
-    ui.painter()
-        .circle_filled(badge.center(), 14.0, Color32::from_black_alpha(140));
-    match icon {
-        Some(icon) => theme::paint_icon(ui, icon, badge, 14.0, Color32::WHITE),
-        None => theme::paint_spinner(ui, badge, 16.0, Color32::WHITE),
-    }
-    if let MediaState::Failed(error) = &motion.state {
-        response.on_hover_text(error);
     }
 }
 
@@ -17312,13 +17221,11 @@ mod tests {
         let row = message(Content::Image {
             caption: None,
             media: media(Some(640), Some(480)),
-            motion: None,
         });
         assert_eq!(natural_content_width(&row, 540., None), Some(320.));
         let narrow = message(Content::Image {
             caption: None,
             media: media(Some(200), Some(600)),
-            motion: None,
         });
         let width = natural_content_width(&narrow, 540., None).unwrap();
         assert!(
@@ -17335,7 +17242,6 @@ mod tests {
         let row = message(Content::Image {
             caption: Some("a caption long enough to measure wide".into()),
             media: media(Some(640), Some(480)),
-            motion: None,
         });
         assert_eq!(natural_content_width(&row, 540., Some(540.)), Some(320.));
         // A short caption still settles to the frame, never below it.
@@ -17349,7 +17255,6 @@ mod tests {
         let row = message(Content::Image {
             caption: Some("a long caption".into()),
             media: media(Some(200), Some(600)),
-            motion: None,
         });
         assert_eq!(
             natural_content_width(&row, 540., Some(540.)),
@@ -17494,7 +17399,6 @@ mod tests {
         let row = message(Content::Image {
             caption: None,
             media: source,
-            motion: None,
         });
         let boxed = single_picture_box(1000.0, 800.0);
         assert_eq!(
@@ -17518,7 +17422,6 @@ mod tests {
         let row = message(Content::Image {
             caption: None,
             media: source,
-            motion: None,
         });
         assert_eq!(natural_content_width(&row, 520., None), Some(320.));
         assert_eq!(natural_content_width(&row, 200., None), Some(200.));
@@ -17802,7 +17705,6 @@ mod tests {
         let captioned_image = Content::Image {
             caption: Some("🎉".into()),
             media: media(None, None),
-            motion: None,
         };
         let (caption, grow) = body_for_measurement(&captioned_image).unwrap();
         assert_eq!(caption, "🎉");
@@ -17812,7 +17714,6 @@ mod tests {
         let bare_image = Content::Image {
             caption: None,
             media: media(None, None),
-            motion: None,
         };
         assert!(body_for_measurement(&bare_image).is_none());
     }
@@ -17987,7 +17888,6 @@ mod tests {
             timestamp: 1,
             history_order: None,
             content: Content::Image {
-                motion: None,
                 caption: None,
                 media: attachment,
             },
@@ -18185,7 +18085,6 @@ mod tests {
                     ..media(None, None)
                 },
                 caption: None,
-                motion: None,
             })
         };
 
@@ -18212,7 +18111,6 @@ mod tests {
         let pending = message(Content::Image {
             media: media(None, None),
             caption: None,
-            motion: None,
         });
         assert_eq!(viewer_file(&pending), None);
     }
@@ -20740,7 +20638,6 @@ mod tests {
                         m.id = format!("album-auto-{index}");
                         m.content = Content::Image {
                             caption: None,
-                            motion: None,
                             media: Media {
                                 album: Some("album".into()),
                                 mime: "image/jpeg".into(),
@@ -21499,7 +21396,6 @@ mod tests {
             video: &app.video,
             copy_rows: Some(app.copy_rows.as_ref()),
             selecting: false,
-            motion_playing: None,
             pins: None,
             pin_notices: &[],
         };
@@ -21955,7 +21851,6 @@ mod reaction_tests {
                     path: None,
                     state: crate::model::MediaState::Idle,
                 },
-                motion: None,
             },
             ..with_reactions(Vec::new())
         };
@@ -22019,7 +21914,6 @@ mod reaction_tests {
                     path: None,
                     state: crate::model::MediaState::Idle,
                 },
-                motion: None,
             },
             ..with_reactions(Vec::new())
         };
@@ -22342,7 +22236,6 @@ mod reaction_tests {
             row(Content::Image {
                 caption: None,
                 media: media("image/jpeg", path, state),
-                motion: None,
             })
         };
         vec![

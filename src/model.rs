@@ -943,9 +943,6 @@ pub enum Content {
     Image {
         caption: Option<String>,
         media: Media,
-        /// The short clip of a motion photo.
-        #[serde(default)]
-        motion: Option<Motion>,
     },
     Video {
         caption: Option<String>,
@@ -1649,9 +1646,9 @@ impl Content {
     }
 
     /// Forgets every downloaded file of this message kept under `dir`, so
-    /// it downloads again: the attachment, a motion photo's clip, and the
-    /// pictures of carousel cards and a link's card. Files elsewhere, such as a chosen download
-    /// folder, are kept.
+    /// it downloads again: the attachment, and the pictures of carousel cards
+    /// and a link's card. Files elsewhere, such as a chosen download folder,
+    /// are kept.
     pub fn forget_files_in(&mut self, dir: &std::path::Path) {
         let forget = |path: &mut Option<PathBuf>, state: &mut MediaState| {
             if path.as_deref().is_some_and(|path| path.starts_with(dir)) {
@@ -1663,10 +1660,6 @@ impl Content {
             forget(&mut media.path, &mut media.state);
         }
         match self {
-            Self::Image {
-                motion: Some(motion),
-                ..
-            } => forget(&mut motion.path, &mut motion.state),
             Self::Text {
                 preview: Some(preview),
                 ..
@@ -1908,17 +1901,6 @@ pub fn attachment_part(id: &str) -> (&str, usize) {
 /// of its attachments: a deletion names the shared id once for all of them.
 pub fn is_message_or_part(message: &str, id: &str) -> bool {
     message == id || attachment_part(message).0 == id
-}
-
-/// A motion photo's clip. Its download keys stay in the archive.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Motion {
-    /// Decrypted downloaded file.
-    #[serde(default)]
-    pub path: Option<PathBuf>,
-    /// Non-persisted download state.
-    #[serde(skip)]
-    pub state: MediaState,
 }
 
 /// Counts and sizes of the files in an account's media cache, for the
@@ -2675,17 +2657,6 @@ pub enum Action {
         message: String,
         path: PathBuf,
     },
-    /// Downloads a motion photo's clip.
-    DownloadMotion {
-        chat: ChatId,
-        message: String,
-    },
-    /// Plays a motion photo's clip over its photo, downloading it first, or
-    /// goes back to the photo.
-    ToggleMotion {
-        chat: ChatId,
-        message: String,
-    },
     /// Plays or pauses a downloaded voice or audio message.
     PlayInfoVoice {
         chat: ChatId,
@@ -2735,9 +2706,8 @@ pub enum Action {
     ToggleVideoSound,
     /// Plays videos at the next of 1x, 1.5x and 2x.
     CycleVideoSpeed,
-    /// Plays a downloaded video, or a motion photo's clip (`message` is then
-    /// the photo), in the full-window viewer, starting it if it is not the
-    /// one loaded. Closing the viewer puts a video back in its message.
+    /// Plays a downloaded video in the full-window viewer, starting it if it
+    /// is not the one loaded. Closing the viewer puts it back in its message.
     ExpandVideo {
         message: String,
         path: PathBuf,
@@ -3243,12 +3213,10 @@ mod storage_tests {
         let mut cached = super::Content::Image {
             caption: None,
             media: media("/cache/media/a.jpg"),
-            motion: None,
         };
         let mut kept = super::Content::Image {
             caption: None,
             media: media("/home/me/Downloads/b.jpg"),
-            motion: None,
         };
         for content in [&mut cached, &mut kept] {
             content.forget_files_in(std::path::Path::new("/cache/media"));
@@ -3415,7 +3383,6 @@ pub(crate) mod tests {
         );
         // A caption is searched too, and previewed the same way.
         let photo = super::Content::Image {
-            motion: None,
             caption: Some("a photo of a Zebra".into()),
             media: media(),
         };
@@ -3747,7 +3714,6 @@ pub(crate) mod tests {
         let picture = Content::Image {
             caption: None,
             media: media(),
-            motion: None,
         };
         assert_eq!(picture.gallery_kind(), Some(GalleryKind::Photo));
         let clip = |gif: bool| Content::Video {
@@ -3768,7 +3734,6 @@ pub(crate) mod tests {
             let picture = Content::Image {
                 caption: None,
                 media: still,
-                motion: None,
             };
             assert_eq!(
                 picture.gallery_kind(),
@@ -3803,7 +3768,6 @@ pub(crate) mod tests {
                     path: path.map(Path::to_owned),
                     ..media()
                 },
-                motion: None,
             };
             MediaItem::of_message(&row)
                 .into_iter()
@@ -3880,7 +3844,6 @@ pub(crate) mod tests {
         assert_eq!(Content::text("hi\nthere").summary(), "hi");
         assert_eq!(
             Content::Image {
-                motion: None,
                 caption: Some("look".into()),
                 media: media()
             }
@@ -3889,7 +3852,6 @@ pub(crate) mod tests {
         );
         assert_eq!(
             Content::Image {
-                motion: None,
                 caption: None,
                 media: media()
             }
@@ -3912,7 +3874,6 @@ pub(crate) mod tests {
     fn summaries_show_their_label_in_the_interface_language() {
         use crate::i18n::Locale;
         let photo = Content::Image {
-            motion: None,
             caption: Some("look".into()),
             media: media(),
         };
@@ -4018,7 +3979,6 @@ pub(crate) mod tests {
         assert_eq!(Content::text("hi\nthere").full_summary(), "hi\nthere");
         assert_eq!(
             Content::Image {
-                motion: None,
                 caption: Some("look\nat this".into()),
                 media: media()
             }
@@ -4178,7 +4138,6 @@ pub(crate) mod tests {
                 "old-photo",
                 10,
                 Content::Image {
-                    motion: None,
                     caption: None,
                     media: media(),
                 },
@@ -4237,7 +4196,6 @@ pub(crate) mod tests {
                 "new-photo",
                 20,
                 Content::Image {
-                    motion: None,
                     caption: None,
                     media: media(),
                 },
@@ -4272,7 +4230,6 @@ pub(crate) mod tests {
                     &format!("photo-{index}"),
                     index,
                     Content::Image {
-                        motion: None,
                         caption: None,
                         media: media(),
                     },
@@ -4296,7 +4253,6 @@ pub(crate) mod tests {
                 (
                     "photo",
                     Content::Image {
-                        motion: None,
                         caption: None,
                         media: media(),
                     },

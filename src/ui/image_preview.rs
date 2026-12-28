@@ -107,13 +107,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             // The file on screen is the preview's, not the album item's: a clip
             // opened from the message menu is shown before the album arrives,
             // and the album may never hold that message at all.
-            // A motion photo's clip plays over its photo, which stays the item.
-            let shown = if clip {
-                preview.clip_path()
-            } else {
-                preview.path()
-            }
-            .map(Path::to_path_buf);
+            let shown = preview.path().map(Path::to_path_buf);
             let drawn = if clip {
                 video(
                     app,
@@ -219,18 +213,6 @@ fn header(
     // again and leaving the viewer.
     let saved = item.and_then(|item| item.path.clone());
     let has_message = item.is_some();
-    // A motion photo's clip, when the photo on screen has one.
-    let motion = app
-        .conversations
-        .get(chat)
-        .and_then(|conversation| conversation.message(&message))
-        .and_then(|row| match &row.content {
-            crate::model::Content::Image {
-                motion: Some(motion),
-                ..
-            } => Some(motion.clone()),
-            _ => None,
-        });
     ui.horizontal(|ui| {
         // The actions are laid out from the right edge first, and the title
         // takes what is left of the row, truncated: a long chat name used to
@@ -282,9 +264,6 @@ fn header(
                 {
                     actions.push(Action::CopyImage(path.to_owned()));
                 }
-            }
-            if let Some(motion) = &motion {
-                motion_button(app, ui, preview, motion, chat, &message, actions);
             }
             // Zoom is for a picture: a clip fills the stage at its own shape,
             // so the controls are left out while one is on screen.
@@ -491,58 +470,6 @@ fn header(
                 crate::ui::widgets::truncated_text(ui, &title, theme::semibold(14.0), palette.text);
             });
         });
-    });
-}
-
-/// Plays a motion photo's clip over the photo, or goes back to the photo
-/// while it plays. A clip not downloaded yet is fetched first, and a failed
-/// download says why; a click tries again.
-fn motion_button(
-    app: &App,
-    ui: &mut egui::Ui,
-    preview: &PreviewState,
-    motion: &crate::model::Motion,
-    chat: &str,
-    message: &str,
-    actions: &mut Vec<Action>,
-) {
-    let palette = app.palette;
-    if matches!(motion.state, crate::model::MediaState::Downloading) {
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-        theme::paint_spinner(ui, rect, 18.0, palette.secondary);
-        return;
-    }
-    let playing = preview.motion().is_some();
-    let (icon, hint) = match &motion.state {
-        crate::model::MediaState::Failed(error) if !playing => (
-            Icon::CircleAlert,
-            std::borrow::Cow::Borrowed(error.as_str()),
-        ),
-        _ if playing => (
-            Icon::Image,
-            crate::i18n::gettext(app.locale, "Show the photo"),
-        ),
-        _ => (
-            Icon::Play,
-            crate::i18n::gettext(app.locale, "Play motion photo"),
-        ),
-    };
-    if !theme::icon_button(ui, icon, 18.0, palette.secondary, palette.text, &hint).clicked() {
-        return;
-    }
-    actions.push(match (playing, &motion.path) {
-        (true, _) => Action::ViewImage {
-            message: message.to_owned(),
-            card: None,
-        },
-        (false, Some(path)) => Action::ExpandVideo {
-            message: message.to_owned(),
-            path: path.clone(),
-        },
-        (false, None) => Action::DownloadMotion {
-            chat: chat.to_owned(),
-            message: message.to_owned(),
-        },
     });
 }
 
