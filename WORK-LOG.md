@@ -1,3 +1,20 @@
+## 2026-12-28: Plain words when reading, scheduling and playing fail
+
+Branch `claude/plain-failures-2`. `Event::BeeperLiveState` carries a
+`LiveTrouble` and `Event::ScheduleFailed` a `Failure`; both have a translated
+`text`, and `LiveTrouble::Failed` keeps the server's answer for the log. The
+history threads send `Event::Failed` where they sent `Event::Error`.
+`DownloadError::Busy` replaces the text that the window recognised a full queue
+by, and `Account::downloads_refused` remembers what to ask for again.
+`Event::ScheduledFor` is the confirmation. A request that never reached the
+scheduler starts with `scheduler_client::NOT_CONNECTED`.
+
+Errors of the system go to the log. An attachment or folder that did not open
+logs only the kind of error, because the text can name the file.
+
+Not done: errors of the picture editor, of a proxy address and of linking a
+WhatsApp number still show their own text.
+
 ## 2026-12-28: Version 26.12.16
 
 Branch `claude/bump-26.12.16`. The version and the CHANGELOG heading only, by

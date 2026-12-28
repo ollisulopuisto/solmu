@@ -18,6 +18,13 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- When a chat or its older messages do not load, the notice says so in plain words. It used to show the server's answer.
+- The warning at the top of a chat says whether new messages are still being loaded, could not be loaded, or no longer come because the chat is gone.
+- Send Later says whether a message was refused, never reached it, or may already be scheduled. A scheduled message is confirmed with its time.
+- A file that waits for other downloads says so.
+- When audio does not play, a recording fails, or a picture, sticker, file or folder cannot be used, the notice says what failed without the system's own error text.
+- The list of keyboard shortcuts says "New chat" for Ctrl+N, as the menu does.
+
 ## 26.12.16
 
 - Settings: text fields and buttons all have the same height and shape. Theme and Themes are one row, and so are the media tools, which now say what they are for. Voice notes is a menu.
