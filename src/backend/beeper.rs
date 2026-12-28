@@ -4042,11 +4042,7 @@ fn attachment_content_at(
             media,
             animated: false,
         },
-        "img" => Content::Image {
-            caption,
-            media,
-            motion: None,
-        },
+        "img" => Content::Image { caption, media },
         "video" => Content::Video {
             caption,
             media,
@@ -4912,7 +4908,6 @@ pub fn run(
 fn sticker_shelves(dirs: &crate::paths::AccountDirs) -> Event {
     Event::Stickers {
         favorites: super::sticker_store::files(&dirs.saved_sticker_dir()),
-        packs: Vec::new(),
         recent: super::sticker_store::files(&dirs.recent_sticker_dir()),
         received: super::sticker_store::files(&dirs.sticker_cache_dir()),
         emojis: Default::default(),
@@ -6755,7 +6750,26 @@ pub fn run_timed(
                 | Command::InstallUpdate { .. }) => {
                     super::update_commands::spawn(command, &events, &waker);
                 }
-                _ => {}
+                // No catch-all: a command nobody answers must not compile.
+                // Each view asks once, so there is no watch to end.
+                Command::WatchReceipts(None) => {}
+                // Refused before this match, or sent on as text.
+                Command::SendLocation { .. } | Command::SendQuickReply { .. } => {}
+                // `Backend::send` hands these to `gif_search` and `local_files`.
+                Command::SearchGifs { .. }
+                | Command::InspectPicture { .. }
+                | Command::ApplyPictureEdit { .. }
+                | Command::PrepareGif { .. }
+                | Command::PrepareClipboardImage(_)
+                | Command::SaveAttachmentAs { .. }
+                | Command::SaveAttachments { .. }
+                | Command::OpenLog(_)
+                | Command::PickNotificationSound { .. }
+                | Command::PickChatSound(_)
+                | Command::PickWallpaperImage
+                | Command::RemoveWallpaperImage
+                | Command::SaveSticker { .. }
+                | Command::ForgetSticker { .. } => {}
             }
         }
 

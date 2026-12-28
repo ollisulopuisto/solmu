@@ -25,8 +25,7 @@ pub struct MessageLabel<'a> {
     pub reply_to: Option<(&'a str, &'a str)>,
     pub forwarded: bool,
     pub edited: bool,
-    /// The star and pin marks beside the time.
-    pub starred: bool,
+    /// The pin mark beside the time.
     pub pinned: bool,
     /// (emoji, count), in display order.
     pub reactions: &'a [(String, usize)],
@@ -131,9 +130,6 @@ pub fn message_label(locale: Locale, label: &MessageLabel<'_>) -> String {
     }
     if label.edited {
         parts.push(gettext(locale, "edited").into_owned());
-    }
-    if label.starred {
-        parts.push(gettext(locale, "starred").into_owned());
     }
     if label.pinned {
         parts.push(gettext(locale, "pinned").into_owned());
@@ -450,7 +446,6 @@ mod tests {
             reply_to: None,
             forwarded: false,
             edited: false,
-            starred: false,
             pinned: false,
             reactions: &[],
             attachment: None,
@@ -540,14 +535,13 @@ mod tests {
             reply_to: Some(("Sara", "dinner?")),
             forwarded: true,
             edited: true,
-            starred: true,
             pinned: true,
             reactions: &reactions,
             ..base()
         };
         assert_eq!(
             message_label(en, &full),
-            "Yesterday, Ada pinned a message, Unread, You, see you at 5, 10:32 PM, read, replying to Sara: dinner?, forwarded, edited, starred, pinned, reactions: 👍 2, ❤️ 1"
+            "Yesterday, Ada pinned a message, Unread, You, see you at 5, 10:32 PM, read, replying to Sara: dinner?, forwarded, edited, pinned, reactions: 👍 2, ❤️ 1"
         );
     }
 
@@ -564,7 +558,6 @@ mod tests {
         let photo = Content::Image {
             caption: Some("beach".into()),
             media: media(),
-            motion: None,
         };
         assert_eq!(content_description(en, &photo, "beach"), "Photo, beach");
         assert_eq!(

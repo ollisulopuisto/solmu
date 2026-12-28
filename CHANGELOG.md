@@ -21,6 +21,7 @@ Older releases (`v0.24.21` and before) keep their numbers.
 - When a message, file, sticker, GIF or recording is not sent, the notice says in plain words whether it was refused or may have gone out. It used to show the server's answer.
 - A file that is too large to send says so, and how large it may be.
 - Stickers you send are offered again under Recent.
+- The fields and buttons for changing a contact's name are gone from the info panel. They saved nothing.
 
 ## 26.12.14
 

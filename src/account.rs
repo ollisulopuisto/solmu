@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use crate::app::{AttachmentDraft, ComposerMention, Conversation};
 use crate::backend::{Backend, LinkStatus, Waker};
-use crate::model::{AccountId, Chat, ChatFilter, ChatId, Contact, Message, PollDraft, StickerPack};
+use crate::model::{AccountId, Chat, ChatFilter, ChatId, Contact, Message, PollDraft};
 use crate::paths::{AccountDirs, AppDirs};
 use crate::settings::AccountSettings;
 
@@ -120,18 +120,17 @@ pub struct Account {
     /// When each large picture last failed to arrive.
     pub(crate) avatars_full_missed: HashMap<String, Instant>,
     pub(crate) avatar_full_requests: HashSet<String>,
-    pub(crate) played_told: HashSet<String>,
+    /// Voice messages the reader has heard here in this session.
+    pub(crate) played: HashSet<String>,
     pub stickers: Vec<PathBuf>,
     pub stickers_received: Vec<PathBuf>,
     pub stickers_saved: Vec<PathBuf>,
-    pub sticker_packs: Vec<StickerPack>,
     pub stickers_pending: bool,
     pub poll_draft: PollDraft,
     /// What the location dialog has to read, cleared when it opens.
     pub location_draft: String,
     pub poll_creating: bool,
     pub poll_voting: HashSet<(ChatId, String)>,
-    pub contact_edit: Option<(String, String)>,
     /// Draft in the per-message transcription language dialog.
     pub transcription_language_draft: String,
     /// Send Later dialog draft: custom date (YYYY-MM-DD) and time (HH:MM),
@@ -180,24 +179,17 @@ pub struct Account {
     pub category_filter: Option<ChatFilter>,
     pub favorites_only: bool,
     /// The chip the Calls page's history shows.
-    /// Starred messages, newest star first, and whether the left panel lists
-    /// them instead of the chats.
-    pub starred: Vec<crate::archive::Starred>,
-    pub show_starred: bool,
     /// Whether the left panel lists the locally saved messages instead of
     /// the chats, and the text the panel's own search filters them by.
     pub show_saved: bool,
     pub saved_search: String,
-    /// Ids of the starred messages of each chat, for the mark in the
-    /// conversation. Filled when a chat opens and on every confirmed star.
-    pub stars: HashMap<ChatId, HashSet<String>>,
     /// Ids of each chat's pinned messages, for its menu and its bubble mark.
     pub pins: HashMap<ChatId, HashSet<String>>,
     /// Active pins of each chat, for their notices in the transcript. Only demo
     /// content has them.
     pub chat_pins: HashMap<ChatId, Vec<crate::archive::Pinned>>,
-    /// A starred row asked to reply: the quote starts once the message it
-    /// points at is loaded, because the composer drops a quote whose message
+    /// The viewer asked to reply to a picture older than the messages loaded
+    /// here: the quote starts once the message it points at is loaded, because the composer drops a quote whose message
     /// has not arrived yet.
     pub reply_when_loaded: Option<(ChatId, String)>,
     /// Chats this account may pin; WhatsApp Plus raises it once known.
@@ -287,17 +279,15 @@ impl Account {
             avatars_full: HashMap::new(),
             avatars_full_missed: HashMap::new(),
             avatar_full_requests: HashSet::new(),
-            played_told: HashSet::new(),
+            played: HashSet::new(),
             stickers: Vec::new(),
             stickers_received: Vec::new(),
             stickers_saved: Vec::new(),
-            sticker_packs: Vec::new(),
             stickers_pending: false,
             poll_draft: Default::default(),
             location_draft: String::new(),
             poll_creating: false,
             poll_voting: HashSet::new(),
-            contact_edit: None,
             transcription_language_draft: String::new(),
             scheduling_draft: None,
             send_later_chat: None,
@@ -323,11 +313,8 @@ impl Account {
             list_mode,
             category_filter,
             favorites_only,
-            starred: Vec::new(),
-            show_starred: false,
             show_saved: false,
             saved_search: String::new(),
-            stars: HashMap::new(),
             pins: HashMap::new(),
             chat_pins: HashMap::new(),
             reply_when_loaded: None,

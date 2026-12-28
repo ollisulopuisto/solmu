@@ -438,7 +438,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // meaning, unlike Command+Tab. A focused text field keeps it: the jump
     // focuses a heading, which would steal the field's typing focus. The
     // grouped list must be on screen: queued in a heading-free view (search
-    // results, starred, saved, locked, archived), the jump would sit pending
+    // results, saved, locked, archived), the jump would sit pending
     // and fire when the grouped list returns.
     if app.grouped_list_showing()
         && !editing_text
@@ -505,8 +505,6 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             // Taken here, the key never reaches the selection bar, and
             // would otherwise fall through to closing the chat.
             actions.push(Action::CancelSelection);
-        } else if app.show_starred {
-            actions.push(Action::ToggleStarred);
         } else if app.show_saved {
             actions.push(Action::ToggleSaved);
         } else if app.chat_search_visible() && app.chat_search_calendar {
@@ -524,8 +522,6 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::CancelEdit);
         } else if app.reply_to.is_some() {
             actions.push(Action::CancelReply);
-        } else if app.info_visible() && app.contact_edit.is_some() {
-            actions.push(Action::CloseContactEdit);
         } else if app.info_visible() {
             // After what the composer was in the middle of: the media view
             // goes back to the overview, and the overview closes the panel.
@@ -1138,7 +1134,7 @@ fn video_keys(app: &mut App, ctx: &egui::Context) {
     let on_screen = app.image_preview.as_ref().is_some_and(|preview| {
         preview.message() == message
             && preview.shows_video(&app.viewer_media)
-            && preview.clip_path() == Some(path.as_path())
+            && preview.path() == Some(path.as_path())
     });
     if !on_screen {
         return;
@@ -3017,27 +3013,6 @@ mod tests {
     }
 
     #[test]
-    fn escape_cancels_a_contact_rename_and_keeps_the_info_panel() {
-        use crate::model::{InfoPanel, InfoView};
-        let root = tempfile::tempdir().unwrap();
-        let mut app = App::headless(
-            crate::paths::AppDirs::under(root.path()),
-            crate::settings::Settings::default(),
-        )
-        .0;
-        app.page = Page::Chats;
-        app.open_chat = Some("fixture".into());
-        app.info = Some(InfoPanel {
-            chat: "fixture".into(),
-            view: InfoView::Overview,
-        });
-        app.contact_edit = Some(("Ada".into(), String::new()));
-        let ctx = egui::Context::default();
-        escape(&mut app, &ctx);
-        assert!(matches!(app.actions.as_slice(), [Action::CloseContactEdit]));
-    }
-
-    #[test]
     fn escape_returns_from_search_and_reply_before_closing_the_chat() {
         let root = tempfile::tempdir().unwrap();
         let mut app = App::headless(
@@ -4188,12 +4163,12 @@ mod tests {
             [Action::Open(Page::Chats)]
         );
         app.page = Page::Chats;
-        app.show_starred = true;
+        app.show_saved = true;
         assert_eq!(
             shifted(&mut app, Key::Exclamationmark, Key::Num1),
-            [Action::ToggleStarred]
+            [Action::ToggleSaved]
         );
-        app.show_starred = false;
+        app.show_saved = false;
         // Command+digit jumps to the favorites bar's nth chat, not the
         // list's; with all chats favorited in list order, Command+2 keeps
         // opening the second one.

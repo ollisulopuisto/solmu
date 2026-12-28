@@ -6,6 +6,16 @@ outcome is unknown asks the reader to look in the chat first. Stickers are copie
 `recent-stickers` in the account's state folder once Beeper has taken them, 48 at
 most. The empty chat list no longer points to contacts, which Beeper does not have.
 
+## 2026-12-28: Commands nobody answered
+
+Branch `claude/no-silent-commands`, merged into `claude/say-what-happened`. The
+Beeper command loop ended in a catch-all that dropped what it did not know. It names
+every command now, so a new one without an answer does not compile. Gone with their
+views and tests: reconnect and reload, account privacy, played receipts, the contact
+name editor, starred messages, motion photos and sticker packs. Saved photos and
+settings that carry the old keys still load. Still here because demo content shows
+them: received sticker packs, polls and sending a location.
+
 ## 2026-12-28: Room on the disk of the Ubuntu test job
 
 Branch `claude/ci-disk`. On #866 both test steps passed, then the runner ran out

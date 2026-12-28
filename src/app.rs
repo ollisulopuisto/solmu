@@ -15,7 +15,7 @@ use crate::image_preview::PreviewState;
 use crate::model::{
     AccountId, Action, Chat, ChatFilter, ChatId, ChatMedia, Contact, Content, Delivery, Dialog,
     Gif, GifError, InfoPanel, InfoView, MediaState, MentionRef, Message, Page, PickerTab, Scroll,
-    SidebarDisplayMode, StickerPack, StickerShelf, Toast, ToastKind,
+    SidebarDisplayMode, StickerShelf, Toast, ToastKind,
 };
 use crate::nav::{History, Location};
 use crate::paths::AppDirs;
@@ -815,8 +815,6 @@ pub struct App {
     pauses_media: bool,
     /// Image currently shown in the native preview.
     pub image_preview: Option<PreviewState>,
-    /// The motion photo whose clip plays over it: its chat and message.
-    pub motion_playing: Option<(ChatId, String)>,
     /// Sticker currently shown large.
     pub sticker_view: Option<crate::image_preview::StickerPreview>,
     /// Photos and playable videos of the open chat, oldest first, as the viewer
@@ -889,9 +887,6 @@ pub struct App {
     pub forward_reviewing: bool,
     pub forward_include_group: bool,
     pub sidebar_visible: bool,
-    /// Demo/test: keep this starred row's context menu open.
-    #[cfg(any(test, feature = "demo"))]
-    pub open_list_menu: Option<(ChatId, String)>,
     pub flat_group_ui: crate::ui::flat_groups::State,
     pub ghost_ui: crate::ui::ghost_groups::State,
     /// Chats opened from the Unread list, kept there until the filter changes.
@@ -1900,7 +1895,6 @@ impl App {
             media_hold: None,
             pauses_media: false,
             image_preview: None,
-            motion_playing: None,
             sticker_view: None,
             viewer_media: Vec::new(),
             viewer_media_more: true,
@@ -1934,8 +1928,6 @@ impl App {
             forward_reviewing: false,
             forward_include_group: false,
             sidebar_visible: true,
-            #[cfg(any(test, feature = "demo"))]
-            open_list_menu: None,
             flat_group_ui: Default::default(),
             ghost_ui: Default::default(),
             unread_kept: HashSet::new(),
@@ -2280,7 +2272,6 @@ impl App {
         self.video.stop();
         self.video_chat = None;
         self.video_wanted = None;
-        self.motion_playing = None;
         self.voice_chat = None;
         self.voice_clip_chat = None;
         self.voice_wanted = None;
@@ -3648,7 +3639,7 @@ impl App {
     }
 
     /// The title of the chat `id`, as the chat list writes it, for places that
-    /// hold only the id (a starred message). A chat not loaded falls back to
+    /// hold only the id (a saved message). A chat not loaded falls back to
     /// the person's name.
     pub fn chat_title_of(&self, id: &str) -> String {
         match self.chat(id) {
@@ -4041,7 +4032,6 @@ impl App {
         if self.page != Page::Chats {
             self.page = Page::Chats;
         }
-        self.show_starred = false;
         self.show_saved = false;
     }
 
@@ -4404,13 +4394,7 @@ impl App {
             let found = self
                 .conversations
                 .get(&chat)
-                .and_then(|conversation| conversation.message(&message).cloned())
-                .or_else(|| {
-                    self.starred
-                        .iter()
-                        .find(|entry| entry.message.id == message && entry.message.chat == chat)
-                        .map(|entry| entry.message.clone())
-                });
+                .and_then(|conversation| conversation.message(&message).cloned());
             let Some(found) = found else {
                 return;
             };
@@ -4459,12 +4443,11 @@ impl App {
 
     /// Whether the sidebar currently shows the grouped chat list, the view
     /// the group jump and fold-everything act on. Mirrors list_for_layout's
-    /// routing: search results, starred, saved, locked and archived views
+    /// routing: search results, saved, locked and archived views
     /// have no group headings, so a jump queued there would sit pending and
     /// fire unexpectedly when the grouped list returns.
     pub(crate) fn grouped_list_showing(&self) -> bool {
-        !self.show_starred
-            && !self.show_saved
+        !self.show_saved
             && self.search.trim().is_empty()
             && !self.show_archived
             && (!self.list_is_flat()
@@ -5846,37 +5829,6 @@ impl App {
                 self.apply_favorite_order(&favorites);
                 self.favorites = Some(favorites);
             }
-            Event::Stars { chat, ids } => {
-                self.stars.insert(chat, ids.into_iter().collect());
-            }
-            Event::StarChanged {
-                chat,
-                message,
-                starred,
-                local,
-            } => {
-                let ids = self.stars.entry(chat).or_default();
-                if starred {
-                    ids.insert(message);
-                } else {
-                    ids.remove(&message);
-                }
-                // Only a click here that WhatsApp confirmed says so. Stars
-                // synced from the phone arrive in bursts at link time and
-                // would stack a toast each.
-                if local && live {
-                    if starred {
-                        self.toast(crate::i18n::gettext(self.locale, "Starred"));
-                    } else {
-                        self.toast(crate::i18n::gettext(self.locale, "Star removed"));
-                    }
-                }
-                // The open list would otherwise show the old state.
-                if self.show_starred {
-                    self.backend.send(Command::LoadStarred);
-                }
-            }
-            Event::StarredList(list) => self.starred = list,
             Event::Chats(mut chats) => {
                 self.end_saved_view(&chats);
                 for chat in &mut chats {
@@ -6469,16 +6421,9 @@ impl App {
                 let mut message = *message;
                 let download_chat = message.chat.clone();
                 message.forwarded |= self.is_composed_forward(&message);
-                // The starred panel holds its own copy. An edit has to
-                // replace that row, or the open list keeps the old text.
-                let in_starred = self.starred.iter().any(|entry| {
-                    entry.message.chat == message.chat && entry.message.id == message.id
-                });
                 if matches!(message.content, Content::Revoked) {
                     // A revoke for everyone arrives as an update, not as a
-                    // deletion. The star it still holds would keep the row
-                    // in the open list with nothing left to unstar.
-                    self.forget_star(&message.chat, &message.id);
+                    // deletion.
                     self.forget_transcript(&message.chat, &message.id);
                     // Its pin goes with it, from the line and the mark.
                     if let Some(ids) = self.pins.get_mut(&message.chat) {
@@ -6487,26 +6432,12 @@ impl App {
                     if let Some(rows) = self.chat_pins.get_mut(&message.chat) {
                         rows.retain(|row| row.id != message.id);
                     }
-                } else if in_starred {
-                    for entry in &mut self.starred {
-                        if entry.message.chat == message.chat && entry.message.id == message.id {
-                            entry.message = message.clone();
-                        }
-                    }
-                    self.reload_lists();
                 }
                 let mut restamped = None;
                 if let Some(conversation) = self.conversations.get_mut(&message.chat)
                     && let Some(existing) = conversation.message_mut(&message.id)
                 {
                     let state = existing.content.media().map(|media| media.state.clone());
-                    let motion_state = match &existing.content {
-                        Content::Image {
-                            motion: Some(motion),
-                            ..
-                        } => Some(motion.state.clone()),
-                        _ => None,
-                    };
                     let carousel_states = match &existing.content {
                         Content::Interactive {
                             card: Some(card), ..
@@ -6529,16 +6460,6 @@ impl App {
                     }
                     if let (Some(state), Some(media)) = (state, existing.content.media_mut()) {
                         media.state = state;
-                    }
-                    if let (
-                        Some(state),
-                        Content::Image {
-                            motion: Some(motion),
-                            ..
-                        },
-                    ) = (motion_state, &mut existing.content)
-                    {
-                        motion.state = state;
                     }
                     if moved {
                         // Our own message, restamped with the server's time.
@@ -6670,13 +6591,11 @@ impl App {
             },
             Event::Stickers {
                 favorites,
-                packs,
                 recent,
                 received,
                 emojis,
             } => {
                 self.stickers_saved = favorites;
-                self.sticker_packs = packs;
                 self.stickers = recent;
                 self.stickers_received = received;
                 self.stickers_pending = false;
@@ -6685,12 +6604,6 @@ impl App {
                     return;
                 }
                 self.sticker_emojis = emojis;
-                // A pack deleted on another surface cannot stay selected.
-                if matches!(self.sticker_shelf, StickerShelf::Pack(_))
-                    && self.selected_pack().is_none()
-                {
-                    self.sticker_shelf = StickerShelf::Recent;
-                }
             }
             Event::MessageDeleted { chat, id } => {
                 // A bridge-level deletion names the shared message id: every
@@ -6777,10 +6690,6 @@ impl App {
                 }
                 if let Some(ids) = self.pins.get_mut(&chat) {
                     ids.retain(|pinned| !gone(pinned));
-                }
-                // A deleted message leaves the starred list.
-                for id in &removed {
-                    self.forget_star(&chat, id);
                 }
                 self.forget_transcript(&chat, &id);
             }
@@ -7556,8 +7465,6 @@ impl App {
                 }
                 self.contacts.clear();
                 self.avatars.clear();
-                self.starred.clear();
-                self.show_starred = false;
                 self.show_saved = false;
                 self.saved_search.clear();
                 // The saved copies belong to the account that left: a number
@@ -7570,7 +7477,6 @@ impl App {
                 if self.settings.beeper.saved.len() != saved_before {
                     self.mark_settings_dirty();
                 }
-                self.stars.clear();
                 self.pins.clear();
                 self.chat_pins.clear();
                 self.open_chat = None;
@@ -7900,14 +7806,6 @@ impl App {
         self.conversations.get(source)?.message(target)
     }
 
-    /// The pack the sticker tab shows, when it still exists.
-    pub fn selected_pack(&self) -> Option<&StickerPack> {
-        let StickerShelf::Pack(dir) = &self.sticker_shelf else {
-            return None;
-        };
-        self.sticker_packs.iter().find(|pack| pack.dir == *dir)
-    }
-
     /// Whether the search pane is on screen: it belongs to the open chat and
     /// only the chat view shows it.
     pub fn chat_search_visible(&self) -> bool {
@@ -7945,7 +7843,6 @@ impl App {
             return;
         }
         self.close_chat_search();
-        self.contact_edit = None;
         self.emoji_start = None;
         self.mention_start = None;
         if self.info.as_ref().is_none_or(|info| info.chat != chat) {
@@ -8018,7 +7915,6 @@ impl App {
         self.reset_info_media();
         self.info_members = None;
         self.info_focus = None;
-        self.contact_edit = None;
     }
 
     /// Drops the listing and invalidates the request still out for it: an
@@ -8795,13 +8691,6 @@ impl App {
             chat: chat.to_owned(),
             text: text.to_owned(),
         });
-    }
-
-    fn motion_mut(&mut self, chat: &str, id: &str) -> Option<&mut crate::model::Motion> {
-        match &mut self.conversations.get_mut(chat)?.message_mut(id)?.content {
-            Content::Image { motion, .. } => motion.as_mut(),
-            _ => None,
-        }
     }
 
     /// Asks for the viewer's album again, anchored on what is on screen, so
@@ -9618,7 +9507,7 @@ impl App {
             self.close_info();
             self.reply_to = attachments.quoting;
             self.editing = None;
-            // A starred row's pending quote belongs to its own chat too.
+            // A pending quote belongs to its own chat too.
             if self
                 .reply_when_loaded
                 .as_ref()
@@ -9953,16 +9842,6 @@ impl App {
             .and_then(|message| match &message.content {
                 Content::Text { text, .. } => Some(text.clone()),
                 _ => None,
-            })
-            .or_else(|| {
-                let entry = self
-                    .starred
-                    .iter()
-                    .find(|entry| entry.message.chat == chat && entry.message.id == id)?;
-                match &entry.message.content {
-                    Content::Text { text, .. } => Some(text.clone()),
-                    _ => None,
-                }
             });
         if let Some(text) = text {
             self.start_edit(chat, id, text, ctx);
@@ -10317,7 +10196,6 @@ impl App {
                     Content::Image {
                         caption: caption.clone(),
                         media,
-                        motion: None,
                     }
                 } else {
                     Content::Document {
@@ -10356,7 +10234,6 @@ impl App {
                     Content::Image {
                         caption: caption.clone(),
                         media,
-                        motion: None,
                     },
                 )
             }
@@ -11267,9 +11144,6 @@ impl App {
             | Action::EditIn { chat, id }
             | Action::DeleteForEveryone { chat, id }
             | Action::DiscardUnsent { chat, id, .. }
-            | Action::SetStar {
-                chat, message: id, ..
-            }
             | Action::React {
                 chat, message: id, ..
             }
@@ -11461,11 +11335,6 @@ impl App {
             }
             Action::Open(page) => {
                 let opens_chats = page == Page::Chats;
-                // Privacy can change on the phone at any time, and nothing
-                // announces it: read it again whenever Settings opens.
-                if page == Page::Settings && self.page != Page::Settings && self.is_connected() {
-                    self.backend.send(Command::FetchAccountPrivacy);
-                }
                 // The cache grows with every download: measure it again
                 // whenever Settings opens.
                 if page == Page::Settings && self.page != Page::Settings {
@@ -11702,15 +11571,7 @@ impl App {
                 let original = self
                     .conversations
                     .get(&member.chat)
-                    .and_then(|c| c.message(&message))
-                    .or_else(|| {
-                        self.starred
-                            .iter()
-                            .find(|row| {
-                                row.message.chat == member.chat && row.message.id == message
-                            })
-                            .map(|row| &row.message)
-                    });
+                    .and_then(|c| c.message(&message));
                 if !self.reply_source_visible(&quoting, &member.chat)
                     || original.is_none_or(|m| {
                         m.chat != member.chat
@@ -11818,50 +11679,6 @@ impl App {
             Action::MarkRead(chat) => self.mark_read(&chat),
             Action::MarkUnread(chat) => self.mark_unread(&chat),
             Action::LoadOlder { chat, explicit } => self.load_older(&chat, explicit),
-            Action::ReloadHistory { chat, message } => {
-                if !self.is_connected() {
-                    return;
-                }
-                let Some(conversation) = self.conversations.get_mut(&chat) else {
-                    return;
-                };
-                if conversation.fetching_phone {
-                    self.toast("History is already being requested for this chat");
-                    return;
-                }
-                if conversation.message(&message).is_none() {
-                    return;
-                }
-                conversation.fetching_phone = true;
-                conversation.phone_explicit = true;
-                self.backend.send(Command::ReloadHistory { chat, message });
-                self.toast("Requesting earlier messages from your phone");
-            }
-            Action::ToggleMotion { chat, message } => {
-                let playing = (chat, message);
-                if self.motion_playing.as_ref() == Some(&playing) {
-                    self.motion_playing = None;
-                    return;
-                }
-                let (chat, message) = playing.clone();
-                self.motion_playing = Some(playing);
-                if self
-                    .motion_mut(&chat, &message)
-                    .is_some_and(|motion| motion.path.is_none())
-                {
-                    self.actions.push(Action::DownloadMotion { chat, message });
-                }
-            }
-            Action::DownloadMotion { chat, message } => {
-                let Some(motion) = self.motion_mut(&chat, &message) else {
-                    return;
-                };
-                if matches!(motion.state, MediaState::Downloading) {
-                    return;
-                }
-                motion.state = MediaState::Downloading;
-                self.backend.send(Command::DownloadMotion { chat, message });
-            }
             Action::Download {
                 manual,
                 card,
@@ -12036,26 +11853,10 @@ impl App {
                     .find(|item| item.id == message && item.card == card)
                     .cloned()
                 else {
-                    // The photo on screen, back from its motion clip, even
-                    // when the album does not hold it.
-                    if let Some(preview) = &mut self.image_preview
-                        && preview.message() == message
-                        && preview.motion().is_some()
-                    {
-                        self.video.stop();
-                        let path = preview.path().map(std::path::Path::to_path_buf);
-                        preview.show_item(path, message);
-                    }
                     return;
                 };
-                // Stepping away from a clip that was playing stops it, and so
-                // does going back from a motion clip to its photo.
-                if self.video.message() != Some(item.id.as_str())
-                    || self
-                        .image_preview
-                        .as_ref()
-                        .is_some_and(|preview| preview.motion().is_some())
-                {
+                // Stepping away from a clip that was playing stops it.
+                if self.video.message() != Some(item.id.as_str()) {
                     self.video.stop();
                 }
                 // An item whose file is not here yet is shown for what it is
@@ -12094,7 +11895,7 @@ impl App {
                 let item = self.viewer_media[next].clone();
                 // Stepping away from a clip that was playing stops it, so its
                 // sound does not carry over a photo.
-                if self.video.message() != Some(item.id.as_str()) || preview.motion().is_some() {
+                if self.video.message() != Some(item.id.as_str()) {
                     self.video.stop();
                 }
                 // As above: a missing file keeps its own state.
@@ -12243,8 +12044,8 @@ impl App {
                         .is_some_and(|conversation| conversation.message(&id).is_some())
                 });
                 if !loaded && let Some(chat) = self.open_chat.clone() {
-                    // A starred row can reply before its chat has paged to
-                    // the message. The quote starts again once that page arrives.
+                    // The viewer can reply to a picture before the chat has
+                    // paged to it. The quote starts again once that page arrives.
                     self.reply_when_loaded = Some((chat, id));
                 } else {
                     self.reply_when_loaded = None;
@@ -12258,17 +12059,6 @@ impl App {
                 crate::ui::merged::cancel_reply(self, ctx);
                 self.reply_to = None;
                 self.reply_when_loaded = None;
-            }
-            Action::SetStar {
-                chat,
-                message,
-                starred,
-            } => {
-                self.backend.send(Command::SetStar {
-                    chat,
-                    message,
-                    starred,
-                });
             }
             Action::SetSaved {
                 chat,
@@ -12614,7 +12404,6 @@ impl App {
                         message.content = Content::Revoked;
                     }
                     self.prune_selection();
-                    self.forget_star(&chat, &id);
                 }
                 self.backend.send(Command::Revoke { chat, id });
             }
@@ -12981,7 +12770,7 @@ impl App {
                 );
                 self.mark_settings_dirty();
                 // The same local removal as a confirmed deletion: cursor,
-                // selection, stars and pins follow it.
+                // selection and pins follow it.
                 self.apply_backend_event(
                     Event::MessageDeleted {
                         chat: chat.clone(),
@@ -13039,9 +12828,8 @@ impl App {
                     self.emoji_selected = 0;
                     self.emoji_jump = None;
                     if tab == PickerTab::Stickers {
-                        self.stickers_pending = self.stickers.is_empty()
-                            && self.stickers_saved.is_empty()
-                            && self.sticker_packs.is_empty();
+                        self.stickers_pending =
+                            self.stickers.is_empty() && self.stickers_saved.is_empty();
                         self.backend.send(Command::RecentStickers);
                     }
                     if tab == PickerTab::Gifs && self.gif_results.is_empty() {
@@ -13215,36 +13003,8 @@ impl App {
             Action::ForgetSticker(path) => {
                 self.backend.send(Command::ForgetSticker { path });
             }
-            Action::DeleteStickerPack(dir) => {
-                if self.sticker_shelf == StickerShelf::Pack(dir.clone()) {
-                    self.sticker_shelf = StickerShelf::Recent;
-                }
-                self.backend.send(Command::DeleteStickerPack { dir });
-            }
             Action::SelectStickerShelf(shelf) => {
                 self.sticker_shelf = shelf;
-            }
-            Action::ShareStickerPack(dir) => {
-                if let Some(chat) = self.open_chat.clone() {
-                    self.picker = None;
-                    self.toast(crate::i18n::gettext(
-                        self.locale,
-                        "Sending the sticker pack…",
-                    ));
-                    self.backend.send(Command::SendStickerPack { chat, dir });
-                    self.follow_sent_chat();
-                }
-            }
-            Action::SetStickerPack {
-                pack,
-                sticker,
-                member,
-            } => {
-                self.backend.send(Command::SetStickerPack {
-                    pack,
-                    sticker,
-                    member,
-                });
             }
             Action::SendSticker(path) => {
                 if self.open_chat.is_some() {
@@ -13551,7 +13311,6 @@ impl App {
                         quiet: false,
                     });
                 }
-                self.contact_edit = None;
                 self.dialog = Some(dialog);
             }
             Action::CloseDialog => {
@@ -13572,25 +13331,7 @@ impl App {
                 self.forward_search.clear();
                 self.forward_recipients.clear();
                 self.forward_reviewing = false;
-                self.contact_edit = None;
                 self.refocus_composer(ctx);
-            }
-            Action::EditContact { id, name } => {
-                let first = self.contacts.get(&id).and_then(Contact::first_name);
-                self.contact_edit = Some(crate::util::editor_names(&name, first));
-            }
-            Action::SaveContact { id, first, last } => {
-                self.contact_edit = None;
-                let (full_name, first_name) = compose_name(&first, &last);
-                let Some(full_name) = full_name else {
-                    return;
-                };
-                self.backend.send(Command::SaveContact {
-                    id,
-                    full_name,
-                    first_name,
-                    to_phone: self.account().settings.save_contacts_to_phone,
-                });
             }
             Action::OpenMessageKeyMenu {
                 chat,
@@ -13724,17 +13465,6 @@ impl App {
                 self.unread_kept.clear();
                 self.later_kept.clear();
             }
-            Action::ToggleStarred => {
-                // The rail, the list header's Back and Escape all land here. The
-                // sidebar has to be open for the list to be visible.
-                self.sidebar_visible = true;
-                self.show_starred = !self.show_starred;
-                if self.show_starred {
-                    self.show_archived = false;
-                    self.show_saved = false;
-                    self.backend.send(Command::LoadStarred);
-                }
-            }
             Action::ToggleSaved => {
                 // The rail, the list header's Back and Escape all land here. The
                 // sidebar has to be open for the list to be visible.
@@ -13748,7 +13478,6 @@ impl App {
                 self.show_saved = from_other_page || !self.show_saved;
                 if self.show_saved {
                     self.show_archived = false;
-                    self.show_starred = false;
                 }
             }
             // Reading a chat must not pull its row out from under the pointer.
@@ -14022,7 +13751,6 @@ impl App {
                 }
             }
             Action::RetryInfoMedia => self.request_info_media(),
-            Action::CloseContactEdit => self.contact_edit = None,
             Action::CloseChatSearch => {
                 self.close_chat_search();
                 self.refocus_composer(ctx);
@@ -14325,7 +14053,6 @@ impl App {
                 self.mark_settings_dirty();
                 crate::energy::set_app_nap_allowed(allow);
             }
-            Action::Reconnect => self.backend.send(Command::Reconnect),
             Action::Quit => {
                 self.quit_requested = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -14497,9 +14224,9 @@ impl App {
         });
     }
 
-    /// Starts the quote a starred row asked for, once the message it points at
+    /// Starts the quote the viewer asked for, once the message it points at
     /// is in the open chat. The composer drops a quote whose message has not
-    /// loaded, so waiting for it here keeps Reply working from the list.
+    /// loaded, so waiting for it here keeps Reply working from an old picture.
     fn settle_pending_reply(&mut self) {
         let Some((chat, id)) = self.reply_when_loaded.clone() else {
             return;
@@ -14515,25 +14242,6 @@ impl App {
         self.reply_when_loaded = None;
         self.reply_to = Some(id.into());
         self.focus_composer = true;
-    }
-
-    /// Asks the worker for the starred list again, for the one on screen. A
-    /// message that changed in the archive is a stale row otherwise.
-    fn reload_lists(&mut self) {
-        if self.show_starred {
-            self.backend.send(Command::LoadStarred);
-        }
-    }
-
-    /// Drops the star of a message that no longer exists. A message deleted
-    /// here, and one revoked for everyone, keep no star: the mark would stay
-    /// in the conversation and the open list would hold a row with nothing
-    /// left to unstar.
-    fn forget_star(&mut self, chat: &str, id: &str) {
-        if let Some(ids) = self.stars.get_mut(chat) {
-            ids.remove(id);
-        }
-        self.reload_lists();
     }
 
     /// A deleted voice message takes along what was written down from it, and
@@ -15164,8 +14872,7 @@ impl App {
         }
     }
 
-    /// Plays or pauses a video in its message. A video message, the round
-    /// kind, sends its played receipt like a voice message.
+    /// Plays or pauses a video in its message.
     fn play_video(&mut self, message: String, path: PathBuf) {
         let Some(chat) = self.open_chat.clone() else {
             return;
@@ -15174,17 +14881,8 @@ impl App {
         self.player.stop();
         self.voice_chat = None;
         self.voice_wanted = None;
-        let starting = self.video.message() != Some(message.as_str());
         self.video.toggle(&message, &path);
-        self.video_chat = Some(chat.clone());
-        let note = self
-            .conversations
-            .get(&chat)
-            .and_then(|conversation| conversation.message(&message))
-            .is_some_and(|row| matches!(row.content, Content::Video { note: true, .. }));
-        if starting && note {
-            self.tell_played(message);
-        }
+        self.video_chat = Some(chat);
     }
 
     fn request_viewer_page(&mut self, step: i8) {
@@ -15236,40 +14934,19 @@ impl App {
         });
     }
 
-    /// Plays a video, or a motion photo's clip, across the window: in the
-    /// viewer, which opens on it unless it is already showing that message.
+    /// Plays a video across the window: in the viewer, which opens on it
+    /// unless it is already showing that message.
     fn expand_video(&mut self, message: String, path: PathBuf, ctx: &egui::Context) {
         let Some(chat) = self.open_chat.clone() else {
             return;
         };
-        // A motion photo's clip plays over its photo, which stays the item.
-        let photo = self
-            .conversations
-            .get(&chat)
-            .and_then(|conversation| conversation.message(&message))
-            .and_then(|row| match &row.content {
-                Content::Image {
-                    media,
-                    motion: Some(motion),
-                    ..
-                } if motion.path.as_deref() == Some(path.as_path()) => media.path.clone(),
-                _ => None,
-            });
         let showing = self
             .image_preview
             .as_ref()
             .is_some_and(|preview| preview.chat() == chat && preview.message() == message);
         if !showing {
-            let preview = match &photo {
-                Some(photo) => PreviewState::new(Some(photo.clone()), chat, message.clone()),
-                None => PreviewState::new_clip(path.clone(), chat, message.clone()),
-            };
+            let preview = PreviewState::new_clip(path.clone(), chat, message.clone());
             self.open_viewer(preview, ctx);
-        }
-        if photo.is_some()
-            && let Some(preview) = &mut self.image_preview
-        {
-            preview.play_motion(path.clone());
         }
         self.video.set_expanded(true);
         if self.video.message() != Some(message.as_str())
@@ -15282,7 +14959,7 @@ impl App {
         }
     }
 
-    /// Plays or pauses audio and sends the first played receipt when needed.
+    /// Plays or pauses audio.
     fn play_voice(&mut self, message: String, path: PathBuf) {
         self.video.stop();
         self.voice_wanted = None;
@@ -15293,7 +14970,7 @@ impl App {
             self.toast_error(error);
             return;
         }
-        self.tell_played(message);
+        self.note_played(message);
     }
 
     /// Gives `chat` its own voice message speed, or `None` to follow
@@ -15311,13 +14988,12 @@ impl App {
         self.player.set_speed(self.voice_speed_in(chat.as_deref()));
     }
 
-    fn tell_played(&mut self, message: String) {
+    /// Remembers that the reader has heard `message`, so that a run of voice
+    /// messages does not play it again.
+    fn note_played(&mut self, message: String) {
         let Some(chat) = self.open_chat.clone() else {
             return;
         };
-        if self.played_told.contains(&message) {
-            return;
-        }
         let Some(row) = self
             .conversations
             .get(&chat)
@@ -15325,18 +15001,10 @@ impl App {
         else {
             return;
         };
-        // Played on another device: the phone already told the sender.
         if row.from_me || row.status == Delivery::Played {
             return;
         }
-        let sender = row.sender.clone();
-        self.played_told.insert(message.clone());
-        self.backend.send(Command::MarkPlayed {
-            chat,
-            message,
-            sender,
-            receipts: self.account().settings.send_read_receipts,
-        });
+        self.played.insert(message);
     }
 
     /// Starts the next unheard voice message after one plays to its end, as
@@ -15405,7 +15073,7 @@ impl App {
             .find(|message| {
                 !message.from_me
                     && message.status != Delivery::Played
-                    && !self.played_told.contains(&message.id)
+                    && !self.played.contains(&message.id)
             })
             .map(|message| message.id.clone())
     }
@@ -16063,26 +15731,6 @@ impl App {
             }
         }
     }
-}
-
-/// Detects paste from the key release. egui consumes the press and emits a
-/// `Paste` event only for text, so image paste has no key-press event.
-/// Builds WhatsApp's full and short contact names. A first name is required.
-fn compose_name(first: &str, last: &str) -> (Option<String>, Option<String>) {
-    let first = first.trim();
-    let last = last.trim();
-    if first.is_empty() && last.is_empty() {
-        return (None, None);
-    }
-    let full = if last.is_empty() {
-        first.to_owned()
-    } else if first.is_empty() {
-        last.to_owned()
-    } else {
-        format!("{first} {last}")
-    };
-    let short = (!first.is_empty()).then(|| first.to_owned());
-    (Some(full), short)
 }
 
 fn contains_mention_token(text: &str, user: &str) -> bool {
@@ -16818,7 +16466,6 @@ mod tests {
             latest.status = status;
             if attachment {
                 latest.content = Content::Image {
-                    motion: None,
                     caption: Some("caption".into()),
                     media: Media {
                         mime: "image/png".into(),
@@ -20865,51 +20512,6 @@ mod tests {
         assert!(app.settings_dirty);
     }
 
-    fn local_pack(name: &str, dir: &str) -> StickerPack {
-        StickerPack {
-            name: name.into(),
-            dir: PathBuf::from(dir),
-            stickers: Vec::new(),
-            local: true,
-        }
-    }
-
-    fn stickers_event(packs: Vec<StickerPack>) -> Event {
-        Event::Stickers {
-            favorites: Vec::new(),
-            packs,
-            recent: Vec::new(),
-            received: Vec::new(),
-            emojis: std::collections::HashMap::new(),
-        }
-    }
-
-    #[test]
-    fn a_pack_that_vanished_cannot_stay_selected() {
-        let root = tempfile::tempdir().unwrap();
-        let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
-        events
-            .send(stickers_event(vec![local_pack(
-                "Bom dia",
-                "/packs/Bom dia",
-            )]))
-            .unwrap();
-        app.handle_events();
-        let ctx = egui::Context::default();
-        app.apply(
-            Action::SelectStickerShelf(StickerShelf::Pack(PathBuf::from("/packs/Bom dia"))),
-            &ctx,
-        );
-        assert!(app.selected_pack().is_some());
-        events.send(stickers_event(Vec::new())).unwrap();
-        app.handle_events();
-        assert_eq!(
-            app.sticker_shelf,
-            StickerShelf::Recent,
-            "a pack deleted elsewhere cannot stay open"
-        );
-    }
-
     fn paste_release() -> egui::Event {
         egui::Event::Key {
             key: egui::Key::V,
@@ -22201,7 +21803,6 @@ mod tests {
             }
             let mut row = message("chat", &format!("photo-{index}"), index as i64 * 2);
             row.content = Content::Image {
-                motion: None,
                 caption: None,
                 media: media(Some(path.clone())),
             };
@@ -22215,7 +21816,6 @@ mod tests {
         rows.push(sticker);
         let mut pending = message("chat", "pending", 7);
         pending.content = Content::Image {
-            motion: None,
             caption: None,
             media: media(None),
         };
@@ -22250,7 +21850,6 @@ mod tests {
         );
         let mut other = message("other", "photo", 0);
         other.content = Content::Image {
-            motion: None,
             caption: None,
             media: media(Some(paths[4].clone())),
         };
@@ -23761,7 +23360,6 @@ mod tests {
             let mut row = message(chat, id, timestamp);
             row.content = Content::Image {
                 caption: None,
-                motion: None,
                 media: crate::model::Media {
                     mime: "image/jpeg".into(),
                     size: 0,
@@ -23858,7 +23456,7 @@ mod tests {
     }
 
     #[test]
-    fn read_receipt_preference_applies_to_both_reading_and_voice_playback() {
+    fn read_receipt_preference_applies_to_reading() {
         let mut app = app();
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
@@ -23877,20 +23475,11 @@ mod tests {
                 ..
             }
         ));
-        app.tell_played("voice".into());
-        assert!(matches!(
-            commands.try_recv().unwrap(),
-            Command::MarkPlayed {
-                receipts: false,
-                ..
-            }
-        ));
         app.account_mut().settings.send_read_receipts = true;
-        app.played_told.clear();
-        app.tell_played("voice".into());
+        app.mark_read(chat);
         assert!(matches!(
             commands.try_recv().unwrap(),
-            Command::MarkPlayed { receipts: true, .. }
+            Command::MarkRead { receipts: true, .. }
         ));
     }
 
@@ -23965,7 +23554,7 @@ mod tests {
             ],
             false,
         );
-        app.played_told.insert("first".into());
+        app.played.insert("first".into());
         app.voice_chat = Some(chat.into());
 
         app.continue_voice("first");
@@ -24024,7 +23613,7 @@ mod tests {
             ],
             false,
         );
-        app.played_told.insert("played".into());
+        app.played.insert("played".into());
 
         assert_eq!(
             app.next_voice_after(chat, "played").as_deref(),
@@ -24429,7 +24018,6 @@ mod tests {
         let mut photo = message(chat, "photo", 1);
         photo.content = Content::Image {
             caption: None,
-            motion: None,
             media: Media {
                 mime: "image/jpeg".into(),
                 size: 1,
@@ -24588,7 +24176,6 @@ mod tests {
         let chat = "fixture@s.whatsapp.net";
         let image = |path: Option<PathBuf>, state: MediaState| Message {
             content: Content::Image {
-                motion: None,
                 caption: None,
                 media: Media {
                     mime: "image/jpeg".into(),
@@ -24682,15 +24269,10 @@ mod tests {
             })
             .unwrap();
         app.handle_events();
-        let (backend, mut commands) = Backend::recording();
+        let (backend, _commands) = Backend::recording();
         app.backend = backend;
         app.apply_actions(&ctx);
         assert_eq!(app.video.message(), Some("clip"));
-        // A round video message is played like a voice message.
-        assert!(matches!(
-            commands.try_recv(),
-            Ok(Command::MarkPlayed { message, .. }) if message == "clip"
-        ));
         // Leaving the chat stops it.
         app.open_chat = None;
         app.tick_video(&ctx);
@@ -24797,72 +24379,6 @@ mod tests {
         assert_eq!(app.video.side(), bubble);
     }
 
-    /// A motion photo's clip plays over its photo in the viewer; going back
-    /// to the photo, or closing the viewer, stops it, since the photo's
-    /// bubble has no player to take it back.
-    #[test]
-    fn a_motion_clip_plays_over_its_photo_and_stops_with_it() {
-        let mut app = app();
-        app.video.silence();
-        let chat = "fixture@s.whatsapp.net";
-        app.open_chat = Some(chat.into());
-        let ctx = egui::Context::default();
-        let clip = PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/video/sample.mp4"
-        ));
-        let photo = PathBuf::from("/fixture/photo.jpg");
-        let media = Media {
-            album: None,
-            mime: "image/jpeg".into(),
-            size: 1,
-            width: None,
-            height: None,
-            path: Some(photo.clone()),
-            state: MediaState::Idle,
-        };
-        app.conversations.entry(chat.into()).or_default().messages = vec![Message {
-            content: Content::Image {
-                caption: None,
-                media,
-                motion: Some(crate::model::Motion {
-                    path: Some(clip.clone()),
-                    ..Default::default()
-                }),
-            },
-            ..message(chat, "photo", 1)
-        }];
-        let play = || Action::ExpandVideo {
-            message: "photo".into(),
-            path: clip.clone(),
-        };
-
-        app.apply(play(), &ctx);
-        let preview = app.image_preview.as_ref().expect("the viewer opens");
-        assert_eq!(preview.message(), "photo", "the photo stays the item");
-        assert_eq!(preview.path(), Some(photo.as_path()));
-        assert_eq!(preview.motion(), Some(clip.as_path()));
-        assert_eq!(app.video.message(), Some("photo"));
-
-        // Back to the photo, which the album does not hold yet.
-        app.apply(
-            Action::ViewImage {
-                card: None,
-                message: "photo".into(),
-            },
-            &ctx,
-        );
-        let preview = app.image_preview.as_ref().unwrap();
-        assert_eq!(preview.motion(), None);
-        assert_eq!(preview.path(), Some(photo.as_path()));
-        assert!(app.video.message().is_none(), "the clip stops");
-
-        app.apply(play(), &ctx);
-        assert_eq!(app.video.message(), Some("photo"));
-        app.apply(Action::CloseImagePreview, &ctx);
-        assert!(app.video.message().is_none(), "nothing takes the clip back");
-    }
-
     /// Checks that repeated media clicks do not duplicate an active download command.
     #[test]
     fn repeated_download_clicks_do_not_queue_more_requests() {
@@ -24872,7 +24388,6 @@ mod tests {
         let chat = "fixture@s.whatsapp.net";
         let mut attachment = message(chat, "picture", 1);
         attachment.content = Content::Image {
-            motion: None,
             caption: None,
             media: Media {
                 mime: "image/jpeg".into(),
@@ -25085,7 +24600,6 @@ mod tests {
                 caption: String::new(),
                 mentions: Vec::new(),
             },
-            Action::ShareStickerPack(PathBuf::from("sticker-pack")),
             Action::CreatePoll {
                 chat: chat.into(),
                 draft: crate::model::PollDraft {
@@ -26977,71 +26491,6 @@ mod tests {
         );
     }
 
-    /// Stars synced from the phone arrive in a burst at link time; only a
-    /// click here that WhatsApp confirmed says so with a toast.
-    #[test]
-    fn only_a_confirmed_local_star_toasts() {
-        let mut app = app();
-        let chat = "fixture@s.whatsapp.net";
-        for id in ["m1", "m2", "m3"] {
-            app.apply_backend_event(
-                Event::StarChanged {
-                    chat: chat.into(),
-                    message: id.into(),
-                    starred: true,
-                    local: false,
-                },
-                true,
-            );
-        }
-        assert!(app.toasts.is_empty(), "phone stars stay quiet");
-        assert_eq!(app.stars[chat].len(), 3, "but still mark the messages");
-        app.apply_backend_event(
-            Event::StarChanged {
-                chat: chat.into(),
-                message: "m4".into(),
-                starred: true,
-                local: true,
-            },
-            true,
-        );
-        assert_eq!(app.toasts.len(), 1);
-        assert_eq!(app.toasts[0].message, "Starred");
-    }
-
-    #[test]
-    fn an_edited_message_replaces_the_open_starred_row() {
-        let mut app = app();
-        let (backend, mut commands, events) = Backend::recording_with_events();
-        app.backend = backend;
-        app.show_starred = true;
-        let chat = "fixture@s.whatsapp.net";
-        app.starred.push(crate::archive::Starred {
-            message: message(chat, "m1", 10),
-            starred_at: 1,
-        });
-        let mut edited = message(chat, "m1", 11);
-        edited.content = Content::text("edited");
-        events
-            .send(Event::MessageUpdated(Box::new(edited.clone())))
-            .unwrap();
-        app.handle_events();
-        assert_eq!(app.starred[0].message.content, edited.content);
-        assert!(
-            std::iter::from_fn(|| commands.try_recv().ok())
-                .any(|command| { matches!(command, Command::LoadStarred) })
-        );
-    }
-
-    #[test]
-    fn toggling_starred_opens_the_sidebar() {
-        let mut app = app();
-        app.sidebar_visible = false;
-        app.apply(Action::ToggleStarred, &egui::Context::default());
-        assert!(app.show_starred);
-        assert!(app.sidebar_visible);
-    }
-
     #[test]
     fn sending_a_sticker_consumes_the_pending_reply() {
         let mut app = app();
@@ -27092,7 +26541,6 @@ mod tests {
         let chat = "peer@s.whatsapp.net";
         let mut attachment = message(chat, "picture", 1);
         attachment.content = Content::Image {
-            motion: None,
             caption: None,
             media: Media {
                 mime: "image/jpeg".into(),
@@ -27926,7 +27374,6 @@ mod tests {
         let chat = "1@s.whatsapp.net";
         app.chats.push(Chat::new(chat.into(), "Ada".into()));
         app.apply(Action::OpenChat(chat.into()), &ctx);
-        app.contact_edit = Some(("Ada".into(), String::new()));
         app.apply(Action::OpenInfo(chat.into()), &ctx);
         assert_eq!(
             app.info,
@@ -27937,7 +27384,6 @@ mod tests {
         );
         assert!(app.info_visible());
         assert!(app.dialog.is_none(), "a panel, not a modal");
-        assert!(app.contact_edit.is_none(), "opening starts without an edit");
         assert_eq!(media_requests(&mut commands).len(), 1);
         assert!(app.info_media_pending);
         // Opened again for the same chat, from the header, it asks nothing
@@ -28328,7 +27774,6 @@ mod tests {
     fn picture(chat: &str, id: &str, timestamp: i64) -> Message {
         Message {
             content: Content::Image {
-                motion: None,
                 caption: None,
                 media: Media {
                     album: None,
@@ -28578,7 +28023,6 @@ mod tests {
         app.chats.push(Chat::new(ada.into(), "Ada".into()));
         let picture = Message {
             content: Content::Image {
-                motion: None,
                 caption: None,
                 media: Media {
                     album: None,
@@ -29720,7 +29164,6 @@ mod tests {
         let path = PathBuf::from("/fixture/gone.jpg");
         let mut row = message("1@s.whatsapp.net", "m1", 1);
         row.content = Content::Image {
-            motion: None,
             caption: None,
             media: crate::model::Media {
                 mime: "image/jpeg".into(),
@@ -30399,66 +29842,6 @@ mod name_tests {
     }
 
     #[test]
-    fn the_contact_editor_opens_with_the_saved_first_name_whole() {
-        let mut app = app();
-        let ctx = egui::Context::default();
-        let saved = |app: &mut App, id: &str, full: &str, first: Option<&str>| {
-            app.contacts.insert(
-                id.into(),
-                Contact {
-                    id: id.into(),
-                    full_name: Some(full.into()),
-                    first_name: first.map(Into::into),
-                    push_name: None,
-                },
-            );
-        };
-        let edit = |app: &mut App, id: &str, name: &str| {
-            app.apply(
-                Action::EditContact {
-                    id: id.into(),
-                    name: name.into(),
-                },
-                &ctx,
-            );
-            app.contact_edit.take().expect("the editor opens")
-        };
-        let pair = |first: &str, last: &str| (first.to_owned(), last.to_owned());
-        // #314: a first name of two words, without and with a last name.
-        saved(
-            &mut app,
-            "15550000020@s.whatsapp.net",
-            "first second",
-            Some("first second"),
-        );
-        assert_eq!(
-            edit(&mut app, "15550000020@s.whatsapp.net", "first second"),
-            pair("first second", "")
-        );
-        saved(
-            &mut app,
-            "15550000021@s.whatsapp.net",
-            "first second third",
-            Some("first second"),
-        );
-        assert_eq!(
-            edit(&mut app, "15550000021@s.whatsapp.net", "first second third"),
-            pair("first second", "third")
-        );
-        // Without a saved first name the whole name stays first, so saving
-        // it unchanged cannot shorten the first name to one word.
-        saved(&mut app, "15550000022@s.whatsapp.net", "My Dih", None);
-        assert_eq!(
-            edit(&mut app, "15550000022@s.whatsapp.net", "My Dih"),
-            pair("My Dih", "")
-        );
-        assert_eq!(
-            compose_name("My Dih", ""),
-            (Some("My Dih".into()), Some("My Dih".into()))
-        );
-    }
-
-    #[test]
     fn participant_list_cached_keys_preserve_case_insensitive_stable_order() {
         let mut app = app();
         let mut chat = Chat::new("fixture@g.us".into(), "Group".into());
@@ -30590,7 +29973,7 @@ mod name_tests {
         );
     }
 
-    /// A starred message names its chat by the chat's title: a group without
+    /// A saved message names its chat by the chat's title: a group without
     /// a subject is named after its members, as in the chat list, not
     /// "Unknown" as a person lookup of a group id would have it.
     #[test]
@@ -30706,7 +30089,6 @@ mod name_tests {
         // search results alike.
         let photo = Message {
             content: Content::Image {
-                motion: None,
                 caption: Some("@987654321012345 looks sharp".into()),
                 media: crate::model::Media {
                     mime: "image/jpeg".into(),
@@ -33755,20 +33137,10 @@ mod conversation_palette_tests {
         assert!(app.show_saved);
         app.apply(Action::ToggleSaved, &ctx);
         assert!(!app.show_saved);
-    }
-
-    #[test]
-    fn the_bookmarks_lists_switch_without_going_back_to_the_chat_list() {
-        let mut app = app();
-        let ctx = egui::Context::default();
+        // A hidden sidebar comes back with the list.
+        app.sidebar_visible = false;
         app.apply(Action::ToggleSaved, &ctx);
-        assert!(app.show_saved && !app.show_starred);
-        app.apply(Action::ToggleStarred, &ctx);
-        assert!(app.show_starred && !app.show_saved);
-        app.apply(Action::ToggleSaved, &ctx);
-        assert!(app.show_saved && !app.show_starred);
-        app.apply(Action::ToggleSaved, &ctx);
-        assert!(!app.show_saved && !app.show_starred);
+        assert!(app.show_saved && app.sidebar_visible);
     }
 
     #[test]
@@ -33792,7 +33164,6 @@ mod conversation_palette_tests {
                         path: None,
                         state: MediaState::Idle,
                     },
-                    motion: None,
                 };
                 message
             })
@@ -33846,7 +33217,6 @@ mod conversation_palette_tests {
                         path: None,
                         state: MediaState::Idle,
                     },
-                    motion: None,
                 };
                 message
             })
@@ -33877,7 +33247,6 @@ mod conversation_palette_tests {
             let mut m = crate::model::tests::message("batch", &format!("img-{i}"), i, false);
             m.content = Content::Image {
                 caption: None,
-                motion: None,
                 media: crate::model::Media {
                     mime: "image/jpeg".into(),
                     size: 1000,
@@ -33958,7 +33327,6 @@ mod conversation_palette_tests {
                 path: None,
                 state: MediaState::Idle,
             },
-            motion: None,
         };
         app.conversations
             .entry("images".into())
@@ -34629,7 +33997,6 @@ mod linked_attachment_tests {
                     path: None,
                     state: Default::default(),
                 },
-                motion: None,
             };
             messages.push(message);
         }
