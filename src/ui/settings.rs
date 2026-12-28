@@ -885,15 +885,6 @@ fn general(app: &App) -> Vec<Group> {
         },
         Bind::Setting(|settings| &mut settings.download_updates_automatically),
     );
-    updates.check(
-        Text::default(),
-        translated(locale, "Get trial versions"),
-        translated(
-            locale,
-            "New versions before they are released to everyone. They can have faults.",
-        ),
-        Bind::Action(app.settings.trial_updates, Action::SetTrialUpdates),
-    );
 
     let mut network = Group::default();
     let environment = app
@@ -1554,6 +1545,17 @@ fn advanced(app: &App, beeper: bool) -> Vec<Group> {
         |ui, app| super::media_tools::show(app, ui),
     );
 
+    let mut updates = Group::default();
+    updates.check(
+        translated(locale, "Updates"),
+        translated(locale, "Get trial versions"),
+        translated(
+            locale,
+            "New versions before they are released to everyone. They can have faults.",
+        ),
+        Bind::Action(app.settings.trial_updates, Action::SetTrialUpdates),
+    );
+
     let mut trouble = Group::default();
     let trouble_label = translated(locale, "Troubleshooting");
     if beeper {
@@ -1583,7 +1585,7 @@ fn advanced(app: &App, beeper: bool) -> Vec<Group> {
             }
         },
     );
-    vec![tools, voice, media, trouble]
+    vec![tools, voice, media, updates, trouble]
 }
 
 /// The account list's width beside the chosen account's choices.
