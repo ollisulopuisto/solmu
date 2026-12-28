@@ -7954,7 +7954,6 @@ impl App {
             return;
         }
         self.close_chat_search();
-        self.contact_edit = None;
         self.emoji_start = None;
         self.mention_start = None;
         if self.info.as_ref().is_none_or(|info| info.chat != chat) {
@@ -8027,7 +8026,6 @@ impl App {
         self.reset_info_media();
         self.info_members = None;
         self.info_focus = None;
-        self.contact_edit = None;
     }
 
     /// Drops the listing and invalidates the request still out for it: an
@@ -13559,7 +13557,6 @@ impl App {
                         quiet: false,
                     });
                 }
-                self.contact_edit = None;
                 self.dialog = Some(dialog);
             }
             Action::CloseDialog => {
@@ -13580,25 +13577,7 @@ impl App {
                 self.forward_search.clear();
                 self.forward_recipients.clear();
                 self.forward_reviewing = false;
-                self.contact_edit = None;
                 self.refocus_composer(ctx);
-            }
-            Action::EditContact { id, name } => {
-                let first = self.contacts.get(&id).and_then(Contact::first_name);
-                self.contact_edit = Some(crate::util::editor_names(&name, first));
-            }
-            Action::SaveContact { id, first, last } => {
-                self.contact_edit = None;
-                let (full_name, first_name) = compose_name(&first, &last);
-                let Some(full_name) = full_name else {
-                    return;
-                };
-                self.backend.send(Command::SaveContact {
-                    id,
-                    full_name,
-                    first_name,
-                    to_phone: self.account().settings.save_contacts_to_phone,
-                });
             }
             Action::OpenMessageKeyMenu {
                 chat,
@@ -14030,7 +14009,6 @@ impl App {
                 }
             }
             Action::RetryInfoMedia => self.request_info_media(),
-            Action::CloseContactEdit => self.contact_edit = None,
             Action::CloseChatSearch => {
                 self.close_chat_search();
                 self.refocus_composer(ctx);
@@ -16051,26 +16029,6 @@ impl App {
             }
         }
     }
-}
-
-/// Detects paste from the key release. egui consumes the press and emits a
-/// `Paste` event only for text, so image paste has no key-press event.
-/// Builds WhatsApp's full and short contact names. A first name is required.
-fn compose_name(first: &str, last: &str) -> (Option<String>, Option<String>) {
-    let first = first.trim();
-    let last = last.trim();
-    if first.is_empty() && last.is_empty() {
-        return (None, None);
-    }
-    let full = if last.is_empty() {
-        first.to_owned()
-    } else if first.is_empty() {
-        last.to_owned()
-    } else {
-        format!("{first} {last}")
-    };
-    let short = (!first.is_empty()).then(|| first.to_owned());
-    (Some(full), short)
 }
 
 fn contains_mention_token(text: &str, user: &str) -> bool {
@@ -27903,7 +27861,6 @@ mod tests {
         let chat = "1@s.whatsapp.net";
         app.chats.push(Chat::new(chat.into(), "Ada".into()));
         app.apply(Action::OpenChat(chat.into()), &ctx);
-        app.contact_edit = Some(("Ada".into(), String::new()));
         app.apply(Action::OpenInfo(chat.into()), &ctx);
         assert_eq!(
             app.info,
@@ -27914,7 +27871,6 @@ mod tests {
         );
         assert!(app.info_visible());
         assert!(app.dialog.is_none(), "a panel, not a modal");
-        assert!(app.contact_edit.is_none(), "opening starts without an edit");
         assert_eq!(media_requests(&mut commands).len(), 1);
         assert!(app.info_media_pending);
         // Opened again for the same chat, from the header, it asks nothing
@@ -30373,66 +30329,6 @@ mod name_tests {
         );
         let me = app.me.clone().unwrap();
         assert_eq!(app.short_name(&me, "You"), "You");
-    }
-
-    #[test]
-    fn the_contact_editor_opens_with_the_saved_first_name_whole() {
-        let mut app = app();
-        let ctx = egui::Context::default();
-        let saved = |app: &mut App, id: &str, full: &str, first: Option<&str>| {
-            app.contacts.insert(
-                id.into(),
-                Contact {
-                    id: id.into(),
-                    full_name: Some(full.into()),
-                    first_name: first.map(Into::into),
-                    push_name: None,
-                },
-            );
-        };
-        let edit = |app: &mut App, id: &str, name: &str| {
-            app.apply(
-                Action::EditContact {
-                    id: id.into(),
-                    name: name.into(),
-                },
-                &ctx,
-            );
-            app.contact_edit.take().expect("the editor opens")
-        };
-        let pair = |first: &str, last: &str| (first.to_owned(), last.to_owned());
-        // #314: a first name of two words, without and with a last name.
-        saved(
-            &mut app,
-            "15550000020@s.whatsapp.net",
-            "first second",
-            Some("first second"),
-        );
-        assert_eq!(
-            edit(&mut app, "15550000020@s.whatsapp.net", "first second"),
-            pair("first second", "")
-        );
-        saved(
-            &mut app,
-            "15550000021@s.whatsapp.net",
-            "first second third",
-            Some("first second"),
-        );
-        assert_eq!(
-            edit(&mut app, "15550000021@s.whatsapp.net", "first second third"),
-            pair("first second", "third")
-        );
-        // Without a saved first name the whole name stays first, so saving
-        // it unchanged cannot shorten the first name to one word.
-        saved(&mut app, "15550000022@s.whatsapp.net", "My Dih", None);
-        assert_eq!(
-            edit(&mut app, "15550000022@s.whatsapp.net", "My Dih"),
-            pair("My Dih", "")
-        );
-        assert_eq!(
-            compose_name("My Dih", ""),
-            (Some("My Dih".into()), Some("My Dih".into()))
-        );
     }
 
     #[test]

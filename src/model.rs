@@ -2583,8 +2583,6 @@ pub enum Action {
     ShowInfo(InfoView),
     /// Asks the worker again for the panel's listing after it failed.
     RetryInfoMedia,
-    /// Closes the contact name editor without saving.
-    CloseContactEdit,
     /// Replaces the query of the open chat's search.
     ChatSearch(String),
     /// Restricts the in-chat search to a local calendar day.
@@ -2970,19 +2968,6 @@ pub enum Action {
         pack: PathBuf,
         sticker: PathBuf,
         member: bool,
-    },
-    /// Opens the contact-name editor for `id`, prefilled with `name` and
-    /// split as the contact's saved first name says.
-    EditContact {
-        id: String,
-        name: String,
-    },
-    /// Saves a contact through WhatsApp contact sync. `first` is the short
-    /// display name and `last` completes the full name.
-    SaveContact {
-        id: String,
-        first: String,
-        last: String,
     },
     /// Searches GIFs or lists trending results for an empty query.
     SearchGifs(String),

@@ -1422,50 +1422,6 @@ mod tests {
         assert!(app.info.is_none());
     }
 
-    /// The Tab key stays inside the panel's name fields while one is being
-    /// typed in: the main cycle would otherwise jump to the composer.
-    #[test]
-    fn tab_moves_from_the_first_name_to_the_surname() {
-        let mut app = super::super::tests::app();
-        prepare(&mut app);
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        let mut tour = Tour::new(None, None);
-        let size = vec2(1280.0, 800.0);
-        let ada = super::super::sample_ids()[0].to_owned();
-        app.actions
-            .push(crate::model::Action::OpenChat(ada.clone()));
-        frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
-        super::super::apply_flags(&mut app, Some("info"));
-        app.actions.push(crate::model::Action::EditContact {
-            id: ada,
-            name: "Ada Lovelace".into(),
-        });
-        for _ in 0..3 {
-            frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
-        }
-        let first = egui::Id::new("contact-first");
-        let last = egui::Id::new("contact-last");
-        ctx.memory_mut(|memory| memory.request_focus(first));
-        frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
-        assert!(ctx.memory(|memory| memory.has_focus(first)));
-        let tab = Event::Key {
-            key: egui::Key::Tab,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        };
-        frame_sized(&mut app, &mut tour, &ctx, size, vec![tab]);
-        frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
-        assert!(
-            ctx.memory(|memory| memory.has_focus(last)),
-            "Tab reaches the surname, focus is on {:?}",
-            ctx.memory(|memory| memory.focused())
-        );
-        assert!(app.contact_edit.is_some(), "the edit is still open");
-    }
-
     /// Enter on the "Media, links and docs" row opens the media view with
     /// the keyboard on Back, and Back puts it back on the row.
     #[test]

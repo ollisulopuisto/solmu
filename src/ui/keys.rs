@@ -524,8 +524,6 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::CancelEdit);
         } else if app.reply_to.is_some() {
             actions.push(Action::CancelReply);
-        } else if app.info_visible() && app.contact_edit.is_some() {
-            actions.push(Action::CloseContactEdit);
         } else if app.info_visible() {
             // After what the composer was in the middle of: the media view
             // goes back to the overview, and the overview closes the panel.
@@ -3014,27 +3012,6 @@ mod tests {
             "the panel, not the chat: {:?}",
             app.actions
         );
-    }
-
-    #[test]
-    fn escape_cancels_a_contact_rename_and_keeps_the_info_panel() {
-        use crate::model::{InfoPanel, InfoView};
-        let root = tempfile::tempdir().unwrap();
-        let mut app = App::headless(
-            crate::paths::AppDirs::under(root.path()),
-            crate::settings::Settings::default(),
-        )
-        .0;
-        app.page = Page::Chats;
-        app.open_chat = Some("fixture".into());
-        app.info = Some(InfoPanel {
-            chat: "fixture".into(),
-            view: InfoView::Overview,
-        });
-        app.contact_edit = Some(("Ada".into(), String::new()));
-        let ctx = egui::Context::default();
-        escape(&mut app, &ctx);
-        assert!(matches!(app.actions.as_slice(), [Action::CloseContactEdit]));
     }
 
     #[test]

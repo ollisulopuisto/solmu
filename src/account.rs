@@ -132,7 +132,6 @@ pub struct Account {
     pub location_draft: String,
     pub poll_creating: bool,
     pub poll_voting: HashSet<(ChatId, String)>,
-    pub contact_edit: Option<(String, String)>,
     /// Draft in the per-message transcription language dialog.
     pub transcription_language_draft: String,
     /// Send Later dialog draft: custom date (YYYY-MM-DD) and time (HH:MM),
@@ -298,7 +297,6 @@ impl Account {
             location_draft: String::new(),
             poll_creating: false,
             poll_voting: HashSet::new(),
-            contact_edit: None,
             transcription_language_draft: String::new(),
             scheduling_draft: None,
             send_later_chat: None,

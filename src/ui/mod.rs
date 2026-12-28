@@ -128,8 +128,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && app.selection.is_none()
         // The day filter keeps egui's own order among its days.
         && !app.chat_search_calendar
-        // A name typed in the info panel keeps Tab between its fields.
-        && !(app.info_visible() && app.contact_edit.is_some())
         && !egui::Popup::is_any_open(ctx);
     focus::begin(ctx, main_navigation);
     // The open chat's composer records its rect again below, if there is one.

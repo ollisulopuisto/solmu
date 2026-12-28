@@ -674,14 +674,6 @@ pub enum Command {
         sticker: PathBuf,
         member: bool,
     },
-    /// Saves a name through contact sync. `first_name` is the short display
-    /// name; `to_phone` also adds it to the phone's address book.
-    SaveContact {
-        id: String,
-        full_name: String,
-        first_name: Option<String>,
-        to_phone: bool,
-    },
     /// Retrieve a public GIF without using the authenticated Beeper client.
     PrepareGif {
         owner: ChatId,
