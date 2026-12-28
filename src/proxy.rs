@@ -34,41 +34,70 @@ impl std::fmt::Debug for Proxy {
     }
 }
 
+/// What is wrong with a proxy address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    Unreadable,
+    Scheme,
+    NoHost,
+    Path,
+    Credentials,
+}
+
+impl Fault {
+    pub fn text(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
+        use crate::i18n::gettext;
+        match self {
+            Self::Unreadable => {
+                gettext(locale, "Enter a proxy address like socks5://127.0.0.1:1080")
+            }
+            Self::Scheme => gettext(locale, "Use an http://, socks5://, or socks5h:// proxy"),
+            Self::NoHost => gettext(locale, "The proxy address needs a host"),
+            Self::Path => gettext(locale, "A proxy address has no path"),
+            Self::Credentials => {
+                gettext(locale, "The proxy's user name or password cannot be read")
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text(crate::i18n::Locale::English))
+    }
+}
+
 impl Proxy {
     /// Parses a proxy URL. A bare `host:port` is an HTTP proxy.
-    pub fn parse(value: &str) -> Result<Self, String> {
+    pub fn parse(value: &str) -> Result<Self, Fault> {
         let value = value.trim();
         let with_scheme = if value.contains("://") {
             value.to_owned()
         } else {
             format!("http://{value}")
         };
-        let url = reqwest::Url::parse(&with_scheme)
-            .map_err(|_| "Enter a proxy address like socks5://127.0.0.1:1080".to_owned())?;
+        let url = reqwest::Url::parse(&with_scheme).map_err(|_| Fault::Unreadable)?;
         let scheme = match url.scheme() {
             "http" => Scheme::Http,
             "socks5" | "socks" => Scheme::Socks5,
             "socks5h" => Scheme::Socks5h,
-            _ => return Err("Use an http://, socks5://, or socks5h:// proxy".to_owned()),
+            _ => return Err(Fault::Scheme),
         };
         let host = url
             .host_str()
             .filter(|host| !host.is_empty())
-            .ok_or_else(|| "The proxy address needs a host".to_owned())?
+            .ok_or(Fault::NoHost)?
             .trim_start_matches('[')
             .trim_end_matches(']')
             .to_owned();
         if !matches!(url.path(), "" | "/") || url.query().is_some() {
-            return Err("A proxy address has no path".to_owned());
+            return Err(Fault::Path);
         }
         let port = match scheme {
             Scheme::Http => url.port_or_known_default().unwrap_or(80),
             Scheme::Socks5 | Scheme::Socks5h => url.port().unwrap_or(1080),
         };
-        let readable = |value: &str| {
-            percent_decode(value)
-                .ok_or_else(|| "The proxy's user name or password cannot be read".to_owned())
-        };
+        let readable = |value: &str| percent_decode(value).ok_or(Fault::Credentials);
         let auth = match url.username() {
             "" => None,
             user => Some((readable(user)?, readable(url.password().unwrap_or(""))?)),

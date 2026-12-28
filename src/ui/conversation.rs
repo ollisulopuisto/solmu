@@ -22882,10 +22882,11 @@ pub(crate) fn schedule_indicator(app: &mut App, chat: &Chat) -> Option<(bool, us
 fn schedule_button(app: &App, ui: &mut egui::Ui, recurring: bool, count: usize) -> egui::Response {
     let palette = app.conversation_palette();
     let label = if recurring {
-        "A repeating message is scheduled in this chat"
+        crate::i18n::gettext(app.locale, "A repeating message is scheduled in this chat")
     } else {
-        "A message is scheduled in this chat"
+        crate::i18n::gettext(app.locale, "A message is scheduled in this chat")
     };
+    let label = label.as_ref();
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(TOOL_HIT), Sense::click());
     theme::reveal_focus(&response);
     theme::focus_outline(ui, response.id, rect, TOOL_HIT / 2.0);

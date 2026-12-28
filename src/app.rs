@@ -14120,7 +14120,7 @@ impl App {
                 if !value.is_empty()
                     && let Err(error) = crate::proxy::Proxy::parse(&value)
                 {
-                    self.toast_error(error);
+                    self.toast_error(error.text(self.locale));
                     return;
                 }
                 crate::proxy::configure(&value);
