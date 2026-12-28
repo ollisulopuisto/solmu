@@ -169,6 +169,8 @@ mod reaction_bar_tests;
 #[cfg(all(test, feature = "demo"))]
 mod reduce_transparency_tests;
 #[cfg(all(test, feature = "demo"))]
+mod retry_tests;
+#[cfg(all(test, feature = "demo"))]
 mod row_feedback_tests;
 #[cfg(all(test, feature = "demo"))]
 mod run_breaks_tests;

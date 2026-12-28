@@ -946,6 +946,10 @@
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
     },
+    "src/demo/retry_tests.rs": {
+      "coverage": [],
+      "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
+    },
     "src/demo/search_more_tests.rs": {
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
@@ -1006,7 +1010,7 @@
   "contracts": {
     "src/a11y.rs": "18215f6a8224dbb48d963cc65d5f3a8a2b71d1ff7734e797716fb1ff9fb96443",
     "src/account.rs": "c9a208224483d5c211a63ccb6fc256b073f710db2af768b8fd6d8accd5294d25",
-    "src/animation.rs": "88dbc5f59abe7dc7e2dc65117f46dea4b97b8d04e3cf09a3f3864330232648fe",
+    "src/animation.rs": "bc42b5a560cb228268ecf9127f432c4cedca6ea62b03336890bdf8481b030ebe",
     "src/announcer.rs": "3469f8de6f6091cebc711d08d8776c77168aec7dea4ba72d86e488f2ed3d82ae",
     "src/app.rs": "3bcd4f3f8c5d9a38ab1afff344af5a998e769f57e640cd6aed414d1d21af7dce",
     "src/app_lock.rs": "718647ef558aff471f3e53e9400c5f8abd5d23c2f078e3e556f314139bfe4a93",
@@ -1051,7 +1055,7 @@
     "src/demo/tour/session.rs": "65268a2919141db1b1c00e0af2980dd570cf177c96ef7a3fc9f9aea9f77a2d9d",
     "src/demo/tour/whats_new.rs": "99531d5e688d3f0f33e1d9edabe4099d23fa68084ac27e513f52509de2ad0985",
     "src/demo/tour.rs": "3b3bb0d67eec6e81f1c5a9aa1e1c394dbba1f46b699fe5043a7fe79b6c82a143",
-    "src/demo.rs": "decbbc13c67113ac9c0cc248d2c7bbb56b5ecd33ec1af39fed14a9ea9604f5b6",
+    "src/demo.rs": "827742e85e03628b06d5f124e335c07c3905aae548eb1c474dc8fc1833df4497",
     "src/decode_guard.rs": "e004343766eab2da217c0b23d81c4c18ee375c73b8c49dd9ddf7266deeaac2de",
     "src/draft_state.rs": "5c8b27138c13db4c2929edf80bdb4b79680218d923c0409dc7ce4669510411fc",
     "src/emoji.rs": "0ecec302a37a0e812e9fe4c7e90c5d8763e846c8697ff8508d2f3d6cb8d7cdc4",

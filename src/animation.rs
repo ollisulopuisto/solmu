@@ -1073,6 +1073,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A GIF or a sticker with more pictures than are kept plays to its end
+    /// in its own time, as a clip does.
+    #[test]
+    fn a_long_gif_or_sticker_plays_to_its_end() {
+        const PICTURES: usize = 400;
+        let shade = |index: usize| (index * 255 / (PICTURES - 1)) as u8;
+        let dir = tempfile::tempdir().unwrap();
+        let gif = dir.path().join("long.gif");
+        {
+            let file = std::fs::File::create(&gif).unwrap();
+            let mut encoder = image::codecs::gif::GifEncoder::new(file);
+            for index in 0..PICTURES {
+                let tone = shade(index);
+                let picture =
+                    image::RgbaImage::from_pixel(4, 4, image::Rgba([tone, tone, tone, 255]));
+                let delay = image::Delay::from_numer_denom_ms(50, 1);
+                let frame = image::Frame::from_parts(picture, 0, 0, delay);
+                encoder.encode_frame(frame).unwrap();
+            }
+        }
+        let webp = dir.path().join("long.webp");
+        {
+            let mut encoder = webp_animation::Encoder::new((4, 4)).unwrap();
+            for index in 0..PICTURES {
+                let tone = shade(index);
+                let picture = [tone, tone, tone, 255].repeat(16);
+                encoder.add_frame(&picture, index as i32 * 50).unwrap();
+            }
+            let bytes = encoder.finalize(PICTURES as i32 * 50).unwrap();
+            std::fs::write(&webp, &bytes[..]).unwrap();
+        }
+        for path in [&gif, &webp] {
+            let decoded = decode(path, MAX_FRAMES).expect("decodes");
+            assert!(
+                (MAX_FRAMES / 2..=MAX_FRAMES).contains(&decoded.frames.len()),
+                "{} pictures of {path:?}",
+                decoded.frames.len()
+            );
+            let total: Duration = decoded.frames.iter().map(|(_, shown)| *shown).sum();
+            assert!(
+                total.abs_diff(Duration::from_secs(20)) <= Duration::from_millis(100),
+                "{path:?} plays for {total:?}"
+            );
+            let last = decoded.frames.last().unwrap().0.pixels[0];
+            assert!(last.r() > 245, "{path:?} ends with {last:?}");
+        }
+    }
+
     /// The clip is in the repository, so the test never depends on an
     /// installed ffmpeg: 45 frames of 320 by 180 at 15 a second.
     #[test]
