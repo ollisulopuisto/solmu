@@ -1,3 +1,10 @@
+## 2026-12-28: Room on the disk of the Ubuntu test job
+
+Branch `claude/ci-disk`. On #866 both test steps passed, then the runner ran out
+of disk while the cache was being saved, and the job failed. The rerun passed.
+The job now builds with line tables only, and prints the space left before the
+cache is saved. No test is left out.
+
 ## 2026-12-27: Version 26.12.14
 
 Branch `claude/release-26.12.14`. The version and the CHANGELOG heading only, by
