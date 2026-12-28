@@ -11493,11 +11493,6 @@ impl App {
             }
             Action::Open(page) => {
                 let opens_chats = page == Page::Chats;
-                // Privacy can change on the phone at any time, and nothing
-                // announces it: read it again whenever Settings opens.
-                if page == Page::Settings && self.page != Page::Settings && self.is_connected() {
-                    self.backend.send(Command::FetchAccountPrivacy);
-                }
                 // The cache grows with every download: measure it again
                 // whenever Settings opens.
                 if page == Page::Settings && self.page != Page::Settings {
@@ -11850,25 +11845,6 @@ impl App {
             Action::MarkRead(chat) => self.mark_read(&chat),
             Action::MarkUnread(chat) => self.mark_unread(&chat),
             Action::LoadOlder { chat, explicit } => self.load_older(&chat, explicit),
-            Action::ReloadHistory { chat, message } => {
-                if !self.is_connected() {
-                    return;
-                }
-                let Some(conversation) = self.conversations.get_mut(&chat) else {
-                    return;
-                };
-                if conversation.fetching_phone {
-                    self.toast("History is already being requested for this chat");
-                    return;
-                }
-                if conversation.message(&message).is_none() {
-                    return;
-                }
-                conversation.fetching_phone = true;
-                conversation.phone_explicit = true;
-                self.backend.send(Command::ReloadHistory { chat, message });
-                self.toast("Requesting earlier messages from your phone");
-            }
             Action::ToggleMotion { chat, message } => {
                 let playing = (chat, message);
                 if self.motion_playing.as_ref() == Some(&playing) {
@@ -14357,7 +14333,6 @@ impl App {
                 self.mark_settings_dirty();
                 crate::energy::set_app_nap_allowed(allow);
             }
-            Action::Reconnect => self.backend.send(Command::Reconnect),
             Action::Quit => {
                 self.quit_requested = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -15196,8 +15171,7 @@ impl App {
         }
     }
 
-    /// Plays or pauses a video in its message. A video message, the round
-    /// kind, sends its played receipt like a voice message.
+    /// Plays or pauses a video in its message.
     fn play_video(&mut self, message: String, path: PathBuf) {
         let Some(chat) = self.open_chat.clone() else {
             return;
@@ -15206,17 +15180,8 @@ impl App {
         self.player.stop();
         self.voice_chat = None;
         self.voice_wanted = None;
-        let starting = self.video.message() != Some(message.as_str());
         self.video.toggle(&message, &path);
-        self.video_chat = Some(chat.clone());
-        let note = self
-            .conversations
-            .get(&chat)
-            .and_then(|conversation| conversation.message(&message))
-            .is_some_and(|row| matches!(row.content, Content::Video { note: true, .. }));
-        if starting && note {
-            self.tell_played(message);
-        }
+        self.video_chat = Some(chat);
     }
 
     fn request_viewer_page(&mut self, step: i8) {
@@ -15314,7 +15279,7 @@ impl App {
         }
     }
 
-    /// Plays or pauses audio and sends the first played receipt when needed.
+    /// Plays or pauses audio.
     fn play_voice(&mut self, message: String, path: PathBuf) {
         self.video.stop();
         self.voice_wanted = None;
@@ -15325,7 +15290,7 @@ impl App {
             self.toast_error(error);
             return;
         }
-        self.tell_played(message);
+        self.note_played(message);
     }
 
     /// Gives `chat` its own voice message speed, or `None` to follow
@@ -15343,13 +15308,12 @@ impl App {
         self.player.set_speed(self.voice_speed_in(chat.as_deref()));
     }
 
-    fn tell_played(&mut self, message: String) {
+    /// Remembers that the reader has heard `message`, so that a run of voice
+    /// messages does not play it again.
+    fn note_played(&mut self, message: String) {
         let Some(chat) = self.open_chat.clone() else {
             return;
         };
-        if self.played_told.contains(&message) {
-            return;
-        }
         let Some(row) = self
             .conversations
             .get(&chat)
@@ -15357,18 +15321,10 @@ impl App {
         else {
             return;
         };
-        // Played on another device: the phone already told the sender.
         if row.from_me || row.status == Delivery::Played {
             return;
         }
-        let sender = row.sender.clone();
-        self.played_told.insert(message.clone());
-        self.backend.send(Command::MarkPlayed {
-            chat,
-            message,
-            sender,
-            receipts: self.account().settings.send_read_receipts,
-        });
+        self.played.insert(message);
     }
 
     /// Starts the next unheard voice message after one plays to its end, as
@@ -15437,7 +15393,7 @@ impl App {
             .find(|message| {
                 !message.from_me
                     && message.status != Delivery::Played
-                    && !self.played_told.contains(&message.id)
+                    && !self.played.contains(&message.id)
             })
             .map(|message| message.id.clone())
     }
@@ -23892,7 +23848,7 @@ mod tests {
     }
 
     #[test]
-    fn read_receipt_preference_applies_to_both_reading_and_voice_playback() {
+    fn read_receipt_preference_applies_to_reading() {
         let mut app = app();
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
@@ -23911,20 +23867,11 @@ mod tests {
                 ..
             }
         ));
-        app.tell_played("voice".into());
-        assert!(matches!(
-            commands.try_recv().unwrap(),
-            Command::MarkPlayed {
-                receipts: false,
-                ..
-            }
-        ));
         app.account_mut().settings.send_read_receipts = true;
-        app.played_told.clear();
-        app.tell_played("voice".into());
+        app.mark_read(chat);
         assert!(matches!(
             commands.try_recv().unwrap(),
-            Command::MarkPlayed { receipts: true, .. }
+            Command::MarkRead { receipts: true, .. }
         ));
     }
 
@@ -23999,7 +23946,7 @@ mod tests {
             ],
             false,
         );
-        app.played_told.insert("first".into());
+        app.played.insert("first".into());
         app.voice_chat = Some(chat.into());
 
         app.continue_voice("first");
@@ -24058,7 +24005,7 @@ mod tests {
             ],
             false,
         );
-        app.played_told.insert("played".into());
+        app.played.insert("played".into());
 
         assert_eq!(
             app.next_voice_after(chat, "played").as_deref(),
@@ -24716,15 +24663,10 @@ mod tests {
             })
             .unwrap();
         app.handle_events();
-        let (backend, mut commands) = Backend::recording();
+        let (backend, _commands) = Backend::recording();
         app.backend = backend;
         app.apply_actions(&ctx);
         assert_eq!(app.video.message(), Some("clip"));
-        // A round video message is played like a voice message.
-        assert!(matches!(
-            commands.try_recv(),
-            Ok(Command::MarkPlayed { message, .. }) if message == "clip"
-        ));
         // Leaving the chat stops it.
         app.open_chat = None;
         app.tick_video(&ctx);

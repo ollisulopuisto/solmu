@@ -2,7 +2,7 @@
 //! menu, page, shortcut or settings search leads to a control that does
 //! nothing. Synthetic demo content only.
 
-use super::tests::{accessible_nodes, app, open_more, render};
+use super::tests::{accessible_nodes, app, render};
 use super::*;
 use crate::backend::Command;
 use crate::model::Action;
@@ -125,14 +125,6 @@ fn no_menu_page_or_shortcut_offers_what_does_nothing() {
         look(place, &shown(&mut app, &ctx), controls);
     }
 
-    let (mut app, ctx) = at("react-menu");
-    let more = open_more(&mut app, &ctx);
-    look(
-        "the message menu's More…",
-        &more,
-        &["Reload earlier messages"],
-    );
-
     let (mut app, ctx) = at("");
     app.open_chat_menu = Some(group.to_owned());
     render(&mut app, &ctx);
@@ -173,30 +165,6 @@ fn no_menu_page_or_shortcut_offers_what_does_nothing() {
         }
     }
     assert!(dead.is_empty(), "these do nothing: {dead:#?}");
-}
-
-/// Asking for earlier messages from a message's menu waited for an answer
-/// that never came, and the chat then loaded no older history at all.
-#[test]
-fn older_history_keeps_loading_after_the_message_menu() {
-    let (mut app, ctx) = at("react-menu");
-    let chat = app.open_chat.clone().expect("an open chat");
-    // The demo's chats have no older history; this one does.
-    app.conversations
-        .get_mut(&chat)
-        .expect("its messages")
-        .phone_exhausted = false;
-    let more = open_more(&mut app, &ctx);
-    click(&mut app, &ctx, &more, "Reload earlier messages");
-    app.backend.take_demo_commands();
-    app.fetch_older(&chat, true);
-    render(&mut app, &ctx);
-    assert!(
-        app.backend.take_demo_commands().iter().any(
-            |command| matches!(command, Command::FetchOlder { chat: asked, .. } if *asked == chat)
-        ),
-        "older messages are asked for"
-    );
 }
 
 /// Message on a group member's page opened an empty chat that nothing could

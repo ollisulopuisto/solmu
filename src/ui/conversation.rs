@@ -10850,7 +10850,6 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Downloading…"),
         gettext(locale, "Download"),
         gettext(locale, "Message info"),
-        gettext(locale, "Reload earlier messages"),
         gettext(locale, "Copy message ID"),
     ]
     .into_iter()
@@ -11754,16 +11753,10 @@ fn context_menu(
     // The rare entries wait in More.
     widgets::menu_separator(ui, &palette);
     let info_label = crate::i18n::gettext(view.locale, "Message info");
-    let reload_label = crate::i18n::gettext(view.locale, "Reload earlier messages");
     let id_label = crate::i18n::gettext(view.locale, "Copy message ID");
     let hide_label = crate::i18n::gettext(view.locale, "Hide in Solmu");
     let more_label = crate::i18n::gettext(view.locale, "More…");
-    let rare = [
-        info_label.as_ref(),
-        reload_label.as_ref(),
-        id_label.as_ref(),
-        hide_label.as_ref(),
-    ];
+    let rare = [info_label.as_ref(), id_label.as_ref(), hide_label.as_ref()];
     widgets::submenu(ui, &palette, Icon::Ellipsis, &more_label, &rare, |ui| {
         // The menu holds actions only. Sent, delivery, and read times, per
         // member in a group, live in "Message info".
@@ -11774,23 +11767,6 @@ fn context_menu(
                 chat: chat.clone(),
                 message: message.id.clone(),
             }));
-            ui.close();
-        }
-        // Beeper answers no such request, and the chat would wait for it
-        // instead of loading older messages.
-        if view.chat.backend_origin.is_none()
-            && widgets::menu_item_enabled(
-                ui,
-                &palette,
-                Some(Icon::Refresh),
-                reload_label.as_ref(),
-                view.connected && !matches!(message.status, Delivery::Pending | Delivery::Failed),
-            )
-        {
-            actions.push(Action::ReloadHistory {
-                chat: chat.clone(),
-                message: message.id.clone(),
-            });
             ui.close();
         }
         // The id helps when looking a message up for a bug report.
@@ -22803,7 +22779,6 @@ mod reaction_tests {
                 "Hide in Solmu",
                 "Save all…",
                 "Message info",
-                "Reload earlier messages",
                 "Copy message ID"
             ]
         );

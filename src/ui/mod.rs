@@ -699,12 +699,11 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
         saved_view_line(app, ui, text);
         return;
     }
-    let (icon, text, color, retry, download) = match &app.link {
+    let (icon, text, color, download) = match &app.link {
         LinkStatus::Connected if app.syncing => (
             Icon::Refresh,
             crate::i18n::gettext(app.locale, "Loading chat history…").into_owned(),
             palette.accent,
-            false,
             None,
         ),
         LinkStatus::Connected if update.is_some() => {
@@ -714,7 +713,6 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
                 crate::i18n::gettext(app.locale, "Solmu {version} is available")
                     .replace("{version}", &update.version),
                 palette.accent,
-                false,
                 Some(update.url.clone()),
             )
         }
@@ -723,28 +721,24 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
             Icon::Refresh,
             app.link.connection_copy(app.locale, beeper),
             palette.secondary,
-            false,
             None,
         ),
         LinkStatus::Disconnected { .. } => (
             Icon::WifiOff,
             app.link.connection_copy(app.locale, beeper),
             palette.warning,
-            !beeper,
             None,
         ),
         LinkStatus::Failed(_) => (
             Icon::CircleAlert,
             app.link.connection_copy(app.locale, beeper),
             palette.danger,
-            !beeper,
             None,
         ),
         LinkStatus::LoggedOut => (
             Icon::Smartphone,
             crate::i18n::gettext(app.locale, "Not linked to a phone").into_owned(),
             palette.warning,
-            false,
             None,
         ),
     };
@@ -784,7 +778,7 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
                         palette.secondary,
                     );
                 }
-                if retry || download.is_some() || detail.is_some() {
+                if download.is_some() || detail.is_some() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(room.right);
                         if detail.is_some() {
@@ -800,8 +794,8 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
                                     .data_mut(|data| data.insert_temp(details_id, !details_open));
                             }
                         }
-                        if download.is_some() {
-                            if theme::soft_button(
+                        if download.is_some()
+                            && theme::soft_button(
                                 ui,
                                 &palette,
                                 Some(Icon::ExternalLink),
@@ -809,20 +803,8 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
                                 false,
                             )
                             .clicked()
-                            {
-                                app.actions.push(Action::ShowUpdate);
-                            }
-                        } else if retry
-                            && theme::soft_button(
-                                ui,
-                                &palette,
-                                Some(Icon::Refresh),
-                                &crate::i18n::gettext(app.locale, "Retry"),
-                                false,
-                            )
-                            .clicked()
                         {
-                            app.actions.push(Action::Reconnect);
+                            app.actions.push(Action::ShowUpdate);
                         }
                     });
                 }

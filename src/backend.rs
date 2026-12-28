@@ -462,12 +462,6 @@ pub enum Command {
         chat: ChatId,
         explicit: bool,
     },
-    /// Requests phone history immediately before an archived message to repair
-    /// gaps or ordering inside an already loaded conversation.
-    ReloadHistory {
-        chat: ChatId,
-        message: String,
-    },
     /// A page of the chat's photos and playable videos, answered by
     /// `Event::BeeperViewerMedia`. `None` asks for the newest page; `around`
     /// centres it on one message, so a viewer opened on a photo older than the
@@ -609,13 +603,6 @@ pub enum Command {
         chat: ChatId,
         samples: Vec<f32>,
         quoting: Option<crate::model::ReplyTarget>,
-    },
-    /// Sends a played receipt for a voice message.
-    MarkPlayed {
-        chat: ChatId,
-        message: String,
-        sender: String,
-        receipts: bool,
     },
     /// Saves a sticker file.
     SaveSticker {
@@ -785,7 +772,6 @@ pub enum Command {
     },
     /// Asks the backend to let this account go; `AccountRemoved` answers.
     RemoveAccount,
-    Reconnect,
     Shutdown,
     /// Measures this account's media cache for Settings, answered by
     /// `Event::StorageStats` with the same `token`.
@@ -804,8 +790,6 @@ pub enum Command {
         paths: Vec<PathBuf>,
         documents: bool,
     },
-    /// Asks the phone for the account privacy snapshot again.
-    FetchAccountPrivacy,
     /// Ask GitHub whether a newer release exists.
     CheckForUpdates,
     InspectUpdate,

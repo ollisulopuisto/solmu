@@ -120,7 +120,8 @@ pub struct Account {
     /// When each large picture last failed to arrive.
     pub(crate) avatars_full_missed: HashMap<String, Instant>,
     pub(crate) avatar_full_requests: HashSet<String>,
-    pub(crate) played_told: HashSet<String>,
+    /// Voice messages the reader has heard here in this session.
+    pub(crate) played: HashSet<String>,
     pub stickers: Vec<PathBuf>,
     pub stickers_received: Vec<PathBuf>,
     pub stickers_saved: Vec<PathBuf>,
@@ -287,7 +288,7 @@ impl Account {
             avatars_full: HashMap::new(),
             avatars_full_missed: HashMap::new(),
             avatar_full_requests: HashSet::new(),
-            played_told: HashSet::new(),
+            played: HashSet::new(),
             stickers: Vec::new(),
             stickers_received: Vec::new(),
             stickers_saved: Vec::new(),

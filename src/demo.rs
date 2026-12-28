@@ -18821,7 +18821,7 @@ mod tests {
     }
 
     /// The message menu is ordered by how often its entries are used: respond,
-    /// keep, react, use the content. The rare ones (info, reload, copy id,
+    /// keep, react, use the content. The rare ones (info, copy id,
     /// hide) wait inside More. The reactions entry goes: the hover bar and the
     /// grid already react.
     #[test]
@@ -18867,7 +18867,6 @@ mod tests {
         for rare in [
             "Reactions",
             "Message info",
-            "Reload earlier messages",
             "Copy message ID",
             "Hide in Solmu",
         ] {
@@ -19470,39 +19469,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn history_fidelity_message_menu_requests_before_the_chosen_message() {
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let mut app = app();
-        apply_flags(&mut app, Some("react-menu"));
-        app.attach(&ctx);
-        app.backend.record_demo_commands();
-        render(&mut app, &ctx);
-        let nodes = open_more(&mut app, &ctx);
-        let (_, _, pos) = nodes
-            .into_iter()
-            .find(|(label, _, _)| label == "Reload earlier messages")
-            .expect("reload action");
-        let press = |pressed| egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        accessible_nodes(
-            &mut app,
-            &ctx,
-            vec![egui::Event::PointerMoved(pos), press(true)],
-        );
-        accessible_nodes(&mut app, &ctx, vec![press(false)]);
-        let commands = app.backend.take_demo_commands();
-        assert!(commands.iter().any(|command| matches!(command,
-            crate::backend::Command::ReloadHistory { chat, message }
-            if Some(chat) == app.open_chat.as_ref() && message == "ada-link")));
-        assert!(app.conversations[app.open_chat.as_ref().unwrap()].fetching_phone);
-    }
-
     /// Opening the log hands it to the worker, which waits to see it open or
     /// shows it in its folder, instead of the fire-and-forget attachment path
     /// that opened nothing on Linux desktops without a handler for it.
@@ -20023,23 +19989,6 @@ mod tests {
         render(&mut app, &ctx);
         assert!(app.reaction_target.is_none());
         assert!(!egui::Popup::is_id_open(&ctx, id.with("popup")));
-    }
-
-    #[test]
-    fn opening_settings_reads_account_privacy_again() {
-        let mut app = app();
-        app.backend.record_demo_commands();
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        app.actions
-            .push(crate::model::Action::Open(crate::model::Page::Settings));
-        render(&mut app, &ctx);
-        assert!(
-            app.backend
-                .take_demo_commands()
-                .iter()
-                .any(|command| matches!(command, crate::backend::Command::FetchAccountPrivacy))
-        );
     }
 
     /// The gear opens settings, and a second click on it closes them again,

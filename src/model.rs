@@ -2661,10 +2661,6 @@ pub enum Action {
         chat: ChatId,
         explicit: bool,
     },
-    ReloadHistory {
-        chat: ChatId,
-        message: String,
-    },
     Download {
         /// The reader asked for it (a click, a menu item): exempt from the
         /// automatic download limit.
@@ -3188,7 +3184,6 @@ pub enum Action {
     SetAppLockTouchId(bool),
     /// Lets macOS put Solmu into App Nap, or keeps it running.
     SetAllowAppNap(bool),
-    Reconnect,
     Quit,
     /// Shows the window, creating it when running headless.
     ShowWindow,
