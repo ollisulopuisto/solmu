@@ -16323,6 +16323,9 @@ mod update_check_tests;
 #[cfg(test)]
 mod hidden_preview_tests;
 
+#[cfg(test)]
+mod sending_tests;
+
 /// A message in `chat` with the list that tells of it, up to the next frame.
 #[cfg(test)]
 fn relist_with_news(app: &mut App, mut chat: Chat) {

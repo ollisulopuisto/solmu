@@ -910,6 +910,10 @@
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
     },
+    "src/app/sending_tests.rs": {
+      "coverage": [],
+      "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
+    },
     "src/app/reading_tests.rs": {
       "coverage": [],
       "reason": "Test-only module behind parent cfg(test); excluded from screenshot binary. Full Rust tests remain. Startup/about screenshots still run."
@@ -1012,7 +1016,7 @@
     "src/account.rs": "c9a208224483d5c211a63ccb6fc256b073f710db2af768b8fd6d8accd5294d25",
     "src/animation.rs": "05efd88ed37f2bed1b2a289f03285061f757861e1174c45a1deaf106851ecce6",
     "src/announcer.rs": "3469f8de6f6091cebc711d08d8776c77168aec7dea4ba72d86e488f2ed3d82ae",
-    "src/app.rs": "a186119a478d046c968054102283a179206389672fa3c8b11421864bd0609db1",
+    "src/app.rs": "fee7a1a65b42df1306409d6b2ef24e193760a23699652b14b911b42e24976fde",
     "src/app_lock.rs": "718647ef558aff471f3e53e9400c5f8abd5d23c2f078e3e556f314139bfe4a93",
     "src/appearance.rs": "cd41099dffe17762fb8cbd77e1d782ebf74e7ac2a751d4be82d45a33329775f4",
     "src/archive/drafts.rs": "aee6cfa0d2a606ccad14e5133109ef38257a112f8a8f9b7dda168d1359595e82",
