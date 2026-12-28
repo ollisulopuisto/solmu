@@ -2898,12 +2898,6 @@ pub enum Action {
         chat: ChatId,
         id: String,
     },
-    /// Stars or unstars one message from its bubble's menu.
-    SetStar {
-        chat: ChatId,
-        message: String,
-        starred: bool,
-    },
     /// Saves the message locally for later, or removes the bookmark. Local
     /// only: nothing is starred or pinned on the account, and removing the
     /// bookmark never deletes the message.
@@ -3049,8 +3043,6 @@ pub enum Action {
     SetChatCategory(ChatId, Option<crate::categories::AutoCategory>),
     /// Shows or leaves the archived chats.
     ShowArchived(bool),
-    /// Shows or hides the starred messages in the left panel.
-    ToggleStarred,
     /// Opens or closes the locally saved messages list.
     ToggleSaved,
     /// A chat opened from the main list, kept there under the Unread filter.

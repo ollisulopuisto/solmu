@@ -7,7 +7,6 @@ use crate::backend::SearchStop;
 use crate::model::{Action, Chat, ChatFilter, ChatId, Dialog, Message};
 use crate::theme::{self, Icon, Palette};
 
-use super::conversation;
 use super::focus::{Stop, TabStop};
 use super::row_feedback::{self, Mark};
 use super::widgets;
@@ -294,52 +293,10 @@ fn search_keyboard(app: &mut App, ui: &egui::Ui) {
     }
 }
 
-/// The Bookmarks list's two kinds, as one switch under its header: Starred
-/// (WhatsApp stars) and Saved (local, any network). Pinned messages have no
-/// list across chats, so they are not here.
-fn bookmarks_switch(app: &mut App, ui: &mut egui::Ui) {
-    Frame::new()
-        .inner_margin(Margin::symmetric(14, 0))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-                let starred = ui.add_sized(
-                    [width, 32.0],
-                    egui::Button::selectable(
-                        app.show_starred,
-                        crate::i18n::gettext(app.locale, "Starred"),
-                    ),
-                );
-                let saved = ui.add_sized(
-                    [width, 32.0],
-                    egui::Button::selectable(
-                        app.show_saved,
-                        crate::i18n::gettext(app.locale, "Saved"),
-                    ),
-                );
-                #[cfg(test)]
-                ui.ctx().data_mut(|d| {
-                    d.insert_temp(egui::Id::new(("bookmarks-switch", "starred")), starred.rect);
-                    d.insert_temp(egui::Id::new(("bookmarks-switch", "saved")), saved.rect);
-                });
-                if starred.clicked() && !app.show_starred {
-                    app.actions.push(Action::ToggleStarred);
-                }
-                if saved.clicked() && !app.show_saved {
-                    app.actions.push(Action::ToggleSaved);
-                }
-            });
-        });
-    ui.add_space(6.0);
-}
-
 /// Search, title and queues, then the composed scope. Shared by every platform.
 fn header(app: &mut App, ui: &mut egui::Ui) {
-    if app.show_starred || app.show_saved || app.show_archived {
+    if app.show_saved || app.show_archived {
         legacy_header(app, ui);
-        if (app.show_starred || app.show_saved) && !app.on_beeper() {
-            bookmarks_switch(app, ui);
-        }
         super::batch_actions::archive_bar(app, ui);
         super::dialogs::forward_status(app, ui);
         return;
@@ -501,32 +458,11 @@ fn legacy_header(app: &mut App, ui: &mut egui::Ui) {
                 Layout::left_to_right(Align::Center),
                 |ui| {
                     ui.add_space(room.left);
-                    let buttons = list_header_buttons(app, ui.ctx());
+                    let buttons = header_buttons(ui.ctx());
                     // The title measures its room from the buttons and the
                     // caption buttons' room after them.
                     let buttons_width = header_buttons_width(ui, &buttons) + room.right;
-                    if app.show_starred {
-                        if theme::icon_button(
-                            ui,
-                            Icon::ArrowLeft,
-                            18.0,
-                            palette.secondary,
-                            palette.text,
-                            "Back to chats",
-                        )
-                        .tab_stop(Stop::Back)
-                        .clicked()
-                        {
-                            app.actions.push(Action::ToggleStarred);
-                        }
-                        header_title(
-                            ui,
-                            crate::i18n::gettext(app.locale, "Starred").as_ref(),
-                            theme::bold(20.0),
-                            palette.text,
-                            buttons_width,
-                        );
-                    } else if app.show_saved {
+                    if app.show_saved {
                         if theme::icon_button(
                             ui,
                             Icon::ArrowLeft,
@@ -617,7 +553,7 @@ fn search_field(app: &mut App, ui: &mut egui::Ui) {
 fn facet_row(app: &mut App, ui: &mut egui::Ui) {
     // The archive lists its chats whatever the queue, and a click on one here
     // would leave it, which its Back does.
-    if app.show_starred || app.show_saved || app.show_archived {
+    if app.show_saved || app.show_archived {
         return;
     }
     let palette = app.palette;
@@ -748,7 +684,7 @@ const LIST_HEADER_MIN_CONTENT: f32 = 230.0;
 
 /// The buttons on the right of the chat list header, rightmost first, as
 /// `header_button_row` draws them: New chat, and Hide the chat list unless
-/// the window is narrow. Starred and Settings are in the rail beside
+/// the window is narrow. Saved and Settings are in the rail beside
 /// the list. The title before them measures its room from the same list.
 fn header_buttons(ctx: &egui::Context) -> Vec<HeaderButton> {
     let mut buttons = Vec::new();
@@ -756,15 +692,6 @@ fn header_buttons(ctx: &egui::Context) -> Vec<HeaderButton> {
         buttons.push(HeaderButton::HideList);
     }
     buttons
-}
-
-/// The buttons the list header draws for what it shows: none over the
-/// starred messages, whose Back leads out of them.
-fn list_header_buttons(app: &App, ctx: &egui::Context) -> Vec<HeaderButton> {
-    if app.show_starred {
-        return Vec::new();
-    }
-    header_buttons(ctx)
 }
 
 /// Draws `buttons` in a right-to-left layout, with the macOS shortcuts in
@@ -859,29 +786,8 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                 ui.set_min_height(super::conversation::HEADER_ROW);
                 // The traffic lights reach past the rail over this header.
                 ui.add_space(super::rail::lights_overhang(ui.ctx()));
-                let buttons = list_header_buttons(app, ui.ctx());
-                if app.show_starred {
-                    if theme::icon_button(
-                        ui,
-                        Icon::ArrowLeft,
-                        18.0,
-                        palette.secondary,
-                        palette.text,
-                        "Back to chats",
-                    )
-                    .tab_stop(Stop::Back)
-                    .clicked()
-                    {
-                        app.actions.push(Action::ToggleStarred);
-                    }
-                    header_title(
-                        ui,
-                        crate::i18n::gettext(app.locale, "Starred").as_ref(),
-                        theme::bold(16.0),
-                        palette.text,
-                        header_buttons_width(ui, &buttons),
-                    );
-                } else if app.show_saved {
+                let buttons = header_buttons(ui.ctx());
+                if app.show_saved {
                     if theme::icon_button(
                         ui,
                         Icon::ArrowLeft,
@@ -1023,237 +929,9 @@ pub fn filter_chip_id(filter: ChatFilter) -> egui::Id {
     egui::Id::new(("chat-filter", filter as u8))
 }
 
-/// Stable id for a starred row, so its menu can be addressed by the demo,
-/// by tests, and by the row that keeps it open.
+/// Stable id for a saved row.
 pub(crate) fn list_row_id(chat: &str, id: &str) -> egui::Id {
     egui::Id::new(("list-row", chat, id))
-}
-
-/// The starred messages, in the place the chat list usually takes. Newest
-/// star first, each row naming the chat, the moment, and the message.
-fn starred_list(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    if app.starred.is_empty() {
-        widgets::empty_state(
-            ui,
-            &palette,
-            Icon::Star,
-            crate::i18n::gettext(app.locale, "No starred messages").as_ref(),
-            crate::i18n::gettext(
-                app.locale,
-                "Right-click a message and choose Star to keep it here.",
-            )
-            .as_ref(),
-        );
-        return;
-    }
-    // Rows read the list from the app while they hand their actions back, so
-    // the actions are collected here and applied once the list is drawn.
-    let mut actions = Vec::new();
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            for entry in &app.starred {
-                starred_row(
-                    app,
-                    ui,
-                    &palette,
-                    &entry.message,
-                    entry.starred_at,
-                    conversation::Marks { starred: true },
-                    &mut actions,
-                );
-            }
-        });
-    app.actions.append(&mut actions);
-}
-
-/// One starred message: where it is, when it was starred, and the message's own
-/// words inside a bubble drawn from its side and fill. Clicking opens its chat
-/// at the message; right-clicking the bubble opens the chat's own menu.
-fn starred_row(
-    app: &App,
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    message: &Message,
-    marked_at: i64,
-    marks: conversation::Marks,
-    actions: &mut Vec<Action>,
-) {
-    let width = ui.available_width();
-    let clock = widgets::line(
-        ui,
-        &crate::util::clock(message.timestamp),
-        theme::regular(11.0),
-        palette.secondary,
-        80.0,
-        1,
-    );
-    let body_width = (width - 32.0 - 24.0 - clock.size().x - 10.0).max(60.0);
-    // The message's own words with WhatsApp's markup taken off and mentions
-    // named, the way the chat list previews one. Color emoji and wrapping go
-    // through the same line helper as chat text.
-    let summary = message.content.full_summary_in(app.locale);
-    let words = crate::markup::plain(&app.resolve_mention_tokens(&summary), &[]);
-    let body = widgets::line(
-        ui,
-        &words,
-        theme::regular(13.0),
-        palette.text,
-        body_width,
-        12,
-    );
-    let bubble_height = body.size().y + 12.0;
-    let row_id = list_row_id(&message.chat, &message.id);
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(width, 26.0 + bubble_height + 10.0), Sense::hover());
-    let response = ui.interact(rect, row_id, Sense::click());
-    theme::reveal_focus(&response);
-    // The chat's own title, as the chat list writes it: a group without a
-    // subject is named after its members, never "Unknown".
-    let name = app.chat_title_of(&message.chat);
-    let label = format!("{name}, {words}");
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label)
-    });
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    if response.hovered() {
-        ui.painter()
-            .rect_filled(rect, 6.0, palette.surface_hover.gamma_multiply(0.5));
-    }
-    let when = crate::util::moment_stamp(app.locale, marked_at);
-    let name_line = widgets::line(
-        ui,
-        &name,
-        theme::medium(14.0),
-        palette.text,
-        width - 140.0,
-        1,
-    );
-    name_line.paint(
-        ui,
-        pos2(
-            rect.left() + 16.0,
-            rect.top() + 14.0 - name_line.size().y / 2.0,
-        ),
-        palette.text,
-    );
-    ui.painter().text(
-        pos2(rect.right() - 16.0, rect.top() + 14.0),
-        egui::Align2::RIGHT_CENTER,
-        when,
-        theme::regular(11.5),
-        palette.secondary,
-    );
-    // The message itself, as the bubble the chat shows: same fill, same side,
-    // with the time in its bottom corner.
-    let bubble_width = (body.size().x + 20.0 + clock.size().x + 6.0).min(width - 32.0);
-    let left = if message.from_me {
-        rect.right() - 16.0 - bubble_width
-    } else {
-        rect.left() + 16.0
-    };
-    let bubble = Rect::from_min_size(
-        pos2(left, rect.top() + 26.0),
-        vec2(bubble_width, bubble_height),
-    );
-    ui.painter().rect_filled(
-        bubble,
-        10.0,
-        if message.from_me {
-            palette.bubble_out
-        } else {
-            palette.bubble_in
-        },
-    );
-    body.paint(
-        ui,
-        pos2(bubble.left() + 10.0, bubble.top() + 6.0),
-        palette.text,
-    );
-    clock.paint(
-        ui,
-        pos2(
-            bubble.right() - 10.0 - clock.size().x,
-            bubble.bottom() - 6.0 - clock.size().y,
-        ),
-        palette.secondary,
-    );
-    // The bubble's rect is what the menu is anchored to, and what a test reads
-    // to click it.
-    ui.ctx()
-        .data_mut(|data| data.insert_temp(row_id.with("bubble"), bubble));
-    // Right-click is read from the input because the row's own response cannot
-    // tell the bubble from the name line above it. The menu opens only over the
-    // bubble, and only when no floating layer covers the chat panel.
-    let right_clicked = ui.input(|input| {
-        input.pointer.secondary_clicked()
-            && input
-                .pointer
-                .interact_pos()
-                .is_some_and(|pos| bubble.contains(pos))
-    }) && ui
-        .input(|input| input.pointer.interact_pos())
-        .is_some_and(|pos| {
-            ui.ctx()
-                .layer_id_at(pos)
-                .is_none_or(|layer| layer == response.layer_id)
-        });
-    #[cfg(any(test, feature = "demo"))]
-    let force_menu = app
-        .open_list_menu
-        .as_ref()
-        .is_some_and(|(chat, id)| chat == &message.chat && id == &message.id);
-    #[cfg(not(any(test, feature = "demo")))]
-    let force_menu = false;
-    let open = if right_clicked || force_menu {
-        Some(egui::SetOpenCommand::Bool(true))
-    } else if response.clicked() {
-        Some(egui::SetOpenCommand::Bool(false))
-    } else {
-        None
-    };
-    let popup = egui::Popup::menu(&response)
-        .open_memory(open)
-        .frame(widgets::menu_frame(palette));
-    let popup = if widgets::menu_draws(
-        ui,
-        egui::Popup::default_response_id(&response),
-        right_clicked || force_menu,
-    ) {
-        popup.width(conversation::menu_width(
-            ui,
-            app.locale,
-            &app.settings.reaction_emoji,
-            &app.settings.pinned_reactions,
-            message,
-        ))
-    } else {
-        popup
-    };
-    let popup = if force_menu {
-        popup.at_position(bubble.left_top() + vec2(12.0, 8.0))
-    } else {
-        popup.at_pointer_fixed()
-    };
-    popup.show(|ui| {
-        let chat = app
-            .chat(&message.chat)
-            .cloned()
-            .unwrap_or_else(|| Chat::new(message.chat.clone(), name.clone()));
-        conversation::list_menu(app, ui, &chat, message, marks, actions);
-    });
-    if response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-    {
-        actions.push(Action::OpenMessage {
-            chat: message.chat.clone(),
-            message: message.id.clone(),
-        });
-    }
 }
 
 /// The locally saved messages, newest bookmark first, filtered by the
@@ -1849,7 +1527,7 @@ const PINNED_ROW_HEIGHT: f32 = 44.0;
 
 /// Whether the list pane may show a pinned open-chat row at all.
 fn pin_applies(app: &App) -> bool {
-    !(app.show_starred || app.show_saved || !app.search.trim().is_empty())
+    !(app.show_saved || !app.search.trim().is_empty())
         && app.open_chat.as_ref().and_then(|id| app.chat(id)).is_some()
 }
 
@@ -2011,10 +1689,6 @@ fn list_for_layout(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     // Taken here so a send seen while the list is hidden cannot move it later.
     let to_top = std::mem::take(&mut app.scroll_chats_to_top);
-    if app.show_starred {
-        starred_list(app, ui);
-        return;
-    }
     if app.show_saved {
         saved_list(app, ui);
         return;
@@ -3849,38 +3523,6 @@ mod tests {
     }
 
     #[test]
-    fn the_bookmarks_switch_sits_under_the_list_header_and_fits() {
-        for width in [260.0, 340.0] {
-            let directory = tempfile::tempdir().unwrap();
-            let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
-            app.show_saved = true;
-            let ctx = egui::Context::default();
-            app.attach(&ctx);
-            for _ in 0..2 {
-                let mut out = ctx.run_ui(
-                    egui::RawInput {
-                        screen_rect: Some(Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            vec2(width, 600.0),
-                        )),
-                        ..Default::default()
-                    },
-                    |ui| header(&mut app, ui),
-                );
-                out.textures_delta.clear();
-            }
-            let rect = |name: &str| {
-                ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("bookmarks-switch", name))))
-                    .unwrap()
-            };
-            let (starred, saved) = (rect("starred"), rect("saved"));
-            assert!(starred.right() <= saved.left());
-            assert!(saved.right() <= width);
-            assert_eq!(starred.center().y, saved.center().y);
-        }
-    }
-
-    #[test]
     fn favorites_sections_exist_only_with_both_visible_groups() {
         use ChatListRow::{Chat, Header};
         assert_eq!(sectioned_rows(&[], true), vec![]);
@@ -3978,7 +3620,7 @@ mod tests {
 
     /// The title measures its room from the list the header draws: New chat,
     /// and Hide the chat list only when the window is wide enough to show the
-    /// list beside a chat. Calls, Starred and Settings are in the rail.
+    /// list beside a chat. Calls, Saved and Settings are in the rail.
     #[test]
     fn header_buttons_follow_the_width() {
         use HeaderButton::HideList;
@@ -5199,7 +4841,7 @@ mod context_menu_key_tests {
                 ui.set_max_width(300.0);
                 header_title(
                     ui,
-                    "Starred",
+                    "Saved",
                     theme::semibold(20.0),
                     egui::Color32::WHITE,
                     buttons,
@@ -5208,7 +4850,7 @@ mod context_menu_key_tests {
             output.textures_delta.clear();
             painted_texts(&output.shapes)
         };
-        assert_eq!(drawn(60.0), ["Starred"]);
+        assert_eq!(drawn(60.0), ["Saved"]);
         assert!(drawn(290.0).is_empty());
     }
 

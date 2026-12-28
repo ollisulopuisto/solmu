@@ -438,7 +438,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // meaning, unlike Command+Tab. A focused text field keeps it: the jump
     // focuses a heading, which would steal the field's typing focus. The
     // grouped list must be on screen: queued in a heading-free view (search
-    // results, starred, saved, locked, archived), the jump would sit pending
+    // results, saved, locked, archived), the jump would sit pending
     // and fire when the grouped list returns.
     if app.grouped_list_showing()
         && !editing_text
@@ -505,8 +505,6 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             // Taken here, the key never reaches the selection bar, and
             // would otherwise fall through to closing the chat.
             actions.push(Action::CancelSelection);
-        } else if app.show_starred {
-            actions.push(Action::ToggleStarred);
         } else if app.show_saved {
             actions.push(Action::ToggleSaved);
         } else if app.chat_search_visible() && app.chat_search_calendar {
@@ -4165,12 +4163,12 @@ mod tests {
             [Action::Open(Page::Chats)]
         );
         app.page = Page::Chats;
-        app.show_starred = true;
+        app.show_saved = true;
         assert_eq!(
             shifted(&mut app, Key::Exclamationmark, Key::Num1),
-            [Action::ToggleStarred]
+            [Action::ToggleSaved]
         );
-        app.show_starred = false;
+        app.show_saved = false;
         // Command+digit jumps to the favorites bar's nth chat, not the
         // list's; with all chats favorited in list order, Command+2 keeps
         // opening the second one.

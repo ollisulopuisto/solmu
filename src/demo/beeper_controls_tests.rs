@@ -79,7 +79,6 @@ fn no_menu_page_or_shortcut_offers_what_does_nothing() {
             &["Leave channel", "Clear chat"],
         ),
         ("a group's info", format!("{group},info"), &["Leave group"]),
-        ("the message menu", "react-menu".into(), &["Star"]),
         (
             "the attach menu",
             "composer-tools".into(),
@@ -90,7 +89,6 @@ fn no_menu_page_or_shortcut_offers_what_does_nothing() {
             "new-chat".into(),
             &["New group", "Add contact"],
         ),
-        ("the rail", "chat-menu".into(), &["Starred messages"]),
         (
             "Settings, General",
             "settings-pane=general".into(),
@@ -134,11 +132,6 @@ fn no_menu_page_or_shortcut_offers_what_does_nothing() {
         &["Leave group", "Clear chat"],
     );
 
-    let (mut app, ctx) = at("");
-    app.show_saved = true;
-    render(&mut app, &ctx);
-    look("Saved messages", &shown(&mut app, &ctx), &["Starred"]);
-
     for search in ["last seen", "profile photo", "older history", "your name"] {
         let (mut app, ctx) = at("settings");
         app.settings_search = search.into();
@@ -154,12 +147,7 @@ fn no_menu_page_or_shortcut_offers_what_does_nothing() {
         );
     }
 
-    for (keys, what) in crate::ui::keys::help_rows() {
-        if what.contains("Star or unstar") {
-            dead.push(format!("the shortcuts: {keys}"));
-        }
-    }
-    for id in ["go-starred", "chat-clear", "chat-leave"] {
+    for id in ["chat-clear", "chat-leave"] {
         if crate::ui::keys::MENU_COMMANDS.contains(&id) {
             dead.push(format!("the macOS menu bar: {id}"));
         }

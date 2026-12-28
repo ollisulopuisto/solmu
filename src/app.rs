@@ -889,9 +889,6 @@ pub struct App {
     pub forward_reviewing: bool,
     pub forward_include_group: bool,
     pub sidebar_visible: bool,
-    /// Demo/test: keep this starred row's context menu open.
-    #[cfg(any(test, feature = "demo"))]
-    pub open_list_menu: Option<(ChatId, String)>,
     pub flat_group_ui: crate::ui::flat_groups::State,
     pub ghost_ui: crate::ui::ghost_groups::State,
     /// Chats opened from the Unread list, kept there until the filter changes.
@@ -1934,8 +1931,6 @@ impl App {
             forward_reviewing: false,
             forward_include_group: false,
             sidebar_visible: true,
-            #[cfg(any(test, feature = "demo"))]
-            open_list_menu: None,
             flat_group_ui: Default::default(),
             ghost_ui: Default::default(),
             unread_kept: HashSet::new(),
@@ -3648,7 +3643,7 @@ impl App {
     }
 
     /// The title of the chat `id`, as the chat list writes it, for places that
-    /// hold only the id (a starred message). A chat not loaded falls back to
+    /// hold only the id (a saved message). A chat not loaded falls back to
     /// the person's name.
     pub fn chat_title_of(&self, id: &str) -> String {
         match self.chat(id) {
@@ -4041,7 +4036,6 @@ impl App {
         if self.page != Page::Chats {
             self.page = Page::Chats;
         }
-        self.show_starred = false;
         self.show_saved = false;
     }
 
@@ -4404,13 +4398,7 @@ impl App {
             let found = self
                 .conversations
                 .get(&chat)
-                .and_then(|conversation| conversation.message(&message).cloned())
-                .or_else(|| {
-                    self.starred
-                        .iter()
-                        .find(|entry| entry.message.id == message && entry.message.chat == chat)
-                        .map(|entry| entry.message.clone())
-                });
+                .and_then(|conversation| conversation.message(&message).cloned());
             let Some(found) = found else {
                 return;
             };
@@ -4459,12 +4447,11 @@ impl App {
 
     /// Whether the sidebar currently shows the grouped chat list, the view
     /// the group jump and fold-everything act on. Mirrors list_for_layout's
-    /// routing: search results, starred, saved, locked and archived views
+    /// routing: search results, saved, locked and archived views
     /// have no group headings, so a jump queued there would sit pending and
     /// fire unexpectedly when the grouped list returns.
     pub(crate) fn grouped_list_showing(&self) -> bool {
-        !self.show_starred
-            && !self.show_saved
+        !self.show_saved
             && self.search.trim().is_empty()
             && !self.show_archived
             && (!self.list_is_flat()
@@ -5846,37 +5833,6 @@ impl App {
                 self.apply_favorite_order(&favorites);
                 self.favorites = Some(favorites);
             }
-            Event::Stars { chat, ids } => {
-                self.stars.insert(chat, ids.into_iter().collect());
-            }
-            Event::StarChanged {
-                chat,
-                message,
-                starred,
-                local,
-            } => {
-                let ids = self.stars.entry(chat).or_default();
-                if starred {
-                    ids.insert(message);
-                } else {
-                    ids.remove(&message);
-                }
-                // Only a click here that WhatsApp confirmed says so. Stars
-                // synced from the phone arrive in bursts at link time and
-                // would stack a toast each.
-                if local && live {
-                    if starred {
-                        self.toast(crate::i18n::gettext(self.locale, "Starred"));
-                    } else {
-                        self.toast(crate::i18n::gettext(self.locale, "Star removed"));
-                    }
-                }
-                // The open list would otherwise show the old state.
-                if self.show_starred {
-                    self.backend.send(Command::LoadStarred);
-                }
-            }
-            Event::StarredList(list) => self.starred = list,
             Event::Chats(mut chats) => {
                 self.end_saved_view(&chats);
                 for chat in &mut chats {
@@ -6469,16 +6425,9 @@ impl App {
                 let mut message = *message;
                 let download_chat = message.chat.clone();
                 message.forwarded |= self.is_composed_forward(&message);
-                // The starred panel holds its own copy. An edit has to
-                // replace that row, or the open list keeps the old text.
-                let in_starred = self.starred.iter().any(|entry| {
-                    entry.message.chat == message.chat && entry.message.id == message.id
-                });
                 if matches!(message.content, Content::Revoked) {
                     // A revoke for everyone arrives as an update, not as a
-                    // deletion. The star it still holds would keep the row
-                    // in the open list with nothing left to unstar.
-                    self.forget_star(&message.chat, &message.id);
+                    // deletion.
                     self.forget_transcript(&message.chat, &message.id);
                     // Its pin goes with it, from the line and the mark.
                     if let Some(ids) = self.pins.get_mut(&message.chat) {
@@ -6487,13 +6436,6 @@ impl App {
                     if let Some(rows) = self.chat_pins.get_mut(&message.chat) {
                         rows.retain(|row| row.id != message.id);
                     }
-                } else if in_starred {
-                    for entry in &mut self.starred {
-                        if entry.message.chat == message.chat && entry.message.id == message.id {
-                            entry.message = message.clone();
-                        }
-                    }
-                    self.reload_lists();
                 }
                 let mut restamped = None;
                 if let Some(conversation) = self.conversations.get_mut(&message.chat)
@@ -6777,10 +6719,6 @@ impl App {
                 }
                 if let Some(ids) = self.pins.get_mut(&chat) {
                     ids.retain(|pinned| !gone(pinned));
-                }
-                // A deleted message leaves the starred list.
-                for id in &removed {
-                    self.forget_star(&chat, id);
                 }
                 self.forget_transcript(&chat, &id);
             }
@@ -7565,8 +7503,6 @@ impl App {
                 }
                 self.contacts.clear();
                 self.avatars.clear();
-                self.starred.clear();
-                self.show_starred = false;
                 self.show_saved = false;
                 self.saved_search.clear();
                 // The saved copies belong to the account that left: a number
@@ -7579,7 +7515,6 @@ impl App {
                 if self.settings.beeper.saved.len() != saved_before {
                     self.mark_settings_dirty();
                 }
-                self.stars.clear();
                 self.pins.clear();
                 self.chat_pins.clear();
                 self.open_chat = None;
@@ -9648,7 +9583,7 @@ impl App {
             self.close_info();
             self.reply_to = attachments.quoting;
             self.editing = None;
-            // A starred row's pending quote belongs to its own chat too.
+            // A pending quote belongs to its own chat too.
             if self
                 .reply_when_loaded
                 .as_ref()
@@ -9983,16 +9918,6 @@ impl App {
             .and_then(|message| match &message.content {
                 Content::Text { text, .. } => Some(text.clone()),
                 _ => None,
-            })
-            .or_else(|| {
-                let entry = self
-                    .starred
-                    .iter()
-                    .find(|entry| entry.message.chat == chat && entry.message.id == id)?;
-                match &entry.message.content {
-                    Content::Text { text, .. } => Some(text.clone()),
-                    _ => None,
-                }
             });
         if let Some(text) = text {
             self.start_edit(chat, id, text, ctx);
@@ -11297,9 +11222,6 @@ impl App {
             | Action::EditIn { chat, id }
             | Action::DeleteForEveryone { chat, id }
             | Action::DiscardUnsent { chat, id, .. }
-            | Action::SetStar {
-                chat, message: id, ..
-            }
             | Action::React {
                 chat, message: id, ..
             }
@@ -11727,15 +11649,7 @@ impl App {
                 let original = self
                     .conversations
                     .get(&member.chat)
-                    .and_then(|c| c.message(&message))
-                    .or_else(|| {
-                        self.starred
-                            .iter()
-                            .find(|row| {
-                                row.message.chat == member.chat && row.message.id == message
-                            })
-                            .map(|row| &row.message)
-                    });
+                    .and_then(|c| c.message(&message));
                 if !self.reply_source_visible(&quoting, &member.chat)
                     || original.is_none_or(|m| {
                         m.chat != member.chat
@@ -12249,8 +12163,8 @@ impl App {
                         .is_some_and(|conversation| conversation.message(&id).is_some())
                 });
                 if !loaded && let Some(chat) = self.open_chat.clone() {
-                    // A starred row can reply before its chat has paged to
-                    // the message. The quote starts again once that page arrives.
+                    // The viewer can reply to a picture before the chat has
+                    // paged to it. The quote starts again once that page arrives.
                     self.reply_when_loaded = Some((chat, id));
                 } else {
                     self.reply_when_loaded = None;
@@ -12264,17 +12178,6 @@ impl App {
                 crate::ui::merged::cancel_reply(self, ctx);
                 self.reply_to = None;
                 self.reply_when_loaded = None;
-            }
-            Action::SetStar {
-                chat,
-                message,
-                starred,
-            } => {
-                self.backend.send(Command::SetStar {
-                    chat,
-                    message,
-                    starred,
-                });
             }
             Action::SetSaved {
                 chat,
@@ -12620,7 +12523,6 @@ impl App {
                         message.content = Content::Revoked;
                     }
                     self.prune_selection();
-                    self.forget_star(&chat, &id);
                 }
                 self.backend.send(Command::Revoke { chat, id });
             }
@@ -12987,7 +12889,7 @@ impl App {
                 );
                 self.mark_settings_dirty();
                 // The same local removal as a confirmed deletion: cursor,
-                // selection, stars and pins follow it.
+                // selection and pins follow it.
                 self.apply_backend_event(
                     Event::MessageDeleted {
                         chat: chat.clone(),
@@ -13711,17 +13613,6 @@ impl App {
                 self.unread_kept.clear();
                 self.later_kept.clear();
             }
-            Action::ToggleStarred => {
-                // The rail, the list header's Back and Escape all land here. The
-                // sidebar has to be open for the list to be visible.
-                self.sidebar_visible = true;
-                self.show_starred = !self.show_starred;
-                if self.show_starred {
-                    self.show_archived = false;
-                    self.show_saved = false;
-                    self.backend.send(Command::LoadStarred);
-                }
-            }
             Action::ToggleSaved => {
                 // The rail, the list header's Back and Escape all land here. The
                 // sidebar has to be open for the list to be visible.
@@ -13735,7 +13626,6 @@ impl App {
                 self.show_saved = from_other_page || !self.show_saved;
                 if self.show_saved {
                     self.show_archived = false;
-                    self.show_starred = false;
                 }
             }
             // Reading a chat must not pull its row out from under the pointer.
@@ -14482,9 +14372,9 @@ impl App {
         });
     }
 
-    /// Starts the quote a starred row asked for, once the message it points at
+    /// Starts the quote the viewer asked for, once the message it points at
     /// is in the open chat. The composer drops a quote whose message has not
-    /// loaded, so waiting for it here keeps Reply working from the list.
+    /// loaded, so waiting for it here keeps Reply working from an old picture.
     fn settle_pending_reply(&mut self) {
         let Some((chat, id)) = self.reply_when_loaded.clone() else {
             return;
@@ -14500,25 +14390,6 @@ impl App {
         self.reply_when_loaded = None;
         self.reply_to = Some(id.into());
         self.focus_composer = true;
-    }
-
-    /// Asks the worker for the starred list again, for the one on screen. A
-    /// message that changed in the archive is a stale row otherwise.
-    fn reload_lists(&mut self) {
-        if self.show_starred {
-            self.backend.send(Command::LoadStarred);
-        }
-    }
-
-    /// Drops the star of a message that no longer exists. A message deleted
-    /// here, and one revoked for everyone, keep no star: the mark would stay
-    /// in the conversation and the open list would hold a row with nothing
-    /// left to unstar.
-    fn forget_star(&mut self, chat: &str, id: &str) {
-        if let Some(ids) = self.stars.get_mut(chat) {
-            ids.remove(id);
-        }
-        self.reload_lists();
     }
 
     /// A deleted voice message takes along what was written down from it, and
@@ -26912,71 +26783,6 @@ mod tests {
         );
     }
 
-    /// Stars synced from the phone arrive in a burst at link time; only a
-    /// click here that WhatsApp confirmed says so with a toast.
-    #[test]
-    fn only_a_confirmed_local_star_toasts() {
-        let mut app = app();
-        let chat = "fixture@s.whatsapp.net";
-        for id in ["m1", "m2", "m3"] {
-            app.apply_backend_event(
-                Event::StarChanged {
-                    chat: chat.into(),
-                    message: id.into(),
-                    starred: true,
-                    local: false,
-                },
-                true,
-            );
-        }
-        assert!(app.toasts.is_empty(), "phone stars stay quiet");
-        assert_eq!(app.stars[chat].len(), 3, "but still mark the messages");
-        app.apply_backend_event(
-            Event::StarChanged {
-                chat: chat.into(),
-                message: "m4".into(),
-                starred: true,
-                local: true,
-            },
-            true,
-        );
-        assert_eq!(app.toasts.len(), 1);
-        assert_eq!(app.toasts[0].message, "Starred");
-    }
-
-    #[test]
-    fn an_edited_message_replaces_the_open_starred_row() {
-        let mut app = app();
-        let (backend, mut commands, events) = Backend::recording_with_events();
-        app.backend = backend;
-        app.show_starred = true;
-        let chat = "fixture@s.whatsapp.net";
-        app.starred.push(crate::archive::Starred {
-            message: message(chat, "m1", 10),
-            starred_at: 1,
-        });
-        let mut edited = message(chat, "m1", 11);
-        edited.content = Content::text("edited");
-        events
-            .send(Event::MessageUpdated(Box::new(edited.clone())))
-            .unwrap();
-        app.handle_events();
-        assert_eq!(app.starred[0].message.content, edited.content);
-        assert!(
-            std::iter::from_fn(|| commands.try_recv().ok())
-                .any(|command| { matches!(command, Command::LoadStarred) })
-        );
-    }
-
-    #[test]
-    fn toggling_starred_opens_the_sidebar() {
-        let mut app = app();
-        app.sidebar_visible = false;
-        app.apply(Action::ToggleStarred, &egui::Context::default());
-        assert!(app.show_starred);
-        assert!(app.sidebar_visible);
-    }
-
     #[test]
     fn sending_a_sticker_consumes_the_pending_reply() {
         let mut app = app();
@@ -30463,7 +30269,7 @@ mod name_tests {
         );
     }
 
-    /// A starred message names its chat by the chat's title: a group without
+    /// A saved message names its chat by the chat's title: a group without
     /// a subject is named after its members, as in the chat list, not
     /// "Unknown" as a person lookup of a group id would have it.
     #[test]
@@ -33628,20 +33434,10 @@ mod conversation_palette_tests {
         assert!(app.show_saved);
         app.apply(Action::ToggleSaved, &ctx);
         assert!(!app.show_saved);
-    }
-
-    #[test]
-    fn the_bookmarks_lists_switch_without_going_back_to_the_chat_list() {
-        let mut app = app();
-        let ctx = egui::Context::default();
+        // A hidden sidebar comes back with the list.
+        app.sidebar_visible = false;
         app.apply(Action::ToggleSaved, &ctx);
-        assert!(app.show_saved && !app.show_starred);
-        app.apply(Action::ToggleStarred, &ctx);
-        assert!(app.show_starred && !app.show_saved);
-        app.apply(Action::ToggleSaved, &ctx);
-        assert!(app.show_saved && !app.show_starred);
-        app.apply(Action::ToggleSaved, &ctx);
-        assert!(!app.show_saved && !app.show_starred);
+        assert!(app.show_saved && app.sidebar_visible);
     }
 
     #[test]

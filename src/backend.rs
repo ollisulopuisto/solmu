@@ -529,14 +529,6 @@ pub enum Command {
         from: Option<i64>,
         until: Option<i64>,
     },
-    /// Stars or unstars one archived message.
-    SetStar {
-        chat: ChatId,
-        message: String,
-        starred: bool,
-    },
-    /// Asks for the starred messages.
-    LoadStarred,
     /// Lists one chat's pictures, videos, documents and links for the info
     /// panel. `request` comes back with the answer, so a late answer to an
     /// earlier request is told apart from the one being waited for.
@@ -911,21 +903,6 @@ pub enum Event {
     },
     /// The favorites in bar order, sent at startup and after each change.
     Favorites(Vec<ChatId>),
-    /// The starred messages of one chat, for the mark in the conversation.
-    Stars {
-        chat: ChatId,
-        ids: Vec<String>,
-    },
-    /// A star that changed in the archive: one the server accepted for a
-    /// click here (`local`), or one made on the phone or another device.
-    StarChanged {
-        chat: ChatId,
-        message: String,
-        starred: bool,
-        local: bool,
-    },
-    /// The starred messages, newest star first.
-    StarredList(Vec<crate::archive::Starred>),
     /// Messages in one chat matching a search, newest first, echoing the
     /// query and range asked for so a stale answer can be told apart.
     ChatHits {
@@ -1412,7 +1389,6 @@ impl Event {
                 .iter()
                 .map(|chat| 1 + chat.messages.len())
                 .sum(),
-            Event::StarredList(starred) => starred.len(),
             _ => 1,
         };
         rows.max(1)

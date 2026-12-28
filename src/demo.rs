@@ -2560,26 +2560,6 @@ fn wallpaper_image_sample(app: &mut App) {
     app.account_mut().settings.wallpaper_image = Some(path);
 }
 
-/// Sample stars, and the left panel that lists them. `menu` keeps one row's
-/// own context menu open, so a screenshot and a layout test can see it.
-fn starred_sample(app: &mut App, menu: Option<&str>) {
-    let chat = SAMPLES[0].id.to_owned();
-    let starred = app.conversations[&chat]
-        .messages
-        .iter()
-        .find(|row| row.id == "ada-link")
-        .cloned()
-        .expect("the sample link message");
-    app.stars
-        .insert(chat.clone(), [starred.id.clone()].into_iter().collect());
-    app.starred = vec![crate::archive::Starred {
-        message: starred,
-        starred_at: crate::util::now(),
-    }];
-    app.show_starred = true;
-    app.open_list_menu = menu.map(|id| (chat, id.to_owned()));
-}
-
 /// Configures synthetic offline demo states and appearance for tests and screenshots.
 /// Audio fixtures vary voice-note and forwarding metadata independently without playback.
 /// Tags the sample chats with Beeper-style backend networks and accounts,
@@ -6123,8 +6103,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // shot holds a synthetic pointer on the row (see main.rs), so the
             // capture shows the open Yes/No/Later column, not just the menu.
             "quick-replies-menu" => app.open_message_menu = Some("ada-link".into()),
-            "starred" => starred_sample(app, None),
-            "star-menu" => starred_sample(app, Some("ada-link")),
             "react-picker" => {
                 let chat = SAMPLES[0].id.to_owned();
                 app.reaction_target = Some((chat, "ada-link".into()));
@@ -10278,8 +10256,8 @@ mod tests {
     }
 
     /// An album is one row (#286), and so one item: its label counts the
-    /// pictures, reads the caption and its last member's footer, star and
-    /// pin marks included, after the notice of the pin drawn above it.
+    /// pictures, reads the caption and its last member's footer, pin mark
+    /// included, after the notice of the pin drawn above it.
     #[test]
     fn an_album_reads_as_one_row_with_its_notices_and_marks() {
         let ctx = egui::Context::default();
@@ -10313,10 +10291,6 @@ mod tests {
             };
         }
         let last = messages[count - 1].id.clone();
-        app.stars
-            .entry(chat.clone())
-            .or_default()
-            .insert(last.clone());
         app.pins
             .entry(chat.clone())
             .or_default()
@@ -10345,7 +10319,7 @@ mod tests {
         };
         assert!(row.contains("You pinned a message, "), "{row}");
         assert!(row.contains("3 photos, Album fixture caption, "), "{row}");
-        assert!(row.contains(", starred, pinned"), "{row}");
+        assert!(row.contains(", pinned"), "{row}");
     }
 
     /// A reply reads the quoted sender's name as its quote block draws it:
@@ -11929,8 +11903,6 @@ mod tests {
             "gifs",
             "gifs-badkey",
             "react-menu",
-            "starred",
-            "star-menu",
             "react-picker",
             "react-picker-empty",
             "react-custom",
@@ -18553,61 +18525,6 @@ mod tests {
     }
 
     #[test]
-    fn the_bubble_menu_stars_the_message() {
-        let mut app = app();
-        app.backend.record_demo_commands();
-        apply_flags(&mut app, Some("react-menu"));
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        let mut pos = None;
-        for _ in 0..3 {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1180.0, 2400.0),
-                    )),
-                    ..Default::default()
-                },
-                |ui| {
-                    let ctx = ui.ctx().clone();
-                    app.background_frame(&ctx);
-                    app.frame_ui(ui);
-                    pos = painted_label_center(&ctx, "Star");
-                },
-            );
-            output.textures_delta.clear();
-        }
-        let pos = pos.expect("Star is on the bubble menu");
-        let button = |pressed| egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        frame_sized(
-            &mut app,
-            &ctx,
-            2400.0,
-            vec![egui::Event::PointerMoved(pos), button(true)],
-        );
-        frame_sized(&mut app, &ctx, 2400.0, vec![button(false)]);
-        let chat = sample_ids()[0].to_owned();
-        let commands = app.backend.take_demo_commands();
-        assert!(
-            commands.iter().any(|command| matches!(
-                command,
-                crate::backend::Command::SetStar {
-                    chat: starred_chat,
-                    message: starred_message,
-                    starred: true,
-                } if starred_chat == &chat && starred_message == "ada-link"
-            )),
-            "the bubble menu sends SetStar for that message: {commands:?}"
-        );
-    }
-
-    #[test]
     fn selected_documents_use_full_rows_and_delete_the_complete_selection() {
         for (for_everyone, switch_chat) in
             [(true, false), (false, false), (true, true), (false, true)]
@@ -18852,7 +18769,6 @@ mod tests {
             "Forward",
             "Quick Replies",
             "Needs me",
-            "Star",
             "React…",
             "Select",
             "Copy text",
@@ -19123,11 +19039,10 @@ mod tests {
         }
     }
 
-    /// The Quick Replies submenu's three rows, stacked in one column.
+    /// Rows of the Quick Replies submenu.
     struct QuickReplyRows {
         yes: egui::Rect,
         no: egui::Rect,
-        later: egui::Rect,
     }
 
     /// The row of `label` in the same submenu column as `above`: sharing its
@@ -19213,7 +19128,7 @@ mod tests {
         }
         for (_, yes) in texts.iter().filter(|(text, _)| text == "Yes") {
             if let Some(no) = column_row(&texts, "No", *yes)
-                && let Some(later) = column_row(&texts, "Later", no)
+                && column_row(&texts, "Later", no).is_some()
             {
                 // The native capture's synthetic pointer finds this row by
                 // label: the rect the submenu records must be there.
@@ -19223,11 +19138,7 @@ mod tests {
                         .is_some(),
                     "the submenu records its row for captures"
                 );
-                return QuickReplyRows {
-                    yes: *yes,
-                    no,
-                    later,
-                };
+                return QuickReplyRows { yes: *yes, no };
             }
         }
         let painted: Vec<&str> = texts
@@ -19366,23 +19277,6 @@ mod tests {
         click_painted(&mut app, &ctx, rows.no.center());
         assert_quick_sent(&mut app, "No");
         assert!(app.composer.is_empty());
-    }
-
-    #[test]
-    fn a_quick_reply_from_starred_sends_to_source_without_navigation() {
-        let mut app = app();
-        apply_flags(&mut app, Some("star-menu"));
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        app.backend.record_demo_commands();
-        let other = sample_ids()[1].to_owned();
-        app.open_chat = Some(other.clone());
-        app.composer = "other chat draft".into();
-        let rows = quick_replies_open(&mut app, &ctx);
-        click_painted(&mut app, &ctx, rows.later.center());
-        assert_eq!(app.open_chat.as_deref(), Some(other.as_str()));
-        assert_eq!(app.composer, "other chat draft");
-        assert_quick_sent(&mut app, "Later");
     }
 
     #[test]
@@ -28683,7 +28577,6 @@ mod tests {
                 Stop::ChatSearch,
                 Stop::Messages,
                 Stop::Chats,
-                Stop::Starred,
                 Stop::Saved,
                 Stop::Archived,
                 Stop::Settings,
@@ -28801,7 +28694,6 @@ mod tests {
                         Stop::ChatSearch,
                         Stop::Messages,
                         Stop::Chats,
-                        Stop::Starred,
                         Stop::Saved,
                         Stop::Archived,
                         Stop::Settings,
@@ -32043,7 +31935,7 @@ mod rail_tests {
     }
 
     /// The rail stands at the window's left edge beside the list, with Chats
-    /// at its top and Starred, Settings and our avatar at its foot;
+    /// at its top and Saved, Settings and our avatar at its foot;
     /// with the list hidden, the chats' avatars fill it between the two. On
     /// macOS it starts below the traffic lights.
     #[test]
@@ -32062,17 +31954,16 @@ mod rail_tests {
                 "{macos}: the list is beside it"
             );
             let top = [Destination::Chats].map(|destination| destination_rect(&ctx, destination));
-            let starred = destination_rect(&ctx, Destination::Starred);
+            let saved = destination_rect(&ctx, Destination::Saved);
             let settings = destination_rect(&ctx, Destination::Settings);
             let me = stop_rect(&ctx, Stop::Profile).expect("our avatar is drawn");
-            for rect in top.iter().chain([&starred, &settings, &me]) {
+            for rect in top.iter().chain([&saved, &settings, &me]) {
                 assert!(rail.contains_rect(*rect), "{macos}: {rect:?} in {rail:?}");
             }
             // The compact rail stacks the bottom group one plate per row
-            // in Starred, Saved, Archived, Settings order, 4 points
+            // in Saved, Archived, Settings order, 4 points
             // apart, centered in the rail.
             let bottom: Vec<egui::Rect> = [
-                Destination::Starred,
                 Destination::Saved,
                 Destination::Archived,
                 Destination::Settings,
@@ -32094,10 +31985,10 @@ mod rail_tests {
                 "{macos}: the bottom stack is centered: {bottom:?} in {rail:?}"
             );
             assert!(
-                starred.top() > top[0].bottom() + 100.0,
+                saved.top() > top[0].bottom() + 100.0,
                 "{macos}: at the foot"
             );
-            assert_eq!(starred.size(), egui::vec2(36.0, 36.0));
+            assert_eq!(saved.size(), egui::vec2(36.0, 36.0));
             assert!(
                 (me.top() - settings.bottom() - 4.0).abs() < 0.5
                     && (rail.bottom() - me.bottom() - 8.0).abs() < 0.5,
@@ -32131,14 +32022,14 @@ mod rail_tests {
             let rail = rail_rect(&ctx).expect("the rail is drawn with the list hidden");
             assert!(list_header(&ctx).is_none(), "{macos}: the list is hidden");
             let chats = destination_rect(&ctx, Destination::Chats);
-            let starred = destination_rect(&ctx, Destination::Starred);
+            let saved = destination_rect(&ctx, Destination::Saved);
             let settings = destination_rect(&ctx, Destination::Settings);
             let show = stop_rect(&ctx, Stop::Sidebar).expect("Show the chat list");
             assert!(rail.contains_rect(show) && show.top() >= chats.bottom());
             // The top group is anchored; the bottom row recenters in the
             // narrower rail, one centered plate per row.
             assert_eq!(chats, top[0], "{macos}: Chats stays put");
-            for rect in [starred, settings] {
+            for rect in [saved, settings] {
                 assert!(
                     (rail.width() - rect.right() - rect.left()).abs() < 1.0,
                     "{macos}: the bottom plates center in the rail: {rect:?} in {rail:?}"
@@ -32152,8 +32043,8 @@ mod rail_tests {
                 "{macos}: {avatar:?} in {rail:?}"
             );
             assert!(
-                avatar.top() >= chats.bottom() && avatar.bottom() <= starred.top(),
-                "{macos}: between the top group and Starred: {avatar:?}"
+                avatar.top() >= chats.bottom() && avatar.bottom() <= saved.top(),
+                "{macos}: between the top group and Saved: {avatar:?}"
             );
             // Under Show the chat list, which takes a cell of its own.
             assert!(avatar.top() >= show.bottom());
@@ -32174,7 +32065,6 @@ mod rail_tests {
                     }
                     let mut expected = vec![
                         Stop::Chats,
-                        Stop::Starred,
                         Stop::Saved,
                         Stop::Archived,
                         Stop::Settings,
@@ -32247,7 +32137,7 @@ mod rail_tests {
                 let (mut app, ctx) = open(page, macos);
                 let chats = destination_rect(&ctx, Destination::Chats);
                 let profile = stop_rect(&ctx, Stop::Profile).unwrap();
-                let size = egui::vec2(1180.0, 260.0);
+                let size = egui::vec2(1180.0, 210.0);
                 for _ in 0..3 {
                     frame_at(&mut app, &ctx, size, Vec::new());
                 }
@@ -32527,8 +32417,7 @@ mod rail_tests {
     }
 
     /// The list header keeps only New chat and Hide the chat list beside its
-    /// title; the starred messages' header has only Back and its title, and
-    /// the Calls tab's only New call.
+    /// title; the saved messages' header has Back and Hide the chat list.
     #[test]
     fn the_list_header_has_only_its_own_buttons() {
         let in_header = |ctx: &egui::Context| {
@@ -32549,28 +32438,32 @@ mod rail_tests {
                 [Stop::Recent, Stop::UnreadMode, Stop::NeedsMe],
                 "{macos}"
             );
-            let (_app, ctx) = open("starred", macos);
-            assert_eq!(in_header(&ctx), [Stop::Back], "{macos}");
+            let (mut app, ctx) = open("chat", macos);
+            app.show_saved = true;
+            for _ in 0..2 {
+                frame(&mut app, &ctx, 1180.0, Vec::new());
+            }
+            assert_eq!(in_header(&ctx), [Stop::Back, Stop::Sidebar], "{macos}");
         }
     }
 
-    /// Starred is left through Chats or Escape.
+    /// Saved is left through Chats or Escape.
     #[test]
     fn escape_and_the_shortcuts_return_to_the_chats() {
         let (mut app, ctx) = open("chat", false);
-        let starred = destination_rect(&ctx, Destination::Starred);
-        click(&mut app, &ctx, 1180.0, starred.center());
-        assert!(app.show_starred && Destination::Starred.lit(&app));
-        click(&mut app, &ctx, 1180.0, starred.center());
-        assert!(app.show_starred, "Starred is not a toggle");
+        let saved = destination_rect(&ctx, Destination::Saved);
+        click(&mut app, &ctx, 1180.0, saved.center());
+        assert!(app.show_saved && Destination::Saved.lit(&app));
+        click(&mut app, &ctx, 1180.0, saved.center());
+        assert!(app.show_saved, "Saved is not a toggle");
         frame(&mut app, &ctx, 1180.0, vec![escape()]);
         frame(&mut app, &ctx, 1180.0, Vec::new());
-        assert!(!app.show_starred && Destination::Chats.lit(&app));
-        click(&mut app, &ctx, 1180.0, starred.center());
-        assert!(app.show_starred);
+        assert!(!app.show_saved && Destination::Chats.lit(&app));
+        click(&mut app, &ctx, 1180.0, saved.center());
+        assert!(app.show_saved);
         let chats = destination_rect(&ctx, Destination::Chats);
         click(&mut app, &ctx, 1180.0, chats.center());
-        assert!(!app.show_starred && app.page == Page::Chats);
+        assert!(!app.show_saved && app.page == Page::Chats);
     }
 }
 

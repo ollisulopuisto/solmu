@@ -180,24 +180,17 @@ pub struct Account {
     pub category_filter: Option<ChatFilter>,
     pub favorites_only: bool,
     /// The chip the Calls page's history shows.
-    /// Starred messages, newest star first, and whether the left panel lists
-    /// them instead of the chats.
-    pub starred: Vec<crate::archive::Starred>,
-    pub show_starred: bool,
     /// Whether the left panel lists the locally saved messages instead of
     /// the chats, and the text the panel's own search filters them by.
     pub show_saved: bool,
     pub saved_search: String,
-    /// Ids of the starred messages of each chat, for the mark in the
-    /// conversation. Filled when a chat opens and on every confirmed star.
-    pub stars: HashMap<ChatId, HashSet<String>>,
     /// Ids of each chat's pinned messages, for its menu and its bubble mark.
     pub pins: HashMap<ChatId, HashSet<String>>,
     /// Active pins of each chat, for their notices in the transcript. Only demo
     /// content has them.
     pub chat_pins: HashMap<ChatId, Vec<crate::archive::Pinned>>,
-    /// A starred row asked to reply: the quote starts once the message it
-    /// points at is loaded, because the composer drops a quote whose message
+    /// The viewer asked to reply to a picture older than the messages loaded
+    /// here: the quote starts once the message it points at is loaded, because the composer drops a quote whose message
     /// has not arrived yet.
     pub reply_when_loaded: Option<(ChatId, String)>,
     /// Chats this account may pin; WhatsApp Plus raises it once known.
@@ -322,11 +315,8 @@ impl Account {
             list_mode,
             category_filter,
             favorites_only,
-            starred: Vec::new(),
-            show_starred: false,
             show_saved: false,
             saved_search: String::new(),
-            stars: HashMap::new(),
             pins: HashMap::new(),
             chat_pins: HashMap::new(),
             reply_when_loaded: None,

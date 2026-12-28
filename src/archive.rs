@@ -90,7 +90,7 @@ impl Archive {
     }
 }
 
-// What the window and the backend use for pins, stars and polls.
+// What the window and the backend use for pins and polls.
 // This store does not hold any of it.
 
 /// Who pinned a message, for the notice the chat shows.
@@ -112,15 +112,6 @@ pub struct Pinned {
     pub text: String,
     /// Who made the pin, for the notice in the chat.
     pub pinner: Pinner,
-}
-
-/// One starred message, as the list shows it.
-#[derive(Clone, Debug)]
-pub struct Starred {
-    /// The message itself, whole. Personal data: never logged.
-    pub message: crate::model::Message,
-    /// Unix seconds of the moment the star was confirmed.
-    pub starred_at: i64,
 }
 
 #[cfg(test)]

@@ -3838,8 +3838,6 @@ struct View<'a> {
     anchor: Option<&'a str>,
     /// Demo/test: keep this message's context menu open.
     open_menu: Option<&'a str>,
-    /// Ids of the starred messages of this chat, for the mark in the footer.
-    starred: Option<&'a HashSet<String>>,
     /// Ids of this chat's locally saved messages, for the menu and the mark
     /// in the footer.
     saved: Option<&'a HashSet<String>>,
@@ -4325,7 +4323,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             app.scroll_anchor.as_deref()
         },
         open_menu: app.open_message_menu.as_deref(),
-        starred: app.stars.get(&chat.id),
         saved: Some(&saved_ids),
         hidden: Some(&hidden_ids),
         pins: app.pins.get(&chat.id),
@@ -5346,7 +5343,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                         .map(|(name, text)| (name.as_str(), text.as_str())),
                                     forwarded: message.forwarded,
                                     edited: last.edited,
-                                    starred: view.starred.is_some_and(|ids| ids.contains(&last.id)),
                                     pinned: view.pins.is_some_and(|ids| ids.contains(&last.id)),
                                     reactions: &reactions,
                                     attachment: attachment.as_deref(),
@@ -7111,19 +7107,14 @@ fn bubble(
             }
             if let Some(body) = &response {
                 let last = members.last().unwrap_or(message);
-                let starred = view.starred.is_some_and(|ids| ids.contains(&last.id));
                 let pinned = view.pins.is_some_and(|ids| ids.contains(&last.id));
                 let saved = view.saved.is_some_and(|ids| ids.contains(&last.id));
                 let status = last.status;
                 let visible_status = last.from_me
                     && !matches!(status, Delivery::None | Delivery::Unknown)
                     && (!view.hide_grouped_status || not_sent(last));
-                let metadata = view.show_timestamp
-                    || visible_status
-                    || starred
-                    || pinned
-                    || saved
-                    || last.edited;
+                let metadata =
+                    view.show_timestamp || visible_status || pinned || saved || last.edited;
                 let reacted = members.iter().any(|row| !row.reactions.is_empty());
                 // Set when the footer shares the reaction row instead of
                 // taking a line below it (#527): incoming messages only, and
@@ -7174,15 +7165,8 @@ fn bubble(
                         } else {
                             body.rect.left()
                         };
-                        let mut width = footer_width(
-                            ui,
-                            view.locale,
-                            last,
-                            Some(view.chat),
-                            starred,
-                            pinned,
-                            saved,
-                        );
+                        let mut width =
+                            footer_width(ui, view.locale, last, Some(view.chat), pinned, saved);
                         if !view.show_timestamp {
                             width -= clock_width(ui, view.locale, last);
                         }
@@ -7205,16 +7189,7 @@ fn bubble(
                 }
                 if let Some(slot) = footer_beside.filter(|_| metadata) {
                     let mut slot_ui = ui.new_child(egui::UiBuilder::new().max_rect(slot));
-                    footer(
-                        &mut slot_ui,
-                        view,
-                        last,
-                        Some(slot),
-                        starred,
-                        pinned,
-                        saved,
-                        actions,
-                    );
+                    footer(&mut slot_ui, view, last, Some(slot), pinned, saved, actions);
                 } else if metadata {
                     ui.add_space(3.0);
                     let left = if with_avatar {
@@ -7222,15 +7197,9 @@ fn bubble(
                     } else {
                         body.rect.left()
                     };
-                    let mut metadata_width = footer_width(
-                        ui,
-                        view.locale,
-                        last,
-                        Some(view.chat),
-                        starred,
-                        pinned,
-                        saved,
-                    ) + scheduled_mark_width(view, last);
+                    let mut metadata_width =
+                        footer_width(ui, view.locale, last, Some(view.chat), pinned, saved)
+                            + scheduled_mark_width(view, last);
                     if !view.show_timestamp {
                         metadata_width -= clock_width(ui, view.locale, last);
                     }
@@ -7253,7 +7222,6 @@ fn bubble(
                                     view.locale,
                                     last,
                                     Some(view.chat),
-                                    starred,
                                     pinned,
                                     saved,
                                 ) + scheduled_mark_width(view, last);
@@ -7267,16 +7235,7 @@ fn bubble(
                                     vec2(width.max(1.0), 15.0),
                                     Sense::hover(),
                                 );
-                                footer(
-                                    ui,
-                                    view,
-                                    last,
-                                    Some(time_slot),
-                                    starred,
-                                    pinned,
-                                    saved,
-                                    actions,
-                                );
+                                footer(ui, view, last, Some(time_slot), pinned, saved, actions);
                             } else {
                                 ui.ctx().data_mut(|data| {
                                     data.remove::<Rect>(footer_id(&last.chat, &last.id))
@@ -8035,8 +7994,7 @@ pub(crate) fn stacks_after(previous: &Message, next: &Message) -> bool {
 
 fn stack_pair(view: &View<'_>, previous: &Message, next: &Message) -> bool {
     let marked = |row: &Message| {
-        view.starred.is_some_and(|ids| ids.contains(&row.id))
-            || view.pins.is_some_and(|ids| ids.contains(&row.id))
+        view.pins.is_some_and(|ids| ids.contains(&row.id))
             || view.saved.is_some_and(|ids| ids.contains(&row.id))
             || view.hidden.is_some_and(|ids| ids.contains(&row.id))
     };
@@ -8852,7 +8810,7 @@ fn bubble_frame(
         if let Some(url) = &link_target {
             link_context_menu(ui, view, url, actions);
         } else {
-            context_menu(ui, view, menu_target, MenuOrigin::Chat, actions);
+            context_menu(ui, view, menu_target, actions);
             if let Some(members) = album {
                 let files: Vec<_> = members
                     .iter()
@@ -10041,13 +9999,12 @@ fn paint_forwarded_label(
     rect
 }
 
-/// Painted size of the star mark in the bubble footer.
+/// Painted size of a mark in the bubble footer.
 const FOOTER_MARK: f32 = 13.0;
 /// One gap: time to the mark.
 const FOOTER_MARK_GAP: f32 = 8.0;
 /// Room one visible mark keeps next to the clock.
 const FOOTER_MARK_SLOT: f32 = FOOTER_MARK + FOOTER_MARK_GAP;
-const FOOTER_STAR: Color32 = Color32::from_rgb(0xEA, 0xB3, 0x08);
 
 /// The stamp's own width at the footer's size: the floor a footer starts
 /// from, and the one part of it that depends on the reader's clock format.
@@ -10207,7 +10164,6 @@ fn footer_width(
     locale: crate::i18n::Locale,
     message: &Message,
     chat: Option<&Chat>,
-    starred: bool,
     pinned: bool,
     saved: bool,
 ) -> f32 {
@@ -10236,11 +10192,10 @@ fn footer_width(
         0.0
     };
     // Only a message that carries a mark reserves its slot, as WhatsApp does:
-    // a plain footer is the clock and the ticks alone. Starring or pinning
-    // grows that bubble's footer by one slot each.
-    let marks = if starred { FOOTER_MARK_SLOT } else { 0.0 }
-        + if pinned { FOOTER_MARK_SLOT } else { 0.0 }
-        + if saved { FOOTER_MARK_SLOT } else { 0.0 };
+    // a plain footer is the clock and the ticks alone. Each mark grows that
+    // bubble's footer by one slot.
+    let marks =
+        if pinned { FOOTER_MARK_SLOT } else { 0.0 } + if saved { FOOTER_MARK_SLOT } else { 0.0 };
     time + edited + not_sent + if message.from_me { 19.0 } else { 0.0 } + marks
 }
 
@@ -10338,13 +10293,11 @@ fn group_footer_rect(bubble: Rect, width: f32, own: bool) -> Rect {
 }
 
 /// Paints the clock/status strip, including an explicit externally supplied slot.
-#[allow(clippy::too_many_arguments)]
 fn footer(
     ui: &mut egui::Ui,
     view: &View<'_>,
     message: &Message,
     slot: Option<Rect>,
-    starred: bool,
     pinned: bool,
     saved: bool,
     actions: &mut Vec<Action>,
@@ -10521,19 +10474,6 @@ fn footer(
             ),
             FOOTER_MARK,
             palette.secondary,
-        );
-    }
-    if starred {
-        x -= FOOTER_MARK_SLOT;
-        theme::paint_icon(
-            ui,
-            Icon::StarFill,
-            Rect::from_center_size(
-                pos2(x + FOOTER_MARK / 2.0, rect.center().y),
-                Vec2::splat(FOOTER_MARK),
-            ),
-            FOOTER_MARK,
-            FOOTER_STAR,
         );
     }
 }
@@ -10794,8 +10734,7 @@ pub(crate) fn reaction_action(chat: &str, message: &str, emoji: &str, ours: bool
 }
 
 /// Width a message menu needs: its longest entry, or the quick-reaction row
-/// when that is wider. Both the bubble and a starred row use it, so the two
-/// menus come out the same size.
+/// when that is wider.
 pub(crate) fn menu_width(
     ui: &egui::Ui,
     locale: crate::i18n::Locale,
@@ -10821,8 +10760,6 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Reply"),
         gettext(locale, "Reply privately"),
         gettext(locale, "Quick Replies"),
-        gettext(locale, "Star"),
-        gettext(locale, "Unstar"),
         gettext(locale, "Forward"),
         gettext(locale, "Needs me"),
         gettext(locale, "Clear Needs me"),
@@ -10855,109 +10792,6 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
     .into_iter()
     .map(|label| label.into_owned())
     .collect()
-}
-
-/// Where a message menu was opened from. A starred row has no composer, no
-/// selection bar, and no revoke window of its own, so the entries that need one
-/// ask for the chat to be opened at the message first.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MenuOrigin {
-    Chat,
-    List,
-}
-
-/// How a left-list row's message is marked, for the menu's Star label.
-#[derive(Clone, Copy)]
-pub(crate) struct Marks {
-    pub starred: bool,
-}
-
-/// The message menu for a row drawn outside the conversation: the starred
-/// list. It is the chat's own menu, with the marks the list already knows, so
-/// both places offer exactly the same entries.
-pub(crate) fn list_menu(
-    app: &App,
-    ui: &mut egui::Ui,
-    chat: &Chat,
-    message: &Message,
-    marks: Marks,
-    actions: &mut Vec<Action>,
-) {
-    let stars: HashSet<String> = marks
-        .starred
-        .then(|| message.id.clone())
-        .into_iter()
-        .collect();
-    let saved_set: HashSet<String> =
-        crate::saved::ids_in(&app.settings.beeper.saved, &app.later_key(chat))
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-    let names_or = |id: &str, hint: Option<&str>| app.display_name_or(id, hint);
-    let mention_names = |id: &str| app.mention_name(id);
-    let avatars = HashMap::new();
-    let keyboard_navigation = std::cell::Cell::new(false);
-    let hidden_ids: HashSet<String> =
-        crate::hidden_messages::ids_in(&app.settings.beeper.hidden_messages, &app.later_key(chat))
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-    let view = View {
-        scheduled: app.scheduled_messages.as_deref(),
-        pending_media: None,
-        link_menu_owner: None,
-        editing: None,
-        replying: None,
-        edit_preview: None,
-        hide_grouped_status: false,
-        show_timestamp: true,
-        footer_right: None,
-        neighbour_width: None,
-        covered: None,
-        palette: app.conversation_palette(),
-        chat_background: app.conversation_wallpaper().color,
-        chat_palette: app.conversation_palette(),
-        locale: app.locale,
-        chat,
-        chats: &app.chats,
-        me: app.me.as_deref(),
-        me_here: app.own_id_in(chat),
-        preview_worker: app.link_previews.as_ref(),
-        local_previews: false,
-        auto_previews: false,
-        clean_links: app.settings.remove_link_tracking,
-        transcriber: app.transcript_reader(),
-        transcription_account: &app.account().id.0,
-        auto_download: app.settings.auto_download,
-        connected: app.link.is_connected(),
-        poll_voting: &app.poll_voting,
-        // Nothing scrolls, highlights, or selects in a list row.
-        anchor: None,
-        open_menu: None,
-        reaction: None,
-        reaction_menu: false,
-        reaction_emoji: &app.settings.reaction_emoji,
-        pinned_reactions: &app.settings.pinned_reactions,
-        keyboard_navigation: &keyboard_navigation,
-        names_or: &names_or,
-        mention_names: &mention_names,
-        avatars: &avatars,
-        now: crate::util::now(),
-        // A row drawn outside the conversation holds still.
-        animate: false,
-        player: &app.player,
-        voice_speed: app.voice_speed_in(Some(&chat.id)),
-        video: &app.video,
-        copy_rows: Some(app.copy_rows.as_ref()),
-        selecting: false,
-        motion_playing: None,
-        starred: marks.starred.then_some(&stars),
-        saved: Some(&saved_set),
-        hidden: Some(&hidden_ids),
-        pins: app.pins.get(&message.chat),
-        pin_notices: &[],
-    };
-    context_menu(ui, &view, message, MenuOrigin::List, actions);
 }
 
 /// Same initial height heuristic used by the ordinary transcript, plus linked source/reply rows.
@@ -11067,7 +10901,6 @@ pub(crate) fn linked_bubble(
         copy_rows: Some(app.copy_rows.as_ref()),
         selecting: false,
         motion_playing: None,
-        starred: app.stars.get(&message.chat),
         saved: Some(&saved_set),
         hidden: Some(&hidden_ids),
         pins: app.pins.get(&message.chat),
@@ -11310,13 +11143,7 @@ fn link_context_menu(ui: &mut egui::Ui, view: &View<'_>, url: &str, actions: &mu
     }
 }
 
-fn context_menu(
-    ui: &mut egui::Ui,
-    view: &View<'_>,
-    message: &Message,
-    origin: MenuOrigin,
-    actions: &mut Vec<Action>,
-) {
+fn context_menu(ui: &mut egui::Ui, view: &View<'_>, message: &Message, actions: &mut Vec<Action>) {
     let palette = view.palette;
     let chat = &view.chat.id;
     if !matches!(message.content, Content::Revoked)
@@ -11328,12 +11155,6 @@ fn context_menu(
             "incoming-bridge",
         )
     {
-        if matches!(origin, MenuOrigin::List) {
-            actions.push(Action::OpenMessage {
-                chat: chat.clone(),
-                message: message.id.clone(),
-            });
-        }
         actions.push(Action::Reply(message.id.clone()));
     }
     if crate::app::can_select(&message.content)
@@ -11354,7 +11175,6 @@ fn context_menu(
     // menu on it.
     if !message.from_me
         && !matches!(message.content, Content::Revoked | Content::Call { .. })
-        && matches!(origin, MenuOrigin::Chat)
         && widgets::menu_item_bound(
             ui,
             &palette,
@@ -11372,9 +11192,7 @@ fn context_menu(
     }
     // Choosing a quick reply sends it now, quoting this exact message.
     // It never borrows or consumes an unrelated composer draft.
-    if !matches!(message.content, Content::Revoked)
-        && (!matches!(origin, MenuOrigin::Chat) || message.from_me)
-    {
+    if !matches!(message.content, Content::Revoked) && message.from_me {
         let quick_replies = [
             crate::i18n::gettext(view.locale, "Yes"),
             crate::i18n::gettext(view.locale, "No"),
@@ -11407,7 +11225,7 @@ fn context_menu(
     } else {
         crate::i18n::gettext(view.locale, "Needs me")
     };
-    // A local bookmark: the message stays put, nothing is starred or pinned
+    // A local bookmark: the message stays put, nothing is pinned
     // on the account, and saving never marks the chat read.
     if !matches!(message.content, Content::Revoked)
         && view.saved.is_some()
@@ -11423,23 +11241,6 @@ fn context_menu(
             chat: chat.clone(),
             message: message.id.clone(),
             saved: !saved,
-        });
-        ui.close();
-    }
-    let starred = view.starred.is_some_and(|ids| ids.contains(&message.id));
-    let star_label = if starred {
-        crate::i18n::gettext(view.locale, "Unstar")
-    } else {
-        crate::i18n::gettext(view.locale, "Star")
-    };
-    if view.chat.backend_origin.is_none()
-        && !matches!(message.content, Content::Revoked)
-        && widgets::menu_item(ui, &palette, Some(Icon::Star), &star_label)
-    {
-        actions.push(Action::SetStar {
-            chat: chat.clone(),
-            message: message.id.clone(),
-            starred: !starred,
         });
         ui.close();
     }
@@ -11506,12 +11307,6 @@ fn context_menu(
             &crate::i18n::gettext(view.locale, "Select"),
         )
     {
-        if matches!(origin, MenuOrigin::List) {
-            actions.push(Action::OpenMessage {
-                chat: chat.clone(),
-                message: message.id.clone(),
-            });
-        }
         actions.push(Action::SelectMessage(message.id.clone()));
     }
     let text = match &message.content {
@@ -11597,12 +11392,6 @@ fn context_menu(
             "message-edit",
         )
     {
-        if matches!(origin, MenuOrigin::List) {
-            actions.push(Action::OpenMessage {
-                chat: chat.clone(),
-                message: message.id.clone(),
-            });
-        }
         actions.push(Action::Edit(message.id.clone()));
     }
     if can_revoke
@@ -11737,7 +11526,6 @@ fn context_menu(
     // keys on this menu's message, not on the latest one.
     if !message.from_me
         && !matches!(message.content, Content::Revoked | Content::Call { .. })
-        && matches!(origin, MenuOrigin::Chat)
         && super::keys::shortcut("message-react-menu")
             .keys
             .iter()
@@ -17757,7 +17545,6 @@ mod tests {
                     Some(Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 20.0))),
                     false,
                     false,
-                    false,
                     &mut Vec::new(),
                 );
             });
@@ -19152,26 +18939,16 @@ mod tests {
                     None,
                     false,
                     false,
-                    false,
                 );
                 pinned = footer_width(
                     ui,
                     crate::i18n::Locale::English,
                     &message,
                     None,
-                    false,
                     true,
                     false,
                 );
-                both = footer_width(
-                    ui,
-                    crate::i18n::Locale::English,
-                    &message,
-                    None,
-                    true,
-                    true,
-                    false,
-                );
+                both = footer_width(ui, crate::i18n::Locale::English, &message, None, true, true);
             },
         );
         output.textures_delta.clear();
@@ -19188,7 +18965,7 @@ mod tests {
         );
         assert!(
             (both - clock - FOOTER_MARK_SLOT * 2.0).abs() < 0.5,
-            "a star and a pin take one slot each, {both} vs {clock}"
+            "a pin and Needs me take one slot each, {both} vs {clock}"
         );
     }
 
@@ -19212,16 +18989,7 @@ mod tests {
                 crate::model::tests::message("1@s.whatsapp.net", "time-only", 1000, false);
             message.content = Content::text("An old message");
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                footer(
-                    ui,
-                    view,
-                    &message,
-                    None,
-                    false,
-                    false,
-                    false,
-                    &mut Vec::new(),
-                );
+                footer(ui, view, &message, None, false, false, &mut Vec::new());
             });
             let clock = crate::util::clock(message.timestamp);
             let texts: Vec<_> = output
@@ -19257,16 +19025,7 @@ mod tests {
                         ..Default::default()
                     },
                     |ui| {
-                        footer(
-                            ui,
-                            view,
-                            &message,
-                            None,
-                            false,
-                            pinned,
-                            false,
-                            &mut Vec::new(),
-                        );
+                        footer(ui, view, &message, None, pinned, false, &mut Vec::new());
                     },
                 );
                 output.textures_delta.clear();
@@ -19297,12 +19056,12 @@ mod tests {
     }
 
     #[test]
-    fn the_footer_reserves_a_slot_only_when_the_message_is_starred() {
+    fn the_footer_reserves_a_slot_only_when_the_message_carries_a_mark() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let mut clock = 0.0;
         let mut incoming = 0.0;
-        let mut starred = 0.0;
+        let mut marked = 0.0;
         let mut own = 0.0;
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -19320,23 +19079,20 @@ mod tests {
                     None,
                     false,
                     false,
-                    false,
                 );
-                starred = footer_width(
+                marked = footer_width(
                     ui,
                     crate::i18n::Locale::English,
                     &from_them,
                     None,
+                    false,
                     true,
-                    false,
-                    false,
                 );
                 own = footer_width(
                     ui,
                     crate::i18n::Locale::English,
                     &from_me,
                     None,
-                    false,
                     false,
                     false,
                 );
@@ -19351,8 +19107,8 @@ mod tests {
             "a plain incoming footer is just the clock, {incoming} vs {clock}"
         );
         assert!(
-            (starred - clock - FOOTER_MARK_SLOT).abs() < 0.5,
-            "a star adds one mark slot, {starred} vs {clock}"
+            (marked - clock - FOOTER_MARK_SLOT).abs() < 0.5,
+            "Needs me adds one mark slot, {marked} vs {clock}"
         );
         assert!(
             (own - incoming - 19.0).abs() < 0.5,
@@ -20087,7 +19843,7 @@ mod tests {
                     }],
                     ..Default::default()
                 },
-                |ui| context_menu(ui, &view, &message, MenuOrigin::Chat, &mut actions),
+                |ui| context_menu(ui, &view, &message, &mut actions),
             );
             output.textures_delta.clear();
             assert_eq!(actions, [Action::Edit("own-menu-target".into())]);
@@ -20132,7 +19888,7 @@ mod tests {
                         }],
                         ..Default::default()
                     },
-                    |ui| context_menu(ui, &view, &message, MenuOrigin::Chat, &mut actions),
+                    |ui| context_menu(ui, &view, &message, &mut actions),
                 );
                 output.textures_delta.clear();
                 assert_eq!(
@@ -20738,7 +20494,7 @@ mod tests {
                             events,
                             ..Default::default()
                         },
-                        |ui| context_menu(ui, view, &message, MenuOrigin::Chat, &mut actions),
+                        |ui| context_menu(ui, view, &message, &mut actions),
                     );
                     output.textures_delta.clear();
                     output
@@ -20797,7 +20553,7 @@ mod tests {
                         }],
                         ..Default::default()
                     },
-                    |ui| context_menu(ui, view, &message, MenuOrigin::Chat, &mut actions),
+                    |ui| context_menu(ui, view, &message, &mut actions),
                 );
                 output.textures_delta.clear();
                 assert!(actions.iter().any(|a|matches!(a,Action::OpenMessageKeyMenu{message,templates:chosen,..}if message=="older-menu-target"&&*chosen==templates)));
@@ -20833,7 +20589,7 @@ mod tests {
                         }],
                         ..Default::default()
                     },
-                    |ui| context_menu(ui, view, &message, MenuOrigin::Chat, &mut actions),
+                    |ui| context_menu(ui, view, &message, &mut actions),
                 );
                 output.textures_delta.clear();
                 if key == Key::P {
@@ -21674,7 +21430,7 @@ mod tests {
     }
 
     /// Runs `check` with a still view of one plain chat.
-    fn with_still_view(check: impl FnOnce(&View<'_>)) {
+    pub(super) fn with_still_view(check: impl FnOnce(&View<'_>)) {
         with_still_view_and(check, None, false);
     }
 
@@ -21744,7 +21500,6 @@ mod tests {
             copy_rows: Some(app.copy_rows.as_ref()),
             selecting: false,
             motion_playing: None,
-            starred: None,
             pins: None,
             pin_notices: &[],
         };
@@ -21752,11 +21507,11 @@ mod tests {
     }
 
     #[test]
-    fn the_footer_paints_a_star_mark_when_the_message_is_starred() {
+    fn the_footer_paints_a_mark_when_the_message_needs_me() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         with_still_view(|view| {
-            let shapes = |starred: bool| {
+            let shapes = |saved: bool| {
                 let message = crate::model::tests::message("1@s.whatsapp.net", "m1", 0, false);
                 let mut output = ctx.run_ui(
                     egui::RawInput {
@@ -21767,22 +21522,13 @@ mod tests {
                         ..Default::default()
                     },
                     |ui| {
-                        footer(
-                            ui,
-                            view,
-                            &message,
-                            None,
-                            starred,
-                            false,
-                            false,
-                            &mut Vec::new(),
-                        );
+                        footer(ui, view, &message, None, false, saved, &mut Vec::new());
                     },
                 );
                 output.textures_delta.clear();
                 output.shapes.len()
             };
-            assert_eq!(shapes(true), shapes(false) + 1, "a star paints one mark");
+            assert_eq!(shapes(true), shapes(false) + 1, "Needs me paints one mark");
         });
     }
 
@@ -21791,7 +21537,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         with_still_view(|view| {
-            let shapes = |starred: bool, pinned: bool| {
+            let shapes = |saved: bool, pinned: bool| {
                 let message = crate::model::tests::message("1@s.whatsapp.net", "m1", 0, false);
                 let picture = Rect::from_min_size(egui::Pos2::ZERO, vec2(240.0, 180.0));
                 let mut output = ctx.run_ui(
@@ -21814,15 +21560,13 @@ mod tests {
                                     view.locale,
                                     &message,
                                     Some(view.chat),
-                                    starred,
                                     pinned,
-                                    false,
+                                    saved,
                                 ),
                                 false,
                             )),
-                            starred,
                             pinned,
-                            false,
+                            saved,
                             &mut Vec::new(),
                         );
                     },
@@ -21833,7 +21577,7 @@ mod tests {
             assert_eq!(
                 shapes(true, false),
                 shapes(false, false) + 1,
-                "a star on a picture paints one mark"
+                "Needs me on a picture paints one mark"
             );
             assert_eq!(
                 shapes(false, true),
@@ -21846,12 +21590,6 @@ mod tests {
                 "both marks on a picture paint both"
             );
         });
-    }
-
-    #[test]
-    fn the_star_mark_tint_is_not_the_secondary() {
-        let palette = Palette::dark();
-        assert_ne!(FOOTER_STAR, palette.secondary);
     }
 
     #[test]
@@ -21887,7 +21625,6 @@ mod tests {
                 None,
                 false,
                 false,
-                false,
             ));
             message.status = Delivery::Failed;
             widths.push(footer_width(
@@ -21895,7 +21632,6 @@ mod tests {
                 crate::i18n::Locale::English,
                 &message,
                 None,
-                false,
                 false,
                 false,
             ));
@@ -21907,7 +21643,6 @@ mod tests {
                     crate::i18n::Locale::English,
                     &message,
                     None,
-                    false,
                     false,
                     false,
                 ) + 19.0,
@@ -22527,10 +22262,9 @@ mod reaction_tests {
         );
     }
 
-    /// A message as a list row draws its menu: starred or not, pinned or not.
+    /// A message as its menu is drawn for it: pinned or not, Needs me or not.
     struct MenuRow {
         message: Message,
-        marks: Marks,
         pinned: bool,
         saved: bool,
     }
@@ -22538,38 +22272,25 @@ mod reaction_tests {
     /// The accessible labels of the message menu for `row`, drawn in
     /// `locale` the way a right-click draws it.
     fn drawn_menu_labels(locale: crate::i18n::Locale, row: &MenuRow) -> Vec<String> {
-        let message = &row.message;
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, _) = App::headless(
-            crate::paths::AppDirs::under(directory.path()),
-            crate::settings::Settings::default(),
-        );
-        app.locale = locale;
-        if row.pinned {
-            app.pins
-                .insert(message.chat.clone(), HashSet::from([message.id.clone()]));
-        }
-        let chat = Chat::new(message.chat.clone(), "Ada".into());
-        if row.saved {
-            let member = app.later_key(&chat);
-            crate::saved::add(
-                &mut app.settings.beeper.saved,
-                crate::saved::SavedMessage::new(
-                    member,
-                    message,
-                    chat.name.clone(),
-                    "Ada".into(),
-                    "Kept for later.".into(),
-                ),
-            );
-        }
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         crate::theme::install(&ctx);
-        let mut actions = Vec::new();
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            list_menu(&app, ui, &chat, message, row.marks, &mut actions);
+        let (none, this) = (HashSet::new(), HashSet::from([row.message.id.clone()]));
+        let marked = |marked: bool| Some(if marked { &this } else { &none });
+        let mut drawn = None;
+        super::tests::with_still_view(|view| {
+            let view = View {
+                locale,
+                now: crate::util::now(),
+                pins: marked(row.pinned),
+                saved: marked(row.saved),
+                ..*view
+            };
+            drawn = Some(ctx.run_ui(egui::RawInput::default(), |ui| {
+                context_menu(ui, &view, &row.message, &mut Vec::new());
+            }));
         });
+        let mut output = drawn.expect("the menu is drawn");
         output.textures_delta.clear();
         let tree = output
             .platform_output
@@ -22589,8 +22310,8 @@ mod reaction_tests {
             .collect()
     }
 
-    /// Rows whose menus between them show every entry a list row can: our
-    /// own fresh delivered text, starred and pinned, photos with and without
+    /// Rows whose menus between them show every entry: our own fresh
+    /// delivered text, pinned, photos with and without
     /// their file and one downloading, a video and a sticker.
     fn menu_fixtures(file: &Path) -> Vec<MenuRow> {
         use MediaState::{Downloading, Idle};
@@ -22613,7 +22334,6 @@ mod reaction_tests {
             message.content = content;
             MenuRow {
                 message,
-                marks: Marks { starred: false },
                 pinned: false,
                 saved: false,
             }
@@ -22628,7 +22348,6 @@ mod reaction_tests {
         vec![
             MenuRow {
                 message: own,
-                marks: Marks { starred: true },
                 pinned: true,
                 saved: false,
             },
@@ -22729,7 +22448,7 @@ mod reaction_tests {
         for label in &labels {
             assert!(measured.contains(label), "menu width leaves out {label}");
         }
-        // The fixtures reach every entry a list row's menu can show. A private
+        // The fixtures reach every entry of the menu. A private
         // reply starts from the group on screen, so only the chat offers it.
         // New keys are not in the maintainer-generated catalogs yet. Keep
         // the shared translated fixtures unchanged, and cover the new menu
@@ -22750,7 +22469,6 @@ mod reaction_tests {
         // keys await extraction, so cover the swap in English alone here.
         let saved_row = MenuRow {
             message: with_reactions(Vec::new()),
-            marks: Marks { starred: false },
             pinned: false,
             saved: true,
         };
@@ -22830,12 +22548,6 @@ mod reaction_tests {
         assert!(labels.contains(&"Eliminar para mí"), "{labels:?}");
     }
 
-    #[test]
-    fn the_message_menu_measures_star_and_unstar() {
-        let labels = message_menu_labels(crate::i18n::Locale::German);
-        assert!(labels.iter().any(|label| label == "Markierung entfernen"));
-        assert!(labels.iter().any(|label| label == "Markieren"));
-    }
     /// A staged picture opens a large preview, the
     /// corner cross only removes, and a document's tile does neither.
     #[test]
