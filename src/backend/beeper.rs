@@ -6605,7 +6605,28 @@ pub fn run_timed(
                 | Command::InstallUpdate { .. }) => {
                     super::update_commands::spawn(command, &events, &waker);
                 }
-                _ => {}
+                // No catch-all: a command nobody answers must not compile.
+                // Each view asks once, so there is no watch to end.
+                Command::WatchReceipts(None) => {}
+                // The app drops it from its own list; nothing is stored here.
+                Command::RemoveRecentSticker { .. } => {}
+                // Refused before this match, or sent on as text.
+                Command::SendLocation { .. } | Command::SendQuickReply { .. } => {}
+                // `Backend::send` hands these to `gif_search` and `local_files`.
+                Command::SearchGifs { .. }
+                | Command::InspectPicture { .. }
+                | Command::ApplyPictureEdit { .. }
+                | Command::PrepareGif { .. }
+                | Command::PrepareClipboardImage(_)
+                | Command::SaveAttachmentAs { .. }
+                | Command::SaveAttachments { .. }
+                | Command::OpenLog(_)
+                | Command::PickNotificationSound { .. }
+                | Command::PickChatSound(_)
+                | Command::PickWallpaperImage
+                | Command::RemoveWallpaperImage
+                | Command::SaveSticker { .. }
+                | Command::ForgetSticker { .. } => {}
             }
         }
 
