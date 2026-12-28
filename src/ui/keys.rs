@@ -2482,7 +2482,7 @@ mod tests {
                 "Escape",
                 "Dismiss the current action, return from search or Saved, or close the chat",
             ),
-            ("Ctrl+N", "New chat or message yourself"),
+            ("Ctrl+N", "New chat"),
             ("Ctrl+Shift+E", "Archive or unarchive the open chat"),
             (
                 "Ctrl+Alt+\u{2192} / Ctrl+Alt+\u{2190}",

@@ -33333,6 +33333,15 @@ mod conversation_palette_tests {
         assert!(started <= 64, "{started} automatic downloads in one event");
     }
     #[test]
+    fn a_recording_that_failed_is_told_of_in_plain_words() {
+        let mut app = app();
+        app.recording_failed("made-up device: stream configuration 48000 not supported");
+        let told = &app.toasts.last().unwrap().message;
+        assert!(told.starts_with("Could not record"), "{told}");
+        assert!(!told.contains("stream"), "{told}");
+        assert!(told.contains("microphone"), "what to look at: {told}");
+    }
+    #[test]
     fn automatic_image_batches_refill_and_retry_queue_busy_only() {
         let mut app = app();
         app.backend.record_demo_commands();
@@ -33370,6 +33379,13 @@ mod conversation_palette_tests {
             true,
         );
         assert!(app.backend.take_demo_commands().is_empty());
+        let Content::Image { media, .. } = &app.conversations["batch"].messages[0].content else {
+            unreachable!()
+        };
+        let MediaState::Failed(told) = &media.state else {
+            panic!("the refused picture says why");
+        };
+        assert!(!told.contains("queue"), "in plain words: {told}");
         // Another real completion replenishes the batch and retries only busy.
         app.apply_backend_event(
             Event::Media {
