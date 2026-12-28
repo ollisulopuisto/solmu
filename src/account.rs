@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use crate::app::{AttachmentDraft, ComposerMention, Conversation};
 use crate::backend::{Backend, LinkStatus, Waker};
-use crate::model::{AccountId, Chat, ChatFilter, ChatId, Contact, Message, PollDraft, StickerPack};
+use crate::model::{AccountId, Chat, ChatFilter, ChatId, Contact, Message, PollDraft};
 use crate::paths::{AccountDirs, AppDirs};
 use crate::settings::AccountSettings;
 
@@ -125,7 +125,6 @@ pub struct Account {
     pub stickers: Vec<PathBuf>,
     pub stickers_received: Vec<PathBuf>,
     pub stickers_saved: Vec<PathBuf>,
-    pub sticker_packs: Vec<StickerPack>,
     pub stickers_pending: bool,
     pub poll_draft: PollDraft,
     /// What the location dialog has to read, cleared when it opens.
@@ -284,7 +283,6 @@ impl Account {
             stickers: Vec::new(),
             stickers_received: Vec::new(),
             stickers_saved: Vec::new(),
-            sticker_packs: Vec::new(),
             stickers_pending: false,
             poll_draft: Default::default(),
             location_draft: String::new(),

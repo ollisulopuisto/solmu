@@ -52,7 +52,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::ConfirmDeleteMessage { .. } | Dialog::ConfirmDeleteSelection { .. } => {
                     380.0
                 }
-                Dialog::ConfirmRemoveStickerPack { .. } => 380.0,
                 Dialog::Forward { .. } => {
                     let width = ui.ctx().content_rect().width();
                     (width * 0.6)
@@ -101,9 +100,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     message,
                     for_everyone,
                 } => confirm_delete_message(app, ui, &chat, &message, for_everyone),
-                Dialog::ConfirmRemoveStickerPack { name, dir } => {
-                    confirm_remove_sticker_pack(app, ui, &name, dir)
-                }
                 Dialog::ConfirmDeleteSelection {
                     chat,
                     messages,
@@ -1071,28 +1067,6 @@ fn confirm_delete_messages(
         &paragraphs,
         &crate::i18n::gettext(locale, "Delete"),
         actions,
-    );
-}
-
-fn confirm_remove_sticker_pack(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    name: &str,
-    dir: std::path::PathBuf,
-) {
-    let locale = app.locale;
-    let body = crate::i18n::gettext(
-        locale,
-        "This deletes \"{name}\" and its stickers from this computer. To use it again, import it again.",
-    )
-    .replace("{name}", name);
-    confirm_destructive(
-        app,
-        ui,
-        &crate::i18n::gettext(locale, "Remove sticker pack?"),
-        &[&body],
-        &crate::i18n::gettext(locale, "Remove"),
-        [Action::DeleteStickerPack(dir)],
     );
 }
 

@@ -15,7 +15,7 @@ use crate::image_preview::PreviewState;
 use crate::model::{
     AccountId, Action, Chat, ChatFilter, ChatId, ChatMedia, Contact, Content, Delivery, Dialog,
     Gif, GifError, InfoPanel, InfoView, MediaState, MentionRef, Message, Page, PickerTab, Scroll,
-    SidebarDisplayMode, StickerPack, StickerShelf, Toast, ToastKind,
+    SidebarDisplayMode, StickerShelf, Toast, ToastKind,
 };
 use crate::nav::{History, Location};
 use crate::paths::AppDirs;
@@ -6591,13 +6591,11 @@ impl App {
             },
             Event::Stickers {
                 favorites,
-                packs,
                 recent,
                 received,
                 emojis,
             } => {
                 self.stickers_saved = favorites;
-                self.sticker_packs = packs;
                 self.stickers = recent;
                 self.stickers_received = received;
                 self.stickers_pending = false;
@@ -6606,12 +6604,6 @@ impl App {
                     return;
                 }
                 self.sticker_emojis = emojis;
-                // A pack deleted on another surface cannot stay selected.
-                if matches!(self.sticker_shelf, StickerShelf::Pack(_))
-                    && self.selected_pack().is_none()
-                {
-                    self.sticker_shelf = StickerShelf::Recent;
-                }
             }
             Event::MessageDeleted { chat, id } => {
                 // A bridge-level deletion names the shared message id: every
@@ -7821,14 +7813,6 @@ impl App {
             return None;
         }
         self.conversations.get(source)?.message(target)
-    }
-
-    /// The pack the sticker tab shows, when it still exists.
-    pub fn selected_pack(&self) -> Option<&StickerPack> {
-        let StickerShelf::Pack(dir) = &self.sticker_shelf else {
-            return None;
-        };
-        self.sticker_packs.iter().find(|pack| pack.dir == *dir)
     }
 
     /// Whether the search pane is on screen: it belongs to the open chat and
@@ -12876,9 +12860,8 @@ impl App {
                     self.emoji_selected = 0;
                     self.emoji_jump = None;
                     if tab == PickerTab::Stickers {
-                        self.stickers_pending = self.stickers.is_empty()
-                            && self.stickers_saved.is_empty()
-                            && self.sticker_packs.is_empty();
+                        self.stickers_pending =
+                            self.stickers.is_empty() && self.stickers_saved.is_empty();
                         self.backend.send(Command::RecentStickers);
                     }
                     if tab == PickerTab::Gifs && self.gif_results.is_empty() {
@@ -13052,36 +13035,8 @@ impl App {
             Action::ForgetSticker(path) => {
                 self.backend.send(Command::ForgetSticker { path });
             }
-            Action::DeleteStickerPack(dir) => {
-                if self.sticker_shelf == StickerShelf::Pack(dir.clone()) {
-                    self.sticker_shelf = StickerShelf::Recent;
-                }
-                self.backend.send(Command::DeleteStickerPack { dir });
-            }
             Action::SelectStickerShelf(shelf) => {
                 self.sticker_shelf = shelf;
-            }
-            Action::ShareStickerPack(dir) => {
-                if let Some(chat) = self.open_chat.clone() {
-                    self.picker = None;
-                    self.toast(crate::i18n::gettext(
-                        self.locale,
-                        "Sending the sticker pack…",
-                    ));
-                    self.backend.send(Command::SendStickerPack { chat, dir });
-                    self.follow_sent_chat();
-                }
-            }
-            Action::SetStickerPack {
-                pack,
-                sticker,
-                member,
-            } => {
-                self.backend.send(Command::SetStickerPack {
-                    pack,
-                    sticker,
-                    member,
-                });
             }
             Action::SendSticker(path) => {
                 if self.open_chat.is_some() {
@@ -15011,7 +14966,8 @@ impl App {
         });
     }
 
-    /// Plays a video across the window: in the viewer, which opens on it unless it is already showing that message.
+    /// Plays a video across the window: in the viewer, which opens on it
+    /// unless it is already showing that message.
     fn expand_video(&mut self, message: String, path: PathBuf, ctx: &egui::Context) {
         let Some(chat) = self.open_chat.clone() else {
             return;
@@ -20590,51 +20546,6 @@ mod tests {
         assert!(app.settings_dirty);
     }
 
-    fn local_pack(name: &str, dir: &str) -> StickerPack {
-        StickerPack {
-            name: name.into(),
-            dir: PathBuf::from(dir),
-            stickers: Vec::new(),
-            local: true,
-        }
-    }
-
-    fn stickers_event(packs: Vec<StickerPack>) -> Event {
-        Event::Stickers {
-            favorites: Vec::new(),
-            packs,
-            recent: Vec::new(),
-            received: Vec::new(),
-            emojis: std::collections::HashMap::new(),
-        }
-    }
-
-    #[test]
-    fn a_pack_that_vanished_cannot_stay_selected() {
-        let root = tempfile::tempdir().unwrap();
-        let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
-        events
-            .send(stickers_event(vec![local_pack(
-                "Bom dia",
-                "/packs/Bom dia",
-            )]))
-            .unwrap();
-        app.handle_events();
-        let ctx = egui::Context::default();
-        app.apply(
-            Action::SelectStickerShelf(StickerShelf::Pack(PathBuf::from("/packs/Bom dia"))),
-            &ctx,
-        );
-        assert!(app.selected_pack().is_some());
-        events.send(stickers_event(Vec::new())).unwrap();
-        app.handle_events();
-        assert_eq!(
-            app.sticker_shelf,
-            StickerShelf::Recent,
-            "a pack deleted elsewhere cannot stay open"
-        );
-    }
-
     fn paste_release() -> egui::Event {
         egui::Event::Key {
             key: egui::Key::V,
@@ -24723,7 +24634,6 @@ mod tests {
                 caption: String::new(),
                 mentions: Vec::new(),
             },
-            Action::ShareStickerPack(PathBuf::from("sticker-pack")),
             Action::CreatePoll {
                 chat: chat.into(),
                 draft: crate::model::PollDraft {

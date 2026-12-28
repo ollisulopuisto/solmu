@@ -4893,7 +4893,6 @@ pub fn run(
 fn sticker_shelves(dirs: &crate::paths::AccountDirs) -> Event {
     Event::Stickers {
         favorites: super::sticker_store::files(&dirs.saved_sticker_dir()),
-        packs: Vec::new(),
         recent: Vec::new(),
         received: super::sticker_store::files(&dirs.sticker_cache_dir()),
         emojis: Default::default(),

@@ -196,7 +196,7 @@ enum Target {
     NewestHitDay,
     /// The oldest result in the chat search pane.
     OldestHit,
-    /// A sticker shelf tab: 0 recent, 1 favorites, then the packs.
+    /// A sticker shelf tab: 0 recent, 1 favorites, 2 received.
     Shelf(usize),
 }
 
@@ -588,7 +588,7 @@ impl Tour {
                 let shelf = match index {
                     0 => StickerShelf::Recent,
                     1 => StickerShelf::Favorites,
-                    pack => StickerShelf::Pack(app.sticker_packs.get(pack - 2)?.dir.clone()),
+                    _ => StickerShelf::Received,
                 };
                 ctx.data(|d| d.get_temp::<Rect>(crate::ui::picker::shelf_tab_id(&shelf)))
                     .map(|rect| rect.center())
@@ -1704,9 +1704,9 @@ mod tests {
             "video in its bubble",
             "round video message",
             "favorite stickers",
-            "sticker pack",
+            "received stickers",
             "sticker search by emoji",
-            "sticker search by pack",
+            "sticker search by word",
             "message info with receipts",
             "Recent mode",
             "chat menu",
@@ -1760,9 +1760,9 @@ mod tests {
                     app.picker == Some(PickerTab::Stickers)
                         && app.sticker_shelf == StickerShelf::Favorites,
                     app.picker == Some(PickerTab::Stickers)
-                        && matches!(app.sticker_shelf, StickerShelf::Pack(_)),
+                        && app.sticker_shelf == StickerShelf::Received,
                     app.sticker_search == "🐸",
-                    app.sticker_search == "bom dia",
+                    app.sticker_search == "laugh",
                     matches!(app.dialog, Some(Dialog::MessageInfo { .. }))
                         && app.message_receipts.is_some(),
                     app.list_mode == crate::model::ListMode::Recent

@@ -7,14 +7,11 @@ use std::path::PathBuf;
 
 use tokio::sync::mpsc;
 
-use crate::model::{
-    Chat, ChatId, Contact, Gif, GifError, Message, PollDraft, StickerPack, StorageStats,
-};
+use crate::model::{Chat, ChatId, Contact, Gif, GifError, Message, PollDraft, StorageStats};
 use crate::paths::AccountDirs;
 
 pub(crate) mod picture_edit;
 
-// Re-exported so the picker can detect pasted Signal pack links.
 pub mod beeper;
 pub(crate) mod linked_media;
 pub mod local_ai;
@@ -630,15 +627,6 @@ pub enum Command {
     },
     /// Reads and decodes an image file off the UI thread for clipboard writing.
     PrepareClipboardImage(PathBuf),
-    /// Deletes an imported pack directory.
-    DeleteStickerPack {
-        dir: PathBuf,
-    },
-    /// Sends a pack as a WhatsApp sticker pack message.
-    SendStickerPack {
-        chat: ChatId,
-        dir: PathBuf,
-    },
     /// Reads a staged picture's size, so the cropper can open on it.
     InspectPicture {
         target: crate::app::AttachmentId,
@@ -653,13 +641,6 @@ pub enum Command {
         height: u32,
         crop: crate::model::PictureCrop,
         turns: u8,
-    },
-    /// Files a sticker into a local pack by its content, or takes it out.
-    /// The sticker's own file stays where it is.
-    SetStickerPack {
-        pack: PathBuf,
-        sticker: PathBuf,
-        member: bool,
     },
     /// Retrieve a public GIF without using the authenticated Beeper client.
     PrepareGif {
@@ -1032,11 +1013,10 @@ pub enum Event {
         added: bool,
         result: Result<Vec<PathBuf>, String>,
     },
-    /// Favorite stickers, packs, recent stickers, and stickers others sent,
+    /// Favorite stickers, recent stickers, and stickers others sent,
     /// for the picker, with the emojis each sticker is tagged with.
     Stickers {
         favorites: Vec<PathBuf>,
-        packs: Vec<StickerPack>,
         recent: Vec<PathBuf>,
         received: Vec<PathBuf>,
         emojis: std::collections::HashMap<PathBuf, Vec<String>>,

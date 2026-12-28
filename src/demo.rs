@@ -1281,7 +1281,7 @@ fn shared_pack_sample(app: &mut App) {
 }
 
 /// Opens the sticker tab on `shelf` with stock and emoji stickers tagged the
-/// way WhatsApp tags them, a Signal-style pack, and a pack made here.
+/// way WhatsApp tags them.
 fn sticker_sample(app: &mut App, shelf: crate::model::StickerShelf, search: &str) {
     let dir = app.dirs.media_cache_dir().join("demo-stickers");
     let _ = std::fs::create_dir_all(&dir);
@@ -1323,28 +1323,11 @@ fn sticker_sample(app: &mut App, shelf: crate::model::StickerShelf, search: &str
     app.stickers = set("🤣🐸🚀🙅🥱🐶🦉🎉🔥");
     app.stickers_saved = set("❤😍🤣🐱");
     app.stickers_received = set("🐶🌮🎈🦄");
-    let ducks = set("🦆🐤🐣🐥🦢🪿");
-    let local = set("☕🌅🌻");
-    app.sticker_packs = vec![
-        crate::model::StickerPack {
-            name: "Ducks".to_owned(),
-            dir: app.dirs.media_cache_dir().join("Ducks"),
-            stickers: ducks,
-            local: false,
-        },
-        crate::model::StickerPack {
-            name: "Bom dia".to_owned(),
-            dir: app.dirs.media_cache_dir().join("Bom dia"),
-            stickers: local,
-            local: true,
-        },
-    ];
     app.sticker_emojis = app
         .stickers
         .iter()
         .chain(&app.stickers_saved)
         .chain(&app.stickers_received)
-        .chain(app.sticker_packs.iter().flat_map(|pack| &pack.stickers))
         .filter_map(|path| {
             let emojis = crate::sticker_meta::emojis(&std::fs::read(path).ok()?);
             Some((path.clone(), emojis))
@@ -5005,13 +4988,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         for_everyone: true,
                     });
             }
-            "remove-pack" => {
-                apply_flags(app, Some("stickers"));
-                app.dialog = Some(Dialog::ConfirmRemoveStickerPack {
-                    name: "Happy Frogs".to_owned(),
-                    dir: std::path::PathBuf::from("Happy Frogs"),
-                });
-            }
             "delete-message-mine" => {
                 app.dialog = app
                     .open_chat
@@ -5985,11 +5961,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "stickers" => sticker_sample(app, crate::model::StickerShelf::Recent, ""),
             "sticker-favorites" => sticker_sample(app, crate::model::StickerShelf::Favorites, ""),
             "sticker-received" => sticker_sample(app, crate::model::StickerShelf::Received, ""),
-            "sticker-pack" => {
-                let pack =
-                    crate::model::StickerShelf::Pack(app.dirs.media_cache_dir().join("Ducks"));
-                sticker_sample(app, pack, "")
-            }
             "sticker-search" => sticker_sample(app, crate::model::StickerShelf::Recent, "laugh"),
             "sticker-animated" => animated_sticker_sample(app),
             // A received sticker shown large, not yet a favorite.
@@ -11769,7 +11740,6 @@ mod tests {
             "select-card",
             "delete-message",
             "delete-message-mine",
-            "remove-pack",
             "delete-selection",
             "select-delete",
             "accounts",
@@ -11793,7 +11763,6 @@ mod tests {
             "stickers",
             "sticker-favorites",
             "sticker-received",
-            "sticker-pack",
             "sticker-search",
             "sticker-animated",
             "sticker-view",
@@ -20394,13 +20363,13 @@ mod tests {
         }
     }
 
-    /// The confirmation opens over the sticker picker; answering it must not
+    /// A dialog opens over the sticker picker; answering it must not
     /// count as a click outside the picker.
     #[test]
-    fn confirming_a_pack_removal_keeps_the_picker_open() {
+    fn answering_a_dialog_keeps_the_picker_open() {
         let mut app = app();
         // Without the chat list the picker sits left of the centred dialog.
-        apply_flags(&mut app, Some("remove-pack,nosidebar"));
+        apply_flags(&mut app, Some("stickers,delete-message-mine,nosidebar"));
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         app.attach(&ctx);
@@ -20408,9 +20377,9 @@ mod tests {
         assert!(app.picker.is_some(), "the picker is open under the dialog");
         let pos = accessible_nodes(&mut app, &ctx, Vec::new())
             .into_iter()
-            .find(|(label, role, _)| label == "Remove" && *role == egui::accesskit::Role::Button)
+            .find(|(label, role, _)| label == "Cancel" && *role == egui::accesskit::Role::Button)
             .map(|(_, _, centre)| centre)
-            .expect("the confirm button is on screen");
+            .expect("the dialog's button is on screen");
         let picker = ctx
             .memory(|memory| memory.area_rect(egui::Id::new("picker")))
             .expect("the picker is laid out");

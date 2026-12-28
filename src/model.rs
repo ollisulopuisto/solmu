@@ -2029,8 +2029,6 @@ pub enum StickerShelf {
     Favorites,
     /// Stickers others sent us, newest first.
     Received,
-    /// One pack, by its folder.
-    Pack(PathBuf),
 }
 
 /// Which part of a crop is being dragged. The edges move one side, a corner
@@ -2280,16 +2278,6 @@ pub struct PictureOrigin {
     pub turns: u8,
 }
 
-/// Sticker pack stored as a folder of WebP files, imported or made here.
-#[derive(Clone, Debug, PartialEq)]
-pub struct StickerPack {
-    pub name: String,
-    pub dir: PathBuf,
-    pub stickers: Vec<PathBuf>,
-    /// Put together in Solmu, so stickers can be filed into it.
-    pub local: bool,
-}
-
 /// GIF search failure.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GifError {
@@ -2376,11 +2364,6 @@ pub enum Dialog {
         message: String,
         /// Revokes for everyone instead of deleting only this copy.
         for_everyone: bool,
-    },
-    /// Confirms removing an imported sticker pack from disk.
-    ConfirmRemoveStickerPack {
-        name: String,
-        dir: PathBuf,
     },
     /// Confirms deleting the complete selection, captured when the menu opens.
     ConfirmDeleteSelection {
@@ -2921,18 +2904,8 @@ pub enum Action {
     ForgetSticker(PathBuf),
     /// Takes a sticker out of Recent.
     RemoveRecentSticker(PathBuf),
-    /// Deletes a pack directory.
-    DeleteStickerPack(PathBuf),
     /// Shows one list in the sticker tab.
     SelectStickerShelf(StickerShelf),
-    /// Sends a pack to the open chat as a WhatsApp sticker pack.
-    ShareStickerPack(PathBuf),
-    /// Files a sticker into a local pack, or takes it out of it.
-    SetStickerPack {
-        pack: PathBuf,
-        sticker: PathBuf,
-        member: bool,
-    },
     /// Searches GIFs or lists trending results for an empty query.
     SearchGifs(String),
     SendGif(Gif),
