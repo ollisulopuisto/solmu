@@ -629,6 +629,8 @@ pub struct Settings {
     pub check_for_updates: bool,
     /// Download verified updates in the background; restarting remains explicit.
     pub download_updates_automatically: bool,
+    /// Offer versions signed for people who try them before everyone else.
+    pub trial_updates: bool,
     /// Voice and audio playback speed multiplier.
     pub voice_speed: f32,
     /// Pause other apps' media while recording, or while a voice message,
@@ -794,6 +796,7 @@ impl Default for Settings {
             whatsapp_links_before: None,
             check_for_updates: true,
             download_updates_automatically: false,
+            trial_updates: false,
             save_contacts_to_phone: true,
             voice_speed: 1.0,
             pause_other_media: true,
@@ -1453,6 +1456,7 @@ mod tests {
         assert!(parsed.enter_sends);
         assert!(parsed.check_for_updates);
         assert!(!parsed.download_updates_automatically);
+        assert!(!parsed.trial_updates);
         assert!(parsed.show_wallpaper);
         assert_eq!(parsed.wallpaper_color, WallpaperColor::Theme);
         assert!(parsed.pause_other_media);

@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- "Get trial versions" in Settings, General offers new versions before they are released to everyone. It is off until you turn it on.
+
 ## 26.12.14
 
 - A busy group opens at the message that mentions you, also when it is further back than the newest messages. If you scroll first, you stay where you are.

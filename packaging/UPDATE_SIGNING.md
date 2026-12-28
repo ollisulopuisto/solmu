@@ -19,7 +19,7 @@ gate.
 
 ## Builds and releases
 
-Solmu has two channels, both macOS Apple Silicon only:
+Solmu has three channels, all macOS Apple Silicon only:
 
 - **Builds.** Every DMG build has its own version, `YY.M.N`, where N counts
   the builds of the month (`26.12.1`, `26.12.2`, ...). A build is a public
@@ -28,6 +28,13 @@ Solmu has two channels, both macOS Apple Silicon only:
   `checksums.txt`. The updater never offers it: fastframe-update reads only
   `releases/latest`, which skips prereleases and drafts. Anyone can download
   a build from the Releases page.
+- **Trial versions.** A build the owner promotes with the audience `trial`. It
+  gets the same checks and the same signed `checksums.txt` and
+  `checksums.txt.sig`, but stays a prerelease. Only apps with **Get trial
+  versions** on (Settings > General, off by default) take it: they read the
+  release list and choose the newest build that has both files. A build
+  without them is never offered. Later the same build can be promoted to
+  everyone, which replaces the two files.
 - **Releases.** A build the owner promotes. Promotion adds the signed
   `checksums.txt` and `checksums.txt.sig` to the same release, then makes it
   a full release and the latest one. Installed apps update to it.
@@ -63,6 +70,9 @@ the `release-signing` deployment. The job:
 5. only then sets `prerelease=false` and `make_latest=true`, with notes made
    from every CHANGELOG section newer than the previous promoted `v*`
    release, and checks that `releases/latest` is the promoted tag.
+
+With the audience `trial` step 5 only changes the notes, and checks that
+`releases/latest` is still another build.
 
 The `since` input overrides where the notes start. Use it for the first
 promotion: the previous full `v*` release is `v0.24.0`, and the notes would

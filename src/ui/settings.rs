@@ -885,6 +885,15 @@ fn general(app: &App) -> Vec<Group> {
         },
         Bind::Setting(|settings| &mut settings.download_updates_automatically),
     );
+    updates.check(
+        Text::default(),
+        translated(locale, "Get trial versions"),
+        translated(
+            locale,
+            "New versions before they are released to everyone. They can have faults.",
+        ),
+        Bind::Action(app.settings.trial_updates, Action::SetTrialUpdates),
+    );
 
     let mut network = Group::default();
     let environment = app

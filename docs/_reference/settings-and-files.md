@@ -75,6 +75,9 @@ next time the settings are saved.
   never translated by it.
 - **Check for updates** and **Download updates automatically**. Restarting stays
   your choice.
+- **Get trial versions**: offers versions that are being tried before everyone
+  gets them. Off by default. They are signed like every other update. When you
+  turn it off, the version you have stays until a newer one is released.
 - **Proxy**: for updates, GIF search and the speech model. It accepts `socks5h://host:port`, `socks5://host:port` and `http://host:port`, each
   with an optional `user:password@`; a bare `host:port` is an HTTP proxy. When it
   is empty, `ALL_PROXY` or `HTTPS_PROXY` from the environment is used, and
