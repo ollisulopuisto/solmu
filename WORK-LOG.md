@@ -1,3 +1,19 @@
+## 2026-12-28: Long GIFs, and Retry where something did not load
+
+Branch `claude/long-gifs-and-retry`. GIF and WebP files do not say how many
+pictures they have, so `animation::Thinned` drops every other one each time
+they are too many, and gives its time to the one before. It reads at most
+`MAX_FRAMES * MAX_THINNING`, as for MP4. Clips that only ffmpeg decodes are
+still cut at 150 pictures (ten seconds).
+
+`Action::RetryHistory` asks for a chat's first page again. `told_on_screen`
+drops a failure that the open chat or the scheduled list already shows. Opening
+the scheduled list no longer clears `scheduled_messages`, which the mark beside
+Send reads. `Proxy::parse` returns a `Fault` with a translated text.
+
+Not done: a page of older messages that failed is told of in a notice only,
+because the state also covers a search result that was not reached.
+
 ## 2026-12-28: Plain words when reading, scheduling and playing fail
 
 Branch `claude/plain-failures-2`. `Event::BeeperLiveState` carries a

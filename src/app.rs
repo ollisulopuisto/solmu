@@ -9084,10 +9084,11 @@ impl App {
                 shown.iter().any(|chat| {
                     self.person_history_error(chat).is_some()
                         && (shown.len() > 1
-                            || self
-                                .conversations
-                                .get(chat)
-                                .is_none_or(|history| history.messages.is_empty()))
+                            || *failure != Failure::OlderNotLoaded
+                                && self
+                                    .conversations
+                                    .get(chat)
+                                    .is_none_or(|history| history.messages.is_empty()))
                 })
             }
             _ => false,

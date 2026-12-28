@@ -517,7 +517,7 @@ fn load_page(
                 chat: chat.clone(),
                 error,
             });
-            if failed {
+            if !successful {
                 emit(Event::Failed(Failure::OlderNotLoaded));
             }
             emit_deleted(chat, &page.items, emit);
