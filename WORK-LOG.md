@@ -1,3 +1,8 @@
+## 2026-12-28: Version 26.12.15
+
+Branch `claude/bump-26.12.15`. The version and the CHANGELOG heading only, by
+`bump-version.py`. It carries #867, #868, #869 and #870.
+
 ## 2026-12-28: Trial versions as an update channel
 
 Branch `claude/trial-updates`. Promote has an audience: `trial` signs a build and
