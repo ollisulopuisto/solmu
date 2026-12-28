@@ -66,7 +66,6 @@ fn sample(flags: &str, list: Option<f32>) -> App {
             );
             media.path = Some(wide.clone());
             Content::Image {
-                motion: None,
                 caption: None,
                 media,
             }
@@ -317,7 +316,6 @@ fn a_group_chat_ending_in_our_picture_keeps_the_composer_in_the_column() {
             true,
             newest + 1,
             Content::Image {
-                motion: None,
                 caption: None,
                 media,
             },

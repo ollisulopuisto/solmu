@@ -943,9 +943,6 @@ pub enum Content {
     Image {
         caption: Option<String>,
         media: Media,
-        /// The short clip of a motion photo.
-        #[serde(default)]
-        motion: Option<Motion>,
     },
     Video {
         caption: Option<String>,
@@ -1649,9 +1646,9 @@ impl Content {
     }
 
     /// Forgets every downloaded file of this message kept under `dir`, so
-    /// it downloads again: the attachment, a motion photo's clip, and the
-    /// pictures of carousel cards and a link's card. Files elsewhere, such as a chosen download
-    /// folder, are kept.
+    /// it downloads again: the attachment, and the pictures of carousel cards
+    /// and a link's card. Files elsewhere, such as a chosen download folder,
+    /// are kept.
     pub fn forget_files_in(&mut self, dir: &std::path::Path) {
         let forget = |path: &mut Option<PathBuf>, state: &mut MediaState| {
             if path.as_deref().is_some_and(|path| path.starts_with(dir)) {
@@ -1663,10 +1660,6 @@ impl Content {
             forget(&mut media.path, &mut media.state);
         }
         match self {
-            Self::Image {
-                motion: Some(motion),
-                ..
-            } => forget(&mut motion.path, &mut motion.state),
             Self::Text {
                 preview: Some(preview),
                 ..
@@ -1910,17 +1903,6 @@ pub fn is_message_or_part(message: &str, id: &str) -> bool {
     message == id || attachment_part(message).0 == id
 }
 
-/// A motion photo's clip. Its download keys stay in the archive.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Motion {
-    /// Decrypted downloaded file.
-    #[serde(default)]
-    pub path: Option<PathBuf>,
-    /// Non-persisted download state.
-    #[serde(skip)]
-    pub state: MediaState,
-}
-
 /// Counts and sizes of the files in an account's media cache, for the
 /// storage rows in Settings. The kind comes from each file's extension.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2047,8 +2029,6 @@ pub enum StickerShelf {
     Favorites,
     /// Stickers others sent us, newest first.
     Received,
-    /// One pack, by its folder.
-    Pack(PathBuf),
 }
 
 /// Which part of a crop is being dragged. The edges move one side, a corner
@@ -2298,16 +2278,6 @@ pub struct PictureOrigin {
     pub turns: u8,
 }
 
-/// Sticker pack stored as a folder of WebP files, imported or made here.
-#[derive(Clone, Debug, PartialEq)]
-pub struct StickerPack {
-    pub name: String,
-    pub dir: PathBuf,
-    pub stickers: Vec<PathBuf>,
-    /// Put together in Solmu, so stickers can be filed into it.
-    pub local: bool,
-}
-
 /// GIF search failure.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GifError {
@@ -2394,11 +2364,6 @@ pub enum Dialog {
         message: String,
         /// Revokes for everyone instead of deleting only this copy.
         for_everyone: bool,
-    },
-    /// Confirms removing an imported sticker pack from disk.
-    ConfirmRemoveStickerPack {
-        name: String,
-        dir: PathBuf,
     },
     /// Confirms deleting the complete selection, captured when the menu opens.
     ConfirmDeleteSelection {
@@ -2583,8 +2548,6 @@ pub enum Action {
     ShowInfo(InfoView),
     /// Asks the worker again for the panel's listing after it failed.
     RetryInfoMedia,
-    /// Closes the contact name editor without saving.
-    CloseContactEdit,
     /// Replaces the query of the open chat's search.
     ChatSearch(String),
     /// Restricts the in-chat search to a local calendar day.
@@ -2661,10 +2624,6 @@ pub enum Action {
         chat: ChatId,
         explicit: bool,
     },
-    ReloadHistory {
-        chat: ChatId,
-        message: String,
-    },
     Download {
         /// The reader asked for it (a click, a menu item): exempt from the
         /// automatic download limit.
@@ -2680,17 +2639,6 @@ pub enum Action {
         chat: ChatId,
         message: String,
         path: PathBuf,
-    },
-    /// Downloads a motion photo's clip.
-    DownloadMotion {
-        chat: ChatId,
-        message: String,
-    },
-    /// Plays a motion photo's clip over its photo, downloading it first, or
-    /// goes back to the photo.
-    ToggleMotion {
-        chat: ChatId,
-        message: String,
     },
     /// Plays or pauses a downloaded voice or audio message.
     PlayInfoVoice {
@@ -2741,9 +2689,8 @@ pub enum Action {
     ToggleVideoSound,
     /// Plays videos at the next of 1x, 1.5x and 2x.
     CycleVideoSpeed,
-    /// Plays a downloaded video, or a motion photo's clip (`message` is then
-    /// the photo), in the full-window viewer, starting it if it is not the
-    /// one loaded. Closing the viewer puts a video back in its message.
+    /// Plays a downloaded video in the full-window viewer, starting it if it
+    /// is not the one loaded. Closing the viewer puts it back in its message.
     ExpandVideo {
         message: String,
         path: PathBuf,
@@ -2904,12 +2851,6 @@ pub enum Action {
         chat: ChatId,
         id: String,
     },
-    /// Stars or unstars one message from its bubble's menu.
-    SetStar {
-        chat: ChatId,
-        message: String,
-        starred: bool,
-    },
     /// Saves the message locally for later, or removes the bookmark. Local
     /// only: nothing is starred or pinned on the account, and removing the
     /// bookmark never deletes the message.
@@ -2963,31 +2904,8 @@ pub enum Action {
     ForgetSticker(PathBuf),
     /// Takes a sticker out of Recent.
     RemoveRecentSticker(PathBuf),
-    /// Deletes a pack directory.
-    DeleteStickerPack(PathBuf),
     /// Shows one list in the sticker tab.
     SelectStickerShelf(StickerShelf),
-    /// Sends a pack to the open chat as a WhatsApp sticker pack.
-    ShareStickerPack(PathBuf),
-    /// Files a sticker into a local pack, or takes it out of it.
-    SetStickerPack {
-        pack: PathBuf,
-        sticker: PathBuf,
-        member: bool,
-    },
-    /// Opens the contact-name editor for `id`, prefilled with `name` and
-    /// split as the contact's saved first name says.
-    EditContact {
-        id: String,
-        name: String,
-    },
-    /// Saves a contact through WhatsApp contact sync. `first` is the short
-    /// display name and `last` completes the full name.
-    SaveContact {
-        id: String,
-        first: String,
-        last: String,
-    },
     /// Searches GIFs or lists trending results for an empty query.
     SearchGifs(String),
     SendGif(Gif),
@@ -3068,8 +2986,6 @@ pub enum Action {
     SetChatCategory(ChatId, Option<crate::categories::AutoCategory>),
     /// Shows or leaves the archived chats.
     ShowArchived(bool),
-    /// Shows or hides the starred messages in the left panel.
-    ToggleStarred,
     /// Opens or closes the locally saved messages list.
     ToggleSaved,
     /// A chat opened from the main list, kept there under the Unread filter.
@@ -3190,7 +3106,6 @@ pub enum Action {
     SetAllowAppNap(bool),
     /// Whether trial versions are offered as updates.
     SetTrialUpdates(bool),
-    Reconnect,
     Quit,
     /// Shows the window, creating it when running headless.
     ShowWindow,
@@ -3273,12 +3188,10 @@ mod storage_tests {
         let mut cached = super::Content::Image {
             caption: None,
             media: media("/cache/media/a.jpg"),
-            motion: None,
         };
         let mut kept = super::Content::Image {
             caption: None,
             media: media("/home/me/Downloads/b.jpg"),
-            motion: None,
         };
         for content in [&mut cached, &mut kept] {
             content.forget_files_in(std::path::Path::new("/cache/media"));
@@ -3445,7 +3358,6 @@ pub(crate) mod tests {
         );
         // A caption is searched too, and previewed the same way.
         let photo = super::Content::Image {
-            motion: None,
             caption: Some("a photo of a Zebra".into()),
             media: media(),
         };
@@ -3777,7 +3689,6 @@ pub(crate) mod tests {
         let picture = Content::Image {
             caption: None,
             media: media(),
-            motion: None,
         };
         assert_eq!(picture.gallery_kind(), Some(GalleryKind::Photo));
         let clip = |gif: bool| Content::Video {
@@ -3798,7 +3709,6 @@ pub(crate) mod tests {
             let picture = Content::Image {
                 caption: None,
                 media: still,
-                motion: None,
             };
             assert_eq!(
                 picture.gallery_kind(),
@@ -3833,7 +3743,6 @@ pub(crate) mod tests {
                     path: path.map(Path::to_owned),
                     ..media()
                 },
-                motion: None,
             };
             MediaItem::of_message(&row)
                 .into_iter()
@@ -3910,7 +3819,6 @@ pub(crate) mod tests {
         assert_eq!(Content::text("hi\nthere").summary(), "hi");
         assert_eq!(
             Content::Image {
-                motion: None,
                 caption: Some("look".into()),
                 media: media()
             }
@@ -3919,7 +3827,6 @@ pub(crate) mod tests {
         );
         assert_eq!(
             Content::Image {
-                motion: None,
                 caption: None,
                 media: media()
             }
@@ -3942,7 +3849,6 @@ pub(crate) mod tests {
     fn summaries_show_their_label_in_the_interface_language() {
         use crate::i18n::Locale;
         let photo = Content::Image {
-            motion: None,
             caption: Some("look".into()),
             media: media(),
         };
@@ -4048,7 +3954,6 @@ pub(crate) mod tests {
         assert_eq!(Content::text("hi\nthere").full_summary(), "hi\nthere");
         assert_eq!(
             Content::Image {
-                motion: None,
                 caption: Some("look\nat this".into()),
                 media: media()
             }
@@ -4208,7 +4113,6 @@ pub(crate) mod tests {
                 "old-photo",
                 10,
                 Content::Image {
-                    motion: None,
                     caption: None,
                     media: media(),
                 },
@@ -4267,7 +4171,6 @@ pub(crate) mod tests {
                 "new-photo",
                 20,
                 Content::Image {
-                    motion: None,
                     caption: None,
                     media: media(),
                 },
@@ -4302,7 +4205,6 @@ pub(crate) mod tests {
                     &format!("photo-{index}"),
                     index,
                     Content::Image {
-                        motion: None,
                         caption: None,
                         media: media(),
                     },
@@ -4326,7 +4228,6 @@ pub(crate) mod tests {
                 (
                     "photo",
                     Content::Image {
-                        motion: None,
                         caption: None,
                         media: media(),
                     },

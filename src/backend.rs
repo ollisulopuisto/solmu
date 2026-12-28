@@ -7,14 +7,11 @@ use std::path::PathBuf;
 
 use tokio::sync::mpsc;
 
-use crate::model::{
-    Chat, ChatId, Contact, Gif, GifError, Message, PollDraft, StickerPack, StorageStats,
-};
+use crate::model::{Chat, ChatId, Contact, Gif, GifError, Message, PollDraft, StorageStats};
 use crate::paths::AccountDirs;
 
 pub(crate) mod picture_edit;
 
-// Re-exported so the picker can detect pasted Signal pack links.
 pub mod beeper;
 pub(crate) mod linked_media;
 pub mod local_ai;
@@ -462,12 +459,6 @@ pub enum Command {
         chat: ChatId,
         explicit: bool,
     },
-    /// Requests phone history immediately before an archived message to repair
-    /// gaps or ordering inside an already loaded conversation.
-    ReloadHistory {
-        chat: ChatId,
-        message: String,
-    },
     /// A page of the chat's photos and playable videos, answered by
     /// `Event::BeeperViewerMedia`. `None` asks for the newest page; `around`
     /// centres it on one message, so a viewer opened on a photo older than the
@@ -485,11 +476,6 @@ pub enum Command {
         /// with the file.
         manual: bool,
         card: Option<usize>,
-        chat: ChatId,
-        message: String,
-    },
-    /// Downloads a motion photo's clip.
-    DownloadMotion {
         chat: ChatId,
         message: String,
     },
@@ -535,14 +521,6 @@ pub enum Command {
         from: Option<i64>,
         until: Option<i64>,
     },
-    /// Stars or unstars one archived message.
-    SetStar {
-        chat: ChatId,
-        message: String,
-        starred: bool,
-    },
-    /// Asks for the starred messages.
-    LoadStarred,
     /// Lists one chat's pictures, videos, documents and links for the info
     /// panel. `request` comes back with the answer, so a late answer to an
     /// earlier request is told apart from the one being waited for.
@@ -610,13 +588,6 @@ pub enum Command {
         samples: Vec<f32>,
         quoting: Option<crate::model::ReplyTarget>,
     },
-    /// Sends a played receipt for a voice message.
-    MarkPlayed {
-        chat: ChatId,
-        message: String,
-        sender: String,
-        receipts: bool,
-    },
     /// Saves a sticker file.
     SaveSticker {
         path: PathBuf,
@@ -656,15 +627,6 @@ pub enum Command {
     },
     /// Reads and decodes an image file off the UI thread for clipboard writing.
     PrepareClipboardImage(PathBuf),
-    /// Deletes an imported pack directory.
-    DeleteStickerPack {
-        dir: PathBuf,
-    },
-    /// Sends a pack as a WhatsApp sticker pack message.
-    SendStickerPack {
-        chat: ChatId,
-        dir: PathBuf,
-    },
     /// Reads a staged picture's size, so the cropper can open on it.
     InspectPicture {
         target: crate::app::AttachmentId,
@@ -679,21 +641,6 @@ pub enum Command {
         height: u32,
         crop: crate::model::PictureCrop,
         turns: u8,
-    },
-    /// Files a sticker into a local pack by its content, or takes it out.
-    /// The sticker's own file stays where it is.
-    SetStickerPack {
-        pack: PathBuf,
-        sticker: PathBuf,
-        member: bool,
-    },
-    /// Saves a name through contact sync. `first_name` is the short display
-    /// name; `to_phone` also adds it to the phone's address book.
-    SaveContact {
-        id: String,
-        full_name: String,
-        first_name: Option<String>,
-        to_phone: bool,
     },
     /// Retrieve a public GIF without using the authenticated Beeper client.
     PrepareGif {
@@ -785,7 +732,6 @@ pub enum Command {
     },
     /// Asks the backend to let this account go; `AccountRemoved` answers.
     RemoveAccount,
-    Reconnect,
     Shutdown,
     /// Measures this account's media cache for Settings, answered by
     /// `Event::StorageStats` with the same `token`.
@@ -804,8 +750,6 @@ pub enum Command {
         paths: Vec<PathBuf>,
         documents: bool,
     },
-    /// Asks the phone for the account privacy snapshot again.
-    FetchAccountPrivacy,
     /// Ask GitHub whether a newer release exists.
     CheckForUpdates {
         /// Offer trial versions too.
@@ -940,21 +884,6 @@ pub enum Event {
     },
     /// The favorites in bar order, sent at startup and after each change.
     Favorites(Vec<ChatId>),
-    /// The starred messages of one chat, for the mark in the conversation.
-    Stars {
-        chat: ChatId,
-        ids: Vec<String>,
-    },
-    /// A star that changed in the archive: one the server accepted for a
-    /// click here (`local`), or one made on the phone or another device.
-    StarChanged {
-        chat: ChatId,
-        message: String,
-        starred: bool,
-        local: bool,
-    },
-    /// The starred messages, newest star first.
-    StarredList(Vec<crate::archive::Starred>),
     /// Messages in one chat matching a search, newest first, echoing the
     /// query and range asked for so a stale answer can be told apart.
     ChatHits {
@@ -1066,7 +995,7 @@ pub enum Event {
         kind: MediaKind,
         caption: Option<String>,
         quoting: Option<crate::model::ReplyTarget>,
-        message: String,
+        reason: Refusal,
     },
     /// GIF search results or failure.
     Gifs {
@@ -1089,11 +1018,10 @@ pub enum Event {
         added: bool,
         result: Result<Vec<PathBuf>, String>,
     },
-    /// Favorite stickers, packs, recent stickers, and stickers others sent,
+    /// Favorite stickers, recent stickers, and stickers others sent,
     /// for the picker, with the emojis each sticker is tagged with.
     Stickers {
         favorites: Vec<PathBuf>,
-        packs: Vec<StickerPack>,
         recent: Vec<PathBuf>,
         received: Vec<PathBuf>,
         emojis: std::collections::HashMap<PathBuf, Vec<String>>,
@@ -1194,7 +1122,6 @@ pub enum Event {
         chat: ChatId,
         id: String,
         text: String,
-        message: String,
     },
     /// Tagged initial-fetch outcome, after its messages or failure placeholder.
     BeeperRestoredHistory {
@@ -1234,7 +1161,7 @@ pub enum Event {
     BeeperSendUncertain {
         chat: ChatId,
         text: String,
-        message: String,
+        reason: Refusal,
     },
     BeeperFilesUncertain {
         chat: ChatId,
@@ -1243,7 +1170,7 @@ pub enum Event {
         caption: Option<String>,
         /// The reply quote the files carried, so it comes back with them.
         quoting: Option<crate::model::ReplyTarget>,
-        message: String,
+        reason: Refusal,
     },
     /// A voice note's upload or send failed or ended uncertain. The recording
     /// and its quote come back so the user can check history and resend by hand.
@@ -1251,7 +1178,7 @@ pub enum Event {
         chat: ChatId,
         quoting: Option<crate::model::ReplyTarget>,
         samples: Vec<f32>,
-        message: String,
+        reason: Refusal,
     },
     Error(String),
     /// Something the user asked for, or relies on, did not happen.
@@ -1378,6 +1305,60 @@ pub enum Refusal {
     /// This view-once send cannot go: WhatsApp takes one photo, not a
     /// document or batch; a Beeper chat takes none.
     UnsupportedViewOnce,
+    /// The chat is not there any more.
+    ChatGone,
+    /// Turned down: the message is not in the chat.
+    NotAccepted,
+    /// The file did not get far enough for a message to be sent.
+    NotUploaded,
+    /// Larger than the largest file Solmu sends.
+    TooLarge,
+    /// The answer did not come, or was no answer: it may have gone out.
+    Unclear,
+}
+
+impl Refusal {
+    /// What the user reads. `beeper` when the chat is one of Beeper's.
+    pub fn text(self, locale: crate::i18n::Locale, beeper: bool) -> String {
+        use crate::i18n::gettext;
+        match self {
+            Self::UnsupportedBackend => gettext(locale, "Not sent: Solmu cannot send this."),
+            Self::Offline => gettext(
+                locale,
+                "Not sent: Solmu is not connected yet. Try again once it is.",
+            ),
+            Self::Busy => gettext(
+                locale,
+                "Not sent: other files are still being sent. Try again when they are done.",
+            ),
+            Self::QuoteUnavailable => gettext(
+                locale,
+                "Not sent: the message you’re replying to isn’t available on this computer. Cancel the reply to send without a quote.",
+            ),
+            Self::UnsupportedViewOnce if beeper => {
+                gettext(locale, "Not sent: view-once is not available in this chat.")
+            }
+            Self::UnsupportedViewOnce => gettext(
+                locale,
+                "Not sent: view-once mode is available for one photo at a time.",
+            ),
+            Self::ChatGone => gettext(locale, "Not sent: this chat is no longer there."),
+            Self::NotAccepted => gettext(locale, "Not sent: this chat did not accept it."),
+            Self::NotUploaded => gettext(
+                locale,
+                "Not sent: the file could not be uploaded. Try again.",
+            ),
+            Self::TooLarge => gettext(
+                locale,
+                "Not sent: the file is larger than 32 MB, the most that Solmu sends.",
+            ),
+            Self::Unclear => gettext(
+                locale,
+                "This may not have been sent. Check the chat before you send it again.",
+            ),
+        }
+        .into_owned()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1441,7 +1422,6 @@ impl Event {
                 .iter()
                 .map(|chat| 1 + chat.messages.len())
                 .sum(),
-            Event::StarredList(starred) => starred.len(),
             _ => 1,
         };
         rows.max(1)

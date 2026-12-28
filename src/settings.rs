@@ -642,8 +642,6 @@ pub struct Settings {
     pub pause_media_while_recording: Option<bool>,
     #[serde(skip_serializing)]
     pub pause_media_while_playing: Option<bool>,
-    /// Whether a contact renamed here is saved to the phone too.
-    pub save_contacts_to_phone: bool,
     /// Salted, slow verifier of the app lock password
     /// ([`crate::app_lock::verifier`]); `None` leaves the app lock off.
     pub app_lock_hash: Option<String>,
@@ -797,7 +795,6 @@ impl Default for Settings {
             check_for_updates: true,
             download_updates_automatically: false,
             trial_updates: false,
-            save_contacts_to_phone: true,
             voice_speed: 1.0,
             pause_other_media: true,
             pause_media_while_recording: None,
@@ -1086,7 +1083,6 @@ pub struct AccountSettings {
     pub notifications: bool,
     /// Which chats notify once, then stay quiet for ten minutes.
     pub limit_notifications: NotificationLimit,
-    pub save_contacts_to_phone: bool,
     /// This account's copy of the chosen chat wallpaper image.
     pub wallpaper_image: Option<std::path::PathBuf>,
     /// The chip the chat list last showed, as
@@ -1137,7 +1133,6 @@ impl Default for AccountSettings {
             open_tabs: Vec::new(),
             notifications: true,
             limit_notifications: NotificationLimit::Off,
-            save_contacts_to_phone: true,
             wallpaper_image: None,
             list_filter: None,
             chat_category: None,
@@ -1162,7 +1157,6 @@ impl AccountSettings {
             open_tabs: Vec::new(),
             notifications: settings.notifications,
             limit_notifications: NotificationLimit::Off,
-            save_contacts_to_phone: settings.save_contacts_to_phone,
             wallpaper_image: settings.wallpaper_image.clone(),
             list_filter: None,
             chat_category: None,
@@ -1550,10 +1544,6 @@ mod tests {
                 "save_contacts_to_phone":false,"keep_chat_list_position":true}"#,
         );
         assert!(!settings.enter_sends, "the rest of the file still loads");
-        assert!(
-            !settings.save_contacts_to_phone,
-            "the old switch starts the new-contact box"
-        );
         for key in [
             "label_chips",
             "show_sender_pictures",
@@ -1561,6 +1551,7 @@ mod tests {
             "collapse_chat_list",
             "pause_media_while_recording",
             "pause_media_while_playing",
+            "save_contacts_to_phone",
             "keep_chat_list_position",
         ] {
             assert!(stored.get(key).is_none(), "{key} is dropped on save");

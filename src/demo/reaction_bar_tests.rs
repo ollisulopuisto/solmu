@@ -367,18 +367,18 @@ fn typing_closes_the_bar() {
     }
 }
 
-/// The bar holds the six emoji and the picker. Reply and Star are in the
-/// message's menu.
+/// The bar holds the six emoji and the picker. Reply is in the message's
+/// menu.
 #[test]
-fn the_bar_has_no_reply_or_star() {
+fn the_bar_has_no_reply() {
     let _clock = midday_clock();
     let mut page = Page::open("thread-marks", WINDOW);
     let count = |page: &Page, name: &str| page.labels.iter().filter(|(l, _)| l == name).count();
-    let before = ["Reply", "Star", "React"].map(|name| count(&page, name));
+    let before = ["Reply", "React"].map(|name| count(&page, name));
     let at = page.bubble("mark-2").center();
     page.point_at(at, 30);
-    let after = ["Reply", "Star", "React"].map(|name| count(&page, name));
-    assert_eq!(after, [before[0], before[1], before[2] + 1]);
+    let after = ["Reply", "React"].map(|name| count(&page, name));
+    assert_eq!(after, [before[0], before[1] + 1]);
 }
 
 /// A dialog is over the messages: neither the outline nor the bar shows on

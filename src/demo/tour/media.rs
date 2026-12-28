@@ -6,10 +6,7 @@ use image::RgbaImage;
 use skrifa::{FontRef, MetadataProvider, bitmap::BitmapData, instance::Size};
 
 use super::super::stock;
-use crate::{
-    app::App,
-    model::{Gif, StickerPack},
-};
+use crate::{app::App, model::Gif};
 
 /// A character from the bundled color emoji font, `side` pixels square.
 pub(crate) fn emoji_image(character: char, side: u32) -> Result<RgbaImage> {
@@ -61,13 +58,7 @@ pub fn populate(app: &mut App) -> Result<()> {
     app.gif_pending = false;
     app.gif_error = None;
     app.stickers_saved = stickers[..3].to_vec();
-    app.stickers = stickers.clone();
-    app.sticker_packs = vec![StickerPack {
-        name: "Launch party".into(),
-        dir,
-        stickers,
-        local: false,
-    }];
+    app.stickers = stickers;
     app.stickers_pending = false;
     Ok(())
 }

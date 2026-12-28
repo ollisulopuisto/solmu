@@ -332,6 +332,11 @@ impl AccountDirs {
         self.state.join("stickers")
     }
 
+    /// Copies of the stickers sent last, for the picker's Recent shelf.
+    pub fn recent_sticker_dir(&self) -> PathBuf {
+        self.state.join("recent-stickers")
+    }
+
     /// Solmu's copy of the chosen chat wallpaper image for this account.
     pub fn wallpaper_file(&self, extension: &str) -> PathBuf {
         self.state.join(format!("wallpaper.{extension}"))

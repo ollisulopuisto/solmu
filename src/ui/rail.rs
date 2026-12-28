@@ -1,5 +1,5 @@
-//! The left rail: one narrow vertical column of icons. Destinations (Chats
-//! Starred and Archived chats while there are any;
+//! The left rail: one narrow vertical column of icons. Destinations (Chats,
+//! Saved, Archived chats while there are any,
 //! Settings and our own avatar, the account switcher) at the top, the
 //! favorite and pinned chats as avatar jumps down the middle, and the
 //! Beeper networks as one plate per row at the bottom. Every icon carries
@@ -99,7 +99,6 @@ pub(crate) fn width_id() -> egui::Id {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Destination {
     Chats,
-    Starred,
     Saved,
     Archived,
     Settings,
@@ -108,10 +107,9 @@ pub enum Destination {
 impl Destination {
     /// Whether the window shows this destination now: its icon is lit.
     pub fn lit(self, app: &App) -> bool {
-        let chats = app.page == Page::Chats && !app.show_starred && !app.show_saved;
+        let chats = app.page == Page::Chats && !app.show_saved;
         match self {
             Self::Chats => chats && !app.show_archived && !app.beeper_scope_is_active(),
-            Self::Starred => app.page == Page::Chats && app.show_starred,
             Self::Saved => app.page == Page::Chats && app.show_saved,
             Self::Archived => chats && app.show_archived,
             Self::Settings => matches!(app.page, Page::Settings | Page::Wallpaper),
@@ -119,11 +117,10 @@ impl Destination {
     }
 
     /// Whether the rail offers this destination: Archived while chats are
-    /// archived, as its chip used to. Beeper has no starred messages.
+    /// archived, as its chip used to.
     pub fn offered(self, app: &App) -> bool {
         match self {
             Self::Archived => app.archived_count() > 0 || app.show_archived,
-            Self::Starred => !app.on_beeper(),
             _ => true,
         }
     }
@@ -136,9 +133,6 @@ impl Destination {
             if app.page != Page::Chats {
                 actions.push(Action::Open(Page::Chats));
             }
-            if app.show_starred {
-                actions.push(Action::ToggleStarred);
-            }
             if app.show_saved {
                 actions.push(Action::ToggleSaved);
             }
@@ -148,14 +142,6 @@ impl Destination {
                 to_chats(&mut actions);
                 if app.show_archived {
                     actions.push(Action::ShowArchived(false));
-                }
-            }
-            Self::Starred => {
-                if app.page != Page::Chats {
-                    actions.push(Action::Open(Page::Chats));
-                }
-                if !app.show_starred {
-                    actions.push(Action::ToggleStarred);
                 }
             }
             Self::Saved => {
@@ -209,7 +195,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             ui.add_space(GAP);
         }
         let bottom: Vec<Destination> = [
-            Destination::Starred,
             Destination::Saved,
             Destination::Archived,
             Destination::Settings,
@@ -499,11 +484,6 @@ fn destination_plate(
                 )
             ),
         ),
-        Destination::Starred => (
-            Icon::Star,
-            Stop::Starred,
-            gettext(app.locale, "Starred messages").into_owned(),
-        ),
         Destination::Saved => (
             Icon::Bookmark,
             Stop::Saved,
@@ -610,7 +590,7 @@ mod tests {
         let lit = |app: &App| {
             [
                 Destination::Chats,
-                Destination::Starred,
+                Destination::Saved,
                 Destination::Archived,
                 Destination::Settings,
             ]
@@ -622,27 +602,27 @@ mod tests {
         app.show_archived = true;
         assert_eq!(lit(&app), [Destination::Archived]);
         app.show_archived = false;
-        app.show_starred = true;
-        assert_eq!(lit(&app), [Destination::Starred]);
+        app.show_saved = true;
+        assert_eq!(lit(&app), [Destination::Saved]);
         app.page = Page::Wallpaper;
         assert_eq!(lit(&app), [Destination::Settings]);
     }
 
     #[test]
-    fn starred_is_left_through_chats_not_toggled() {
+    fn saved_is_left_through_chats_not_toggled() {
         let (_root, mut app) = app();
-        // Away from Chats first: Starred from a Chats page only toggles.
+        // Away from Chats first: Saved from a Chats page only toggles.
         app.page = Page::Settings;
         assert!(matches!(
-            Destination::Starred.actions(&app).as_slice(),
-            [Action::Open(Page::Chats), Action::ToggleStarred]
+            Destination::Saved.actions(&app).as_slice(),
+            [Action::Open(Page::Chats), Action::ToggleSaved]
         ));
         app.page = Page::Chats;
-        app.show_starred = true;
-        assert!(Destination::Starred.actions(&app).is_empty());
+        app.show_saved = true;
+        assert!(Destination::Saved.actions(&app).is_empty());
         assert!(matches!(
             Destination::Chats.actions(&app).as_slice(),
-            [Action::ToggleStarred]
+            [Action::ToggleSaved]
         ));
     }
 

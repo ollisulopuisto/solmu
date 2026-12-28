@@ -11,7 +11,7 @@ use egui::{
 
 use crate::app::App;
 use crate::i18n::gettext;
-use crate::model::{Action, Dialog, PickerTab, StickerPack, StickerShelf};
+use crate::model::{Action, PickerTab, StickerShelf};
 use crate::theme::{self, Icon, Palette};
 
 use super::conversation;
@@ -1114,8 +1114,6 @@ struct StickerChoices {
     forget: Option<PathBuf>,
     /// Taking a sticker out of Recent.
     unrecent: Option<PathBuf>,
-    /// Filing a sticker into a local pack, or taking it out of one.
-    pack: Option<(PathBuf, PathBuf, bool)>,
 }
 
 /// Whether a shelf's tab shows. Not every network tells which stickers were
@@ -1124,7 +1122,7 @@ fn shelf_offered(app: &App, shelf: &StickerShelf) -> bool {
     match shelf {
         StickerShelf::Recent => !app.stickers.is_empty(),
         StickerShelf::Received => !app.stickers_received.is_empty(),
-        StickerShelf::Favorites | StickerShelf::Pack(_) => true,
+        StickerShelf::Favorites => true,
     }
 }
 
@@ -1137,31 +1135,23 @@ fn shown_shelf(app: &App) -> StickerShelf {
     }
 }
 
-/// The tab strip: Recent, Favorites, and Received, then every pack.
-fn shelf_entries(packs: &[StickerPack]) -> Vec<StickerShelf> {
-    let mut shelves = vec![
-        StickerShelf::Recent,
-        StickerShelf::Favorites,
-        StickerShelf::Received,
-    ];
-    shelves.extend(
-        packs
-            .iter()
-            .map(|pack| StickerShelf::Pack(pack.dir.clone())),
-    );
-    shelves
-}
+/// The tab strip, in order.
+const SHELVES: [StickerShelf; 3] = [
+    StickerShelf::Recent,
+    StickerShelf::Favorites,
+    StickerShelf::Received,
+];
 
 /// Where a shelf's tab was drawn, so interaction tests and the tour can click it.
 pub fn shelf_tab_id(shelf: &StickerShelf) -> egui::Id {
     egui::Id::new(("sticker-shelf-tab", shelf))
 }
 
-/// The row of tabs under the search field. Packs show their first sticker.
+/// The row of tabs under the search field.
 fn shelf_strip(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     let current = shown_shelf(app);
     let locale = app.locale;
-    let mut shelves = shelf_entries(&app.sticker_packs);
+    let mut shelves = SHELVES.to_vec();
     shelves.retain(|shelf| shelf_offered(app, shelf));
     if shelves.len() < 2 {
         return;
@@ -1179,12 +1169,6 @@ fn shelf_strip(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                         ui.allocate_exact_size(Vec2::splat(SHELF_TAB), Sense::click());
                     ui.ctx()
                         .data_mut(|data| data.insert_temp(shelf_tab_id(&shelf), rect));
-                    let pack = match &shelf {
-                        StickerShelf::Pack(dir) => {
-                            app.sticker_packs.iter().find(|pack| pack.dir == *dir)
-                        }
-                        _ => None,
-                    };
                     let selected = shelf == current;
                     if ui.is_rect_visible(rect) {
                         if selected {
@@ -1198,21 +1182,16 @@ fn shelf_strip(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                                 .rect_filled(rect.shrink(1.0), 6.0, palette.surface_hover);
                         }
                         let icon = match &shelf {
-                            StickerShelf::Recent => Some(Icon::Clock),
-                            StickerShelf::Favorites => Some(Icon::Star),
-                            StickerShelf::Received => Some(Icon::MessageCircle),
-                            StickerShelf::Pack(_) => None,
+                            StickerShelf::Recent => Icon::Clock,
+                            StickerShelf::Favorites => Icon::Star,
+                            StickerShelf::Received => Icon::MessageCircle,
                         };
                         let color = if selected {
                             palette.text
                         } else {
                             palette.secondary
                         };
-                        match (icon, pack.and_then(|pack| pack.stickers.first())) {
-                            (Some(icon), _) => theme::paint_icon(ui, icon, rect, 17.0, color),
-                            (None, Some(cover)) => sticker_picture(ui, cover, rect.shrink(5.0)),
-                            (None, None) => theme::paint_icon(ui, Icon::Sticker, rect, 17.0, color),
-                        }
+                        theme::paint_icon(ui, icon, rect, 17.0, color);
                         if selected {
                             ui.painter().hline(
                                 rect.x_range().shrink(6.0),
@@ -1221,12 +1200,10 @@ fn shelf_strip(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                             );
                         }
                     }
-                    let tip = match (&shelf, pack) {
-                        (StickerShelf::Recent, _) => gettext(locale, "Recent"),
-                        (StickerShelf::Favorites, _) => gettext(locale, "Favorites"),
-                        (StickerShelf::Received, _) => gettext(locale, "Received"),
-                        (StickerShelf::Pack(_), Some(pack)) => pack.name.clone().into(),
-                        (StickerShelf::Pack(_), None) => "".into(),
+                    let tip = match &shelf {
+                        StickerShelf::Recent => gettext(locale, "Recent"),
+                        StickerShelf::Favorites => gettext(locale, "Favorites"),
+                        StickerShelf::Received => gettext(locale, "Received"),
                     };
                     if response
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1254,8 +1231,8 @@ fn shelf_hint(ui: &mut egui::Ui, palette: &Palette, text: &str) {
 
 fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     let locale = app.locale;
-    // A search matches the emojis a sticker says it expresses, or a pack.
-    if app.sticker_emojis.is_empty() && app.sticker_packs.is_empty() {
+    // A search matches the emojis a sticker says it expresses.
+    if app.sticker_emojis.is_empty() {
         app.sticker_search.clear();
     } else {
         search_box(
@@ -1263,33 +1240,23 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             palette,
             "sticker-search",
             &mut app.sticker_search,
-            &gettext(locale, "Search by emoji, word, or pack"),
+            &gettext(locale, "Search by emoji or word"),
         );
     }
     shelf_strip(app, ui, palette);
     ui.add_space(2.0);
     let query = app.sticker_search.trim().to_owned();
     let shelf = shown_shelf(app);
-    let local: Vec<StickerPack> = app
-        .sticker_packs
-        .iter()
-        .filter(|pack| pack.local)
-        .cloned()
-        .collect();
     let grid = GridContext {
         locale,
         animate: app.window_focused,
-        local: &local,
     };
     let mut choices = StickerChoices::default();
-    let mut delete_pack = None;
-    let mut share_pack = None;
     if !query.is_empty() {
         let found = crate::sticker_search::search(
             &crate::sticker_search::Library {
                 recent: &app.stickers,
                 favorites: &app.stickers_saved,
-                packs: &app.sticker_packs,
                 received: &app.stickers_received,
                 emojis: &app.sticker_emojis,
             },
@@ -1306,7 +1273,7 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                 .id_salt("sticker-results")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    sticker_grid(ui, palette, &found, Shelf::Pack, &grid, &mut choices);
+                    sticker_grid(ui, palette, &found, Shelf::Other, &grid, &mut choices);
                 });
         }
     } else {
@@ -1322,71 +1289,11 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                 };
                 shelf_hint(ui, palette, &text);
             }
-            StickerShelf::Pack(_) => {
-                let Some(pack) = app.selected_pack().cloned() else {
-                    return;
-                };
-                ui.horizontal(|ui| {
-                    theme::text(ui, &pack.name, theme::semibold(13.0), palette.text);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let remove = theme::icon_button(
-                            ui,
-                            Icon::Trash,
-                            15.0,
-                            palette.dim,
-                            palette.danger,
-                            &gettext(locale, "Remove this pack"),
-                        );
-                        ui.ctx()
-                            .data_mut(|data| data.insert_temp(remove_pack_id(), remove.rect));
-                        if remove.clicked() {
-                            delete_pack = Some((pack.name.clone(), pack.dir.clone()));
-                        }
-                        if !pack.stickers.is_empty()
-                            && theme::icon_button(
-                                ui,
-                                Icon::Forward,
-                                15.0,
-                                palette.dim,
-                                palette.text,
-                                &gettext(locale, "Send this pack to the chat"),
-                            )
-                            .clicked()
-                        {
-                            share_pack = Some(pack.dir.clone());
-                        }
-                    });
-                });
-                if pack.stickers.is_empty() {
-                    shelf_hint(
-                        ui,
-                        palette,
-                        &gettext(
-                            locale,
-                            "Nothing here yet. Right-click any sticker to add it to this pack.",
-                        ),
-                    );
-                } else {
-                    egui::ScrollArea::vertical()
-                        .id_salt(("sticker-pack", &pack.dir))
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            sticker_grid(
-                                ui,
-                                palette,
-                                &pack.stickers,
-                                Shelf::Pack,
-                                &grid,
-                                &mut choices,
-                            );
-                        });
-                }
-            }
             StickerShelf::Recent | StickerShelf::Favorites | StickerShelf::Received => {
                 let (stickers, kind) = match shelf {
                     StickerShelf::Recent => (&app.stickers, Shelf::Recent),
                     StickerShelf::Favorites => (&app.stickers_saved, Shelf::Favorites),
-                    _ => (&app.stickers_received, Shelf::Pack),
+                    _ => (&app.stickers_received, Shelf::Other),
                 };
                 egui::ScrollArea::vertical()
                     .id_salt(("sticker-shelf", &shelf))
@@ -1409,23 +1316,6 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     if let Some(path) = choices.unrecent {
         app.actions.push(Action::RemoveRecentSticker(path));
     }
-    if let Some((pack, sticker, member)) = choices.pack {
-        app.actions.push(Action::SetStickerPack {
-            pack,
-            sticker,
-            member,
-        });
-    }
-    if let Some((name, dir)) = delete_pack {
-        app.actions
-            .push(Action::ShowDialog(Dialog::ConfirmRemoveStickerPack {
-                name,
-                dir,
-            }));
-    }
-    if let Some(dir) = share_pack {
-        app.actions.push(Action::ShareStickerPack(dir));
-    }
 }
 
 /// Which list a sticker grid shows, which decides its right-click menu.
@@ -1433,12 +1323,8 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
 enum Shelf {
     Recent,
     Favorites,
-    Pack,
-}
-
-/// Where the pack header's remove button was drawn, for interaction tests.
-fn remove_pack_id() -> egui::Id {
-    egui::Id::new("remove-pack-button")
+    /// Received stickers and search results.
+    Other,
 }
 
 /// Where the first tile of the last grid was drawn, so interaction tests and
@@ -1448,22 +1334,19 @@ pub fn first_tile_id() -> egui::Id {
 }
 
 /// What every sticker grid in the tab shares.
-struct GridContext<'a> {
+struct GridContext {
     locale: crate::i18n::Locale,
     /// Play animated stickers on hover.
     animate: bool,
-    /// Local packs a sticker can be filed into.
-    local: &'a [StickerPack],
 }
 
-/// Sticker tiles. Click sends; right-click saves, removes, or files the tile
-/// into one of the local packs.
+/// Sticker tiles. Click sends; right-click saves or removes.
 fn sticker_grid(
     ui: &mut egui::Ui,
     palette: &Palette,
     stickers: &[PathBuf],
     shelf: Shelf,
-    grid: &GridContext<'_>,
+    grid: &GridContext,
     choices: &mut StickerChoices,
 ) {
     let animate = grid.animate;
@@ -1474,12 +1357,11 @@ fn sticker_grid(
     let gap = 6.0;
     let cell = (ui.available_width() - gap * (columns as f32 - 1.0)) / columns as f32;
     ui.spacing_mut().item_spacing = vec2(gap, gap);
-    let mut labels = vec![
+    let labels = [
         remove_label.as_ref(),
         save_label.as_ref(),
         unrecent_label.as_ref(),
     ];
-    labels.extend(grid.local.iter().map(|pack| pack.name.as_str()));
     let menu_width = widgets::menu_width(ui, &labels, true);
     for row in stickers.chunks(columns) {
         ui.horizontal(|ui| {
@@ -1505,20 +1387,6 @@ fn sticker_grid(
                             && widgets::menu_item(ui, palette, Some(Icon::X), &unrecent_label)
                         {
                             choices.unrecent = Some(path.clone());
-                        }
-                        if !grid.local.is_empty() {
-                            widgets::menu_separator(ui, palette);
-                            let hash = content_hash(ui.ctx(), path);
-                            for pack in grid.local {
-                                // A checked entry is a member: picking it again
-                                // takes the sticker back out.
-                                let member =
-                                    hash.as_deref().is_some_and(|hash| pack_holds(pack, hash));
-                                let icon = member.then_some(Icon::Check);
-                                if widgets::menu_item(ui, palette, icon, &pack.name) {
-                                    choices.pack = Some((pack.dir.clone(), path.clone(), !member));
-                                }
-                            }
                         }
                     });
                 if response
@@ -1639,42 +1507,6 @@ impl MotionMemo {
     }
 }
 
-/// Content hashes of sticker files, re-read only when a file changes.
-#[derive(Clone, Default)]
-struct HashMemo(HashMap<PathBuf, (FileStamp, String)>);
-
-/// A sticker's content hash, which names it inside local packs. Read once per
-/// file version, and only while a sticker menu is open.
-fn content_hash(ctx: &egui::Context, path: &Path) -> Option<String> {
-    let id = egui::Id::new("sticker-content-hashes");
-    let stamp = FileStamp::of(path);
-    let known = ctx.data(|data| {
-        data.get_temp::<HashMemo>(id).and_then(|memo| {
-            memo.0
-                .get(path)
-                .filter(|(seen, _)| *seen == stamp)
-                .map(|(_, hash)| hash.clone())
-        })
-    });
-    if known.is_some() {
-        return known;
-    }
-    let hash = crate::backend::sticker_store::content_hash(&std::fs::read(path).ok()?);
-    ctx.data_mut(|data| {
-        data.get_temp_mut_or_default::<HashMemo>(id)
-            .0
-            .insert(path.to_path_buf(), (stamp, hash.clone()))
-    });
-    Some(hash)
-}
-
-/// Whether a local pack holds the sticker with this content hash.
-fn pack_holds(pack: &StickerPack, hash: &str) -> bool {
-    pack.stickers
-        .iter()
-        .any(|path| path.file_stem().is_some_and(|stem| stem == hash))
-}
-
 /// Returns whether a sticker moves, probing each path once and re-probing
 /// only when the file changes on disk.
 pub(crate) fn moves(ctx: &egui::Context, path: &Path) -> bool {
@@ -1778,51 +1610,8 @@ mod motion_tests {
 }
 
 #[cfg(test)]
-mod pack_tests {
+mod sticker_tab_tests {
     use super::*;
-
-    fn pack(name: &str, local: bool) -> StickerPack {
-        StickerPack {
-            name: name.into(),
-            dir: PathBuf::from(format!("/packs/{name}")),
-            stickers: Vec::new(),
-            local,
-        }
-    }
-
-    #[test]
-    fn the_strip_holds_recent_favorites_received_then_every_pack() {
-        let packs = vec![pack("Bom dia", true), pack("Frogs", false)];
-        assert_eq!(
-            shelf_entries(&packs),
-            vec![
-                StickerShelf::Recent,
-                StickerShelf::Favorites,
-                StickerShelf::Received,
-                StickerShelf::Pack(PathBuf::from("/packs/Bom dia")),
-                StickerShelf::Pack(PathBuf::from("/packs/Frogs")),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_local_pack_holds_a_sticker_by_its_content_hash() {
-        let dir = tempfile::tempdir().expect("temp");
-        let path = dir.path().join("from-a-chat.webp");
-        std::fs::write(&path, b"sun").expect("writes");
-        let ctx = egui::Context::default();
-        let hash = content_hash(&ctx, &path).expect("hashes");
-        assert_eq!(hash, crate::backend::sticker_store::content_hash(b"sun"));
-        let mut holder = pack("Bom dia", true);
-        assert!(!pack_holds(&holder, &hash));
-        holder
-            .stickers
-            .push(holder.dir.join(format!("{hash}.webp")));
-        assert!(pack_holds(&holder, &hash));
-        // A changed file is hashed again.
-        std::fs::write(&path, b"moon!").expect("writes");
-        assert_ne!(content_hash(&ctx, &path).expect("hashes"), hash);
-    }
 
     fn click(pos: egui::Pos2) -> Vec<egui::Event> {
         vec![
@@ -1855,45 +1644,6 @@ mod pack_tests {
             |ui| sticker_tab(app, ui, &palette),
         );
         output.textures_delta.clear();
-    }
-
-    #[test]
-    fn a_tab_opens_its_pack_and_the_pack_can_be_removed() {
-        let directory = tempfile::tempdir().expect("creates a temporary directory");
-        let (mut app, _events) = App::headless(
-            crate::paths::AppDirs::under(directory.path()),
-            crate::settings::Settings::default(),
-        );
-        app.sticker_packs = vec![pack("Bom dia", true), pack("Futebol", true)];
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        frame(&mut app, &ctx, Vec::new());
-        let futebol = StickerShelf::Pack(PathBuf::from("/packs/Futebol"));
-        let tab = ctx
-            .data(|data| data.get_temp::<egui::Rect>(shelf_tab_id(&futebol)))
-            .expect("the strip draws a tab per pack");
-        frame(&mut app, &ctx, click(tab.center()));
-        assert!(
-            app.actions
-                .contains(&Action::SelectStickerShelf(futebol.clone())),
-            "clicking the tab opens the pack"
-        );
-        app.actions.clear();
-        app.sticker_shelf = futebol;
-        frame(&mut app, &ctx, Vec::new());
-        // The pack's header offers its removal.
-        let trash = ctx
-            .data(|data| data.get_temp::<egui::Rect>(remove_pack_id()))
-            .expect("the header draws a remove button");
-        frame(&mut app, &ctx, click(trash.center()));
-        assert!(
-            app.actions
-                .contains(&Action::ShowDialog(Dialog::ConfirmRemoveStickerPack {
-                    name: "Futebol".to_owned(),
-                    dir: PathBuf::from("/packs/Futebol"),
-                })),
-            "the trash button asks before removing the pack"
-        );
     }
 
     #[test]
@@ -1945,12 +1695,7 @@ mod pack_tests {
                 })
                 .collect();
         }
-        let shelves = [
-            StickerShelf::Recent,
-            StickerShelf::Favorites,
-            StickerShelf::Received,
-        ];
-        let tabs = shelves.into_iter().filter(|shelf| {
+        let tabs = SHELVES.into_iter().filter(|shelf| {
             ctx.data(|data| data.get_temp::<egui::Rect>(shelf_tab_id(shelf)))
                 .is_some()
         });

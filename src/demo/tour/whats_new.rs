@@ -296,7 +296,7 @@ pub(super) fn script() -> Vec<Cue> {
     for (start, text) in [
         (6.1, "engine"),
         (36.9, "🐸"),
-        (38.6, "bom dia"),
+        (38.6, "laugh"),
         (77.6, "privacy"),
     ] {
         for (index, character) in text.chars().enumerate() {

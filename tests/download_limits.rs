@@ -155,7 +155,6 @@ fn refused(file: File, cache_mib: u64) -> (tempfile::TempDir, App, egui::Context
                 path: None,
                 state: MediaState::Downloading,
             },
-            motion: None,
         },
         status: Delivery::None,
         delivered_at: None,

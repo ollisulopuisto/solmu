@@ -1269,7 +1269,6 @@ fastframe_icons::icons! {
         Sticker => "sticker",
         Sun => lucide "sun",
         Trash => lucide "trash-2",
-        User => lucide "user",
         UserMinus => "user-minus",
         UserPlus => "user-plus",
         Users => lucide "users",

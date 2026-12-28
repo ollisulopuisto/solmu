@@ -84,7 +84,6 @@ static LATE_TOKEN: std::sync::Mutex<LateToken> = std::sync::Mutex::new(LateToken
 pub const REACTION_NOT_ADDED: &str =
     "Could not add the reaction. Check the message before you try again.";
 /// The same for an edit.
-pub const EDIT_NOT_SAVED: &str = "Could not save the edit. Check the message before you try again.";
 pub const REACTION_GONE: &str = "Nobody has that reaction on the message any more.";
 pub const REACTION_NOT_REMOVED: &str =
     "Could not remove the reaction. Check the message before you try again.";
@@ -664,15 +663,23 @@ fn history_error_copy(error: &str) -> String {
     }
 }
 
-/// Send copy: a 404 means the text went nowhere and retrying the same
-/// chat cannot help.
-fn send_error_copy(error: &str) -> String {
-    if not_found(error) {
-        format!(
-            "{error}. The chat does not exist on the Beeper Server. Text restored; the message was not sent."
-        )
+/// Why a send did not go out, from what the sending code said: the reader
+/// has to look for a message in the chat only when it may have arrived.
+fn refusal_of(error: &str) -> super::Refusal {
+    use super::Refusal;
+    let refused = error
+        .split_once("returned 4")
+        .is_some_and(|(_, code)| !code.starts_with("08"));
+    if error == TOO_LARGE {
+        Refusal::TooLarge
+    } else if error.contains("not submitted") || error.contains("nothing submitted") {
+        Refusal::NotUploaded
+    } else if not_found(error) {
+        Refusal::ChatGone
+    } else if refused || error.contains("read-only") {
+        Refusal::NotAccepted
     } else {
-        format!("{error}. Text restored; check history before retrying.")
+        Refusal::Unclear
     }
 }
 
@@ -1350,20 +1357,28 @@ fn upload_type_of_extension(filename: &str) -> &'static str {
     }
 }
 
+/// The largest file Solmu sends; the reader is told so in `Refusal::text`.
+const LARGEST_UPLOAD: u64 = 32 * 1024 * 1024;
+const TOO_LARGE: &str = "Attachment is larger than the size limit; message was not submitted";
+
 fn read_attachment_bounded(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, String> {
-    let file = std::fs::File::open(path).map_err(|_| "Attachment could not be opened")?;
+    let file = std::fs::File::open(path)
+        .map_err(|_| "Attachment could not be opened; message was not submitted")?;
     let metadata = file
         .metadata()
-        .map_err(|_| "Attachment could not be inspected")?;
-    if !metadata.is_file() || metadata.len() > limit {
-        return Err("Attachment must be a regular file within the size limit".into());
+        .map_err(|_| "Attachment could not be inspected; message was not submitted")?;
+    if !metadata.is_file() {
+        return Err("Attachment is not a file; message was not submitted".into());
+    }
+    if metadata.len() > limit {
+        return Err(TOO_LARGE.into());
     }
     let mut bytes = Vec::new();
     file.take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(|_| "Attachment could not be read")?;
+        .map_err(|_| "Attachment could not be read; message was not submitted")?;
     if bytes.len() as u64 > limit {
-        return Err("Attachment grew beyond the size limit".into());
+        return Err(TOO_LARGE.into());
     }
     Ok(bytes)
 }
@@ -2527,7 +2542,7 @@ impl Api {
                         u64::MAX,
                     )
                     .map_err(|error| error.text(crate::i18n::Locale::English))?;
-                let bytes = read_attachment_bounded(&path, 32 * 1024 * 1024)?;
+                let bytes = read_attachment_bounded(&path, LARGEST_UPLOAD)?;
                 let filename = message
                     .attachments
                     .get(index)
@@ -2742,7 +2757,7 @@ impl Api {
         }
         // Read the opened file through a bound, including if it grows during
         // reading. Checking its earlier path metadata does not bound allocation.
-        let bytes = read_attachment_bounded(path, 32 * 1024 * 1024)?;
+        let bytes = read_attachment_bounded(path, LARGEST_UPLOAD)?;
         let filename = upload_name(path, &kind);
         let filename = filename.as_str();
         // Our recorded clips are known Ogg/Opus, not arbitrary Ogg audio.
@@ -4027,11 +4042,7 @@ fn attachment_content_at(
             media,
             animated: false,
         },
-        "img" => Content::Image {
-            caption,
-            media,
-            motion: None,
-        },
+        "img" => Content::Image { caption, media },
         "video" => Content::Video {
             caption,
             media,
@@ -4897,8 +4908,7 @@ pub fn run(
 fn sticker_shelves(dirs: &crate::paths::AccountDirs) -> Event {
     Event::Stickers {
         favorites: super::sticker_store::files(&dirs.saved_sticker_dir()),
-        packs: Vec::new(),
-        recent: Vec::new(),
+        recent: super::sticker_store::files(&dirs.recent_sticker_dir()),
         received: super::sticker_store::files(&dirs.sticker_cache_dir()),
         emojis: Default::default(),
     }
@@ -5201,9 +5211,7 @@ pub fn run_timed(
                                     chat: chat.clone(),
                                     quoting,
                                     samples,
-                                    message: format!(
-                                        "{error}. Recording kept; check history before sending it again."
-                                    ),
+                                    reason: refusal_of(&error),
                                 });
                                 upload_waker.wake();
                                 break;
@@ -5214,9 +5222,7 @@ pub fn run_timed(
                                 documents,
                                 caption: first_unsent(&caption, index),
                                 quoting: first_unsent(&quoting, index),
-                                message: format!(
-                                    "{error}. Remaining files kept; check history before retrying."
-                                ),
+                                reason: refusal_of(&error),
                             });
                             upload_waker.wake();
                             break;
@@ -5237,6 +5243,7 @@ pub fn run_timed(
         Option<crate::model::ReplyTarget>,
     )>(2);
     let typed_api = api.clone();
+    let recent_stickers = dirs.recent_sticker_dir();
     let typed_events = events.clone();
     let typed_waker = waker.clone();
     let typed_cancel = _stop_uploads.0.clone();
@@ -5251,11 +5258,11 @@ pub fn run_timed(
                     super::MediaKind::Gif => Attachment::Gif,
                     super::MediaKind::Sticker => Attachment::Sticker,
                 };
-                let result = if quoting
+                let foreign_quote = quoting
                     .as_ref()
-                    .is_some_and(|q| q.source_chat(&chat) != chat)
-                {
-                    Err("The reply belongs to another source; media kept".into())
+                    .is_some_and(|q| q.source_chat(&chat) != chat);
+                let result = if foreign_quote {
+                    Err("the reply belongs to another chat".into())
                 } else {
                     typed_api.send_attachment(
                         &chat,
@@ -5268,6 +5275,12 @@ pub fn run_timed(
                 };
                 match result {
                     Ok(accepted) => {
+                        if matches!(kind, super::MediaKind::Sticker)
+                            && let Err(error) =
+                                super::sticker_store::remember(&recent_stickers, &path)
+                        {
+                            log::warn!("could not keep a sent sticker under Recent: {error}");
+                        }
                         discard_sent_recording(take_temp_upload(&path), &path);
                         let target = if accepted.chat.is_empty() {
                             chat
@@ -5282,13 +5295,19 @@ pub fn run_timed(
                         }
                     }
                     Err(error) => {
+                        log::warn!("picture not sent: {error}");
+                        let reason = if foreign_quote {
+                            super::Refusal::QuoteUnavailable
+                        } else {
+                            refusal_of(&error)
+                        };
                         if let Err(error) = typed_events.send(Event::TypedMediaUncertain {
                             chat,
                             path,
                             kind,
                             caption,
                             quoting,
-                            message: format!("{error}. Media kept; check history before retrying."),
+                            reason,
                         }) {
                             error.0.discard_owned_media();
                         }
@@ -5389,75 +5408,193 @@ pub fn run_timed(
                         crate::perf::started(queued.as_deref(), command);
                     }
                     match received {
-                    Ok(command) if matches!(command, Command::SaveDraft { .. } | Command::WriteDraftState { .. }) => {
-                        let _ = local_draft_command(command, shelves_loaded, &mut draft_store,
-                            &draft_path, &api.base_url, &emit, &mut draft_warning_shown);
-                    },
-                    Ok(Command::Shutdown) => return,
-                    // Only what this computer keeps goes: no connection needed.
-                    Ok(Command::RemoveAccount) => emit(Event::AccountRemoved),
-                    Ok(Command::RecentStickers) => emit(sticker_shelves(&dirs)),
-                    // Nobody can be named yet. The app asks again once the
-                    // chats are in.
-                    Ok(Command::WatchReceipts(Some((chat, message)))) => {
-                        emit(Event::Receipts(crate::model::MessageReceipts {
+                        Ok(command)
+                            if matches!(
+                                command,
+                                Command::SaveDraft { .. } | Command::WriteDraftState { .. }
+                            ) =>
+                        {
+                            let _ = local_draft_command(
+                                command,
+                                shelves_loaded,
+                                &mut draft_store,
+                                &draft_path,
+                                &api.base_url,
+                                &emit,
+                                &mut draft_warning_shown,
+                            );
+                        }
+                        Ok(Command::Shutdown) => return,
+                        // Only what this computer keeps goes: no connection needed.
+                        Ok(Command::RemoveAccount) => emit(Event::AccountRemoved),
+                        Ok(Command::RecentStickers) => emit(sticker_shelves(&dirs)),
+                        // Nobody can be named yet. The app asks again once the
+                        // chats are in.
+                        Ok(Command::WatchReceipts(Some((chat, message)))) => {
+                            emit(Event::Receipts(crate::model::MessageReceipts {
+                                chat,
+                                message,
+                                recipients: Vec::new(),
+                            }));
+                        }
+                        // The app asks again when the panel opens the next time.
+                        Ok(Command::WatchReceipts(None) | Command::LoadMembers(_)) => {}
+                        // The panel says so, and asks again once the chats are in.
+                        Ok(Command::ListChatShared { request, .. }) => emit(Event::ChatShared {
+                            request,
+                            result: Err("Beeper is not connected yet".into()),
+                        }),
+                        // The pane says so, and offers to search again.
+                        Ok(
+                            Command::SearchChatMessages {
+                                chat,
+                                query,
+                                from,
+                                until,
+                            }
+                            | Command::SearchChatMessagesMore {
+                                chat,
+                                query,
+                                from,
+                                until,
+                            },
+                        ) => emit(Event::BeeperChatSearchError {
                             chat,
-                            message,
-                            recipients: Vec::new(),
-                        }));
-                    },
-                    // The app asks again when the panel opens the next time.
-                    Ok(Command::WatchReceipts(None) | Command::LoadMembers(_)) => {},
-                    // The panel says so, and asks again once the chats are in.
-                    Ok(Command::ListChatShared { request, .. }) => emit(Event::ChatShared {
-                        request, result: Err("Beeper is not connected yet".into()),
-                    }),
-                    // The pane says so, and offers to search again.
-                    Ok(Command::SearchChatMessages { chat, query, from, until }
-                    | Command::SearchChatMessagesMore { chat, query, from, until }) => emit(Event::BeeperChatSearchError {
-                        chat, query, from, until, error: crate::backend::SearchStop::Failed,
-                    }),
-                    Ok(Command::SearchLinkedMessages { request, members, .. }) => emit(Event::LinkedSearch {
-                        request, total: members.len(), members, messages: Vec::new(), completed: 0, pages: 0,
-                        running: false, partial: true, error: Some("Message search is not available right now.".into()),
-                    }),
-                    // Every search in a chat sends this first.
-                    Ok(Command::StopLinkedSearch) => {},
-                    // Updates come from GitHub, not Beeper.
-                    Ok(command @ (Command::CheckForUpdates { .. } | Command::InspectUpdate | Command::DownloadUpdate { .. } | Command::InstallUpdate { .. })) => {
-                        super::update_commands::spawn(command, &events, &waker);
-                    },
-                    Ok(Command::SendQuickReply { text, .. }) => emit(Event::Failed(Failure::QuickReply { text, why: QuickReplyFailure::NotConnected })),
-                    Ok(Command::SendText { chat, text, .. }) => emit(Event::BeeperSendUncertain {
-                        chat, text, message: "Beeper is not connected yet. Text restored; nothing was sent or queued for automatic retry.".into(),
-                    }),
-                    Ok(Command::PrepareEdit { chat, id, request, .. }) => emit(Event::BeeperEditPrepared {
-                        chat, id, request, result: Err(crate::rich_edit::Error::Unavailable),
-                    }),
-                    Ok(Command::EditText { chat, id, text, .. }) => emit(Event::BeeperEditUncertain {
-                        chat, id, text, message: "Beeper is not connected yet. Edit retained; nothing was changed.".into(),
-                    }),
-                    Ok(Command::SendFiles { chat, paths, documents, caption, quoting, .. }) => emit(Event::BeeperFilesUncertain {
-                        chat, paths, documents, caption, quoting, message: "Beeper is not connected yet. Files retained; nothing was sent or queued for automatic retry.".into(),
-                    }),
-                    Ok(Command::SendTypedMedia { chat, path, kind, caption, quoting }) => emit(Event::TypedMediaUncertain { chat, path, kind, caption, quoting, message: "Beeper is not connected. Media kept; nothing sent.".into() }),
-                    Ok(Command::SendVoice { chat, samples, quoting }) => emit(Event::SendRefused {
-                        chat, quoting, unsent: crate::backend::Unsent::Voice(samples), reason: crate::backend::Refusal::Offline,
-                    }),
-                    Ok(Command::SendImage { chat, width, height, rgba, view_once, caption, quoting, .. }) => emit(Event::SendRefused {
-                        chat, quoting, unsent: crate::backend::Unsent::Image { width, height, rgba, view_once, caption }, reason: crate::backend::Refusal::Offline,
-                    }),
-                    Ok(Command::LoadLatest(chat)) => emit(Event::BeeperHistoryState { chat, error: Some("Beeper is not connected yet".into()) }),
-                    Ok(Command::LoadRestoredChat { chat, token }) => emit(Event::BeeperRestoredHistory { chat, token, success: false }),
-                    // Not listed: the app asks again later (#701).
-                    Ok(Command::ListScheduled { quiet: true, .. }) => emit(Event::ScheduledListFailed { quiet: true }),
-                    Ok(command) => match refuse_unsupported_payload(command) {
-                        Err(event)=>emit(*event),
-                        Ok(_)=>emit(Event::Failed(Failure::NotConnected)),
-                    },
-                    Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return,
-                    Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {},
-                }
+                            query,
+                            from,
+                            until,
+                            error: crate::backend::SearchStop::Failed,
+                        }),
+                        Ok(Command::SearchLinkedMessages {
+                            request, members, ..
+                        }) => emit(Event::LinkedSearch {
+                            request,
+                            total: members.len(),
+                            members,
+                            messages: Vec::new(),
+                            completed: 0,
+                            pages: 0,
+                            running: false,
+                            partial: true,
+                            error: Some("Message search is not available right now.".into()),
+                        }),
+                        // Every search in a chat sends this first.
+                        Ok(Command::StopLinkedSearch) => {}
+                        // Updates come from GitHub, not Beeper.
+                        Ok(
+                            command @ (Command::CheckForUpdates { .. }
+                            | Command::InspectUpdate
+                            | Command::DownloadUpdate { .. }
+                            | Command::InstallUpdate { .. }),
+                        ) => {
+                            super::update_commands::spawn(command, &events, &waker);
+                        }
+                        Ok(Command::SendQuickReply { text, .. }) => {
+                            emit(Event::Failed(Failure::QuickReply {
+                                text,
+                                why: QuickReplyFailure::NotConnected,
+                            }))
+                        }
+                        Ok(Command::SendText { chat, text, .. }) => {
+                            emit(Event::BeeperSendUncertain {
+                                chat,
+                                text,
+                                reason: super::Refusal::Offline,
+                            })
+                        }
+                        Ok(Command::PrepareEdit {
+                            chat, id, request, ..
+                        }) => emit(Event::BeeperEditPrepared {
+                            chat,
+                            id,
+                            request,
+                            result: Err(crate::rich_edit::Error::Unavailable),
+                        }),
+                        Ok(Command::EditText { chat, id, text, .. }) => {
+                            emit(Event::BeeperEditUncertain { chat, id, text })
+                        }
+                        Ok(Command::SendFiles {
+                            chat,
+                            paths,
+                            documents,
+                            caption,
+                            quoting,
+                            ..
+                        }) => emit(Event::BeeperFilesUncertain {
+                            chat,
+                            paths,
+                            documents,
+                            caption,
+                            quoting,
+                            reason: super::Refusal::Offline,
+                        }),
+                        Ok(Command::SendTypedMedia {
+                            chat,
+                            path,
+                            kind,
+                            caption,
+                            quoting,
+                        }) => emit(Event::TypedMediaUncertain {
+                            chat,
+                            path,
+                            kind,
+                            caption,
+                            quoting,
+                            reason: super::Refusal::Offline,
+                        }),
+                        Ok(Command::SendVoice {
+                            chat,
+                            samples,
+                            quoting,
+                        }) => emit(Event::SendRefused {
+                            chat,
+                            quoting,
+                            unsent: crate::backend::Unsent::Voice(samples),
+                            reason: crate::backend::Refusal::Offline,
+                        }),
+                        Ok(Command::SendImage {
+                            chat,
+                            width,
+                            height,
+                            rgba,
+                            view_once,
+                            caption,
+                            quoting,
+                            ..
+                        }) => emit(Event::SendRefused {
+                            chat,
+                            quoting,
+                            unsent: crate::backend::Unsent::Image {
+                                width,
+                                height,
+                                rgba,
+                                view_once,
+                                caption,
+                            },
+                            reason: crate::backend::Refusal::Offline,
+                        }),
+                        Ok(Command::LoadLatest(chat)) => emit(Event::BeeperHistoryState {
+                            chat,
+                            error: Some("Beeper is not connected yet".into()),
+                        }),
+                        Ok(Command::LoadRestoredChat { chat, token }) => {
+                            emit(Event::BeeperRestoredHistory {
+                                chat,
+                                token,
+                                success: false,
+                            })
+                        }
+                        // Not listed: the app asks again later (#701).
+                        Ok(Command::ListScheduled { quiet: true, .. }) => {
+                            emit(Event::ScheduledListFailed { quiet: true })
+                        }
+                        Ok(command) => match refuse_unsupported_payload(command) {
+                            Err(event) => emit(*event),
+                            Ok(_) => emit(Event::Failed(Failure::NotConnected)),
+                        },
+                        Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return,
+                        Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {}
+                    }
                     // A command sent by the UI wakes this thread at once (see
                     // `Backend::send`); the timeout only paces the timer checks.
                     std::thread::park_timeout(LOOP_TICK);
@@ -5793,10 +5930,11 @@ pub fn run_timed(
                                     why: QuickReplyFailure::Unclear,
                                 }));
                             } else {
+                                log::warn!("message not sent: {e}");
                                 emit(Event::BeeperSendUncertain {
                                     chat: chat.clone(),
                                     text,
-                                    message: send_error_copy(&e),
+                                    reason: refusal_of(&e),
                                 });
                             }
                         }
@@ -5984,12 +6122,7 @@ pub fn run_timed(
                         Ok(()) => api.refresh_message(&chat, &id, &emit),
                         Err(e) => {
                             log::warn!("edit not confirmed: {e}");
-                            emit(Event::BeeperEditUncertain {
-                                chat,
-                                id,
-                                text,
-                                message: EDIT_NOT_SAVED.into(),
-                            });
+                            emit(Event::BeeperEditUncertain { chat, id, text });
                         }
                     }
                 }
@@ -6380,7 +6513,7 @@ pub fn run_timed(
                             documents,
                             caption,
                             quoting,
-                            message: "Upload queue is busy; files kept without sending".into(),
+                            reason: super::Refusal::Busy,
                         });
                     }
                 }
@@ -6440,8 +6573,7 @@ pub fn run_timed(
                                     documents: false,
                                     caption: batch.3,
                                     quoting: batch.5,
-                                    message: "Upload queue is busy; image kept without sending"
-                                        .into(),
+                                    reason: super::Refusal::Busy,
                                 });
                             }
                         }
@@ -6462,6 +6594,14 @@ pub fn run_timed(
                 Command::RecentStickers => {
                     emit(sticker_shelves(&dirs));
                 }
+                Command::RemoveRecentSticker { path } => {
+                    if let Err(error) =
+                        super::sticker_store::forget(&dirs.recent_sticker_dir(), &path)
+                    {
+                        log::warn!("could not take a sticker off Recent: {error}");
+                    }
+                    emit(sticker_shelves(&dirs));
+                }
                 Command::SendTypedMedia {
                     chat,
                     path,
@@ -6480,7 +6620,7 @@ pub fn run_timed(
                             kind,
                             caption,
                             quoting,
-                            message: "Upload queue is busy. Media kept; nothing sent.".into(),
+                            reason: super::Refusal::Busy,
                         });
                     }
                 }
@@ -6610,7 +6750,26 @@ pub fn run_timed(
                 | Command::InstallUpdate { .. }) => {
                     super::update_commands::spawn(command, &events, &waker);
                 }
-                _ => {}
+                // No catch-all: a command nobody answers must not compile.
+                // Each view asks once, so there is no watch to end.
+                Command::WatchReceipts(None) => {}
+                // Refused before this match, or sent on as text.
+                Command::SendLocation { .. } | Command::SendQuickReply { .. } => {}
+                // `Backend::send` hands these to `gif_search` and `local_files`.
+                Command::SearchGifs { .. }
+                | Command::InspectPicture { .. }
+                | Command::ApplyPictureEdit { .. }
+                | Command::PrepareGif { .. }
+                | Command::PrepareClipboardImage(_)
+                | Command::SaveAttachmentAs { .. }
+                | Command::SaveAttachments { .. }
+                | Command::OpenLog(_)
+                | Command::PickNotificationSound { .. }
+                | Command::PickChatSound(_)
+                | Command::PickWallpaperImage
+                | Command::RemoveWallpaperImage
+                | Command::SaveSticker { .. }
+                | Command::ForgetSticker { .. } => {}
             }
         }
 
@@ -12413,10 +12572,26 @@ mod tests {
             history_error_copy("Beeper API GET returned 500 Internal Server Error")
                 .contains("Beeper history failed")
         );
-        assert!(send_error_copy("Beeper send returned 404 Not Found").contains("was not sent"));
-        assert!(
-            send_error_copy("Beeper API POST returned 502 Bad Gateway").contains("check history")
-        );
+        use crate::backend::Refusal;
+        for (error, reason) in [
+            ("Beeper send returned 404 Not Found", Refusal::ChatGone),
+            (
+                "Beeper send returned 422 Unprocessable",
+                Refusal::NotAccepted,
+            ),
+            ("Beeper send returned 408 Request Timeout", Refusal::Unclear),
+            ("Beeper send returned 502 Bad Gateway", Refusal::Unclear),
+            (
+                "Attachment upload returned 404 Not Found; message was not submitted",
+                Refusal::NotUploaded,
+            ),
+            (
+                "Send request outcome unknown; check history before retrying",
+                Refusal::Unclear,
+            ),
+        ] {
+            assert_eq!(refusal_of(error), reason, "{error}");
+        }
     }
 
     #[test]

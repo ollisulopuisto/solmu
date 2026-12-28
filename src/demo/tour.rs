@@ -196,7 +196,7 @@ enum Target {
     NewestHitDay,
     /// The oldest result in the chat search pane.
     OldestHit,
-    /// A sticker shelf tab: 0 recent, 1 favorites, then the packs.
+    /// A sticker shelf tab: 0 recent, 1 favorites, 2 received.
     Shelf(usize),
 }
 
@@ -588,7 +588,7 @@ impl Tour {
                 let shelf = match index {
                     0 => StickerShelf::Recent,
                     1 => StickerShelf::Favorites,
-                    pack => StickerShelf::Pack(app.sticker_packs.get(pack - 2)?.dir.clone()),
+                    _ => StickerShelf::Received,
                 };
                 ctx.data(|d| d.get_temp::<Rect>(crate::ui::picker::shelf_tab_id(&shelf)))
                     .map(|rect| rect.center())
@@ -948,48 +948,6 @@ mod tests {
             );
         }
         frame(app, tour, ctx, Vec::new());
-    }
-
-    /// The starred panel lists the message itself, and the open chat knows
-    /// which messages are starred, which is what its footer paints from.
-    #[test]
-    fn the_starred_list_shows_the_message_and_the_mark() {
-        let mut app = super::super::tests::app();
-        prepare(&mut app);
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        let mut tour = Tour::new(None, None);
-        frame(&mut app, &mut tour, &ctx, Vec::new());
-        let chat = app.open_chat.clone().expect("a chat is open");
-        let source = app.conversations[&chat]
-            .messages
-            .first()
-            .expect("the chat has messages")
-            .clone();
-        let body = source.content.full_summary();
-        // The star reaches the open chat: this is what the footer paints from.
-        app.stars
-            .insert(chat.clone(), [source.id.clone()].into_iter().collect());
-        app.show_starred = true;
-        app.starred = vec![crate::archive::Starred {
-            message: source.clone(),
-            starred_at: crate::util::now(),
-        }];
-        frame(&mut app, &mut tour, &ctx, Vec::new());
-        // The header's title shows only where it fits beside its buttons, as
-        // every list title does, so the row is what names where the star is.
-        assert!(
-            tour.labels.contains_key(&app.chat_title_of(&chat)),
-            "the row names the chat by its title"
-        );
-        assert!(
-            tour.labels.contains_key(&body),
-            "the row shows the starred message itself"
-        );
-        assert!(
-            app.stars[&chat].contains(&source.id),
-            "the open chat knows which messages are starred"
-        );
     }
 
     #[test]
@@ -1422,50 +1380,6 @@ mod tests {
         assert!(app.info.is_none());
     }
 
-    /// The Tab key stays inside the panel's name fields while one is being
-    /// typed in: the main cycle would otherwise jump to the composer.
-    #[test]
-    fn tab_moves_from_the_first_name_to_the_surname() {
-        let mut app = super::super::tests::app();
-        prepare(&mut app);
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        let mut tour = Tour::new(None, None);
-        let size = vec2(1280.0, 800.0);
-        let ada = super::super::sample_ids()[0].to_owned();
-        app.actions
-            .push(crate::model::Action::OpenChat(ada.clone()));
-        frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
-        super::super::apply_flags(&mut app, Some("info"));
-        app.actions.push(crate::model::Action::EditContact {
-            id: ada,
-            name: "Ada Lovelace".into(),
-        });
-        for _ in 0..3 {
-            frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
-        }
-        let first = egui::Id::new("contact-first");
-        let last = egui::Id::new("contact-last");
-        ctx.memory_mut(|memory| memory.request_focus(first));
-        frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
-        assert!(ctx.memory(|memory| memory.has_focus(first)));
-        let tab = Event::Key {
-            key: egui::Key::Tab,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        };
-        frame_sized(&mut app, &mut tour, &ctx, size, vec![tab]);
-        frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
-        assert!(
-            ctx.memory(|memory| memory.has_focus(last)),
-            "Tab reaches the surname, focus is on {:?}",
-            ctx.memory(|memory| memory.focused())
-        );
-        assert!(app.contact_edit.is_some(), "the edit is still open");
-    }
-
     /// Enter on the "Media, links and docs" row opens the media view with
     /// the keyboard on Back, and Back puts it back on the row.
     #[test]
@@ -1790,9 +1704,9 @@ mod tests {
             "video in its bubble",
             "round video message",
             "favorite stickers",
-            "sticker pack",
+            "received stickers",
             "sticker search by emoji",
-            "sticker search by pack",
+            "sticker search by word",
             "message info with receipts",
             "Recent mode",
             "chat menu",
@@ -1846,9 +1760,9 @@ mod tests {
                     app.picker == Some(PickerTab::Stickers)
                         && app.sticker_shelf == StickerShelf::Favorites,
                     app.picker == Some(PickerTab::Stickers)
-                        && matches!(app.sticker_shelf, StickerShelf::Pack(_)),
+                        && app.sticker_shelf == StickerShelf::Received,
                     app.sticker_search == "🐸",
-                    app.sticker_search == "bom dia",
+                    app.sticker_search == "laugh",
                     matches!(app.dialog, Some(Dialog::MessageInfo { .. }))
                         && app.message_receipts.is_some(),
                     app.list_mode == crate::model::ListMode::Recent

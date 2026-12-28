@@ -1,14 +1,11 @@
-//! Sticker search: by emoji, by words that name an emoji, and by pack name.
+//! Sticker search: by emoji, and by words that name an emoji.
 //!
 //! Stickers carry the emojis they express in their metadata. Typing 😂 finds
-//! stickers tagged 😂, typing "laugh" finds them through the emoji's name, and
-//! typing part of a pack's name lists that pack.
+//! stickers tagged 😂, and typing "laugh" finds them through the emoji's name.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::OnceLock;
-
-use crate::model::StickerPack;
 
 /// The same emoji with or without its presentation selector compares equal.
 fn plain(emoji: &str) -> String {
@@ -63,7 +60,6 @@ fn named_emojis(word: &str) -> HashSet<String> {
 pub struct Library<'a> {
     pub recent: &'a [PathBuf],
     pub favorites: &'a [PathBuf],
-    pub packs: &'a [StickerPack],
     pub received: &'a [PathBuf],
     pub emojis: &'a HashMap<PathBuf, Vec<String>>,
 }
@@ -101,27 +97,16 @@ pub fn search(library: &Library<'_>, query: &str) -> Vec<PathBuf> {
                 .iter()
                 .all(|term| term.iter().any(|emoji| emojis.contains(emoji)))
     };
-    let needle = crate::util::search_needle(query);
     let mut seen = HashSet::new();
     let mut found = Vec::new();
     let everything = library
         .favorites
         .iter()
         .chain(library.recent)
-        .chain(library.packs.iter().flat_map(|pack| &pack.stickers))
         .chain(library.received);
     for path in everything {
         if tagged(path) && seen.insert(path.clone()) {
             found.push(path.clone());
-        }
-    }
-    for pack in library.packs {
-        if crate::util::search_key(&pack.name).contains(&needle) {
-            for path in &pack.stickers {
-                if seen.insert(path.clone()) {
-                    found.push(path.clone());
-                }
-            }
         }
     }
     found
@@ -131,20 +116,11 @@ pub fn search(library: &Library<'_>, query: &str) -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
-    fn pack(name: &str, stickers: &[&str]) -> StickerPack {
-        StickerPack {
-            name: name.into(),
-            dir: PathBuf::from(format!("/packs/{name}")),
-            stickers: stickers.iter().map(PathBuf::from).collect(),
-            local: false,
-        }
-    }
-
     fn library_search(query: &str) -> Vec<String> {
         let emojis: HashMap<PathBuf, Vec<String>> = [
             ("/fav/laugh.webp", vec!["😂"]),
             ("/fav/love.webp", vec!["❤️", "😍"]),
-            ("/packs/Ducks/1.webp", vec!["🦆", "😂"]),
+            ("/received/duck.webp", vec!["🦆", "😂"]),
             ("/recent/frog.webp", vec!["🐸"]),
             ("/received/cat.webp", vec!["🐱"]),
             ("/received/poop.webp", vec!["💩"]),
@@ -165,19 +141,15 @@ mod tests {
             PathBuf::from("/recent/frog.webp"),
             PathBuf::from("/fav/laugh.webp"),
         ];
-        let packs = [
-            pack("Ducks", &["/packs/Ducks/1.webp", "/packs/Ducks/2.webp"]),
-            pack("Bôm dia", &["/packs/Bôm dia/1.webp"]),
-        ];
         let received = [
             PathBuf::from("/received/cat.webp"),
             PathBuf::from("/received/poop.webp"),
+            PathBuf::from("/received/duck.webp"),
         ];
         search(
             &Library {
                 recent: &recent,
                 favorites: &favorites,
-                packs: &packs,
                 received: &received,
                 emojis: &emojis,
             },
@@ -192,7 +164,7 @@ mod tests {
     fn an_emoji_finds_the_stickers_tagged_with_it_once() {
         assert_eq!(
             library_search("😂"),
-            vec!["/fav/laugh.webp", "/packs/Ducks/1.webp"]
+            vec!["/fav/laugh.webp", "/received/duck.webp"]
         );
         // The heart matches with or without its presentation selector.
         assert_eq!(library_search("❤"), vec!["/fav/love.webp"]);
@@ -201,16 +173,7 @@ mod tests {
     #[test]
     fn a_word_finds_stickers_through_the_emoji_it_names() {
         assert_eq!(library_search("frog"), vec!["/recent/frog.webp"]);
-        assert_eq!(
-            library_search("DUCK"),
-            vec!["/packs/Ducks/1.webp", "/packs/Ducks/2.webp"]
-        );
-    }
-
-    #[test]
-    fn a_pack_name_lists_the_whole_pack() {
-        assert_eq!(library_search("bom"), vec!["/packs/Bôm dia/1.webp"]);
-        assert_eq!(library_search("BÔM"), vec!["/packs/Bôm dia/1.webp"]);
+        assert_eq!(library_search("DUCK"), vec!["/received/duck.webp"]);
         assert!(library_search("   ").is_empty());
         assert!(library_search("zzzz").is_empty());
     }

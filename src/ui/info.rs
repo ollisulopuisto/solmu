@@ -39,7 +39,6 @@ const ROW_HEIGHT: f32 = 60.0;
 /// Solmu" field, the "Add a name" field, the media view's tabs, Leave, and
 /// Try again. The other names' remove buttons are pointer and accessibility
 /// targets, like the members.
-const NAME_CHECK_STOP: u8 = 3;
 const ACTION_STOP: u8 = 4;
 pub const MEDIA_ROW_STOP: u8 = 10;
 const OWN_NAME_STOP: u8 = 12;
@@ -288,10 +287,6 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     let photo = (ui.available_width() * 0.55).clamp(120.0, 200.0);
     let picture = app.avatar_full(id).or_else(|| app.avatar(id));
     let mine = app.is_us(id);
-    let editable = shown.phone.is_some() && !mine;
-    // Saving or cancelling leaves the editor buffer checked out.
-    let mut editing = app.contact_edit.take().filter(|_| editable);
-    let mut saved = None;
     // A Beeper direct chat keeps a local name and may be linked to others.
     let local_chat = app
         .chat(id)
@@ -345,78 +340,9 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             super::local_avatars::open(app, id, name);
         }
         ui.add_space(UNIT - 2.0);
-        if let Some((first, last)) = editing.as_mut() {
-            let mut submit = false;
-            ui.horizontal(|ui| {
-                ui.add_space((ui.available_width() - 288.0).max(0.0) / 2.0);
-                let name_field = |ui: &mut egui::Ui, buffer: &mut String, salt: &str, hint| {
-                    let format = egui::TextFormat::simple(theme::semibold(15.0), palette.text);
-                    let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
-                        crate::bidi::layout_field(ui, text.as_str(), &format, wrap)
-                    };
-                    let align = if crate::bidi::base_rtl(buffer) {
-                        Align::RIGHT
-                    } else {
-                        Align::LEFT
-                    };
-                    let field = Frame::new()
-                        .fill(palette.surface)
-                        .corner_radius(CornerRadius::same(theme::RADIUS))
-                        .inner_margin(Margin::symmetric(10, 5))
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(buffer)
-                                    .id(egui::Id::new(salt))
-                                    .hint_text(
-                                        egui::RichText::new(hint)
-                                            .color(palette.dim)
-                                            .font(theme::semibold(15.0)),
-                                    )
-                                    .font(theme::semibold(15.0))
-                                    .text_color(palette.text)
-                                    .frame(Frame::NONE)
-                                    .desired_width(108.0)
-                                    .horizontal_align(align)
-                                    .layouter(&mut layouter),
-                            )
-                        });
-                    theme::focus_outline(
-                        ui,
-                        field.inner.id,
-                        field.response.rect,
-                        f32::from(theme::RADIUS),
-                    );
-                    field.inner
-                };
-                let first_field = name_field(ui, first, "contact-first", "First name");
-                let last_field = name_field(ui, last, "contact-last", "Surname");
-                if ui.memory(|memory| memory.focused().is_none()) {
-                    first_field.request_focus();
-                }
-                submit = (first_field.lost_focus() || last_field.lost_focus())
-                    && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                if theme::icon_button(
-                    ui,
-                    Icon::Check,
-                    18.0,
-                    palette.secondary,
-                    palette.accent,
-                    "Save name (Enter)",
-                )
-                .tab_stop(Stop::InfoControl(NAME_CHECK_STOP))
-                .clicked()
-                {
-                    submit = true;
-                }
-            });
-            if submit && !(first.trim().is_empty() && last.trim().is_empty()) {
-                saved = Some((first.trim().to_owned(), last.trim().to_owned()));
-            }
-        } else {
-            widgets::selectable_rich_text(ui, name, theme::bold(19.0), palette.text);
-        }
+        widgets::selectable_rich_text(ui, name, theme::bold(19.0), palette.text);
         // With a name of the user's own, what everyone else calls the chat.
-        if shown.own.is_some() && editing.is_none() {
+        if shown.own.is_some() {
             theme::selectable_text(
                 ui,
                 crate::i18n::gettext(app.locale, "Called {name} for everyone else")
@@ -501,17 +427,8 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             });
         }
     });
-    if let Some((first, last)) = saved {
-        editing = None;
-        app.actions.push(Action::SaveContact {
-            id: id.to_owned(),
-            first,
-            last,
-        });
-    }
-    app.contact_edit = editing;
     ui.add_space(4.0);
-    actions(app, ui, shown, mine, editable);
+    actions(app, ui, shown, mine);
     // Person linking lives here, out of the conversation's way.
     if let Some(chat) = app.chat(id).cloned() {
         super::merged::sidebar(app, ui, &chat);
@@ -647,9 +564,8 @@ pub(super) fn row_button(
 }
 
 /// The actions the chat offers: Message, Mute, Favorite and Archive as four
-/// equal tiles in one row, then the Section row. Renaming and copying a
-/// number, offered to phone contacts only, follow as rows of the same grid.
-fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable: bool) {
+/// equal tiles in one row, then the Section row.
+fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool) {
     let palette = app.palette;
     let id = shown.id.as_str();
     let mut tiles: Vec<Tile> = Vec::new();
@@ -718,23 +634,7 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
             ],
         });
     }
-    let mut fired = tile_row(app, ui, &tiles);
-    let mut extras: Vec<(Icon, String, Vec<Action>)> = Vec::new();
-    if editable {
-        let known = app
-            .contacts
-            .get(id)
-            .and_then(|contact| contact.full_name.as_deref())
-            .is_some_and(|full| !full.is_empty());
-        extras.push((
-            Icon::User,
-            if known { "Rename" } else { "Add to contacts" }.to_owned(),
-            vec![Action::EditContact {
-                id: id.to_owned(),
-                name: shown.name.trim_start_matches('~').to_owned(),
-            }],
-        ));
-    }
+    let fired = tile_row(app, ui, &tiles);
     // The Section control: the same quick list as the header chip and the
     // menu, as a labelled row that opens it.
     if shown.has_chat
@@ -750,30 +650,6 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
             .corner_radius(CornerRadius::same(TILE_RADIUS))
             .min_size(vec2(ui.available_width(), ROW));
         super::flat_groups::assign_menu_button(app, ui, &chat, button);
-    }
-    for (index, (icon, label, actions)) in extras.iter().enumerate() {
-        if index == 0 {
-            ui.add_space(UNIT);
-        }
-        let (rect, response) = row_button(ui, &palette, ui.available_width(), label);
-        let response = response.tab_stop(Stop::InfoControl(ACTION_STOP + 4 + index as u8));
-        if ui.is_rect_visible(rect) {
-            let tile = Rect::from_center_size(
-                pos2(rect.left() + UNIT + 11.0, rect.center().y),
-                Vec2::splat(22.0),
-            );
-            theme::paint_icon(ui, *icon, tile, 17.0, palette.accent);
-            ui.painter().text(
-                pos2(tile.right() + UNIT, rect.center().y),
-                Align2::LEFT_CENTER,
-                label,
-                theme::medium(13.0),
-                palette.text,
-            );
-        }
-        if response.clicked() {
-            fired = Some(actions.clone());
-        }
     }
     if let Some(actions) = fired {
         app.actions.extend(actions);

@@ -494,8 +494,7 @@ fn section_list(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
 /// Headers are static and never change the navigation order.
 pub fn navigation_chats(app: &App) -> Vec<&Chat> {
     let chats = app.visible_chats();
-    if app.list_is_flat() || app.show_archived || app.show_starred || !app.search.trim().is_empty()
-    {
+    if app.list_is_flat() || app.show_archived || !app.search.trim().is_empty() {
         return chats;
     }
     // The order list() draws: sections by freshest chat in Recent, and only

@@ -183,6 +183,20 @@ mod tests {
         m
     }
 
+    /// Photos saved by earlier versions carry a `motion` key, set or empty.
+    #[test]
+    fn a_photo_saved_with_a_motion_clip_still_loads() {
+        for motion in ["null", r#"{"path":"/clip.mp4"}"#] {
+            let saved = format!(
+                r#"{{"kind":"image","caption":"Sea","media":{{"mime":"image/jpeg","size":1}},"motion":{motion}}}"#
+            );
+            let content: Content = serde_json::from_str(&saved).expect(motion);
+            assert!(
+                matches!(content, Content::Image { caption: Some(caption), .. } if caption == "Sea")
+            );
+        }
+    }
+
     #[test]
     fn only_the_five_most_recent_eligible_chats_are_kept_in_order() {
         let mut candidates: Vec<_> = (1..=8)
