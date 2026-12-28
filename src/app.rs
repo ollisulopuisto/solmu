@@ -2373,7 +2373,8 @@ impl App {
         if let Some(error) = state_error.or(cache_error) {
             let message =
                 crate::i18n::gettext(self.locale, "Could not delete the removed account's files");
-            self.toast_error(format!("{message}: {error}"));
+            log::warn!("a removed account's files are still there: {error}");
+            self.toast_error(message);
         }
     }
 
@@ -6661,7 +6662,8 @@ impl App {
                     } else {
                         crate::i18n::gettext(self.locale, "Could not remove from favorites")
                     };
-                    self.toast_error(format!("{message}: {error}"));
+                    log::warn!("the favorite stickers did not change: {error}");
+                    self.toast_error(message);
                 }
             },
             Event::Stickers {
@@ -6872,8 +6874,11 @@ impl App {
                 }
             }
             Event::WallpaperImagePicked(Err(error)) => {
-                let message = crate::i18n::gettext(self.locale, "Could not use this image");
-                self.toast_error(format!("{message}: {error}"));
+                log::warn!("the wallpaper image was not taken: {error}");
+                self.toast_error(crate::i18n::gettext(
+                    self.locale,
+                    "Could not use this image",
+                ));
             }
             Event::NotificationSoundPicked { mention, path } => {
                 let sound = crate::settings::NotificationSound::Custom(path);
@@ -12009,7 +12014,12 @@ impl App {
                     self.attachment_missing(path);
                 } else if allowed && path.is_file() {
                     if let Err(error) = open::that_detached(&path) {
-                        self.toast_error(format!("Could not open the attachment: {error}"));
+                        // The error can name the file, which the log must not.
+                        log::warn!("an attachment did not open: {:?}", error.kind());
+                        self.toast_error(crate::i18n::gettext(
+                            self.locale,
+                            "Could not open the attachment",
+                        ));
                     }
                 } else {
                     self.toast("For safety, open this file yourself from its folder");
@@ -12029,7 +12039,11 @@ impl App {
             Action::OpenFolder(path) => {
                 if path.is_dir() {
                     if let Err(error) = open::that_detached(&path) {
-                        self.toast_error(format!("Could not open the folder: {error}"));
+                        log::warn!("a folder did not open: {:?}", error.kind());
+                        self.toast_error(crate::i18n::gettext(
+                            self.locale,
+                            "Could not open the folder",
+                        ));
                     }
                 } else {
                     self.toast_error("The folder is unavailable");
@@ -12703,7 +12717,7 @@ impl App {
                     self.voice_clip_chat = Some(chat);
                     self.sync_voice_speed();
                     if let Err(error) = self.player.toggle(&message, &path) {
-                        self.toast_error(error);
+                        self.audio_failed(&error);
                     }
                 }
             }
@@ -12731,7 +12745,7 @@ impl App {
                 self.voice_clip_chat = self.open_chat.clone();
                 self.sync_voice_speed();
                 if let Err(error) = self.player.seek(&message, &path, fraction) {
-                    self.toast_error(error);
+                    self.audio_failed(&error);
                 }
             }
             Action::TranscribeVoice {
@@ -14582,7 +14596,11 @@ impl App {
             }
             Err(error) => {
                 if outcome.changed {
-                    self.toast_error(format!("Could not change the login item: {error}"));
+                    log::warn!("the login item did not change: {error}");
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "Could not change whether Solmu starts when you log in",
+                    ));
                 }
             }
         }
@@ -14921,7 +14939,7 @@ impl App {
     /// Polls audio state and schedules repaints while it changes.
     fn tick_audio(&mut self, ctx: &egui::Context) {
         if let Err(error) = self.player.poll() {
-            self.toast_error(error);
+            self.audio_failed(&error);
         }
         if let Some(finished) = self.player.take_finished() {
             self.continue_voice(&finished);
@@ -15076,7 +15094,7 @@ impl App {
         self.voice_clip_chat = self.open_chat.clone();
         self.sync_voice_speed();
         if let Err(error) = self.player.toggle(&message, &path) {
-            self.toast_error(error);
+            self.audio_failed(&error);
             return;
         }
         self.note_played(message);
@@ -15332,7 +15350,25 @@ impl App {
         // Microphone errors name only the device and its stream, never what
         // was said, so the log keeps them for bug reports (#382).
         log::warn!("recording failed: {error}");
-        self.toast_error(format!("Could not record: {error}"));
+        self.toast_error(crate::i18n::gettext(
+            self.locale,
+            "Could not record. Check the microphone, and that Solmu may use it.",
+        ));
+    }
+
+    /// Tells that a clip did not play. What the decoder said names only the
+    /// format, so the log keeps it.
+    fn audio_failed(&mut self, error: &str) {
+        log::warn!("audio did not play: {error}");
+        let told = if error == crate::audio::OUTPUT_STOPPED {
+            crate::i18n::gettext(
+                self.locale,
+                "The sound output stopped working. Press play to try again",
+            )
+        } else {
+            crate::i18n::gettext(self.locale, "Could not play this audio")
+        };
+        self.toast_error(told);
     }
 
     pub fn check_media_tools(&mut self, request: crate::media_tool_setup::Request) {
@@ -23288,7 +23324,7 @@ mod tests {
             true,
         );
         assert_eq!(app.stickers_saved, kept);
-        assert_eq!(said(&app), ["Could not add to favorites: no space"]);
+        assert_eq!(said(&app), ["Could not add to favorites"]);
     }
 
     #[test]

@@ -1622,7 +1622,7 @@ const NEW_CHAT: Shortcut = Shortcut {
     id: "new-chat",
     keys: &[(Modifiers::COMMAND, Key::N)],
     label: Some("Ctrl+N"),
-    description: Some("New chat or message yourself"),
+    description: Some("New chat"),
     menu: Some(MenuItem {
         id: "new",
         text: "New Chat\u{2026}",
