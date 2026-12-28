@@ -7407,6 +7407,7 @@ impl App {
                 };
                 self.toast_error(shown);
             }
+            Event::Failed(failure) if self.told_on_screen(&failure) => {}
             Event::Failed(failure) => self.toast_error(failure.text(self.locale)),
             Event::AccountRemoved => {}
         }
@@ -9047,6 +9048,34 @@ impl App {
         if !self.settings.beeper.dismissed_links.contains(&pair) {
             self.settings.beeper.dismissed_links.push(pair);
             self.mark_settings_dirty();
+        }
+    }
+
+    /// Whether the chat or the dialog on screen already says what `failure`
+    /// is about, with a way to try again.
+    fn told_on_screen(&self, failure: &crate::backend::Failure) -> bool {
+        use crate::backend::Failure;
+        if self.events_hidden {
+            return false;
+        }
+        match failure {
+            Failure::ScheduledNotLoaded => self.dialog == Some(Dialog::ScheduledList),
+            Failure::ChatNotLoaded | Failure::ChatGone | Failure::OlderNotLoaded => {
+                let Some(open) = self.open_chat.as_ref().filter(|_| self.page == Page::Chats)
+                else {
+                    return false;
+                };
+                let shown = self.read_chat_ids(open);
+                shown.iter().any(|chat| {
+                    self.person_history_error(chat).is_some()
+                        && (shown.len() > 1
+                            || self
+                                .conversations
+                                .get(chat)
+                                .is_none_or(|history| history.messages.is_empty()))
+                })
+            }
+            _ => false,
         }
     }
 
@@ -13198,6 +13227,7 @@ impl App {
                 at,
                 unless_reply,
             }),
+            Action::RetryHistory(chat) => self.retry_person_history(&chat),
             Action::RefreshScheduled => {
                 // The composer's schedule icon needs the queue (see
                 // `scheduled_refresh_due`); one request at a time.

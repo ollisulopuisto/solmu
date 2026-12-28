@@ -2587,6 +2587,8 @@ pub enum Action {
     },
     /// Reloads the Send Later queue in the background (no dialog).
     RefreshScheduled,
+    /// Asks again for the newest messages of a chat that did not load.
+    RetryHistory(ChatId),
     /// Acts on one queued Send Later item (cancel, retry, send-now).
     ScheduledItemAction {
         id: String,
