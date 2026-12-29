@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- At the start, Solmu says "Connecting" for the first ten seconds, and tries every second. It used to say that it was offline as soon as one try failed.
+
 ## 26.12.17
 
 - A long GIF or animated sticker plays to its end. It used to start over after its first 150 pictures.

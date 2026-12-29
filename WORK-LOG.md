@@ -1,3 +1,10 @@
+## 2026-12-29: A calm start
+
+Branch `claude/calm-start`. The worker's first loop, before Beeper has listed
+its accounts, sends `LinkStatus::Disconnected` only after `START_PATIENCE`, or at
+once when the reader has to act (sign-in, address). It asks once a second until
+then. A connection that drops later is told of as before.
+
 ## 2026-12-29: Version 26.12.17
 
 Branch `claude/bump-26.12.17`. The version and the CHANGELOG heading only, by
