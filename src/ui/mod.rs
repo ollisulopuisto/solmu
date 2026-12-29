@@ -1058,14 +1058,18 @@ pub(crate) struct CaptionRoom {
 /// desktop's title bar.
 pub(crate) fn caption_room(ctx: &egui::Context, rect: egui::Rect, min_content: f32) -> CaptionRoom {
     let lights = theme::traffic_light_inset(ctx);
-    let footprint = if theme::macos_chrome(ctx) && lights > 0.0 {
+    let drawn = theme::caption_footprint(ctx);
+    let footprint = if theme::macos_chrome(ctx)
+        && lights > 0.0
+        && drawn == fastframe_titlebar::Footprint::default()
+    {
         fastframe_titlebar::Footprint {
             left: lights,
             right: 0.0,
             height: rail::LIGHTS_CLEARANCE,
         }
     } else {
-        theme::caption_footprint(ctx)
+        drawn
     };
     let window = ctx.content_rect();
     let below = rect.top() - window.top();

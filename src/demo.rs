@@ -12027,67 +12027,74 @@ mod tests {
     #[test]
     fn a_header_makes_room_only_at_the_corner_it_reaches() {
         use crate::ui::{CaptionRoom, caption_room};
-        let ctx = egui::Context::default();
-        crate::theme::preview_titlebar(
-            &ctx,
-            fastframe_titlebar::Footprint {
-                left: 50.0,
-                right: 122.0,
-                height: 41.0,
-            },
-        );
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1000.0, 700.0),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                let ctx = ui.ctx();
-                let rect = |x0: f32, y0: f32, x1: f32| {
-                    egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y0 + 44.0))
-                };
-                // The conversation header, 14 points in from the right edge.
-                assert_eq!(
-                    caption_room(ctx, rect(334.0, 8.0, 986.0), 320.0),
-                    CaptionRoom {
-                        left: 0.0,
-                        right: 108.0,
-                        top: 0.0
-                    }
-                );
-                // The chat list at the left, with the left-hand buttons.
-                assert_eq!(
-                    caption_room(ctx, rect(14.0, 8.0, 306.0), 200.0),
-                    CaptionRoom {
-                        left: 36.0,
-                        right: 0.0,
-                        top: 0.0
-                    }
-                );
-                // Too narrow for its content beside both ends: under them.
-                assert_eq!(
-                    caption_room(ctx, rect(14.0, 8.0, 986.0), 900.0),
-                    CaptionRoom {
-                        left: 0.0,
-                        right: 0.0,
-                        top: 33.0
-                    }
-                );
-                // Below the caption row, or between the corners: nothing.
-                assert_eq!(
-                    caption_room(ctx, rect(334.0, 60.0, 986.0), 320.0),
-                    CaptionRoom::default()
-                );
-                assert_eq!(
-                    caption_room(ctx, rect(334.0, 8.0, 700.0), 320.0),
-                    CaptionRoom::default()
-                );
-            },
-        );
-        output.textures_delta.clear();
+        // Where Solmu draws the buttons, they count alone: on a Mac too, whose
+        // own would take the left corner otherwise.
+        for macos in [false, true] {
+            let ctx = egui::Context::default();
+            if macos {
+                crate::theme::preview_macos(&ctx);
+            }
+            crate::theme::preview_titlebar(
+                &ctx,
+                fastframe_titlebar::Footprint {
+                    left: 50.0,
+                    right: 122.0,
+                    height: 41.0,
+                },
+            );
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 700.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx();
+                    let rect = |x0: f32, y0: f32, x1: f32| {
+                        egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y0 + 44.0))
+                    };
+                    // The conversation header, 14 points in from the right edge.
+                    assert_eq!(
+                        caption_room(ctx, rect(334.0, 8.0, 986.0), 320.0),
+                        CaptionRoom {
+                            left: 0.0,
+                            right: 108.0,
+                            top: 0.0
+                        }
+                    );
+                    // The chat list at the left, with the left-hand buttons.
+                    assert_eq!(
+                        caption_room(ctx, rect(14.0, 8.0, 306.0), 200.0),
+                        CaptionRoom {
+                            left: 36.0,
+                            right: 0.0,
+                            top: 0.0
+                        }
+                    );
+                    // Too narrow for its content beside both ends: under them.
+                    assert_eq!(
+                        caption_room(ctx, rect(14.0, 8.0, 986.0), 900.0),
+                        CaptionRoom {
+                            left: 0.0,
+                            right: 0.0,
+                            top: 33.0
+                        }
+                    );
+                    // Below the caption row, or between the corners: nothing.
+                    assert_eq!(
+                        caption_room(ctx, rect(334.0, 60.0, 986.0), 320.0),
+                        CaptionRoom::default()
+                    );
+                    assert_eq!(
+                        caption_room(ctx, rect(334.0, 8.0, 700.0), 320.0),
+                        CaptionRoom::default()
+                    );
+                },
+            );
+            output.textures_delta.clear();
+        }
     }
 
     /// The drawn title bar's room goes in full screen, where the buttons go.
