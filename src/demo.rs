@@ -32191,6 +32191,84 @@ mod rail_tests {
         }
     }
 
+    /// Nothing a page draws lies under the traffic lights, at any width: a
+    /// header that reaches the window's corner starts beside them or below.
+    #[test]
+    fn nothing_is_drawn_under_the_traffic_lights() {
+        fn marks(shape: &egui::Shape, out: &mut Vec<egui::Rect>) {
+            match shape {
+                egui::Shape::Text(text) if !text.galley.text().trim().is_empty() => {
+                    out.push(text.visual_bounding_rect());
+                }
+                // Icons and pictures; anything larger is a background.
+                egui::Shape::Mesh(_) | egui::Shape::Rect(_)
+                    if shape.visual_bounding_rect().width() <= 64.0 =>
+                {
+                    let has_texture = match shape {
+                        egui::Shape::Rect(rect) => rect.brush.is_some(),
+                        _ => true,
+                    };
+                    if has_texture {
+                        out.push(shape.visual_bounding_rect());
+                    }
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| marks(shape, out)),
+                _ => {}
+            }
+        }
+        // The three buttons, as fastframe-titlebar places them.
+        let lights = egui::Rect::from_min_max(egui::pos2(16.0, 23.0), egui::pos2(70.0, 37.0));
+        for page in [
+            "chat",
+            "chat,rail",
+            "settings",
+            "settings,rail",
+            "offline,settings",
+            "wallpaper",
+            "info",
+            "info-media",
+            "linked",
+            "linked,info",
+            "chat-search",
+            "preview",
+        ] {
+            for width in [400.0, 500.0, 760.0, 1180.0] {
+                let (mut app, ctx) = open(page, true);
+                let mut output = egui::FullOutput::default();
+                // Enough for a narrow window's slide to end.
+                for _ in 0..30 {
+                    output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(width, 780.0),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let ctx = ui.ctx().clone();
+                            app.background_frame(&ctx);
+                            app.frame_ui(ui);
+                        },
+                    );
+                    output.textures_delta.clear();
+                }
+                for clipped in &output.shapes {
+                    let mut found = Vec::new();
+                    marks(&clipped.shape, &mut found);
+                    for rect in found {
+                        let seen = rect.intersect(clipped.clip_rect);
+                        assert!(
+                            !(seen.is_positive() && seen.intersects(lights)),
+                            "{page} at {width}: {seen:?} is under the traffic lights: {:?}",
+                            clipped.shape
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// Where `wanted` is painted in the frame after this.
     fn painted_at(app: &mut App, ctx: &egui::Context, wanted: &str) -> Option<egui::Rect> {
         fn find(shape: &egui::Shape, wanted: &str) -> Option<egui::Rect> {

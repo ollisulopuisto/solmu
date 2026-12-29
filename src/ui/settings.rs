@@ -417,7 +417,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         Rect::from_min_size(
             pos2(
                 page.center().x - column_width / 2.0,
-                page.top() + TOP_MARGIN,
+                // Below a banner, which has the buttons beside it.
+                ui.cursor().top() + TOP_MARGIN,
             ),
             vec2(column_width, 32.0),
         ),
@@ -427,6 +428,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             TITLE_MIN_CONTENT + SEARCH_WIDTH + 16.0
         },
     );
+    // Beside the macOS traffic lights the title shares their centre line.
+    let top_margin = if theme::macos_chrome(ui.ctx()) && room.left > 0.0 {
+        (theme::TOP_BAR_HEIGHT - 32.0) / 2.0
+    } else {
+        TOP_MARGIN
+    };
     // The column keeps a readable width and sits in the middle of a wide
     // window instead of leaving the space on its right empty.
     let full = ui.available_width();
@@ -435,7 +442,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.ctx()
         .data_mut(|data| data.insert_temp(column_id(), egui::Rangef::new(left, left + width)));
     let header = Rect::from_min_size(
-        pos2(left, ui.cursor().min.y + TOP_MARGIN),
+        pos2(left, ui.cursor().min.y + top_margin),
         vec2(width, ui.available_height()),
     );
     let header = ui
@@ -2677,13 +2684,18 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
     ui.with_layout(
         Layout::left_to_right(Align::Min).with_main_align(Align::Min),
         |ui| {
-            const HEADER_HEIGHT: f32 = 52.0;
+            const TITLE_HEIGHT: f32 = 52.0;
             const MIN_PREVIEW_WIDTH: f32 = 180.0;
             let total_width = ui.available_width();
             let left_width = (total_width * 0.42)
                 .clamp(220.0, 520.0)
                 .min((total_width - MIN_PREVIEW_WIDTH).max(0.0));
             let palette_width = (left_width - 40.0).max(0.0);
+            // In a narrow window the header reaches the window's buttons,
+            // and its title goes under them.
+            let title = Rect::from_min_size(ui.max_rect().min, vec2(left_width, TITLE_HEIGHT));
+            let room = super::caption_room(ui.ctx(), title, left_width);
+            let header_height = TITLE_HEIGHT + room.top;
             let preview_width = (total_width - left_width).max(0.0);
             ui.allocate_ui_with_layout(
                 vec2(left_width, body_height),
@@ -2692,12 +2704,12 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
                     let section = ui.max_rect();
                     let header = Rect::from_min_size(
                         section.left_top(),
-                        vec2(left_width, HEADER_HEIGHT),
+                        vec2(left_width, header_height),
                     );
                     ui.painter().rect_filled(header, 0.0, palette.panel);
                     ui.scope_builder(
                         egui::UiBuilder::new()
-                            .max_rect(header)
+                            .max_rect(header.with_min_y(header.top() + room.top))
                             .layout(
                                 Layout::left_to_right(Align::Center)
                                     .with_main_align(Align::Min),
@@ -2722,7 +2734,7 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
 
                     let palette_rect = Rect::from_min_size(
                         pos2(section.left() + 20.0, header.bottom() + 20.0),
-                        vec2(palette_width, (body_height - HEADER_HEIGHT - 20.0).max(0.0)),
+                        vec2(palette_width, (body_height - header_height - 20.0).max(0.0)),
                     );
                     ui.scope_builder(
                         egui::UiBuilder::new()
@@ -2795,7 +2807,7 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
                     let section = ui.max_rect();
                     let header = Rect::from_min_size(
                         section.left_top(),
-                        vec2(preview_width, HEADER_HEIGHT),
+                        vec2(preview_width, header_height),
                     );
                     ui.painter().rect_filled(header, 0.0, palette.panel);
                     ui.painter().text(
@@ -2807,7 +2819,7 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
                     );
                     let preview = Rect::from_min_size(
                         header.left_bottom(),
-                        vec2(preview_width, (body_height - HEADER_HEIGHT).max(0.0)),
+                        vec2(preview_width, (body_height - header_height).max(0.0)),
                     );
                     // The same look the chat draws, image and theme colour included.
                     wallpaper::paint_rect(ui, preview, &app.wallpaper());

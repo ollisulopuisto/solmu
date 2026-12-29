@@ -1,3 +1,14 @@
+## 2026-12-29: Every header keeps clear of the traffic lights
+
+Branch `claude/project-thread-d8dg2x`. `ui::caption_room` knew only the caption
+buttons Solmu draws, and each header on macOS had to add its own room. Settings,
+Wallpaper, the info page, the chat header beside the info panel with the list
+stepped aside, and the picture viewer did not. It now counts the traffic lights
+too, so a header that asks for its room gets it on every system. The picture
+viewer goes under the buttons when its actions do not fit beside them.
+`nothing_is_drawn_under_the_traffic_lights` walks the pages at four widths; add
+a new page or full-window view to its list.
+
 ## 2026-12-29: The rail and the list are one sidebar
 
 Branch `claude/project-thread-d8dg2x`. The rail is 52 points wide and the
@@ -11,9 +22,6 @@ holds for caption buttons Solmu draws on the left (GNOME).
 
 Tried first and turned down by the owner: painting only the rail's top strip
 in the colour beside it. It left a notch above the first icon.
-
-Not done: in a window too narrow for the list and a page together, Settings'
-Back arrow sits under the traffic lights.
 
 ## 2026-12-29: A calm start
 

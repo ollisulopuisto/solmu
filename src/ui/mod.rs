@@ -1048,16 +1048,25 @@ pub(crate) struct CaptionRoom {
     pub top: f32,
 }
 
-/// The room a header laid out in `rect` leaves for the caption buttons
-/// Solmu draws over the window's top corners. Only a header that reaches
+/// The room a header laid out in `rect` leaves for the window's buttons over
+/// its top corners: the caption buttons Solmu draws, or the macOS traffic
+/// lights. Only a header that reaches
 /// a corner shares it: the buttons' room at that end, less what already
 /// separates the header from the window's edge. A header whose own widgets
 /// need `min_content` beside the buttons and do not get it goes under them
-/// instead (`fastframe_titlebar::Footprint::reserve`). Nothing on macOS,
-/// whose traffic lights keep their own inset, or under the desktop's title
-/// bar.
+/// instead (`fastframe_titlebar::Footprint::reserve`). Nothing under the
+/// desktop's title bar.
 pub(crate) fn caption_room(ctx: &egui::Context, rect: egui::Rect, min_content: f32) -> CaptionRoom {
-    let footprint = theme::caption_footprint(ctx);
+    let lights = theme::traffic_light_inset(ctx);
+    let footprint = if theme::macos_chrome(ctx) && lights > 0.0 {
+        fastframe_titlebar::Footprint {
+            left: lights,
+            right: 0.0,
+            height: rail::LIGHTS_CLEARANCE,
+        }
+    } else {
+        theme::caption_footprint(ctx)
+    };
     let window = ctx.content_rect();
     let below = rect.top() - window.top();
     if footprint.height <= below {

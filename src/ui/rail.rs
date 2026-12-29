@@ -38,7 +38,7 @@ const GAP: f32 = 8.0;
 const BOTTOM_GAP: f32 = GAP / 2.0;
 /// How far below the window's top the macOS traffic lights end, centred as
 /// they are in the 60-point title bar, with a little room under them.
-const LIGHTS_CLEARANCE: f32 = theme::TOP_BAR_HEIGHT / 2.0 + 12.0;
+pub(super) const LIGHTS_CLEARANCE: f32 = theme::TOP_BAR_HEIGHT / 2.0 + 12.0;
 /// The least room the chats' avatars keep while the list is hidden.
 const MIN_AVATARS: f32 = 64.0;
 /// Width of the hairline between the destinations and the avatars.
