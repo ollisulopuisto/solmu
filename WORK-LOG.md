@@ -1,3 +1,8 @@
+## 2026-12-29: Version 26.12.17
+
+Branch `claude/bump-26.12.17`. The version and the CHANGELOG heading only, by
+`bump-version.py`. It carries #874 to #878.
+
 ## 2026-12-28: Failed sends come back whole
 
 Branch `claude/failed-sends-come-back`. `Event::BeeperSendUncertain` carries the
