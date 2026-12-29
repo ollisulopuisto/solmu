@@ -5505,7 +5505,7 @@ dependencies = [
 
 [[package]]
 name = "solmu"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",

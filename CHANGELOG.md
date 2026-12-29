@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+## 26.12.17
+
 - A long GIF or animated sticker plays to its end. It used to start over after its first 150 pictures.
 - A text that could not be sent comes back with its reply and its mentions.
 - Solmu asks before it quits while files are still being sent.
