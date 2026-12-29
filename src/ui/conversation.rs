@@ -572,24 +572,20 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
             if theme::chrome_in_headers(ui.ctx()) {
                 super::titlebar_drag(ui, ui.max_rect());
             }
-            // The caption buttons Solmu draws over a corner the header
-            // reaches: beside its own buttons, or above them when narrow.
-            let room = super::caption_room(ui.ctx(), ui.max_rect(), HEADER_MIN_CONTENT);
+            // The window's buttons over a corner the header reaches: beside
+            // its own buttons, or above them when narrow. The macOS traffic
+            // lights are centred in this very row, so it always shares it.
+            let min_content = if theme::macos_chrome(ui.ctx()) {
+                0.0
+            } else {
+                HEADER_MIN_CONTENT
+            };
+            let room = super::caption_room(ui.ctx(), ui.max_rect(), min_content);
             ui.add_space(room.top);
             let narrow = super::narrow(ui.ctx());
             let row = ui.horizontal(|ui| {
                 // Give both rows a fixed height so their contents align.
                 ui.set_min_height(HEADER_ROW);
-                // With no chat list beside it, the header clears the traffic
-                // lights itself.
-                if narrow && theme::macos_chrome(ui.ctx()) {
-                    ui.add_space(theme::traffic_light_inset(ui.ctx()));
-                } else if app.sidebar_mode() == crate::model::SidebarDisplayMode::CollapsedIconsOnly
-                    && app.page == crate::model::Page::Chats
-                {
-                    // Beside the rail alone, the lights reach over this header.
-                    ui.add_space(super::rail::lights_overhang(ui.ctx()));
-                }
                 ui.add_space(room.left);
                 let picture = app.avatar(&chat.id);
                 let (subtitle, color) = subtitle(app, chat);

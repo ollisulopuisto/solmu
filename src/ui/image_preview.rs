@@ -77,14 +77,17 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             // What reaches this is a click on the empty field, which closes the
             // viewer, as it does on the phone.
             let (_, backdrop) = ui.allocate_exact_size(window.size(), Sense::click());
-            let (header_rect, stage, strip_rect) = panes(window, strip);
 
             // Inset from the window's edges, so the title does not touch the
             // left one and the close button keeps clear of the right.
             // The header drags the window, and its actions stay clear of the
-            // caption buttons Solmu draws over the window's corners.
-            super::caption_drag(ui, header_rect);
-            let room = super::caption_room(ui.ctx(), header_rect, 0.0);
+            // window's buttons over its corners: beside them, or under them
+            // when the window is too narrow for both.
+            let (bar, ..) = panes(window, strip);
+            let room = super::caption_room(ui.ctx(), bar, HEADER_MIN_CONTENT);
+            super::caption_drag(ui, bar);
+            let (header_rect, stage, strip_rect) =
+                panes(window.with_min_y(window.top() + room.top), strip);
             let inset = header_rect.shrink2(vec2(14.0, 0.0));
             let inset = Rect::from_min_max(
                 inset.min + vec2(room.left, 0.0),
@@ -164,6 +167,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     app.viewer_media = album;
     app.actions.extend(actions);
 }
+
+/// What the header needs beside the window's buttons: all of its actions
+/// take 520 points.
+const HEADER_MIN_CONTENT: f32 = 548.0;
 
 /// Header, stage and album strip across the window, top to bottom. Without an
 /// album the strip is empty and the stage runs to the bottom edge.
