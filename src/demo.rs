@@ -31909,13 +31909,17 @@ mod rail_tests {
             let settings = destination_rect(&ctx, Destination::Settings);
             let show = stop_rect(&ctx, Stop::Sidebar).expect("Show the chat list");
             assert!(rail.contains_rect(show) && show.top() >= chats.bottom());
-            // The top group is anchored; the bottom row recenters in the
-            // narrower rail, one centered plate per row.
-            assert_eq!(chats, top[0], "{macos}: Chats stays put");
-            for rect in [saved, settings] {
+            // The top group keeps its height. On macOS the rail alone is as
+            // wide as the traffic lights, and its icons are centred under
+            // them; elsewhere it keeps its width, and Chats stays put.
+            assert_eq!(chats.y_range(), top[0].y_range(), "{macos}: Chats' row");
+            if !crate::theme::macos_chrome(&ctx) {
+                assert_eq!(chats, top[0], "Chats stays put");
+            }
+            for rect in [chats, saved, settings] {
                 assert!(
                     (rail.width() - rect.right() - rect.left()).abs() < 1.0,
-                    "{macos}: the bottom plates center in the rail: {rect:?} in {rail:?}"
+                    "{macos}: the plates center in the rail: {rect:?} in {rail:?}"
                 );
             }
             let first = app.visible_chats()[0].id.clone();
@@ -32096,19 +32100,94 @@ mod rail_tests {
         assert!(!app.show_archived && Destination::Chats.lit(&app));
     }
 
-    /// The rail is one shade darker than the list in every palette, light,
-    /// dark and the Messages theme's.
+    /// The window's buttons stand on the sidebar, as in any Mac app: one
+    /// surface from the window's top to its bottom, with no edge between two
+    /// shades or line under them. The rail and the list are that surface
+    /// together, and with the list hidden the rail alone is wide enough.
     #[test]
-    fn the_rail_is_a_shade_darker_than_the_list() {
-        let luma = |color: egui::Color32| {
-            u32::from(color.r()) + u32::from(color.g()) + u32::from(color.b())
-        };
-        for palette in [
-            crate::theme::Palette::light(),
-            crate::theme::Palette::dark(),
-        ] {
-            assert!(luma(palette.rail()) < luma(palette.sidebar()));
-            assert!(palette.rail().a() >= palette.sidebar().a());
+    fn one_surface_lies_behind_the_window_buttons() {
+        fn rects(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
+            match shape {
+                egui::Shape::Rect(rect) => out.push((rect.rect, rect.fill)),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| rects(shape, out)),
+                _ => {}
+            }
+        }
+        let wide = [
+            "chat",
+            "chat,light",
+            "chat,messages",
+            "chat,rail",
+            "chat,light,rail",
+            "chat,messages,rail",
+            "linked,rail",
+            "linked,light,rail",
+            "settings,rail",
+            "settings,light,rail",
+        ]
+        .map(|page| (page, 1180.0));
+        // A narrow window shows the rail beside the list, with no chat open.
+        let narrow = ["chat", "chat,light", "chat,messages"].map(|page| (page, 500.0));
+        for (page, width) in wide.into_iter().chain(narrow) {
+            let (mut app, ctx) = open(page, true);
+            if width < 1000.0 {
+                app.open_chat = None;
+            }
+            let mut output = egui::FullOutput::default();
+            // Enough for a narrow window's slide to end.
+            for _ in 0..if width < 1000.0 { 30 } else { 3 } {
+                output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 780.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let ctx = ui.ctx().clone();
+                        app.background_frame(&ctx);
+                        app.frame_ui(ui);
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            let mut painted = Vec::new();
+            for clipped in &output.shapes {
+                let mut found = Vec::new();
+                rects(&clipped.shape, &mut found);
+                painted.extend(
+                    found
+                        .into_iter()
+                        .map(|(rect, fill)| (rect.intersect(clipped.clip_rect), fill)),
+                );
+            }
+            let color_at = |x: f32, y: f32| {
+                painted
+                    .iter()
+                    .rev()
+                    .find(|(rect, fill)| {
+                        rect.contains(egui::pos2(x, y)) && *fill != egui::Color32::TRANSPARENT
+                    })
+                    .map(|(_, fill)| *fill)
+            };
+            let expected = color_at(82.5, 30.0);
+            assert!(expected.is_some(), "{page} at {width}: a background");
+            // The buttons are 12 to 14 points tall, centred 30 down.
+            for y in [22.5, 30.0, 37.5] {
+                for x in 0..83 {
+                    let x = x as f32 + 0.5;
+                    assert_eq!(color_at(x, y), expected, "{page} at {width}: {x}, {y}");
+                }
+            }
+            for y in 0..780 {
+                let y = y as f32 + 0.5;
+                assert_eq!(color_at(1.5, y), expected, "{page} at {width}: down to {y}");
+            }
+            if !app.sidebar_visible {
+                let rail = rail_rect(&ctx).expect("the rail is drawn");
+                assert!(rail.right() >= 84.0, "{page}: {rail:?} holds the buttons");
+            }
         }
     }
 

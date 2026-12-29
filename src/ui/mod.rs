@@ -217,10 +217,10 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     // too little room for it and the conversation, the list and the rail
     // step aside while the panel is open.
     let full_list = app.sidebar_mode() == SidebarDisplayMode::Expanded;
-    let rail_width = chats::compact_width(ui.ctx());
+    let rail_width = rail::width(ui.ctx(), !full_list);
     ui.ctx()
         .data_mut(|data| data.insert_temp(rail::width_id(), rail_width));
-    let mut list_width = chats::compact_width(ui.ctx());
+    let mut list_width = rail_width;
     if full_list {
         list_width = rail_width + chats::list_width(app, ui.available_width() - rail_width);
     }

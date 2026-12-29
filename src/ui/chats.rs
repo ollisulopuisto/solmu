@@ -1200,7 +1200,8 @@ fn favorite_chip(
             picture.as_deref(),
         );
         if selected {
-            paint_active_avatar_ring(ui, &palette, avatar_rect);
+            let rail = super::rail::background(app, ui.ctx());
+            paint_active_avatar_ring(ui, &palette, rail, avatar_rect);
         }
         if chat.disappearing_timer().is_some() {
             widgets::paint_disappearing_badge(ui, &palette, avatar_rect);
@@ -2644,13 +2645,6 @@ pub fn favorite_badge_id(chat: &str) -> egui::Id {
     egui::Id::new(("favorite-chip-badge", chat))
 }
 
-/// Width of the compact rail, which the chats' avatars fill while the
-/// list is hidden. On macOS the traffic lights reach past it, over the
-/// header beside it.
-pub fn compact_width(_ctx: &egui::Context) -> f32 {
-    super::rail::COMPACT
-}
-
 /// The rail's avatars while the list is hidden: the chats the full list
 /// would show right now, under the same filter, search and archive
 /// state.
@@ -2757,11 +2751,12 @@ pub(super) fn compact_list(app: &mut App, ui: &mut egui::Ui) {
     if !palette.vibrant() {
         let rect = output.inner_rect;
         let offset = output.state.offset.y;
+        let rail = super::rail::background(app, ui.ctx());
         if offset > 0.5 {
-            widgets::fade_top(ui, rect, COMPACT_FADE, palette.rail());
+            widgets::fade_top(ui, rect, COMPACT_FADE, rail);
         }
         if output.content_size.y - offset - rect.height() > 0.5 {
-            widgets::fade_bottom(ui, rect, COMPACT_FADE, palette.rail());
+            widgets::fade_bottom(ui, rect, COMPACT_FADE, rail);
         }
     }
     #[cfg(test)]
@@ -2809,7 +2804,8 @@ fn compact_row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response 
             picture.as_deref(),
         );
         if selected {
-            paint_active_avatar_ring(ui, &palette, avatar_rect);
+            let rail = super::rail::background(app, ui.ctx());
+            paint_active_avatar_ring(ui, &palette, rail, avatar_rect);
         }
         if chat.disappearing_timer().is_some() {
             widgets::paint_disappearing_badge(ui, &palette, avatar_rect);
@@ -2846,13 +2842,10 @@ fn compact_row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response 
 
 /// Separated ring, drawn before the badges so their backing masks its arc.
 /// Its 47-point outside diameter fits both 52-point avatar cells.
-fn paint_active_avatar_ring(ui: &egui::Ui, palette: &Palette, avatar: Rect) {
+fn paint_active_avatar_ring(ui: &egui::Ui, palette: &Palette, rail: egui::Color32, avatar: Rect) {
     let radius = avatar.width() / 2.0 + 3.0;
-    ui.painter().circle_stroke(
-        avatar.center(),
-        radius,
-        egui::Stroke::new(5.0, palette.rail()),
-    );
+    ui.painter()
+        .circle_stroke(avatar.center(), radius, egui::Stroke::new(5.0, rail));
     ui.painter().circle_stroke(
         avatar.center(),
         radius,
@@ -3844,7 +3837,7 @@ mod tests {
             "the rail draws the second chat too"
         );
         assert!(
-            (rect.width() - compact_width(&ctx)).abs() < 1.0,
+            (rect.width() - super::super::rail::width(&ctx, true)).abs() < 1.0,
             "an avatar cell is one panel wide, not {} points",
             rect.width()
         );
@@ -3940,7 +3933,7 @@ mod tests {
         let palette = Palette::dark();
         let avatar = Rect::from_center_size(pos2(26.0, 26.0), Vec2::splat(COMPACT_AVATAR));
         let mut output = ctx.run_ui(Default::default(), |ui| {
-            paint_active_avatar_ring(ui, &palette, avatar);
+            paint_active_avatar_ring(ui, &palette, palette.sidebar(), avatar);
             widgets::unread_indicator(ui, &palette, compact_badge_center(avatar), 99, false, false);
         });
         output.textures_delta.clear();
