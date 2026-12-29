@@ -1,12 +1,16 @@
-## 2026-12-29: One surface behind the window's buttons
+## 2026-12-29: The rail and the list are one sidebar
 
 Branch `claude/project-thread-d8dg2x`. The rail is 52 points wide and the
-macOS traffic lights reach to 84, so the edge between the rail's shade and the
-list's ran through the yellow one. `ui::rail` now paints its top strip
-(`buttons_strip`) in the colour of what stands beside it (`beside_top`): the
-list's header, or with the list hidden the open chat's header or the page. The
-rail's shade and its hairline start below the strip. The same holds for
-caption buttons Solmu draws on the left (GNOME). Nothing moves.
+macOS traffic lights reach to 84, so the edge between the rail's darker shade
+and the list ran through them. Mac apps keep the buttons on one full-height
+sidebar, so the rail's own shade is gone (`Palette::rail`): `rail::background`
+is the list's colour. With the list hidden, `rail::width` is the room of the
+buttons (84 points, less when zoomed in, 52 in full screen) and its icons are
+centred under them, so they move 16 points right when the list hides. The same
+holds for caption buttons Solmu draws on the left (GNOME).
+
+Tried first and turned down by the owner: painting only the rail's top strip
+in the colour beside it. It left a notch above the first icon.
 
 Not done: in a window too narrow for the list and a page together, Settings'
 Back arrow sits under the traffic lights.

@@ -180,27 +180,26 @@ fn buttons_strip(ctx: &egui::Context) -> f32 {
     }
 }
 
-/// The background of what stands beside the rail's top: the chat list's
-/// header, or with the list `hidden` the page's or the open chat's.
-fn beside_top(app: &App, ctx: &egui::Context, hidden: bool) -> Color32 {
-    if !hidden {
-        // A narrow window's list fills it, on the panel's own colour.
-        return if super::narrow(ctx) {
-            app.palette.panel
-        } else {
-            app.palette.sidebar()
-        };
+/// The rail's width: one column of icons, and with the chat list `hidden`
+/// at least the room of the window's buttons. They then stand on the rail
+/// alone, as on any Mac sidebar, and never across its edge.
+pub fn width(ctx: &egui::Context, hidden: bool) -> f32 {
+    if hidden {
+        theme::traffic_light_inset(ctx).max(COMPACT)
+    } else {
+        COMPACT
     }
-    if app.page != Page::Chats {
-        return app.palette.panel;
-    }
-    let palette = app.conversation_palette();
-    match app.current_chat() {
-        Some(chat) if super::merged::person_for_view(app, chat).is_some() => palette.surface,
-        Some(_) if !palette.vibrant() => palette.panel,
-        Some(_) if palette.solid => palette.vibrant_header(palette.chat),
-        // A vibrant header is glass over the chat, and an empty pane is bare.
-        _ => app.conversation_wallpaper().color,
+}
+
+/// The rail's background: the chat list's own, so that the two are one
+/// sidebar and the window's buttons, which reach over both, stand on one
+/// surface.
+pub(super) fn background(app: &App, ctx: &egui::Context) -> Color32 {
+    // A narrow window's list fills it, on the panel's own colour.
+    if super::narrow(ctx) {
+        app.palette.panel
+    } else {
+        app.palette.sidebar()
     }
 }
 
@@ -209,26 +208,22 @@ fn beside_top(app: &App, ctx: &egui::Context, hidden: bool) -> Color32 {
 /// it again and stands beside the conversation.
 pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
     let palette = app.palette;
-    let width = COMPACT;
+    let width = width(ui.ctx(), hidden);
     // Its own panel id: sharing the list's would hand that resizable panel
     // this width, and it would save it as the list's width.
     let panel = egui::Panel::left("chat-rail")
         .resizable(false)
         .exact_size(width)
         .show_separator_line(false)
-        .frame(Frame::new().inner_margin(Margin::ZERO));
+        .frame(
+            Frame::new()
+                .fill(background(app, ui.ctx()))
+                .inner_margin(Margin::ZERO),
+        );
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(width_id(), width));
     let strip = buttons_strip(ui.ctx());
-    let beside = beside_top(app, ui.ctx(), hidden);
     let response = panel.show(ui, |ui| {
-        // The window's buttons reach past the rail, so its shade starts
-        // below them: they sit on one surface, the one beside the rail.
-        let (top, below) = ui
-            .max_rect()
-            .split_top_bottom_at_y(ui.max_rect().top() + strip);
-        if strip > 0.0 {
-            ui.painter().rect_filled(top, 0.0, beside);
-        }
-        ui.painter().rect_filled(below, 0.0, palette.rail());
         // The avatars keep the spacing they always had; the rest is tight.
         let row_gap = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -252,8 +247,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             Vec::new()
         };
         let top_height = 2.0 * CELL;
-        let (_, network_rows) = bottom_wrap(width, networks.len());
-        let (_, bottom_rows) = bottom_wrap(width, bottom.len());
+        let (_, network_rows) = bottom_wrap(COMPACT, networks.len());
+        let (_, bottom_rows) = bottom_wrap(COMPACT, bottom.len());
         let foot =
             (network_rows + bottom_rows) as f32 * (PLATE + BOTTOM_GAP) + BOTTOM_GAP + AVATAR + GAP;
         let minimum = top_height
@@ -325,7 +320,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                 // Beeper networks sit beside the other bottom destinations,
                 // wrapped into compact rows so the cluster stays short: a
                 // plate filters to its network, a right-click its accounts.
-                let (per_row, _) = bottom_wrap(width, networks.len().max(bottom.len()));
+                let (per_row, _) = bottom_wrap(COMPACT, networks.len().max(bottom.len()));
                 ui.add_space(BOTTOM_GAP);
                 let mut index = 0;
                 for chunk in networks.chunks(per_row) {
@@ -347,7 +342,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                 // The account button keeps the compact column at the rail's
                 // foot, so widening the sidebar beside the list moves nothing.
                 ui.allocate_ui_with_layout(
-                    vec2(COMPACT, AVATAR),
+                    vec2(width, AVATAR),
                     egui::Layout::top_down(egui::Align::Center),
                     |ui| {
                         super::accounts::avatar_button(app, ui, AVATAR).tab_stop(Stop::Profile);
@@ -363,11 +358,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
     });
     let rect = response.response.rect;
     ui.ctx().data_mut(|data| data.insert_temp(rect_id(), rect));
-    // No line between the rail and the list, whose shades tell them apart;
-    // beside the conversation the rail ends as the list does, below the
-    // window's buttons.
+    // No line between the rail and the list, which are one sidebar; beside
+    // the conversation the rail ends as the list does.
     if hidden {
-        widgets::paint_edge_beside(ui, &palette, rect.with_min_y(rect.top() + strip));
+        widgets::paint_edge_beside(ui, &palette, rect);
     }
 }
 
@@ -494,12 +488,7 @@ fn destination_button(
     height: f32,
 ) {
     let (cell, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    // The plate holds the compact rail's column whichever width the rail
-    // has, so the list coming and going moves nothing.
-    let plate = Rect::from_center_size(
-        egui::pos2(cell.min.x + COMPACT / 2.0, cell.center().y),
-        Vec2::splat(PLATE),
-    );
+    let plate = Rect::from_center_size(cell.center(), Vec2::splat(PLATE));
     destination_plate(app, ui, palette, destination, plate);
 }
 

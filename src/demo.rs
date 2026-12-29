@@ -31909,13 +31909,17 @@ mod rail_tests {
             let settings = destination_rect(&ctx, Destination::Settings);
             let show = stop_rect(&ctx, Stop::Sidebar).expect("Show the chat list");
             assert!(rail.contains_rect(show) && show.top() >= chats.bottom());
-            // The top group is anchored; the bottom row recenters in the
-            // narrower rail, one centered plate per row.
-            assert_eq!(chats, top[0], "{macos}: Chats stays put");
-            for rect in [saved, settings] {
+            // The top group keeps its height. On macOS the rail alone is as
+            // wide as the traffic lights, and its icons are centred under
+            // them; elsewhere it keeps its width, and Chats stays put.
+            assert_eq!(chats.y_range(), top[0].y_range(), "{macos}: Chats' row");
+            if !crate::theme::macos_chrome(&ctx) {
+                assert_eq!(chats, top[0], "Chats stays put");
+            }
+            for rect in [chats, saved, settings] {
                 assert!(
                     (rail.width() - rect.right() - rect.left()).abs() < 1.0,
-                    "{macos}: the bottom plates center in the rail: {rect:?} in {rail:?}"
+                    "{macos}: the plates center in the rail: {rect:?} in {rail:?}"
                 );
             }
             let first = app.visible_chats()[0].id.clone();
@@ -32096,25 +32100,10 @@ mod rail_tests {
         assert!(!app.show_archived && Destination::Chats.lit(&app));
     }
 
-    /// The rail is one shade darker than the list in every palette, light,
-    /// dark and the Messages theme's.
-    #[test]
-    fn the_rail_is_a_shade_darker_than_the_list() {
-        let luma = |color: egui::Color32| {
-            u32::from(color.r()) + u32::from(color.g()) + u32::from(color.b())
-        };
-        for palette in [
-            crate::theme::Palette::light(),
-            crate::theme::Palette::dark(),
-        ] {
-            assert!(luma(palette.rail()) < luma(palette.sidebar()));
-            assert!(palette.rail().a() >= palette.sidebar().a());
-        }
-    }
-
-    /// The window's buttons reach from the rail over the header beside it.
-    /// One surface lies behind them all, with no edge between two shades,
-    /// whatever stands beside the rail; the rail keeps its shade below.
+    /// The window's buttons stand on the sidebar, as in any Mac app: one
+    /// surface from the window's top to its bottom, with no edge between two
+    /// shades or line under them. The rail and the list are that surface
+    /// together, and with the list hidden the rail alone is wide enough.
     #[test]
     fn one_surface_lies_behind_the_window_buttons() {
         fn rects(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
@@ -32191,11 +32180,14 @@ mod rail_tests {
                     assert_eq!(color_at(x, y), expected, "{page} at {width}: {x}, {y}");
                 }
             }
-            assert_eq!(
-                color_at(2.5, 60.0),
-                Some(app.palette.rail()),
-                "{page} at {width}: the rail keeps its shade below the buttons"
-            );
+            for y in 0..780 {
+                let y = y as f32 + 0.5;
+                assert_eq!(color_at(1.5, y), expected, "{page} at {width}: down to {y}");
+            }
+            if !app.sidebar_visible {
+                let rail = rail_rect(&ctx).expect("the rail is drawn");
+                assert!(rail.right() >= 84.0, "{page}: {rail:?} holds the buttons");
+            }
         }
     }
 
