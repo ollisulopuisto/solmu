@@ -64,6 +64,23 @@ const WS_REFRESH_MIN: Duration = Duration::from_secs(2);
 /// Command-handling latency budget; the loop sleeps this long between drains.
 const LOOP_TICK: Duration = Duration::from_millis(200);
 
+/// How long a start keeps saying "connecting" while Beeper does not answer.
+/// The tunnel or Beeper itself is often still waking up then.
+const START_PATIENCE: Duration = Duration::from_secs(10);
+
+/// Whether waiting cannot help: the reader has to change something.
+fn needs_the_reader(status: &LinkStatus) -> bool {
+    use super::ConnectionCause;
+    matches!(
+        status.cause(),
+        Some(
+            ConnectionCause::NotSignedIn
+                | ConnectionCause::SignInRejected
+                | ConnectionCause::AddressSetting
+        )
+    )
+}
+
 #[derive(Clone)]
 pub struct BeeperConfig {
     pub base_url: String,
@@ -5403,9 +5420,11 @@ pub fn run_timed(
     // not the picker has been open.
     emit(sticker_shelves(&dirs));
 
+    let mut asked_since = Instant::now();
     let accounts = loop {
         if awaits_token && let Some(token) = BeeperConfig::late_token() {
             awaits_token = false;
+            asked_since = Instant::now();
             emit(Event::Link(LinkStatus::Connecting));
             if let Err(e) = api.use_token(&token) {
                 log::error!("the sign-in cannot be used: {e}");
@@ -5421,8 +5440,13 @@ pub fn run_timed(
         match found {
             Ok(a) => break a,
             Err(reason) => {
-                emit(Event::Link(LinkStatus::Disconnected { reason }));
-                for _ in 0..25 {
+                let status = LinkStatus::Disconnected { reason };
+                let patient = asked_since.elapsed() < START_PATIENCE && !needs_the_reader(&status);
+                if !patient {
+                    emit(Event::Link(status));
+                }
+                // Once a second at first, then every five seconds.
+                for _ in 0..if patient { 5 } else { 25 } {
                     if awaits_token && !BeeperConfig::awaits_token() {
                         break;
                     }
@@ -12476,7 +12500,9 @@ mod tests {
                 Waker::default(),
             )
         });
-        let disconnected = collect_until(&event_rx, Duration::from_secs(3), &|e| {
+        // A start says "connecting" for a while before it tells of an outage.
+        let told_by = START_PATIENCE + Duration::from_secs(5);
+        let disconnected = collect_until(&event_rx, told_by, &|e| {
             matches!(e, Event::Link(LinkStatus::Disconnected { .. }))
         });
         tx.send(Command::SendText {

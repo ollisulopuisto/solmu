@@ -47,7 +47,8 @@ fn made_up_beeper() -> (String, Arc<Mutex<Vec<String>>>) {
 fn link(events: &Receiver<Event>, want: fn(&LinkStatus) -> bool) -> Result<LinkStatus, String> {
     let start = Instant::now();
     let mut seen = Vec::new();
-    while start.elapsed() < Duration::from_secs(10) {
+    // A start says "connecting" for ten seconds before it says offline.
+    while start.elapsed() < Duration::from_secs(20) {
         match events.recv_timeout(Duration::from_millis(100)) {
             Ok(Event::Link(status)) if want(&status) => return Ok(status),
             Ok(Event::Link(status)) => seen.push(status),
