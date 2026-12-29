@@ -1,3 +1,16 @@
+## 2026-12-29: One surface behind the window's buttons
+
+Branch `claude/project-thread-d8dg2x`. The rail is 52 points wide and the
+macOS traffic lights reach to 84, so the edge between the rail's shade and the
+list's ran through the yellow one. `ui::rail` now paints its top strip
+(`buttons_strip`) in the colour of what stands beside it (`beside_top`): the
+list's header, or with the list hidden the open chat's header or the page. The
+rail's shade and its hairline start below the strip. The same holds for
+caption buttons Solmu draws on the left (GNOME). Nothing moves.
+
+Not done: in a window too narrow for the list and a page together, Settings'
+Back arrow sits under the traffic lights.
+
 ## 2026-12-29: A calm start
 
 Branch `claude/calm-start`. The worker's first loop, before Beeper has listed

@@ -9,7 +9,7 @@
 //! list is hidden, the chats' avatars fill the rail instead, so every chat
 //! is still one click away.
 
-use egui::{Frame, Margin, Rect, Sense, Vec2, vec2};
+use egui::{Color32, Frame, Margin, Rect, Sense, Vec2, vec2};
 
 use crate::app::App;
 use crate::i18n::gettext;
@@ -168,6 +168,42 @@ impl Destination {
     }
 }
 
+/// How tall the strip at the rail's top is that the window's buttons take:
+/// the macOS traffic lights, or the caption buttons Solmu draws where the
+/// desktop puts them on the left (GNOME's round ones end 42 points down).
+/// Zero without them, and in full screen.
+fn buttons_strip(ctx: &egui::Context) -> f32 {
+    if theme::traffic_light_inset(ctx) > 0.0 {
+        LIGHTS_CLEARANCE
+    } else {
+        0.0
+    }
+}
+
+/// The background of what stands beside the rail's top: the chat list's
+/// header, or with the list `hidden` the page's or the open chat's.
+fn beside_top(app: &App, ctx: &egui::Context, hidden: bool) -> Color32 {
+    if !hidden {
+        // A narrow window's list fills it, on the panel's own colour.
+        return if super::narrow(ctx) {
+            app.palette.panel
+        } else {
+            app.palette.sidebar()
+        };
+    }
+    if app.page != Page::Chats {
+        return app.palette.panel;
+    }
+    let palette = app.conversation_palette();
+    match app.current_chat() {
+        Some(chat) if super::merged::person_for_view(app, chat).is_some() => palette.surface,
+        Some(_) if !palette.vibrant() => palette.panel,
+        Some(_) if palette.solid => palette.vibrant_header(palette.chat),
+        // A vibrant header is glass over the chat, and an empty pane is bare.
+        _ => app.conversation_wallpaper().color,
+    }
+}
+
 /// The rail as a fixed panel on the left of the chat list.
 /// `hidden` says the chat list is hidden: the rail then offers to show
 /// it again and stands beside the conversation.
@@ -180,17 +216,25 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         .resizable(false)
         .exact_size(width)
         .show_separator_line(false)
-        .frame(Frame::new().fill(palette.rail()).inner_margin(Margin::ZERO));
+        .frame(Frame::new().inner_margin(Margin::ZERO));
+    let strip = buttons_strip(ui.ctx());
+    let beside = beside_top(app, ui.ctx(), hidden);
     let response = panel.show(ui, |ui| {
+        // The window's buttons reach past the rail, so its shade starts
+        // below them: they sit on one surface, the one beside the rail.
+        let (top, below) = ui
+            .max_rect()
+            .split_top_bottom_at_y(ui.max_rect().top() + strip);
+        if strip > 0.0 {
+            ui.painter().rect_filled(top, 0.0, beside);
+        }
+        ui.painter().rect_filled(below, 0.0, palette.rail());
         // The avatars keep the spacing they always had; the rest is tight.
         let row_gap = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
-        if theme::traffic_light_inset(ui.ctx()) > 0.0 {
-            // The traffic lights, or the caption buttons Solmu draws where
-            // the desktop puts them on the left (GNOME's round ones end 42
-            // points down), take the rail's top; it starts under them.
-            let (strip, _) = ui.allocate_exact_size(vec2(width, LIGHTS_CLEARANCE), Sense::hover());
-            super::titlebar_drag(ui, strip);
+        if strip > 0.0 {
+            let (drag, _) = ui.allocate_exact_size(vec2(width, strip), Sense::hover());
+            super::titlebar_drag(ui, drag);
         } else {
             ui.add_space(GAP);
         }
@@ -320,9 +364,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
     let rect = response.response.rect;
     ui.ctx().data_mut(|data| data.insert_temp(rect_id(), rect));
     // No line between the rail and the list, whose shades tell them apart;
-    // beside the conversation the rail ends as the list does.
+    // beside the conversation the rail ends as the list does, below the
+    // window's buttons.
     if hidden {
-        widgets::paint_edge_beside(ui, &palette, rect);
+        widgets::paint_edge_beside(ui, &palette, rect.with_min_y(rect.top() + strip));
     }
 }
 

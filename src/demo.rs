@@ -32112,6 +32112,93 @@ mod rail_tests {
         }
     }
 
+    /// The window's buttons reach from the rail over the header beside it.
+    /// One surface lies behind them all, with no edge between two shades,
+    /// whatever stands beside the rail; the rail keeps its shade below.
+    #[test]
+    fn one_surface_lies_behind_the_window_buttons() {
+        fn rects(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
+            match shape {
+                egui::Shape::Rect(rect) => out.push((rect.rect, rect.fill)),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| rects(shape, out)),
+                _ => {}
+            }
+        }
+        let wide = [
+            "chat",
+            "chat,light",
+            "chat,messages",
+            "chat,rail",
+            "chat,light,rail",
+            "chat,messages,rail",
+            "linked,rail",
+            "linked,light,rail",
+            "settings,rail",
+            "settings,light,rail",
+        ]
+        .map(|page| (page, 1180.0));
+        // A narrow window shows the rail beside the list, with no chat open.
+        let narrow = ["chat", "chat,light", "chat,messages"].map(|page| (page, 500.0));
+        for (page, width) in wide.into_iter().chain(narrow) {
+            let (mut app, ctx) = open(page, true);
+            if width < 1000.0 {
+                app.open_chat = None;
+            }
+            let mut output = egui::FullOutput::default();
+            // Enough for a narrow window's slide to end.
+            for _ in 0..if width < 1000.0 { 30 } else { 3 } {
+                output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 780.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let ctx = ui.ctx().clone();
+                        app.background_frame(&ctx);
+                        app.frame_ui(ui);
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            let mut painted = Vec::new();
+            for clipped in &output.shapes {
+                let mut found = Vec::new();
+                rects(&clipped.shape, &mut found);
+                painted.extend(
+                    found
+                        .into_iter()
+                        .map(|(rect, fill)| (rect.intersect(clipped.clip_rect), fill)),
+                );
+            }
+            let color_at = |x: f32, y: f32| {
+                painted
+                    .iter()
+                    .rev()
+                    .find(|(rect, fill)| {
+                        rect.contains(egui::pos2(x, y)) && *fill != egui::Color32::TRANSPARENT
+                    })
+                    .map(|(_, fill)| *fill)
+            };
+            let expected = color_at(82.5, 30.0);
+            assert!(expected.is_some(), "{page} at {width}: a background");
+            // The buttons are 12 to 14 points tall, centred 30 down.
+            for y in [22.5, 30.0, 37.5] {
+                for x in 0..83 {
+                    let x = x as f32 + 0.5;
+                    assert_eq!(color_at(x, y), expected, "{page} at {width}: {x}, {y}");
+                }
+            }
+            assert_eq!(
+                color_at(2.5, 60.0),
+                Some(app.palette.rail()),
+                "{page} at {width}: the rail keeps its shade below the buttons"
+            );
+        }
+    }
+
     /// Where `wanted` is painted in the frame after this.
     fn painted_at(app: &mut App, ctx: &egui::Context, wanted: &str) -> Option<egui::Rect> {
         fn find(shape: &egui::Shape, wanted: &str) -> Option<egui::Rect> {
