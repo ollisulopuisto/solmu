@@ -12500,7 +12500,9 @@ mod tests {
                 Waker::default(),
             )
         });
-        let disconnected = collect_until(&event_rx, Duration::from_secs(3), &|e| {
+        // A start says "connecting" for a while before it tells of an outage.
+        let told_by = START_PATIENCE + Duration::from_secs(5);
+        let disconnected = collect_until(&event_rx, told_by, &|e| {
             matches!(e, Event::Link(LinkStatus::Disconnected { .. }))
         });
         tx.send(Command::SendText {
