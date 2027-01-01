@@ -4677,7 +4677,7 @@ impl App {
             .map(Cow::Borrowed)
     }
 
-    fn is_message_hidden(&self, chat: &Chat, message: &str) -> bool {
+    pub(crate) fn is_message_hidden(&self, chat: &Chat, message: &str) -> bool {
         let list = &self.settings.beeper.hidden_messages;
         !message.is_empty()
             && list.iter().any(|entry| entry.message == message)

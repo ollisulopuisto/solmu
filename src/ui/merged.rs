@@ -983,6 +983,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
     let mut previous: Option<&crate::model::Message> = None;
     let mut previous_laid_out = false;
     let mut previous_on_screen = false;
+    // As in a single chat, "latest" is the newest message the reader can
+    // see. Set when hidden ones follow it: the first of those, and how far
+    // they go on below it.
+    let first_hidden_after = visible
+        .iter()
+        .rposition(|message| {
+            app.chat(&message.chat)
+                .is_none_or(|chat| !app.is_message_hidden(chat, &message.id))
+        })
+        .map(|shown| shown + 1)
+        .filter(|next| *next < visible.len());
+    let mut below_shown = 0.0;
+    let held_id = key.with(("held-at-newest-shown", &thread_root));
+    let held_at = ui.ctx().data(|data| data.get_temp::<f32>(held_id));
     let mut displayed_sources = std::collections::HashSet::new();
     #[cfg(test)]
     ui.ctx().data_mut(|data| {
@@ -1025,7 +1039,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 } else {
                     egui::IdSalt::new(("person-timeline", &person.members))
                 })
-                .stick_to_bottom(!filtered && !hover_hold)
+                // A scroll area that was at its end would go back there.
+                .stick_to_bottom(!filtered && !hover_hold && held_at.is_none())
                 .min_scrolled_height(remaining)
                 .max_height(remaining)
                 .auto_shrink([false, false])
@@ -1046,8 +1061,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                             "Loading linked histories…"
                         });
                     }
+                    let mut shown_bottom = None;
                     for (visible_index, original_message) in visible.iter().copied().enumerate() {
                         let top = ui.cursor().top();
+                        if first_hidden_after == Some(visible_index) {
+                            shown_bottom = Some(top);
+                        }
                         // A row the reader cannot see costs its cached or
                         // estimated height and nothing else: no timezone
                         // math and no string copies. The day and the header
@@ -1359,6 +1378,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                     cache.widths = book;
                     // Keep the last bubble/hover actions above the fixed composer.
                     ui.add_space(20.0);
+                    below_shown = shown_bottom.map_or(0.0, |bottom| ui.cursor().top() - bottom);
                 })
         })
         .inner;
@@ -1376,9 +1396,32 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
         super::reply_threads::complete_full_scroll(ui.ctx(), output.id, output.state);
     }
     let bottom = (output.content_size.y - output.inner_rect.height()).max(0.0);
-    if matches!(pending_scroll, Some(crate::model::Scroll::Bottom)) || forced_bottom {
+    // Above the hidden rows the scroll area does not hold on to the end by
+    // itself. The offset a jump left is remembered, and while nobody has
+    // moved the view from it, it goes on to where the newest shown message is.
+    let held =
+        !hover_hold && held_at.is_some_and(|held| (held - output.state.offset.y).abs() <= 0.5);
+    let to_end = matches!(pending_scroll, Some(crate::model::Scroll::Bottom));
+    let target = if to_end {
+        bottom
+    } else {
+        (bottom - below_shown).max(0.0)
+    };
+    let jumps = to_end || forced_bottom;
+    let follows = held && (target - output.state.offset.y).abs() > 0.5;
+    if jumps || !hover_hold {
+        let hold = !to_end && (forced_bottom || held) && below_shown > 0.0;
+        ui.ctx().data_mut(|data| {
+            if hold {
+                data.insert_temp(held_id, target);
+            } else {
+                data.remove::<f32>(held_id);
+            }
+        });
+    }
+    if jumps || follows {
         let mut scroll = output.state;
-        scroll.offset.y = bottom;
+        scroll.offset.y = target;
         scroll.store(ui.ctx(), output.id);
         ui.ctx()
             .request_discard("linked view jumps to the newest message");
@@ -1397,9 +1440,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
     if hover_hold
         && valid.iter().any(|member| {
             app.conversations.get(&member.chat).is_some_and(|c| {
-                c.messages
-                    .iter()
-                    .any(|m| !super::conversation::hover_keeps_message(ui.ctx(), &m.chat, &m.id))
+                c.messages.iter().any(|m| {
+                    !super::conversation::hover_keeps_message(ui.ctx(), &m.chat, &m.id)
+                        && app
+                            .chat(&m.chat)
+                            .is_none_or(|chat| !app.is_message_hidden(chat, &m.id))
+                })
             })
         })
     {

@@ -69,10 +69,13 @@ fn bottom_of(ctx: &egui::Context, chat: &str, id: &str) -> f32 {
         .bottom()
 }
 
+/// By the wheel, which also takes the linked view away from its end.
 fn go_to_top(app: &mut App, ctx: &egui::Context) {
-    app.actions
-        .push(Action::ScrollPage(crate::model::Scroll::Top));
-    for _ in 0..3 {
+    for _ in 0..20 {
+        wheel(app, ctx, 600.0);
+    }
+    // The wheel's turns are eased over the frames after them.
+    for _ in 0..12 {
         settle(app, ctx);
     }
 }
@@ -140,6 +143,7 @@ fn the_jump_lands_on_the_newest_shown_message() {
         let expected = resting_place(linked);
         let (mut app, ctx, chat) = long_chat(linked, HIDDEN);
         go_to_top(&mut app, &ctx);
+        assert!(bottom_of(&ctx, &chat, "shown-0") > 0.0, "left the end");
         jump(&mut app, &ctx);
         assert_rests(&ctx, &chat, "shown-59", expected);
     }
