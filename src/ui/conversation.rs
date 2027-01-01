@@ -4226,7 +4226,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             }
         });
     }
-    let hover_new_messages = !appended_messages.is_empty();
     // The list's items are its rows: an album is one.
     let has_hidden = app.has_hidden_messages(&chat.id);
     let starts = row_starts(
@@ -4283,6 +4282,21 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             .into_iter()
             .map(str::to_owned)
             .collect();
+    let hover_new_messages = appended_messages
+        .iter()
+        .any(|message| !hidden_ids.contains(&message.id));
+    // The newest message the reader can see, when hidden ones follow it.
+    // "Latest" is this one: the jump lands here, and the hidden rows below
+    // do not count as something left to read.
+    let newest_shown = has_hidden
+        .then(|| {
+            conversation
+                .messages
+                .iter()
+                .rposition(|message| !hidden_ids.contains(&message.id))
+        })
+        .flatten()
+        .filter(|index| index + 1 < conversation.messages.len());
     let view = View {
         scheduled: app.scheduled_messages.as_deref(),
         pending_media: Some(&app.pending_media),
@@ -4515,6 +4529,17 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                     *followed_chat == chat.id && followed == id
                 })
         });
+    // A reader whose cursor stands on a hidden row goes to that row, whose
+    // "Show message" is reached from there.
+    let cursor_on_hidden = list_focused
+        && keyboard
+        && newest_shown
+            .zip(cursor)
+            .is_some_and(|(shown, cursor)| cursor > shown);
+    // The lower edge of the newest shown message, and how far the hidden
+    // rows and what follows them go on below it.
+    let mut shown_bottom = None;
+    let mut below_shown = 0.0;
     let mut active_row = None;
     let mut cursor_drawn = false;
     let wheel_over_list = ui.input(|input| {
@@ -4752,6 +4777,9 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                         };
                         let row_is_anchor = view.anchor.is_some_and(row_contains);
                         let before = ui.cursor().top();
+                        if newest_shown.is_some_and(|shown| shown + 1 == index) {
+                            shown_bottom = Some(before);
+                        }
                         let new_day = index == 0 || days[index - 1] != days[index];
                         if new_day {
                             day_separator_top = before + DAY_SPACE_ABOVE;
@@ -5412,6 +5440,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                         typing_bubble(ui, &view, &typing);
                     }
                     ui.add_space(4.0);
+                    let end = ui.cursor().min;
+                    below_shown = shown_bottom.map_or(0.0, |bottom| end.y - bottom);
                     // An explicit jump (Ctrl+End, or the return-to-bottom
                     // button) wins over a message bubble's retained keyboard
                     // focus; other triggers still defer to it, so an
@@ -5421,9 +5451,16 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                         && (scroll_forced || hold_bottom || !keyboard_navigation.get())
                         && view.reaction.is_none()
                     {
+                        // Someone typing is below the hidden rows.
+                        let (target, align) = match shown_bottom {
+                            Some(bottom) if typing.is_empty() && !cursor_on_hidden => {
+                                (pos2(end.x, bottom), Some(Align::Max))
+                            }
+                            _ => (end, None),
+                        };
                         ui.scroll_to_rect_animation(
-                            Rect::from_min_size(ui.cursor().min, Vec2::ZERO),
-                            None,
+                            Rect::from_min_size(target, Vec2::ZERO),
+                            align,
                             egui::style::ScrollAnimation::none(),
                         );
                         pinned = true;
@@ -5487,8 +5524,9 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     app.scroll_route
         .place(crate::app::ScrollPane::Messages, output.inner_rect);
     sticky_date(ui, &palette, app.locale, chat, &output, visible_day);
-    let at_bottom =
-        output.state.offset.y + output.inner_rect.height() >= output.content_size.y - 24.0;
+    let view_bottom = output.state.offset.y + output.inner_rect.height();
+    let at_end = view_bottom >= output.content_size.y - 24.0;
+    let at_bottom = view_bottom >= output.content_size.y - below_shown - 24.0;
     ui.ctx().data_mut(|data| {
         data.insert_temp(end_id, output.content_size.y - output.inner_rect.height());
         data.insert_temp(
@@ -5544,7 +5582,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         && grew_above.abs() >= 0.5
         && !lay_out_all
         && !scroll_to_bottom
-        && !at_bottom
+        && !at_end
         && key_scroll.is_none_or(|scroll| scroll.kind != Scroll::Top)
     {
         let mut state = output.state;

@@ -160,6 +160,8 @@ mod focus_trace;
 mod frame_perf;
 #[cfg(test)]
 mod incognito_chip_tests;
+#[cfg(all(test, feature = "demo"))]
+mod jump_hidden_tests;
 #[cfg(test)]
 mod proofread_tests;
 // Gated to the demo feature so a red first commit fails only the native

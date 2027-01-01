@@ -1,3 +1,9 @@
+## 2027-01-01 Jump to latest skips hidden messages
+Owner: "jump to latest should ignore hidden messages". With the newest messages hidden in Solmu, the jump (button, Cmd+Down) landed below them, on their placeholder rows, and the button stayed while only those were below. "Latest" is now the newest message that is not hidden, for where the jump lands, for `App::at_bottom` (so also for following new messages and marking read) and for whether the button shows, including the button over an open reaction bar. Opening a chat uses the same scroll, so it lands there too. The hidden rows stay below, reached by scrolling or with End in the message list. While someone types, the jump still goes to the typing bubble at the very end.
+In a linked chat (`src/ui/merged.rs`) egui's stick-to-end does not hold a place above the end, so the offset the jump left is remembered and followed until the reader moves the view.
+Tests first (`src/demo/jump_hidden_tests.rs`), plain and linked chat. Not verified: macOS by eye.
+Then, at the owner's word: Home, PageUp and PageDown did nothing in a linked chat. They stored the offset under an id made from the salt itself, but `ScrollArea::id_salt` hashes an `IdSalt` once more, so the view never read it. Stick-to-end is also off for the pass that scrolls up, since it would undo the offset. `home_and_page_up_leave_the_end_of_a_linked_chat`.
+
 ## 2026-12-29: Every header keeps clear of the traffic lights
 
 Branch `claude/project-thread-d8dg2x`. `ui::caption_room` knew only the caption
