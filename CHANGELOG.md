@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+## 27.1.1
+
 - Jump to latest goes to the newest message you have not hidden. The button no longer shows when only hidden messages are below.
 - Home, Page Up and Page Down scroll a linked chat. They used to do nothing there.
 - On a Mac, nothing lies under the window's close, minimise and zoom buttons any more: the Back arrow in Settings and in the wallpaper and info pages of a narrow window, the chat's picture beside the info panel, and the actions over a full-window picture.
