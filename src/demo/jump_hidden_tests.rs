@@ -235,3 +235,43 @@ fn end_in_the_message_list_still_shows_a_hidden_last_row() {
         "End left the view at {offset} of {end}, {height} high"
     );
 }
+
+/// These keys set the offset of the view before it is drawn. It was kept
+/// under another id than the view's own, and the view, which holds on to its
+/// end, would have gone back there.
+#[test]
+fn home_and_page_up_leave_the_end_of_a_linked_chat() {
+    use crate::model::Scroll;
+    for hidden in [0, HIDDEN] {
+        for scroll in [Scroll::PageUp, Scroll::Top] {
+            let (mut app, ctx, chat) = long_chat(true, hidden);
+            let (chat, reached) = match scroll {
+                // The timeline starts in the other linked chat.
+                Scroll::Top => {
+                    let other = app.open_chat.clone().unwrap();
+                    let first = app.conversations[&other].messages[0].id.clone();
+                    (other, first)
+                }
+                _ if hidden == 0 => (chat, "shown-42".to_owned()),
+                _ => (chat, "shown-56".to_owned()),
+            };
+            // Rows far from the view are not laid out.
+            let in_view = || {
+                let rect = crate::ui::conversation::bubble_id(&chat, &reached).with("rect");
+                ctx.data(|data| data.get_temp::<egui::Rect>(rect))
+                    .is_some_and(|rect| rect.bottom() > 0.0)
+            };
+            // The first frames, before the view reaches its end, draw the top.
+            ctx.data_mut(|data| {
+                data.remove::<egui::Rect>(
+                    crate::ui::conversation::bubble_id(&chat, &reached).with("rect"),
+                )
+            });
+            render(&mut app, &ctx);
+            assert!(!in_view(), "{reached} starts above the view");
+            app.actions.push(Action::ScrollPage(scroll));
+            settle(&mut app, &ctx);
+            assert!(in_view(), "{scroll:?} with {hidden} hidden");
+        }
+    }
+}

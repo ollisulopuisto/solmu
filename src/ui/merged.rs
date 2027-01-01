@@ -1011,15 +1011,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
         .scope_builder(egui::UiBuilder::new().max_rect(scroll_rect), |ui| {
             crate::theme::shot_bars(ui);
             let remaining = ui.available_height().max(100.0);
+            let salt = if thread_root.is_some() {
+                egui::IdSalt::new(key.with(("thread", &thread_root)))
+            } else {
+                egui::IdSalt::new(("person-timeline", &person.members))
+            };
             // The bottom jump applies after the pass, once the content's
             // height is known; everything else is an offset the area can
             // clamp itself.
             if pending_scroll.is_some() || forced_bottom {
-                let scroll_id = ui.make_persistent_id(if thread_root.is_some() {
-                    egui::IdSalt::new(key.with(("thread", &thread_root)))
-                } else {
-                    egui::IdSalt::new(("person-timeline", &person.members))
-                });
+                // The area hashes the salt it is given once more.
+                let scroll_id = ui.make_persistent_id(egui::IdSalt::new(salt));
                 let mut state =
                     egui::scroll_area::State::load(ui.ctx(), scroll_id).unwrap_or_default();
                 let page = remaining * 0.9;
@@ -1034,13 +1036,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> bool {
                 state.store(ui.ctx(), scroll_id);
             }
             egui::ScrollArea::vertical()
-                .id_salt(if thread_root.is_some() {
-                    egui::IdSalt::new(key.with(("thread", &thread_root)))
-                } else {
-                    egui::IdSalt::new(("person-timeline", &person.members))
-                })
-                // A scroll area that was at its end would go back there.
-                .stick_to_bottom(!filtered && !hover_hold && held_at.is_none())
+                .id_salt(salt)
+                // A scroll area that was at its end would go back there, over
+                // an offset that Home, PageUp or a jump has just stored.
+                .stick_to_bottom(
+                    !filtered
+                        && !hover_hold
+                        && held_at.is_none()
+                        && !matches!(
+                            pending_scroll,
+                            Some(crate::model::Scroll::Top | crate::model::Scroll::PageUp)
+                        ),
+                )
                 .min_scrolled_height(remaining)
                 .max_height(remaining)
                 .auto_shrink([false, false])
