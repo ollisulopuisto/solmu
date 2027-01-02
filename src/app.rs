@@ -3529,6 +3529,19 @@ impl App {
             .position(|p| p.members.iter().any(|m| m.matches(chat)))
     }
 
+    /// The loaded chats of the linked person `chat` belongs to, in the
+    /// person's own order. Empty for a chat that is not linked.
+    pub(crate) fn linked_chats(&self, chat: &Chat) -> Vec<&Chat> {
+        let Some(index) = self.linked_person(chat) else {
+            return Vec::new();
+        };
+        self.settings.beeper.people[index]
+            .members
+            .iter()
+            .filter_map(|member| self.chats.iter().find(|chat| member.matches(chat)))
+            .collect()
+    }
+
     /// The chat's name as everyone else sees it: the group subject or the
     /// person's name, never the user's own name for it. A server rename
     /// changes this and nothing else.

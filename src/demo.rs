@@ -3220,6 +3220,15 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     .collect();
                 app.jump_selected = 0;
             }
+            // After a linked page: the linked person found as one row.
+            "switcher-linked" => {
+                for chat in &mut app.chats {
+                    chat.network = chat.backend_network.clone();
+                }
+                app.dialog = Some(Dialog::JumpToChat);
+                app.jump_query = "ada".into();
+                app.jump_selected = 0;
+            }
             "chat-names" => named_chat_sample(app),
             "chat-names-search" => {
                 named_chat_sample(app);

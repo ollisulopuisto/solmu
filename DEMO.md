@@ -215,6 +215,12 @@ launch hour. Signal timestamps are rebased after the fixed WhatsApp sample.
 message, on Signal, is being edited: the composer writes to the Signal chat
 until the edit is saved or cancelled. Add `,light` for the light theme.
 
+### Linked person in Jump to chat
+
+`--demo-page avatar-overflow,switcher-linked` opens Jump to chat (Cmd/Ctrl+K)
+with a search that finds a linked person: one row, with the marks and names of
+all three networks.
+
 ### Speaker-change streaks
 
 `--demo-page group-stacks` shows synthetic three-speaker text streaks, a
