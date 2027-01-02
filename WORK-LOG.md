@@ -1,3 +1,14 @@
+## 2027-01-02: Cmd+K shows a linked person once
+
+Branch `claude/project-thread-vb88ge`. The switcher is older than linked chats and
+never grouped them; the chat list did. `switcher::entries` now folds a linked
+person's chats (`App::linked_chats`) into the row of the first match. Any of the
+chats' names finds the person. The row opens the chat already open, if it is one of
+theirs, else the first match; the linked view shows all of them either way. Enter
+alone goes to the row after the current one, so it no longer lands on the same
+person's other chat. Unlinked chats with the same name stay apart. Demo page
+`switcher-linked`. Not verified: macOS by eye.
+
 ## 2027-01-01: Version 27.1.1
 
 The version and the CHANGELOG heading only, by `bump-version.py`. It carries #880 to

@@ -1,16 +1,21 @@
 //! Ctrl+K: recent chats without a query; matching chat names first, then
 //! chat titles and loaded group-member names when typing.
 
+use std::collections::HashSet;
+
 use egui::{Key, Modifiers, Sense, vec2};
 
 use super::{theme, widgets};
 use crate::app::App;
 use crate::model::{Action, ChatId};
 
-/// One rendered row: a recent chat.
+/// One rendered row: a chat, or a linked person's chats taken together.
 pub struct SwitcherEntry {
     pub title: String,
     pub detail: String,
+    /// The networks of the row's chats, each once.
+    pub networks: Vec<String>,
+    /// The chat the row opens. Any chat of a linked person opens them all.
     pub id: ChatId,
 }
 
@@ -18,9 +23,11 @@ pub struct SwitcherEntry {
 /// state, so the matching is testable without a frame.
 ///
 /// Tabs whose chat is not loaded (or is gone) stay out: they cannot be opened from here either.
+/// A linked person is one row, where the first of their chats would be.
 pub fn entries(app: &App, query: &str) -> Vec<SwitcherEntry> {
     let needle = crate::util::search_key(query.trim());
     let mut out = Vec::new();
+    let mut listed = HashSet::new();
     let all: Vec<_> = app.chats.iter().map(|chat| chat.id.clone()).collect();
     let ids = if needle.is_empty() {
         &app.open_tabs
@@ -31,26 +38,37 @@ pub fn entries(app: &App, query: &str) -> Vec<SwitcherEntry> {
         let Some(chat) = app.chat(id) else {
             continue;
         };
-        let title = app.chat_title(chat);
-        if !needle.is_empty() && !keyword_match(&app.chat_search_names(chat), &needle) {
+        if listed.contains(id)
+            || (!needle.is_empty() && !keyword_match(&app.chat_search_names(chat), &needle))
+        {
             continue;
         }
-        let current = app.open_chat.as_ref() == Some(id);
-        let network = chat.network.clone().unwrap_or_default();
-        let detail = if current {
-            let current = crate::i18n::gettext(app.locale, "current");
-            if network.is_empty() {
-                current.into_owned()
-            } else {
-                format!("{network} · {current}")
+        let mut chats = app.linked_chats(chat);
+        if chats.is_empty() {
+            chats.push(chat);
+        }
+        listed.extend(chats.iter().map(|chat| &chat.id));
+        let mut networks: Vec<String> = Vec::new();
+        for network in chats.iter().filter_map(|chat| chat.network.as_ref()) {
+            if !networks.contains(network) {
+                networks.push(network.clone());
             }
-        } else {
-            network
-        };
+        }
+        let current = chats
+            .iter()
+            .find(|chat| app.open_chat.as_ref() == Some(&chat.id));
+        let mut detail = networks.join(", ");
+        if current.is_some() {
+            if !detail.is_empty() {
+                detail.push_str(" · ");
+            }
+            detail.push_str(&crate::i18n::gettext(app.locale, "current"));
+        }
         out.push(SwitcherEntry {
-            title,
+            title: app.chat_title(chat),
             detail,
-            id: id.clone(),
+            networks,
+            id: current.map_or(id, |chat| &chat.id).clone(),
         });
     }
     out
@@ -84,27 +102,40 @@ fn keyword_match(text: &str, query: &str) -> bool {
     })
 }
 
-/// Where the highlight starts: the chat after the current one, wrapping,
+/// Where the highlight starts: the row after the current one, wrapping,
 /// so Enter alone alternates the two most recent chats. Falls back to the
 /// first row when the current chat is not in the list.
 pub fn default_selected(app: &App, entries: &[SwitcherEntry]) -> usize {
-    if entries.is_empty() {
-        return 0;
-    }
-    let Some(current) = &app.open_chat else {
-        return 0;
-    };
-    let Some(pos) = app.open_tabs.iter().position(|tab| tab == current) else {
-        return 0;
-    };
-    if app.open_tabs.len() < 2 {
-        return 0;
-    }
-    let next = (pos + 1) % app.open_tabs.len();
     entries
         .iter()
-        .position(|entry| entry.id == app.open_tabs[next])
-        .unwrap_or(0)
+        .position(|entry| app.open_chat.as_ref() == Some(&entry.id))
+        .map_or(0, |current| (current + 1) % entries.len())
+}
+
+/// The marks of a row's networks: one at full size, or up to four small ones
+/// in two columns. The row's text names them all.
+fn paint_networks(ui: &egui::Ui, networks: &[String], center: egui::Pos2, other: egui::Color32) {
+    let shown = &networks[..networks.len().min(4)];
+    let (cell, size) = if shown.len() > 1 {
+        (11.0, 10.0)
+    } else {
+        (20.0, 19.0)
+    };
+    let rows = shown.chunks(2);
+    let top = center.y - cell * (rows.len() as f32 - 1.0) / 2.0;
+    for (line, row) in rows.enumerate() {
+        let left = center.x - cell * (row.len() as f32 - 1.0) / 2.0;
+        for (column, network) in row.iter().enumerate() {
+            let at = egui::pos2(left + cell * column as f32, top + cell * line as f32);
+            theme::paint_network_mark(
+                ui,
+                theme::network_icon(network),
+                egui::Rect::from_center_size(at, egui::Vec2::splat(cell)),
+                size,
+                theme::network_tint(network).unwrap_or(other),
+            );
+        }
+    }
 }
 
 /// Opens the row's chat and closes the switcher.
@@ -210,20 +241,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 if response.hovered() {
                     app.jump_selected = index;
                 }
-                if let Some(network) = app.chat(&entry.id).and_then(|chat| chat.network.as_deref())
-                {
-                    let mark = egui::Rect::from_center_size(
-                        rect.left_center() + vec2(20.0, 0.0),
-                        vec2(20.0, 20.0),
-                    );
-                    theme::paint_network_mark(
-                        ui,
-                        theme::network_icon(network),
-                        mark,
-                        19.0,
-                        theme::network_tint(network).unwrap_or(palette.secondary),
-                    );
-                }
+                paint_networks(
+                    ui,
+                    &entry.networks,
+                    rect.left_center() + vec2(20.0, 0.0),
+                    palette.secondary,
+                );
                 ui.painter().text(
                     rect.left_center() + vec2(40.0, -8.0),
                     egui::Align2::LEFT_CENTER,
@@ -231,11 +254,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     theme::regular(14.0),
                     palette.text,
                 );
-                ui.painter().text(
-                    rect.left_center() + vec2(40.0, 9.0),
-                    egui::Align2::LEFT_CENTER,
+                // Many networks stop short of the key at the right.
+                let detail = widgets::line(
+                    ui,
                     &entry.detail,
                     theme::regular(11.0),
+                    palette.secondary,
+                    rect.width() - 40.0 - 60.0,
+                    1,
+                );
+                detail.paint(
+                    ui,
+                    rect.left_center() + vec2(40.0, 9.0 - detail.size().y / 2.0),
                     palette.secondary,
                 );
                 if index < 9 {

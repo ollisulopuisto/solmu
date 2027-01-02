@@ -18,6 +18,8 @@ Older releases (`v0.24.21` and before) keep their numbers.
 
 ## Unreleased
 
+- Jump to chat (Cmd/Ctrl+K) shows a linked person once, with all their networks. Each of their chats used to have its own row.
+
 ## 27.1.1
 
 - Jump to latest goes to the newest message you have not hidden. The button no longer shows when only hidden messages are below.
