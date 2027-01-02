@@ -437,6 +437,79 @@ mod tests {
         assert_eq!(rows[1].detail, "IRC · current");
     }
 
+    /// Ada on three networks as one linked person, and Boris.
+    fn linked_ada(app: &mut App) {
+        for (id, name, network) in [
+            ("ada-wa", "Ada Aalto", "WhatsApp"),
+            ("boris", "Boris", "IRC"),
+            ("ada-ig", "ada.pics", "Instagram"),
+            ("ada-fb", "Ada A", "Messenger"),
+        ] {
+            chat(app, id, name, network);
+            let chat = app.chats.last_mut().unwrap();
+            chat.backend_origin = Some("origin".into());
+            chat.backend_account = Some(network.to_lowercase());
+            chat.backend_network = Some(network.into());
+        }
+        let members = ["ada-wa", "ada-ig", "ada-fb"]
+            .map(|id| crate::merged::Member::of(app.chat(id).unwrap()).unwrap());
+        app.settings.beeper.people.push(crate::merged::Person {
+            name: "Ada Aalto".into(),
+            members: members.into(),
+            primary: None,
+            other_names: Vec::new(),
+        });
+    }
+
+    fn ids(rows: &[SwitcherEntry]) -> Vec<&str> {
+        rows.iter().map(|row| row.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_linked_person_is_one_row_that_names_every_network() {
+        let (_root, mut app) = app();
+        linked_ada(&mut app);
+        for query in ["", "ada"] {
+            let rows = entries(&app, query);
+            let ada: Vec<_> = rows.iter().filter(|row| row.title == "Ada Aalto").collect();
+            assert_eq!(ada.len(), 1, "query {query:?}: {:?}", ids(&rows));
+            assert_eq!(ada[0].detail, "WhatsApp, Instagram, Messenger");
+        }
+        assert_eq!(ids(&entries(&app, "")), ["ada-wa", "boris"]);
+    }
+
+    #[test]
+    fn a_linked_person_is_found_by_the_name_of_any_of_their_chats() {
+        let (_root, mut app) = app();
+        linked_ada(&mut app);
+        let rows = entries(&app, "pics");
+        assert_eq!(ids(&rows), ["ada-ig"]);
+        assert_eq!(rows[0].title, "Ada Aalto");
+        assert_eq!(rows[0].detail, "WhatsApp, Instagram, Messenger");
+    }
+
+    #[test]
+    fn chats_with_the_same_name_that_are_not_linked_stay_apart() {
+        let (_root, mut app) = app();
+        linked_ada(&mut app);
+        app.settings.beeper.people.clear();
+        assert_eq!(entries(&app, "ada").len(), 3);
+    }
+
+    #[test]
+    fn the_row_of_the_open_linked_person_is_current_whichever_chat_is_open() {
+        let (_root, mut app) = app();
+        linked_ada(&mut app);
+        app.open_chat = Some("ada-fb".into());
+        let rows = entries(&app, "");
+        assert_eq!(ids(&rows), ["ada-fb", "boris"]);
+        assert_eq!(rows[0].detail, "WhatsApp, Instagram, Messenger · current");
+        assert_eq!(default_selected(&app, &rows), 1, "Enter goes to Boris");
+        app.open_chat = Some("boris".into());
+        let rows = entries(&app, "");
+        assert_eq!(default_selected(&app, &rows), 0, "and back to Ada");
+    }
+
     #[test]
     fn the_highlight_starts_on_the_chat_after_the_current_one() {
         let (_root, mut app) = app();
